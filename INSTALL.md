@@ -140,5 +140,11 @@ sudo -u stabbypossum /usr/local/bin/stabbypossum \
 sudo systemctl restart stabbypossum
 ```
 
+Coming from Xenomorph, the release before 1.0.0: the data directory is read
+as it is. Install `stabbypossum` in place of `xenomorph`, rename
+`XENOMORPH_BASEDIR` and `XENOMORPH_CONFIG` to `STABBYPOSSUM_BASEDIR` and
+`STABBYPOSSUM_CONFIG` in the unit, and pass the old data directory on the
+command line if it stays where it was. See `DOCKER.md` for containers.
+
 The filesystem is the database. A consistent backup of
 `/var/lib/stabbypossum/data` is therefore the instance backup.

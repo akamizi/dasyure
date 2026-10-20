@@ -210,3 +210,36 @@ docker service update --force stabbypossum_stabbypossum   # after editing server
 
 On NFS, mount the two exports at those paths. The data export needs working
 POSIX rename, link, locking and fsync.
+
+## Coming from Xenomorph
+
+Before 1.0.0 this server was called Xenomorph. The data is read as it is:
+no migration, no `upgrade` run. What changed is the outside:
+
+| before | now |
+|---|---|
+| image `loweel/xenomorph:latest` | image `loweel/stabbypossum:latest` |
+| `XENOMORPH_BASEDIR` | `STABBYPOSSUM_BASEDIR` |
+| `XENOMORPH_CONFIG` | `STABBYPOSSUM_CONFIG` |
+| executable `xenomorph` | executable `stabbypossum` |
+| default basedir `/var/lib/xenomorph/data` | default basedir `/var/lib/stabbypossum/data` |
+
+The old variables are not read any more. An image without a command looks
+for the data under `/var/lib/stabbypossum/data`: on an existing stack that
+mounts it at `/var/lib/xenomorph`, say where it is, or the server finds no
+`server.json` and stops. The service, its volumes, networks and labels can
+keep their old names. The four lines that change in an existing stack:
+
+```yaml
+    image: loweel/stabbypossum:latest
+    command: ["httpd", "/var/lib/xenomorph/data"]
+    environment:
+      STABBYPOSSUM_BASEDIR: /var/lib/xenomorph/data
+      STABBYPOSSUM_CONFIG: /etc/xenomorph/server.json
+    healthcheck:
+      test: ["CMD", "stabbypossum", "state", "/var/lib/xenomorph/data"]
+```
+
+`docker service rollback xenomorph_xenomorph` goes back to the old image and
+settings in one step. Likes and boosts given while the new release ran are
+not seen by the old one.

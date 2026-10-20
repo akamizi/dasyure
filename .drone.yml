@@ -86,18 +86,18 @@ steps:
       # converge, so when nothing is running it has nothing to converge on
       # and the deploy fails exactly when it is most needed.  Detached
       # steps do the work; the loop below is what reports the outcome.
-      - docker service update --detach=true --replicas 0 stabbypossum_stabbypossum || echo "not replicated, skipping scale down"
-      - docker service update --detach=true --update-failure-action continue --image loweel/stabbypossum:latest stabbypossum_stabbypossum
-      - docker service update --detach=true --replicas 1 stabbypossum_stabbypossum || docker service update --detach=true --force stabbypossum_stabbypossum
+      - docker service update --detach=true --replicas 0 xenomorph_xenomorph || echo "not replicated, skipping scale down"
+      - docker service update --detach=true --update-failure-action continue --image loweel/stabbypossum:latest xenomorph_xenomorph
+      - docker service update --detach=true --replicas 1 xenomorph_xenomorph || docker service update --detach=true --force xenomorph_xenomorph
       - |
         state=""
         for i in $(seq 1 60); do
-          state="$(docker service ps --format '{{.CurrentState}}' --filter desired-state=running stabbypossum_stabbypossum | head -1)"
+          state="$(docker service ps --format '{{.CurrentState}}' --filter desired-state=running xenomorph_xenomorph | head -1)"
           case "$state" in Running*) echo "service is up: $state"; exit 0 ;; esac
           sleep 2
         done
         echo "service did not reach Running within 120s; last state: $state"
-        docker service ps --no-trunc stabbypossum_stabbypossum | head -5
+        docker service ps --no-trunc xenomorph_xenomorph | head -5
         exit 1
 
   - name: notify-email
@@ -221,18 +221,18 @@ steps:
       # converge, so when nothing is running it has nothing to converge on
       # and the deploy fails exactly when it is most needed.  Detached
       # steps do the work; the loop below is what reports the outcome.
-      - docker service update --detach=true --replicas 0 stabbypossum_stabbypossum || echo "not replicated, skipping scale down"
-      - docker service update --detach=true --update-failure-action continue --image loweel/stabbypossum:latest stabbypossum_stabbypossum
-      - docker service update --detach=true --replicas 1 stabbypossum_stabbypossum || docker service update --detach=true --force stabbypossum_stabbypossum
+      - docker service update --detach=true --replicas 0 xenomorph_xenomorph || echo "not replicated, skipping scale down"
+      - docker service update --detach=true --update-failure-action continue --image loweel/stabbypossum:latest xenomorph_xenomorph
+      - docker service update --detach=true --replicas 1 xenomorph_xenomorph || docker service update --detach=true --force xenomorph_xenomorph
       - |
         state=""
         for i in $(seq 1 60); do
-          state="$(docker service ps --format '{{.CurrentState}}' --filter desired-state=running stabbypossum_stabbypossum | head -1)"
+          state="$(docker service ps --format '{{.CurrentState}}' --filter desired-state=running xenomorph_xenomorph | head -1)"
           case "$state" in Running*) echo "service is up: $state"; exit 0 ;; esac
           sleep 2
         done
         echo "service did not reach Running within 120s; last state: $state"
-        docker service ps --no-trunc stabbypossum_stabbypossum | head -5
+        docker service ps --no-trunc xenomorph_xenomorph | head -5
         exit 1
 
   - name: notify-email
