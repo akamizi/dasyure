@@ -2,8 +2,6 @@
 
 Stabbypossum is a usable ActivityPub server written in Ada.
 
-Until 1.0.0 it was called Xenomorph; `DOCKER.md` says how to move an existing instance.
-
 At this stage it starts as a source-guided port of [snac2](https://codeberg.org/grunfink/snac2), especially for the visible interfaces and filesystem behavior. The long-term goal is not to pretend that Ada is C, but to carry the same small-server idea into a codebase with stronger type safety, better modularity, and a maintenance model that fits exposed Internet software.
 
 The short version is: Daddy is Snac.
