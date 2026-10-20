@@ -2,7 +2,8 @@
 
 ActivityPub server, federates with Mastodon, GoToSocial, Pleroma and the rest.
 
-`loweel/stabbypossum:latest` — amd64, port `8001`, runs as UID/GID `10001`.
+`loweel/stabbypossum:latest` on Docker Hub (https://hub.docker.com/r/loweel/stabbypossum) — amd64, port `8001`,
+runs as UID/GID `10001`.
 
 Before you start: a domain pointing at this machine (`social.example.com`
 below), and a reverse proxy for TLS.
@@ -214,7 +215,7 @@ POSIX rename, link, locking and fsync.
 ## Upgrading from a release before 1.0.0
 
 The data is read as it is: no migration, no `upgrade` run. Names outside
-the data changed: the image is `loweel/stabbypossum:latest`, the variables
+the data changed: the image is `loweel/stabbypossum:latest` (https://hub.docker.com/r/loweel/stabbypossum), the variables
 are `STABBYPOSSUM_BASEDIR` and `STABBYPOSSUM_CONFIG`, the executable is
 `stabbypossum`, the default basedir is `/var/lib/stabbypossum/data`. The
 old variable names are not read any more.

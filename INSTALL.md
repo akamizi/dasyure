@@ -143,7 +143,8 @@ sudo systemctl restart stabbypossum
 From a release before 1.0.0 the data directory is read as it is. Install
 `stabbypossum` in place of the old executable, set `STABBYPOSSUM_BASEDIR`
 and `STABBYPOSSUM_CONFIG` in the unit, and pass the data directory on the
-command line if it stays where it was. See `DOCKER.md` for containers.
+command line if it stays where it was. See `DOCKER.md` for containers; the image is
+`loweel/stabbypossum:latest` on Docker Hub (https://hub.docker.com/r/loweel/stabbypossum).
 
 The filesystem is the database. A consistent backup of
 `/var/lib/stabbypossum/data` is therefore the instance backup.
