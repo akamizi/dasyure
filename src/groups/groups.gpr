@@ -1,0 +1,17 @@
+with "../native-boundaries/json.gpr";
+
+--  Remote groups -- Lemmy communities, NodeBB categories, Kbin magazines --
+--  as a reader sees them.  The project sees JSON values and nothing else of
+--  the server: what it needs from storage, the network and the log it asks
+--  for through Stabbypossum_Groups.Port, which the server implements.  A unit
+--  here that names a server package does not compile.
+project Groups is
+   for Languages use ("Ada");
+   for Source_Dirs use (".");
+   for Object_Dir use "../../obj/groups";
+
+   package Compiler is
+      for Default_Switches ("Ada") use
+        ("-gnat2022", "-gnatyM110", "-gnatW8", "-g", "-O2");
+   end Compiler;
+end Groups;

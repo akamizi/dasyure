@@ -1,0 +1,52 @@
+-- Compile component tests against the same HTTP/JSON boundary as the server.
+-- A shared object directory avoids compiling the application once per test.
+project Application_Tests extends "stabbypossum.gpr" is
+   for Source_Dirs use ("tests");
+   for Excluded_Source_Files use
+     Stabbypossum'Excluded_Source_Files &
+     ("nfs_rename_unsupported.c", "fault_inject_rename.c",
+      "curl_share_lock_selftest.c");
+   for Object_Dir use "obj/application-tests";
+   for Exec_Dir use "bin";
+   for Main use
+      ("stabbypossum_spool_v2_activation_selftest.adb",
+      "stabbypossum_upgrade_durability_selftest.adb",
+      "stabbypossum_legacy_fields_selftest.adb",
+      "stabbypossum_spool_v2_phase_three_selftest.adb",
+      "stabbypossum_spool_v2_envelope_selftest.adb",
+      "stabbypossum_spool_v2_envelope_boundary_selftest.adb",
+      "stabbypossum_local_delivery_publisher_selftest.adb",
+      "stabbypossum_local_delivery_phase_three_selftest.adb",
+      "stabbypossum_local_delivery_window_selftest.adb",
+      "stabbypossum_spool_v2_phase_five_selftest.adb",
+      "stabbypossum_spool_v2_remote_defer_selftest.adb",
+      "stabbypossum_spool_v2_heal_selftest.adb",
+      "stabbypossum_local_delivery_state_selftest.adb",
+      "stabbypossum_email_delivery_selftest.adb",
+      "stabbypossum_native_config_selftest.adb",
+      "stabbypossum_rsa_verification_selftest.adb",
+      "stabbypossum_http_helpers_selftest.adb",
+      "stabbypossum_oauth_helpers_selftest.adb",
+      "stabbypossum_xulf_helpers_selftest.adb",
+      "stabbypossum_status_projection_selftest.adb",
+      "stabbypossum_status_timeline_selftest.adb",
+      "stabbypossum_stats_selftest.adb",
+      "stabbypossum_graph_repair_selftest.adb",
+      "stabbypossum_pending_status_update_selftest.adb",
+      "stabbypossum_queue_publisher_recovery_selftest.adb",
+      "stabbypossum_spool_v2_phase_two_selftest.adb",
+      "stabbypossum_spool_v2_phase_four_selftest.adb",
+      "stabbypossum_instance_reputation_selftest.adb",
+      "stabbypossum_instance_sweep_selftest.adb",
+      "stabbypossum_dead_instances_selftest.adb",
+      "stabbypossum_counter_drop_selftest.adb",
+      "stabbypossum_purge_skeleton_selftest.adb",
+      "stabbypossum_keystore_contention_selftest.adb",
+      "stabbypossum_purge_helpers_selftest.adb",
+      "stabbypossum_account_import_helpers_selftest.adb");
+   package Compiler is
+      for Default_Switches ("Ada") use
+        ("-gnat2022", "-gnata", "-gnatVa", "-g", "-O2");
+      for Default_Switches ("C") use Stabbypossum.Compiler'Default_Switches ("C");
+   end Compiler;
+end Application_Tests;

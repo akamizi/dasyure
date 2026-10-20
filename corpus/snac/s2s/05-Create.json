@@ -1,0 +1,64 @@
+{
+ "t": 1789474357.6393862,
+ "path": "/inbox",
+ "headers": {
+  "host": "localhost.localdomain:57077",
+  "accept": "*/*",
+  "content-type": "application/activity+json",
+  "date": "Tue, 15 Sep 2026 12:12:37 GMT",
+  "signature": "keyId=\"https://snac.localhost.localdomain/alice#main-key\",algorithm=\"rsa-sha256\",headers=\"(request-target) host digest date\",signature=\"Mv/G/oaZc34QEiz0sG6sYEJywIvt7mLzqP2/CCEVaF7T8bHTtSRgvLyPh2W6cxiHTpJFoE7lPlieyyMkbKF5YEpmWFEXHOT2xa7lFV7RhfbCUyobpX8rTi4ehZUK8SUmaK6kW1BmIJIaCFo8hkP3iGWkgNiyhLDSuwKyPIUWh4Pm9lhVabQpY2269wCQR/14mPc+lmlPEotyoVZvffcjFgb0G7o6Bcx1SLSasaVyJ+H7aZdvaMY+TS9whQMRsMrMi7oe8MahAabindziG3ODHpYLUN8OpluP/ZparWbcLnXbvjgTKYaxJg3JlLZmK+Ctt+YhLjw1NfytHt7j14nbLg==\"",
+  "digest": "SHA-256=vGNsdbacgFuyi+bUZDyDyW0Yus7PTZpuwVs2W9tL9jw=",
+  "user-agent": "snac/2.94; +https://snac.localhost.localdomain/",
+  "content-length": "2053"
+ },
+ "activity": {
+  "@context": "https://www.w3.org/ns/activitystreams",
+  "type": "Create",
+  "id": "https://snac.localhost.localdomain/alice/p/1789474354.748452/Create",
+  "actor": "https://snac.localhost.localdomain/alice",
+  "published": "2026-09-15T12:12:34Z",
+  "object": {
+   "@context": "https://www.w3.org/ns/activitystreams",
+   "type": "Note",
+   "id": "https://snac.localhost.localdomain/alice/p/1789474354.748452",
+   "published": "2026-09-15T12:12:34Z",
+   "attributedTo": "https://snac.localhost.localdomain/alice",
+   "summary": "",
+   "content": "reply corpus-snac-1789474345968717528<br>",
+   "context": "https://snac.localhost.localdomain/alice/p/1789474354.748452#ctxt",
+   "url": "https://snac.localhost.localdomain/alice/p/1789474354.748452",
+   "to": [
+    "https://localhost.localdomain:57077/actors/alice",
+    "https://www.w3.org/ns/activitystreams#Public"
+   ],
+   "cc": [],
+   "inReplyTo": "https://localhost.localdomain:57077/objects/note-1789474348628638017",
+   "tag": [
+    {
+     "type": "Mention",
+     "href": "https://localhost.localdomain:57077/actors/alice",
+     "name": "@alice@localhost.localdomain:57077"
+    }
+   ],
+   "sourceContent": "reply corpus-snac-1789474345968717528",
+   "replies": {
+    "id": "https://snac.localhost.localdomain/alice/r/1789474354.748452",
+    "type": "Collection",
+    "first": {
+     "type": "CollectionPage",
+     "partOf": "https://snac.localhost.localdomain/alice/r/1789474354.748452",
+     "next": "https://snac.localhost.localdomain/alice/r/1789474354.748452?page=true",
+     "items": []
+    }
+   }
+  },
+  "attributedTo": "https://snac.localhost.localdomain/alice",
+  "cc": [],
+  "to": [
+   "https://localhost.localdomain:57077/actors/alice",
+   "https://www.w3.org/ns/activitystreams#Public"
+  ]
+ },
+ "signature": "ok",
+ "raw": "{\n    \"@context\": \"https://www.w3.org/ns/activitystreams\",\n    \"type\": \"Create\",\n    \"id\": \"https://snac.localhost.localdomain/alice/p/1789474354.748452/Create\",\n    \"actor\": \"https://snac.localhost.localdomain/alice\",\n    \"published\": \"2026-09-15T12:12:34Z\",\n    \"object\": {\n        \"@context\": \"https://www.w3.org/ns/activitystreams\",\n        \"type\": \"Note\",\n        \"id\": \"https://snac.localhost.localdomain/alice/p/1789474354.748452\",\n        \"published\": \"2026-09-15T12:12:34Z\",\n        \"attributedTo\": \"https://snac.localhost.localdomain/alice\",\n        \"summary\": \"\",\n        \"content\": \"reply corpus-snac-1789474345968717528<br>\",\n        \"context\": \"https://snac.localhost.localdomain/alice/p/1789474354.748452#ctxt\",\n        \"url\": \"https://snac.localhost.localdomain/alice/p/1789474354.748452\",\n        \"to\": [\n            \"https://localhost.localdomain:57077/actors/alice\",\n            \"https://www.w3.org/ns/activitystreams#Public\"\n        ],\n        \"cc\": [\n        ],\n        \"inReplyTo\": \"https://localhost.localdomain:57077/objects/note-1789474348628638017\",\n        \"tag\": [\n            {\n                \"type\": \"Mention\",\n                \"href\": \"https://localhost.localdomain:57077/actors/alice\",\n                \"name\": \"@alice@localhost.localdomain:57077\"\n            }\n        ],\n        \"sourceContent\": \"reply corpus-snac-1789474345968717528\",\n        \"replies\": {\n            \"id\": \"https://snac.localhost.localdomain/alice/r/1789474354.748452\",\n            \"type\": \"Collection\",\n            \"first\": {\n                \"type\": \"CollectionPage\",\n                \"partOf\": \"https://snac.localhost.localdomain/alice/r/1789474354.748452\",\n                \"next\": \"https://snac.localhost.localdomain/alice/r/1789474354.748452?page=true\",\n                \"items\": [\n                ]\n            }\n        }\n    },\n    \"attributedTo\": \"https://snac.localhost.localdomain/alice\",\n    \"cc\": [\n    ],\n    \"to\": [\n        \"https://localhost.localdomain:57077/actors/alice\",\n        \"https://www.w3.org/ns/activitystreams#Public\"\n    ]\n}"
+}

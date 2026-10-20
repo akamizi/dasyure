@@ -1,0 +1,31 @@
+{
+ "t": 1789474323.1194708,
+ "path": "/inbox",
+ "headers": {
+  "host": "localhost.localdomain:40817",
+  "user-agent": "gotosocial/0.22.1+git-fdff42b (+https://gts.localhost.localdomain)",
+  "content-length": "549",
+  "accept-charset": "utf-8",
+  "accept-encoding": "zstd,gzip",
+  "content-type": "application/ld+json; profile=\"https://www.w3.org/ns/activitystreams\"",
+  "date": "Tue, 15 Sep 2026 12:12:03 GMT",
+  "digest": "SHA-256=boK2xAaMXK5iV8yQDG5BF79SrHJgqo5+Hghydb5QU4Q=",
+  "signature": "keyId=\"https://gts.localhost.localdomain/users/alice/main-key\",algorithm=\"hs2019\",headers=\"(request-target) host date digest\",signature=\"JRbAB5rFmGiWKA1w5gojIy1THHq9CWbDz3HVtvAtGpVMCURDEk2Up5QP1Evy+joPHO8YakN52pzJ44M7EqrUzloXsXUDr5IXXwAbm6QxjafOKScoc1ryDbeGC+Jm7UcC/1gCHE52BOof+SsnlbKYKFW+MwxWdY434Pk4eX477RZtm5j/+rm6IWa5PLuXXOKxuRPBwW9aXrhadYSwReieJT0zgB4rmf4VtpzKSvuA3LjR1sgVL5r4cIUhXpmJxtGy3TeEiZyKoC7Y6pEyS9s4qw5P9xqFiGtVmw5T1V9APxE8ZLIkrdsSG4pX4HsCNFYSEW8CBdpV4Qy3IeMdXxFsBQ==\""
+ },
+ "activity": {
+  "@context": "https://www.w3.org/ns/activitystreams",
+  "actor": "https://gts.localhost.localdomain/users/alice",
+  "id": "https://gts.localhost.localdomain/01M2JFPEMJ26R32AN4SRP7DW7P",
+  "object": {
+   "actor": "https://gts.localhost.localdomain/users/alice",
+   "id": "https://gts.localhost.localdomain/users/alice/liked/01M2JFPE2BS1BATXGPAN80QWDZ",
+   "object": "https://localhost.localdomain:40817/objects/note-1789474322383303999",
+   "to": "https://localhost.localdomain:40817/actors/alice",
+   "type": "Like"
+  },
+  "to": "https://localhost.localdomain:40817/actors/alice",
+  "type": "Undo"
+ },
+ "signature": "ok",
+ "raw": "{\"@context\":\"https://www.w3.org/ns/activitystreams\",\"actor\":\"https://gts.localhost.localdomain/users/alice\",\"id\":\"https://gts.localhost.localdomain/01M2JFPEMJ26R32AN4SRP7DW7P\",\"object\":{\"actor\":\"https://gts.localhost.localdomain/users/alice\",\"id\":\"https://gts.localhost.localdomain/users/alice/liked/01M2JFPE2BS1BATXGPAN80QWDZ\",\"object\":\"https://localhost.localdomain:40817/objects/note-1789474322383303999\",\"to\":\"https://localhost.localdomain:40817/actors/alice\",\"type\":\"Like\"},\"to\":\"https://localhost.localdomain:40817/actors/alice\",\"type\":\"Undo\"}"
+}

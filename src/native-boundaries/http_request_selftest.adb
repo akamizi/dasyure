@@ -1,0 +1,75 @@
+with Ada.Text_IO;
+with Ada.Streams;
+with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with Stabbypossum_HTTP_Request; use Stabbypossum_HTTP_Request;
+with Stabbypossum_HTTP_Fields;
+with Stabbypossum_HTTP_Attachments;
+with Stabbypossum_HTTP_Parameters;
+procedure HTTP_Request_Selftest is
+   use type Ada.Streams.Stream_Element_Count;
+   package Fields renames Stabbypossum_HTTP_Fields;
+   use type Fields.Add_Result;
+   Headers : Fields.List;
+   Added : Fields.Add_Result;
+   Bytes : Unbounded_String := To_Unbounded_String ("A" & ASCII.NUL & "B");
+   Item, Copy : Data;
+   Offset_Target : constant String (8 .. 11) := "/x?q";
+begin
+   Fields.Try_Add (Headers, "Content-Type", "application/octet-stream", Added);
+   pragma Assert (Added = Fields.Added);
+   Fields.Try_Add (Headers, "x-test", "one", Added);
+   Fields.Try_Add (Headers, "X-Test", "two", Added);
+   Item := Build ("POST", "/a%2Fb+z?q=x%2By&next=?", Headers, Bytes);
+   Copy := Item;
+   Fields.Clear (Headers);
+   Bytes := To_Unbounded_String ("changed");
+   pragma Assert (Method (Item) = "POST");
+   pragma Assert (Request_Target (Item) = "/a%2Fb+z?q=x%2By&next=?");
+   pragma Assert (Raw_Path (Item) = "/a%2Fb+z");
+   pragma Assert (URI (Item) = "/a/b+z");
+   pragma Assert (Raw_Query (Item) = "q=x%2By&next=?");
+   pragma Assert (Header (Item, "X-test") = "one, two");
+   pragma Assert (Content_Type (Item) = "application/octet-stream");
+   pragma Assert (Binary_Size (Item) = 3 and then Payload (Item) = "A" & ASCII.NUL & "B");
+   Item := Build ("GET", Offset_Target, Headers, Null_Unbounded_String);
+   pragma Assert (Raw_Path (Item) = "/x" and then Raw_Query (Item) = "q");
+   pragma Assert (Payload (Copy) = "A" & ASCII.NUL & "B");
+   Item := Build ("GET", "/x?", Headers, Null_Unbounded_String);
+   pragma Assert (Raw_Path (Item) = "/x" and then Raw_Query (Item) = "");
+   Item := Build ("GET", "", Headers, Null_Unbounded_String);
+   pragma Assert (Raw_Path (Item) = "" and then Raw_Query (Item) = "");
+   Item := Build ("GET", "?q", Headers, Null_Unbounded_String);
+   pragma Assert (Raw_Path (Item) = "" and then Raw_Query (Item) = "q");
+   Fields.Clear (Headers);
+   Fields.Try_Add (Headers, "Content-Type", "application/x-www-form-urlencoded", Added);
+   Fields.Try_Add (Headers, "Authorization", "Basic dXNlcjpwYXNzOndvcmQ=", Added);
+   Item := Build ("POST", "/form?key=query", Headers,
+     To_Unbounded_String ("key=body&empty=&space=a+b&plus=%2B"), Version => "HTTP/1.0");
+   pragma Assert (Parameter (Item, "key") = "query");
+   pragma Assert (Parameter (Item, "key", 2) = "body");
+   pragma Assert (Parameter (Item, "space") = "a b");
+   pragma Assert (Parameter (Item, "plus") = "+");
+   pragma Assert (Parameter (Item, "empty") = "");
+   pragma Assert (Authorization_Mode (Item) = Basic);
+   pragma Assert (Authorization_Name (Item) = "user");
+   pragma Assert (Authorization_Password (Item) = "pass:word");
+   pragma Assert (HTTP_Version (Item) = "HTTP/1.0");
+   Item := Build ("POST", "/", Headers, Null_Unbounded_String,
+     Body_Uploaded => False, Received_Bytes => 24);
+   pragma Assert (not Is_Body_Uploaded (Item) and then Binary_Size (Item) = 24);
+   declare
+      Files : Stabbypossum_HTTP_Attachments.List;
+      Form : Stabbypossum_HTTP_Parameters.List;
+   begin
+      Stabbypossum_HTTP_Attachments.Add (Files, "<avatar>", "first.png", "image/png", "/tmp/first");
+      Stabbypossum_HTTP_Attachments.Add (Files, "avatar", "second.png", "image/png", "/tmp/second");
+      Set_Uploads (Item, Files, Form);
+      pragma Assert (Uploaded_Field_Name (Item, "avatar") = "first.png");
+      pragma Assert (Uploaded_Field_Path (Item, "avatar") = "/tmp/first");
+      pragma Assert (Uploaded_Field_Content_Type (Item, "avatar") = "image/png");
+      pragma Assert (Uploaded_Field_Name (Item, "missing") = "");
+      pragma Assert (Uploaded_Field_Path (Item, "missing") = "");
+      pragma Assert (Uploaded_Field_Content_Type (Item, "missing") = "");
+   end;
+   Ada.Text_IO.Put_Line ("HTTP request raw target, binary body and ownership PASS");
+end HTTP_Request_Selftest;

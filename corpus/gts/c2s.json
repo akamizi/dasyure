@@ -1,0 +1,2173 @@
+[
+ {
+  "t": 1789474321.210911,
+  "label": "apps",
+  "method": "POST",
+  "path": "/api/v1/apps",
+  "request_headers": {
+   "Content-Type": "application/json",
+   "Accept": "application/json",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": "{\"client_name\": \"recorder\", \"redirect_uris\": \"urn:ietf:wg:oauth:2.0:oob\", \"scopes\": \"read write follow\"}",
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Length": "415",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy0000010",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:01 GMT"
+  },
+  "response": {
+   "id": "01M2JFPCRH76X46W45QCXYZ821",
+   "created_at": "2026-09-15T12:12:01.169Z",
+   "name": "recorder",
+   "redirect_uri": "urn:ietf:wg:oauth:2.0:oob",
+   "redirect_uris": [
+    "urn:ietf:wg:oauth:2.0:oob"
+   ],
+   "client_id": "01S4YVPA7SKMQRKK301FY9C7PB",
+   "client_secret": "b5183cfe-24d7-443a-a767-10f9383e703d",
+   "vapid_key": "BG3UElRvzvHE5TWpaTpPmJxTiSt4uC1TFnrLoJ-r5vafJNSx5VhAypVJetSbreHPbT_BGsfxxcMHDsxNnGaP19s",
+   "scopes": [
+    "read",
+    "write",
+    "follow"
+   ]
+  }
+ },
+ {
+  "t": 1789474321.4422474,
+  "label": "token",
+  "method": "POST",
+  "path": "/oauth/token",
+  "request_headers": {
+   "Content-Type": "application/json",
+   "Accept": "application/json",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": "{\"grant_type\": \"authorization_code\", \"code\": \"MTY2MMEYYJGTM2RHMS0ZNTQZLWE0Y2ITN2ZLM2NMMMM4MWFK\", \"redirect_uri\": \"urn:ietf:wg:oauth:2.0:oob\", \"client_id\": \"01S4YVPA7SKMQRKK301FY9C7PB\", \"client_secret\": \"b5183cfe-24d7-443a-a767-10f9383e703d\", \"scope\": \"read write follow\"}",
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Length": "141",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json",
+   "Permissions-Policy": "browsing-topics=()",
+   "Pragma": "no-cache",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "Vary": "Accept, Accept-Encoding",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy0000030",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:01 GMT"
+  },
+  "response": {
+   "access_token": "ZWQZNWY5MJATZJC5MI0ZMTFHLWE1MMYTZTEYZTEYYTRJYTU4",
+   "created_at": 1789474321,
+   "scope": "read write follow",
+   "token_type": "Bearer"
+  }
+ },
+ {
+  "t": 1789474321.4873712,
+  "label": "verify_credentials",
+  "method": "GET",
+  "path": "/api/v1/accounts/verify_credentials",
+  "request_headers": {
+   "Accept": "application/json",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": null,
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Length": "1182",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy000003g",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:01 GMT"
+  },
+  "response": {
+   "id": "01FBKTMW5E4BDBWX2FNC5KDRW4",
+   "username": "alice",
+   "acct": "alice",
+   "display_name": "alice",
+   "locked": true,
+   "discoverable": false,
+   "indexable": false,
+   "noindex": true,
+   "bot": false,
+   "created_at": "2026-09-15T12:12:00.000Z",
+   "note": "",
+   "url": "https://gts.localhost.localdomain/@alice",
+   "avatar": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon2.webp",
+   "avatar_static": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon2.webp",
+   "avatar_description": "Grayed-out line drawing of a cute sloth (default avatar).",
+   "header": "https://gts.localhost.localdomain/assets/default_header.webp",
+   "header_static": "https://gts.localhost.localdomain/assets/default_header.webp",
+   "header_description": "Flat gray background (default header).",
+   "followers_count": 0,
+   "following_count": 0,
+   "statuses_count": 0,
+   "last_status_at": null,
+   "emojis": [],
+   "fields": [],
+   "source": {
+    "privacy": "unlisted",
+    "web_visibility": "public",
+    "web_layout": "microblog",
+    "web_include_boosts": false,
+    "sensitive": false,
+    "language": "en",
+    "status_content_type": "text/plain",
+    "note": "",
+    "fields": [],
+    "follow_requests_count": 0
+   },
+   "role": {
+    "id": "user",
+    "name": "user",
+    "color": "",
+    "permissions": "0",
+    "highlighted": false
+   },
+   "group": false
+  }
+ },
+ {
+  "t": 1789474321.533005,
+  "label": "update_credentials",
+  "method": "PATCH",
+  "path": "/api/v1/accounts/update_credentials",
+  "request_headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/x-www-form-urlencoded",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": "locked=false",
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Length": "1183",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy0000040",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:01 GMT"
+  },
+  "response": {
+   "id": "01FBKTMW5E4BDBWX2FNC5KDRW4",
+   "username": "alice",
+   "acct": "alice",
+   "display_name": "alice",
+   "locked": false,
+   "discoverable": false,
+   "indexable": false,
+   "noindex": true,
+   "bot": false,
+   "created_at": "2026-09-15T12:12:00.000Z",
+   "note": "",
+   "url": "https://gts.localhost.localdomain/@alice",
+   "avatar": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon2.webp",
+   "avatar_static": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon2.webp",
+   "avatar_description": "Grayed-out line drawing of a cute sloth (default avatar).",
+   "header": "https://gts.localhost.localdomain/assets/default_header.webp",
+   "header_static": "https://gts.localhost.localdomain/assets/default_header.webp",
+   "header_description": "Flat gray background (default header).",
+   "followers_count": 0,
+   "following_count": 0,
+   "statuses_count": 0,
+   "last_status_at": null,
+   "emojis": [],
+   "fields": [],
+   "source": {
+    "privacy": "unlisted",
+    "web_visibility": "public",
+    "web_layout": "microblog",
+    "web_include_boosts": false,
+    "sensitive": false,
+    "language": "en",
+    "status_content_type": "text/plain",
+    "note": "",
+    "fields": [],
+    "follow_requests_count": 0
+   },
+   "role": {
+    "id": "user",
+    "name": "user",
+    "color": "",
+    "permissions": "0",
+    "highlighted": false
+   },
+   "group": false
+  }
+ },
+ {
+  "t": 1789474321.5928793,
+  "label": "webfinger",
+  "method": "GET",
+  "path": "/.well-known/webfinger?resource=acct:alice@gts.localhost.localdomain",
+  "request_headers": {
+   "Accept": "application/jrd+json",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": null,
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "public, max-age=120",
+   "Content-Length": "385",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/jrd+json",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "Vary": "Accept-Encoding",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy000004g",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:01 GMT"
+  },
+  "response": {
+   "subject": "acct:alice@gts.localhost.localdomain",
+   "aliases": [
+    "https://gts.localhost.localdomain/users/alice",
+    "https://gts.localhost.localdomain/@alice"
+   ],
+   "links": [
+    {
+     "rel": "http://webfinger.net/rel/profile-page",
+     "type": "text/html",
+     "href": "https://gts.localhost.localdomain/@alice"
+    },
+    {
+     "rel": "self",
+     "type": "application/activity+json",
+     "href": "https://gts.localhost.localdomain/users/alice"
+    }
+   ]
+  }
+ },
+ {
+  "t": 1789474321.8884804,
+  "label": "actor",
+  "method": "GET",
+  "path": "/users/alice",
+  "request_headers": {
+   "Host": "gts.localhost.localdomain",
+   "Date": "Tue, 15 Sep 2026 12:12:01 GMT",
+   "Digest": "SHA-256=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+   "Content-Type": "application/activity+json",
+   "Signature": "keyId=\"https://localhost.localdomain:40817/actors/alice#main-key\",algorithm=\"rsa-sha256\",headers=\"(request-target) host date digest\",signature=\"XCwszm6GT3Qiam8+r/QKU70hBOyEBria1GJUm6FftlJqWqq/4gIvsDB/7a7RU0bzM15X2ovdwBynhFVYXlXOUptgz5TLUCFai/nCmIuEPWXEZsKr2N4zVxqjhwlVXnkT+trZ3Lw/ZAyWEFXG+VhU4s2IWu/5l1IbK8efScboR0sbiwfAHITGKIac4tFbJCqjJ5E4k6xYY3pZIJ0jnMT5onfy49SijE8NGbrIqWH8uBkDbkA9ykQBrJkpxcA6rTTb18z+Ss41rOI1hpjcaR/VlXxljEjM5Tqt7q/+VN0oGElha/tMi47KvxPm0pNKgI1XHtDevw0CcvsFlpQGADMaiQ==\"",
+   "Accept": "application/activity+json",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": null,
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Length": "1622",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/activity+json",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy0000050",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:01 GMT"
+  },
+  "response": {
+   "@context": [
+    "https://gotosocial.org/ns",
+    "https://w3id.org/security/v1",
+    "https://www.w3.org/ns/activitystreams",
+    {
+     "discoverable": "toot:discoverable",
+     "featured": {
+      "@id": "toot:featured",
+      "@type": "@id"
+     },
+     "indexable": "toot:indexable",
+     "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+     "toot": "http://joinmastodon.org/ns#"
+    }
+   ],
+   "discoverable": false,
+   "featured": "https://gts.localhost.localdomain/users/alice/collections/featured",
+   "followers": "https://gts.localhost.localdomain/users/alice/followers",
+   "following": "https://gts.localhost.localdomain/users/alice/following",
+   "hidesCcPublicFromUnauthedWeb": true,
+   "hidesToPublicFromUnauthedWeb": false,
+   "id": "https://gts.localhost.localdomain/users/alice",
+   "inbox": "https://gts.localhost.localdomain/users/alice/inbox",
+   "indexable": false,
+   "manuallyApprovesFollowers": false,
+   "name": "alice",
+   "outbox": "https://gts.localhost.localdomain/users/alice/outbox",
+   "preferredUsername": "alice",
+   "publicKey": {
+    "id": "https://gts.localhost.localdomain/users/alice/main-key",
+    "owner": "https://gts.localhost.localdomain/users/alice",
+    "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAv4zxnsMgwE6SyvhL0VIC\nF2gIuf+5tNeQKiSCEvZJbJlQLzMhIx7bcSQ9YNF/x/RGK+13E5rlcji4rsaBmMSK\nOMUK8gDux7nYK5RI9LHcqQrpX2qxpmN4fYm+R0BfQl7my6jNgjZJT09AmQOgqCoY\n39uRx0ngVLyNOLLG03BiiVGXr5lz6y9WrZrB32dZ9MUgr3EFzDlMpJkVBhIPObe4\nDTwm69LNV/HmLN4WGacME8M8dZxT0Mj+gMDcgU/1BrQUOgW0Wa1kHHlE/wj9bkD8\n6C7xt6JD641Uuh7eQRjUu6mr5OsEo7KE94uEi5lLet0zFxLyZWQVhNlS/qZsLEkU\nuQIDAQAB\n-----END PUBLIC KEY-----\n"
+   },
+   "published": "2026-09-15T12:12:00Z",
+   "type": "Person",
+   "url": "https://gts.localhost.localdomain/@alice"
+  }
+ },
+ {
+  "t": 1789474322.2198758,
+  "label": "search_account",
+  "method": "GET",
+  "path": "/api/v2/search?q=alice%40localhost.localdomain%3A40817&type=accounts&resolve=true",
+  "request_headers": {
+   "Accept": "application/json",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": null,
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Length": "43",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy000006g",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:02 GMT"
+  },
+  "response": {
+   "accounts": [],
+   "statuses": [],
+   "hashtags": []
+  }
+ },
+ {
+  "t": 1789474322.2776575,
+  "label": "search_account",
+  "method": "GET",
+  "path": "/api/v2/search?q=https%3A//localhost.localdomain%3A40817/actors/alice&type=accounts&resolve=true",
+  "request_headers": {
+   "Accept": "application/json",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": null,
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Length": "951",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy0000070",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:02 GMT"
+  },
+  "response": {
+   "accounts": [
+    {
+     "id": "01M2JFPDBM37EHTXWH4MB7AP4W",
+     "username": "alice",
+     "acct": "alice@localhost.localdomain:40817",
+     "display_name": "alice",
+     "locked": false,
+     "discoverable": false,
+     "indexable": false,
+     "noindex": true,
+     "bot": false,
+     "created_at": "2026-09-15T12:12:01.883Z",
+     "note": "",
+     "url": "https://localhost.localdomain:40817/actors/alice",
+     "avatar": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon6.webp",
+     "avatar_static": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon6.webp",
+     "avatar_description": "Grayed-out line drawing of a cute sloth (default avatar).",
+     "header": "https://gts.localhost.localdomain/assets/default_header.webp",
+     "header_static": "https://gts.localhost.localdomain/assets/default_header.webp",
+     "header_description": "Flat gray background (default header).",
+     "followers_count": 0,
+     "following_count": 0,
+     "statuses_count": 0,
+     "last_status_at": null,
+     "emojis": [],
+     "fields": [],
+     "group": false
+    }
+   ],
+   "statuses": [],
+   "hashtags": []
+  }
+ },
+ {
+  "t": 1789474322.329729,
+  "label": "follow",
+  "method": "POST",
+  "path": "/api/v1/accounts/01M2JFPDBM37EHTXWH4MB7AP4W/follow",
+  "request_headers": {
+   "Content-Type": "application/x-www-form-urlencoded",
+   "Accept": "application/json",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": "",
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Length": "282",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy000007g",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:02 GMT"
+  },
+  "response": {
+   "id": "01M2JFPDBM37EHTXWH4MB7AP4W",
+   "following": false,
+   "showing_reblogs": true,
+   "notifying": false,
+   "followed_by": true,
+   "blocking": false,
+   "blocked_by": false,
+   "muting": false,
+   "muting_notifications": false,
+   "requested": true,
+   "requested_by": false,
+   "domain_blocking": false,
+   "endorsed": false,
+   "note": ""
+  }
+ },
+ {
+  "t": 1789474322.3828607,
+  "label": "post_status",
+  "method": "POST",
+  "path": "/api/v1/statuses",
+  "request_headers": {
+   "Content-Type": "application/x-www-form-urlencoded",
+   "Accept": "application/json",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": "status=hello+corpus-gts-1789474322330038553&visibility=public",
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Length": "1923",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy000008g",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:02 GMT"
+  },
+  "response": {
+   "id": "01M2JFPDX6S0RHCMH6MQ28XVTR",
+   "created_at": "2026-09-15T12:12:02.342Z",
+   "edited_at": null,
+   "in_reply_to_id": null,
+   "in_reply_to_account_id": null,
+   "sensitive": false,
+   "spoiler_text": "",
+   "visibility": "public",
+   "language": "en",
+   "uri": "https://gts.localhost.localdomain/users/alice/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR",
+   "url": "https://gts.localhost.localdomain/@alice/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR",
+   "replies_count": 0,
+   "reblogs_count": 0,
+   "favourites_count": 0,
+   "favourited": false,
+   "reblogged": false,
+   "muted": false,
+   "bookmarked": false,
+   "pinned": false,
+   "content": "<p>hello corpus-gts-1789474322330038553</p>",
+   "reblog": null,
+   "application": {
+    "name": "recorder"
+   },
+   "account": {
+    "id": "01FBKTMW5E4BDBWX2FNC5KDRW4",
+    "username": "alice",
+    "acct": "alice",
+    "display_name": "alice",
+    "locked": false,
+    "discoverable": false,
+    "indexable": false,
+    "noindex": true,
+    "bot": false,
+    "created_at": "2026-09-15T12:12:00.000Z",
+    "note": "",
+    "url": "https://gts.localhost.localdomain/@alice",
+    "avatar": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon2.webp",
+    "avatar_static": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon2.webp",
+    "avatar_description": "Grayed-out line drawing of a cute sloth (default avatar).",
+    "header": "https://gts.localhost.localdomain/assets/default_header.webp",
+    "header_static": "https://gts.localhost.localdomain/assets/default_header.webp",
+    "header_description": "Flat gray background (default header).",
+    "followers_count": 1,
+    "following_count": 0,
+    "statuses_count": 0,
+    "last_status_at": null,
+    "emojis": [],
+    "fields": [],
+    "group": false
+   },
+   "media_attachments": [],
+   "mentions": [],
+   "tags": [],
+   "emojis": [],
+   "card": null,
+   "poll": null,
+   "text": "hello corpus-gts-1789474322330038553",
+   "content_type": "text/plain",
+   "interaction_policy": {
+    "can_favourite": {
+     "automatic_approval": [
+      "public",
+      "me"
+     ],
+     "manual_approval": []
+    },
+    "can_reply": {
+     "automatic_approval": [
+      "public",
+      "me"
+     ],
+     "manual_approval": []
+    },
+    "can_reblog": {
+     "automatic_approval": [
+      "public",
+      "me"
+     ],
+     "manual_approval": []
+    }
+   }
+  }
+ },
+ {
+  "t": 1789474322.5034106,
+  "label": "search_status",
+  "method": "GET",
+  "path": "/api/v2/search?q=https%3A//localhost.localdomain%3A40817/objects/note-1789474322383303999&type=statuses&resolve=true",
+  "request_headers": {
+   "Accept": "application/json",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": null,
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Length": "1886",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy000009g",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:02 GMT"
+  },
+  "response": {
+   "accounts": [],
+   "statuses": [
+    {
+     "id": "01M2JFPDJG63K5TQ12EJV357Z5",
+     "created_at": "2026-09-15T12:12:02.000Z",
+     "edited_at": null,
+     "in_reply_to_id": null,
+     "in_reply_to_account_id": null,
+     "sensitive": false,
+     "spoiler_text": "",
+     "visibility": "public",
+     "language": null,
+     "uri": "https://localhost.localdomain:40817/objects/note-1789474322383303999",
+     "url": "https://localhost.localdomain:40817/objects/note-1789474322383303999",
+     "replies_count": 0,
+     "reblogs_count": 0,
+     "favourites_count": 0,
+     "favourited": false,
+     "reblogged": false,
+     "muted": false,
+     "bookmarked": false,
+     "pinned": false,
+     "content": "<p>note from the stub corpus-gts-1789474322330038553</p>",
+     "reblog": null,
+     "account": {
+      "id": "01M2JFPDBM37EHTXWH4MB7AP4W",
+      "username": "alice",
+      "acct": "alice@localhost.localdomain:40817",
+      "display_name": "alice",
+      "locked": false,
+      "discoverable": false,
+      "indexable": false,
+      "noindex": true,
+      "bot": false,
+      "created_at": "2026-09-15T12:12:01.883Z",
+      "note": "",
+      "url": "https://localhost.localdomain:40817/actors/alice",
+      "avatar": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon6.webp",
+      "avatar_static": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon6.webp",
+      "avatar_description": "Grayed-out line drawing of a cute sloth (default avatar).",
+      "header": "https://gts.localhost.localdomain/assets/default_header.webp",
+      "header_static": "https://gts.localhost.localdomain/assets/default_header.webp",
+      "header_description": "Flat gray background (default header).",
+      "followers_count": 0,
+      "following_count": 0,
+      "statuses_count": 0,
+      "last_status_at": null,
+      "emojis": [],
+      "fields": [],
+      "group": false
+     },
+     "media_attachments": [],
+     "mentions": [],
+     "tags": [],
+     "emojis": [],
+     "card": null,
+     "poll": null,
+     "interaction_policy": {
+      "can_favourite": {
+       "automatic_approval": [
+        "public",
+        "me"
+       ],
+       "manual_approval": []
+      },
+      "can_reply": {
+       "automatic_approval": [
+        "public",
+        "me"
+       ],
+       "manual_approval": []
+      },
+      "can_reblog": {
+       "automatic_approval": [
+        "public",
+        "me"
+       ],
+       "manual_approval": []
+      }
+     }
+    }
+   ],
+   "hashtags": []
+  }
+ },
+ {
+  "t": 1789474322.5488272,
+  "label": "favourite",
+  "method": "POST",
+  "path": "/api/v1/statuses/01M2JFPDJG63K5TQ12EJV357Z5/favourite",
+  "request_headers": {
+   "Content-Type": "application/x-www-form-urlencoded",
+   "Accept": "application/json",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": "",
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json; charset=utf-8",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy00000a0",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:02 GMT",
+   "Content-Length": "1862"
+  },
+  "response": {
+   "id": "01M2JFPDJG63K5TQ12EJV357Z5",
+   "created_at": "2026-09-15T12:12:02.000Z",
+   "edited_at": null,
+   "in_reply_to_id": null,
+   "in_reply_to_account_id": null,
+   "sensitive": false,
+   "spoiler_text": "",
+   "visibility": "public",
+   "language": null,
+   "uri": "https://localhost.localdomain:40817/objects/note-1789474322383303999",
+   "url": "https://localhost.localdomain:40817/objects/note-1789474322383303999",
+   "replies_count": 0,
+   "reblogs_count": 0,
+   "favourites_count": 1,
+   "favourited": true,
+   "reblogged": false,
+   "muted": false,
+   "bookmarked": false,
+   "pinned": false,
+   "content": "<p>note from the stub corpus-gts-1789474322330038553</p>",
+   "reblog": null,
+   "account": {
+    "id": "01M2JFPDBM37EHTXWH4MB7AP4W",
+    "username": "alice",
+    "acct": "alice@localhost.localdomain:40817",
+    "display_name": "alice",
+    "locked": false,
+    "discoverable": false,
+    "indexable": false,
+    "noindex": true,
+    "bot": false,
+    "created_at": "2026-09-15T12:12:01.883Z",
+    "note": "",
+    "url": "https://localhost.localdomain:40817/actors/alice",
+    "avatar": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon6.webp",
+    "avatar_static": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon6.webp",
+    "avatar_description": "Grayed-out line drawing of a cute sloth (default avatar).",
+    "header": "https://gts.localhost.localdomain/assets/default_header.webp",
+    "header_static": "https://gts.localhost.localdomain/assets/default_header.webp",
+    "header_description": "Flat gray background (default header).",
+    "followers_count": 0,
+    "following_count": 0,
+    "statuses_count": 1,
+    "last_status_at": null,
+    "emojis": [],
+    "fields": [],
+    "group": false
+   },
+   "media_attachments": [],
+   "mentions": [],
+   "tags": [],
+   "emojis": [],
+   "card": null,
+   "poll": null,
+   "interaction_policy": {
+    "can_favourite": {
+     "automatic_approval": [
+      "public",
+      "me"
+     ],
+     "manual_approval": []
+    },
+    "can_reply": {
+     "automatic_approval": [
+      "public",
+      "me"
+     ],
+     "manual_approval": []
+    },
+    "can_reblog": {
+     "automatic_approval": [
+      "public",
+      "me"
+     ],
+     "manual_approval": []
+    }
+   }
+  }
+ },
+ {
+  "t": 1789474322.6085274,
+  "label": "reblog",
+  "method": "POST",
+  "path": "/api/v1/statuses/01M2JFPDJG63K5TQ12EJV357Z5/reblog",
+  "request_headers": {
+   "Content-Type": "application/x-www-form-urlencoded",
+   "Accept": "application/json",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": "",
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json; charset=utf-8",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy00000ag",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:02 GMT",
+   "Transfer-Encoding": "chunked"
+  },
+  "response": {
+   "id": "01M2JFPE48F9GR8AQJWBSZFWMS",
+   "created_at": "2026-09-15T12:12:02.000Z",
+   "edited_at": null,
+   "in_reply_to_id": null,
+   "in_reply_to_account_id": null,
+   "sensitive": false,
+   "spoiler_text": "",
+   "visibility": "public",
+   "language": null,
+   "uri": "https://gts.localhost.localdomain/users/alice/statuses/01M2JFPE48F9GR8AQJWBSZFWMS",
+   "url": "https://gts.localhost.localdomain/@alice/statuses/01M2JFPE48F9GR8AQJWBSZFWMS",
+   "replies_count": 0,
+   "reblogs_count": 0,
+   "favourites_count": 0,
+   "favourited": true,
+   "reblogged": true,
+   "muted": false,
+   "bookmarked": false,
+   "pinned": false,
+   "content": "",
+   "reblog": {
+    "id": "01M2JFPDJG63K5TQ12EJV357Z5",
+    "created_at": "2026-09-15T12:12:02.000Z",
+    "edited_at": null,
+    "in_reply_to_id": null,
+    "in_reply_to_account_id": null,
+    "sensitive": false,
+    "spoiler_text": "",
+    "visibility": "public",
+    "language": null,
+    "uri": "https://localhost.localdomain:40817/objects/note-1789474322383303999",
+    "url": "https://localhost.localdomain:40817/objects/note-1789474322383303999",
+    "replies_count": 0,
+    "reblogs_count": 1,
+    "favourites_count": 1,
+    "favourited": true,
+    "reblogged": true,
+    "muted": false,
+    "bookmarked": false,
+    "pinned": false,
+    "content": "<p>note from the stub corpus-gts-1789474322330038553</p>",
+    "reblog": null,
+    "account": {
+     "id": "01M2JFPDBM37EHTXWH4MB7AP4W",
+     "username": "alice",
+     "acct": "alice@localhost.localdomain:40817",
+     "display_name": "alice",
+     "locked": false,
+     "discoverable": false,
+     "indexable": false,
+     "noindex": true,
+     "bot": false,
+     "created_at": "2026-09-15T12:12:01.883Z",
+     "note": "",
+     "url": "https://localhost.localdomain:40817/actors/alice",
+     "avatar": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon6.webp",
+     "avatar_static": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon6.webp",
+     "avatar_description": "Grayed-out line drawing of a cute sloth (default avatar).",
+     "header": "https://gts.localhost.localdomain/assets/default_header.webp",
+     "header_static": "https://gts.localhost.localdomain/assets/default_header.webp",
+     "header_description": "Flat gray background (default header).",
+     "followers_count": 0,
+     "following_count": 0,
+     "statuses_count": 1,
+     "last_status_at": null,
+     "emojis": [],
+     "fields": [],
+     "group": false
+    },
+    "media_attachments": [],
+    "mentions": [],
+    "tags": [],
+    "emojis": [],
+    "card": null,
+    "poll": null,
+    "interaction_policy": {
+     "can_favourite": {
+      "automatic_approval": [
+       "public",
+       "me"
+      ],
+      "manual_approval": []
+     },
+     "can_reply": {
+      "automatic_approval": [
+       "public",
+       "me"
+      ],
+      "manual_approval": []
+     },
+     "can_reblog": {
+      "automatic_approval": [
+       "public",
+       "me"
+      ],
+      "manual_approval": []
+     }
+    }
+   },
+   "application": {
+    "name": "recorder"
+   },
+   "account": {
+    "id": "01FBKTMW5E4BDBWX2FNC5KDRW4",
+    "username": "alice",
+    "acct": "alice",
+    "display_name": "alice",
+    "locked": false,
+    "discoverable": false,
+    "indexable": false,
+    "noindex": true,
+    "bot": false,
+    "created_at": "2026-09-15T12:12:00.000Z",
+    "note": "",
+    "url": "https://gts.localhost.localdomain/@alice",
+    "avatar": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon2.webp",
+    "avatar_static": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon2.webp",
+    "avatar_description": "Grayed-out line drawing of a cute sloth (default avatar).",
+    "header": "https://gts.localhost.localdomain/assets/default_header.webp",
+    "header_static": "https://gts.localhost.localdomain/assets/default_header.webp",
+    "header_description": "Flat gray background (default header).",
+    "followers_count": 1,
+    "following_count": 0,
+    "statuses_count": 2,
+    "last_status_at": null,
+    "emojis": [],
+    "fields": [],
+    "group": false
+   },
+   "media_attachments": [],
+   "mentions": [],
+   "tags": [],
+   "emojis": [],
+   "card": null,
+   "poll": null,
+   "interaction_policy": {
+    "can_favourite": {
+     "automatic_approval": [
+      "public",
+      "me"
+     ],
+     "manual_approval": []
+    },
+    "can_reply": {
+     "automatic_approval": [
+      "public",
+      "me"
+     ],
+     "manual_approval": []
+    },
+    "can_reblog": {
+     "automatic_approval": [
+      "public",
+      "me"
+     ],
+     "manual_approval": []
+    }
+   }
+  }
+ },
+ {
+  "t": 1789474322.8656785,
+  "label": "reply",
+  "method": "POST",
+  "path": "/api/v1/statuses",
+  "request_headers": {
+   "Content-Type": "application/x-www-form-urlencoded",
+   "Accept": "application/json",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": "status=reply+corpus-gts-1789474322330038553&in_reply_to_id=01M2JFPDJG63K5TQ12EJV357Z5&visibility=public",
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Length": "1971",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy00000b0",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:02 GMT"
+  },
+  "response": {
+   "id": "01M2JFPECAS7DPXSDF9HEH99E9",
+   "created_at": "2026-09-15T12:12:02.826Z",
+   "edited_at": null,
+   "in_reply_to_id": "01M2JFPDJG63K5TQ12EJV357Z5",
+   "in_reply_to_account_id": "01M2JFPDBM37EHTXWH4MB7AP4W",
+   "sensitive": false,
+   "spoiler_text": "",
+   "visibility": "public",
+   "language": "en",
+   "uri": "https://gts.localhost.localdomain/users/alice/statuses/01M2JFPECAS7DPXSDF9HEH99E9",
+   "url": "https://gts.localhost.localdomain/@alice/statuses/01M2JFPECAS7DPXSDF9HEH99E9",
+   "replies_count": 0,
+   "reblogs_count": 0,
+   "favourites_count": 0,
+   "favourited": false,
+   "reblogged": false,
+   "muted": false,
+   "bookmarked": false,
+   "pinned": false,
+   "content": "<p>reply corpus-gts-1789474322330038553</p>",
+   "reblog": null,
+   "application": {
+    "name": "recorder"
+   },
+   "account": {
+    "id": "01FBKTMW5E4BDBWX2FNC5KDRW4",
+    "username": "alice",
+    "acct": "alice",
+    "display_name": "alice",
+    "locked": false,
+    "discoverable": false,
+    "indexable": false,
+    "noindex": true,
+    "bot": false,
+    "created_at": "2026-09-15T12:12:00.000Z",
+    "note": "",
+    "url": "https://gts.localhost.localdomain/@alice",
+    "avatar": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon2.webp",
+    "avatar_static": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon2.webp",
+    "avatar_description": "Grayed-out line drawing of a cute sloth (default avatar).",
+    "header": "https://gts.localhost.localdomain/assets/default_header.webp",
+    "header_static": "https://gts.localhost.localdomain/assets/default_header.webp",
+    "header_description": "Flat gray background (default header).",
+    "followers_count": 1,
+    "following_count": 0,
+    "statuses_count": 2,
+    "last_status_at": null,
+    "emojis": [],
+    "fields": [],
+    "group": false
+   },
+   "media_attachments": [],
+   "mentions": [],
+   "tags": [],
+   "emojis": [],
+   "card": null,
+   "poll": null,
+   "text": "reply corpus-gts-1789474322330038553",
+   "content_type": "text/plain",
+   "interaction_policy": {
+    "can_favourite": {
+     "automatic_approval": [
+      "public",
+      "me"
+     ],
+     "manual_approval": []
+    },
+    "can_reply": {
+     "automatic_approval": [
+      "public",
+      "me"
+     ],
+     "manual_approval": []
+    },
+    "can_reblog": {
+     "automatic_approval": [
+      "public",
+      "me"
+     ],
+     "manual_approval": []
+    }
+   }
+  }
+ },
+ {
+  "t": 1789474323.1224585,
+  "label": "unfavourite",
+  "method": "POST",
+  "path": "/api/v1/statuses/01M2JFPDJG63K5TQ12EJV357Z5/unfavourite",
+  "request_headers": {
+   "Content-Type": "application/x-www-form-urlencoded",
+   "Accept": "application/json",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": "",
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json; charset=utf-8",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy00000bg",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:03 GMT",
+   "Content-Length": "1862"
+  },
+  "response": {
+   "id": "01M2JFPDJG63K5TQ12EJV357Z5",
+   "created_at": "2026-09-15T12:12:02.000Z",
+   "edited_at": null,
+   "in_reply_to_id": null,
+   "in_reply_to_account_id": null,
+   "sensitive": false,
+   "spoiler_text": "",
+   "visibility": "public",
+   "language": null,
+   "uri": "https://localhost.localdomain:40817/objects/note-1789474322383303999",
+   "url": "https://localhost.localdomain:40817/objects/note-1789474322383303999",
+   "replies_count": 1,
+   "reblogs_count": 1,
+   "favourites_count": 0,
+   "favourited": false,
+   "reblogged": true,
+   "muted": false,
+   "bookmarked": false,
+   "pinned": false,
+   "content": "<p>note from the stub corpus-gts-1789474322330038553</p>",
+   "reblog": null,
+   "account": {
+    "id": "01M2JFPDBM37EHTXWH4MB7AP4W",
+    "username": "alice",
+    "acct": "alice@localhost.localdomain:40817",
+    "display_name": "alice",
+    "locked": false,
+    "discoverable": false,
+    "indexable": false,
+    "noindex": true,
+    "bot": false,
+    "created_at": "2026-09-15T12:12:01.883Z",
+    "note": "",
+    "url": "https://localhost.localdomain:40817/actors/alice",
+    "avatar": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon6.webp",
+    "avatar_static": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon6.webp",
+    "avatar_description": "Grayed-out line drawing of a cute sloth (default avatar).",
+    "header": "https://gts.localhost.localdomain/assets/default_header.webp",
+    "header_static": "https://gts.localhost.localdomain/assets/default_header.webp",
+    "header_description": "Flat gray background (default header).",
+    "followers_count": 0,
+    "following_count": 0,
+    "statuses_count": 1,
+    "last_status_at": null,
+    "emojis": [],
+    "fields": [],
+    "group": false
+   },
+   "media_attachments": [],
+   "mentions": [],
+   "tags": [],
+   "emojis": [],
+   "card": null,
+   "poll": null,
+   "interaction_policy": {
+    "can_favourite": {
+     "automatic_approval": [
+      "public",
+      "me"
+     ],
+     "manual_approval": []
+    },
+    "can_reply": {
+     "automatic_approval": [
+      "public",
+      "me"
+     ],
+     "manual_approval": []
+    },
+    "can_reblog": {
+     "automatic_approval": [
+      "public",
+      "me"
+     ],
+     "manual_approval": []
+    }
+   }
+  }
+ },
+ {
+  "t": 1789474323.1704123,
+  "label": "unreblog",
+  "method": "POST",
+  "path": "/api/v1/statuses/01M2JFPDJG63K5TQ12EJV357Z5/unreblog",
+  "request_headers": {
+   "Content-Type": "application/x-www-form-urlencoded",
+   "Accept": "application/json",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": "",
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json; charset=utf-8",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy00000c0",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:03 GMT",
+   "Content-Length": "1863"
+  },
+  "response": {
+   "id": "01M2JFPDJG63K5TQ12EJV357Z5",
+   "created_at": "2026-09-15T12:12:02.000Z",
+   "edited_at": null,
+   "in_reply_to_id": null,
+   "in_reply_to_account_id": null,
+   "sensitive": false,
+   "spoiler_text": "",
+   "visibility": "public",
+   "language": null,
+   "uri": "https://localhost.localdomain:40817/objects/note-1789474322383303999",
+   "url": "https://localhost.localdomain:40817/objects/note-1789474322383303999",
+   "replies_count": 1,
+   "reblogs_count": 1,
+   "favourites_count": 0,
+   "favourited": false,
+   "reblogged": false,
+   "muted": false,
+   "bookmarked": false,
+   "pinned": false,
+   "content": "<p>note from the stub corpus-gts-1789474322330038553</p>",
+   "reblog": null,
+   "account": {
+    "id": "01M2JFPDBM37EHTXWH4MB7AP4W",
+    "username": "alice",
+    "acct": "alice@localhost.localdomain:40817",
+    "display_name": "alice",
+    "locked": false,
+    "discoverable": false,
+    "indexable": false,
+    "noindex": true,
+    "bot": false,
+    "created_at": "2026-09-15T12:12:01.883Z",
+    "note": "",
+    "url": "https://localhost.localdomain:40817/actors/alice",
+    "avatar": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon6.webp",
+    "avatar_static": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon6.webp",
+    "avatar_description": "Grayed-out line drawing of a cute sloth (default avatar).",
+    "header": "https://gts.localhost.localdomain/assets/default_header.webp",
+    "header_static": "https://gts.localhost.localdomain/assets/default_header.webp",
+    "header_description": "Flat gray background (default header).",
+    "followers_count": 0,
+    "following_count": 0,
+    "statuses_count": 1,
+    "last_status_at": null,
+    "emojis": [],
+    "fields": [],
+    "group": false
+   },
+   "media_attachments": [],
+   "mentions": [],
+   "tags": [],
+   "emojis": [],
+   "card": null,
+   "poll": null,
+   "interaction_policy": {
+    "can_favourite": {
+     "automatic_approval": [
+      "public",
+      "me"
+     ],
+     "manual_approval": []
+    },
+    "can_reply": {
+     "automatic_approval": [
+      "public",
+      "me"
+     ],
+     "manual_approval": []
+    },
+    "can_reblog": {
+     "automatic_approval": [
+      "public",
+      "me"
+     ],
+     "manual_approval": []
+    }
+   }
+  }
+ },
+ {
+  "t": 1789474323.2165337,
+  "label": "edit_status",
+  "method": "PUT",
+  "path": "/api/v1/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR",
+  "request_headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/x-www-form-urlencoded",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": "status=edited+corpus-gts-1789474322330038553",
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Length": "1947",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy00000cg",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:03 GMT"
+  },
+  "response": {
+   "id": "01M2JFPDX6S0RHCMH6MQ28XVTR",
+   "created_at": "2026-09-15T12:12:02.342Z",
+   "edited_at": "2026-09-15T12:12:03.176Z",
+   "in_reply_to_id": null,
+   "in_reply_to_account_id": null,
+   "sensitive": false,
+   "spoiler_text": "",
+   "visibility": "public",
+   "language": "en",
+   "uri": "https://gts.localhost.localdomain/users/alice/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR",
+   "url": "https://gts.localhost.localdomain/@alice/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR",
+   "replies_count": 0,
+   "reblogs_count": 0,
+   "favourites_count": 0,
+   "favourited": false,
+   "reblogged": false,
+   "muted": false,
+   "bookmarked": false,
+   "pinned": false,
+   "content": "<p>edited corpus-gts-1789474322330038553</p>",
+   "reblog": null,
+   "application": {
+    "name": "recorder"
+   },
+   "account": {
+    "id": "01FBKTMW5E4BDBWX2FNC5KDRW4",
+    "username": "alice",
+    "acct": "alice",
+    "display_name": "alice",
+    "locked": false,
+    "discoverable": false,
+    "indexable": false,
+    "noindex": true,
+    "bot": false,
+    "created_at": "2026-09-15T12:12:00.000Z",
+    "note": "",
+    "url": "https://gts.localhost.localdomain/@alice",
+    "avatar": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon2.webp",
+    "avatar_static": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon2.webp",
+    "avatar_description": "Grayed-out line drawing of a cute sloth (default avatar).",
+    "header": "https://gts.localhost.localdomain/assets/default_header.webp",
+    "header_static": "https://gts.localhost.localdomain/assets/default_header.webp",
+    "header_description": "Flat gray background (default header).",
+    "followers_count": 1,
+    "following_count": 0,
+    "statuses_count": 2,
+    "last_status_at": null,
+    "emojis": [],
+    "fields": [],
+    "group": false
+   },
+   "media_attachments": [],
+   "mentions": [],
+   "tags": [],
+   "emojis": [],
+   "card": null,
+   "poll": null,
+   "text": "edited corpus-gts-1789474322330038553",
+   "content_type": "text/plain",
+   "interaction_policy": {
+    "can_favourite": {
+     "automatic_approval": [
+      "public",
+      "me"
+     ],
+     "manual_approval": []
+    },
+    "can_reply": {
+     "automatic_approval": [
+      "public",
+      "me"
+     ],
+     "manual_approval": []
+    },
+    "can_reblog": {
+     "automatic_approval": [
+      "public",
+      "me"
+     ],
+     "manual_approval": []
+    }
+   }
+  }
+ },
+ {
+  "t": 1789474323.2681937,
+  "label": "delete_status",
+  "method": "DELETE",
+  "path": "/api/v1/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR",
+  "request_headers": {
+   "Accept": "application/json",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": null,
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Length": "1947",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy00000d0",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:03 GMT"
+  },
+  "response": {
+   "id": "01M2JFPDX6S0RHCMH6MQ28XVTR",
+   "created_at": "2026-09-15T12:12:02.342Z",
+   "edited_at": "2026-09-15T12:12:03.176Z",
+   "in_reply_to_id": null,
+   "in_reply_to_account_id": null,
+   "sensitive": false,
+   "spoiler_text": "",
+   "visibility": "public",
+   "language": "en",
+   "uri": "https://gts.localhost.localdomain/users/alice/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR",
+   "url": "https://gts.localhost.localdomain/@alice/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR",
+   "replies_count": 0,
+   "reblogs_count": 0,
+   "favourites_count": 0,
+   "favourited": false,
+   "reblogged": false,
+   "muted": false,
+   "bookmarked": false,
+   "pinned": false,
+   "content": "<p>edited corpus-gts-1789474322330038553</p>",
+   "reblog": null,
+   "application": {
+    "name": "recorder"
+   },
+   "account": {
+    "id": "01FBKTMW5E4BDBWX2FNC5KDRW4",
+    "username": "alice",
+    "acct": "alice",
+    "display_name": "alice",
+    "locked": false,
+    "discoverable": false,
+    "indexable": false,
+    "noindex": true,
+    "bot": false,
+    "created_at": "2026-09-15T12:12:00.000Z",
+    "note": "",
+    "url": "https://gts.localhost.localdomain/@alice",
+    "avatar": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon2.webp",
+    "avatar_static": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon2.webp",
+    "avatar_description": "Grayed-out line drawing of a cute sloth (default avatar).",
+    "header": "https://gts.localhost.localdomain/assets/default_header.webp",
+    "header_static": "https://gts.localhost.localdomain/assets/default_header.webp",
+    "header_description": "Flat gray background (default header).",
+    "followers_count": 1,
+    "following_count": 0,
+    "statuses_count": 2,
+    "last_status_at": null,
+    "emojis": [],
+    "fields": [],
+    "group": false
+   },
+   "media_attachments": [],
+   "mentions": [],
+   "tags": [],
+   "emojis": [],
+   "card": null,
+   "poll": null,
+   "text": "edited corpus-gts-1789474322330038553",
+   "content_type": "text/plain",
+   "interaction_policy": {
+    "can_favourite": {
+     "automatic_approval": [
+      "public",
+      "me"
+     ],
+     "manual_approval": []
+    },
+    "can_reply": {
+     "automatic_approval": [
+      "public",
+      "me"
+     ],
+     "manual_approval": []
+    },
+    "can_reblog": {
+     "automatic_approval": [
+      "public",
+      "me"
+     ],
+     "manual_approval": []
+    }
+   }
+  }
+ },
+ {
+  "t": 1789474323.322693,
+  "label": "unfollow",
+  "method": "POST",
+  "path": "/api/v1/accounts/01M2JFPDBM37EHTXWH4MB7AP4W/unfollow",
+  "request_headers": {
+   "Content-Type": "application/x-www-form-urlencoded",
+   "Accept": "application/json",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": "",
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Length": "284",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy00000dg",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:03 GMT"
+  },
+  "response": {
+   "id": "01M2JFPDBM37EHTXWH4MB7AP4W",
+   "following": false,
+   "showing_reblogs": false,
+   "notifying": false,
+   "followed_by": true,
+   "blocking": false,
+   "blocked_by": false,
+   "muting": false,
+   "muting_notifications": false,
+   "requested": false,
+   "requested_by": false,
+   "domain_blocking": false,
+   "endorsed": false,
+   "note": ""
+  }
+ },
+ {
+  "t": 1789474323.3774629,
+  "label": "block",
+  "method": "POST",
+  "path": "/api/v1/accounts/01M2JFPDBM37EHTXWH4MB7AP4W/block",
+  "request_headers": {
+   "Content-Type": "application/x-www-form-urlencoded",
+   "Accept": "application/json",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": "",
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Length": "284",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy00000e0",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:03 GMT"
+  },
+  "response": {
+   "id": "01M2JFPDBM37EHTXWH4MB7AP4W",
+   "following": false,
+   "showing_reblogs": false,
+   "notifying": false,
+   "followed_by": false,
+   "blocking": true,
+   "blocked_by": false,
+   "muting": false,
+   "muting_notifications": false,
+   "requested": false,
+   "requested_by": false,
+   "domain_blocking": false,
+   "endorsed": false,
+   "note": ""
+  }
+ },
+ {
+  "t": 1789474323.4264483,
+  "label": "unblock",
+  "method": "POST",
+  "path": "/api/v1/accounts/01M2JFPDBM37EHTXWH4MB7AP4W/unblock",
+  "request_headers": {
+   "Content-Type": "application/x-www-form-urlencoded",
+   "Accept": "application/json",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": "",
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Length": "285",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy00000eg",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:03 GMT"
+  },
+  "response": {
+   "id": "01M2JFPDBM37EHTXWH4MB7AP4W",
+   "following": false,
+   "showing_reblogs": false,
+   "notifying": false,
+   "followed_by": false,
+   "blocking": false,
+   "blocked_by": false,
+   "muting": false,
+   "muting_notifications": false,
+   "requested": false,
+   "requested_by": false,
+   "domain_blocking": false,
+   "endorsed": false,
+   "note": ""
+  }
+ },
+ {
+  "t": 1789474323.473326,
+  "label": "home",
+  "method": "GET",
+  "path": "/api/v1/timelines/home?limit=5",
+  "request_headers": {
+   "Accept": "application/json",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": null,
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Length": "1973",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json",
+   "Link": "<https://gts.localhost.localdomain/api/v1/timelines/home?limit=5&local=false&max_id=01M2JFPECAS7DPXSDF9HEH99E9>; rel=\"next\", <https://gts.localhost.localdomain/api/v1/timelines/home?limit=5&local=false&min_id=01M2JFPECAS7DPXSDF9HEH99E9>; rel=\"prev\"",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy00000f0",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:03 GMT"
+  },
+  "response": [
+   {
+    "id": "01M2JFPECAS7DPXSDF9HEH99E9",
+    "created_at": "2026-09-15T12:12:02.826Z",
+    "edited_at": null,
+    "in_reply_to_id": "01M2JFPDJG63K5TQ12EJV357Z5",
+    "in_reply_to_account_id": "01M2JFPDBM37EHTXWH4MB7AP4W",
+    "sensitive": false,
+    "spoiler_text": "",
+    "visibility": "public",
+    "language": "en",
+    "uri": "https://gts.localhost.localdomain/users/alice/statuses/01M2JFPECAS7DPXSDF9HEH99E9",
+    "url": "https://gts.localhost.localdomain/@alice/statuses/01M2JFPECAS7DPXSDF9HEH99E9",
+    "replies_count": 0,
+    "reblogs_count": 0,
+    "favourites_count": 0,
+    "favourited": false,
+    "reblogged": false,
+    "muted": false,
+    "bookmarked": false,
+    "pinned": false,
+    "content": "<p>reply corpus-gts-1789474322330038553</p>",
+    "reblog": null,
+    "application": {
+     "name": "recorder"
+    },
+    "account": {
+     "id": "01FBKTMW5E4BDBWX2FNC5KDRW4",
+     "username": "alice",
+     "acct": "alice",
+     "display_name": "alice",
+     "locked": false,
+     "discoverable": false,
+     "indexable": false,
+     "noindex": true,
+     "bot": false,
+     "created_at": "2026-09-15T12:12:00.000Z",
+     "note": "",
+     "url": "https://gts.localhost.localdomain/@alice",
+     "avatar": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon2.webp",
+     "avatar_static": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon2.webp",
+     "avatar_description": "Grayed-out line drawing of a cute sloth (default avatar).",
+     "header": "https://gts.localhost.localdomain/assets/default_header.webp",
+     "header_static": "https://gts.localhost.localdomain/assets/default_header.webp",
+     "header_description": "Flat gray background (default header).",
+     "followers_count": 0,
+     "following_count": 0,
+     "statuses_count": 1,
+     "last_status_at": null,
+     "emojis": [],
+     "fields": [],
+     "group": false
+    },
+    "media_attachments": [],
+    "mentions": [],
+    "tags": [],
+    "emojis": [],
+    "card": null,
+    "poll": null,
+    "text": "reply corpus-gts-1789474322330038553",
+    "content_type": "text/plain",
+    "interaction_policy": {
+     "can_favourite": {
+      "automatic_approval": [
+       "public",
+       "me"
+      ],
+      "manual_approval": []
+     },
+     "can_reply": {
+      "automatic_approval": [
+       "public",
+       "me"
+      ],
+      "manual_approval": []
+     },
+     "can_reblog": {
+      "automatic_approval": [
+       "public",
+       "me"
+      ],
+      "manual_approval": []
+     }
+    }
+   }
+  ]
+ },
+ {
+  "t": 1789474323.5183654,
+  "label": "public",
+  "method": "GET",
+  "path": "/api/v1/timelines/public?limit=5",
+  "request_headers": {
+   "Accept": "application/json",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": null,
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Length": "1845",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json",
+   "Link": "<https://gts.localhost.localdomain/api/v1/timelines/public?limit=5&local=false&max_id=01M2JFPDJG63K5TQ12EJV357Z5>; rel=\"next\", <https://gts.localhost.localdomain/api/v1/timelines/public?limit=5&local=false&min_id=01M2JFPDJG63K5TQ12EJV357Z5>; rel=\"prev\"",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy00000fg",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:03 GMT"
+  },
+  "response": [
+   {
+    "id": "01M2JFPDJG63K5TQ12EJV357Z5",
+    "created_at": "2026-09-15T12:12:02.000Z",
+    "edited_at": null,
+    "in_reply_to_id": null,
+    "in_reply_to_account_id": null,
+    "sensitive": false,
+    "spoiler_text": "",
+    "visibility": "public",
+    "language": null,
+    "uri": "https://localhost.localdomain:40817/objects/note-1789474322383303999",
+    "url": "https://localhost.localdomain:40817/objects/note-1789474322383303999",
+    "replies_count": 1,
+    "reblogs_count": 0,
+    "favourites_count": 0,
+    "favourited": false,
+    "reblogged": false,
+    "muted": false,
+    "bookmarked": false,
+    "pinned": false,
+    "content": "<p>note from the stub corpus-gts-1789474322330038553</p>",
+    "reblog": null,
+    "account": {
+     "id": "01M2JFPDBM37EHTXWH4MB7AP4W",
+     "username": "alice",
+     "acct": "alice@localhost.localdomain:40817",
+     "display_name": "alice",
+     "locked": false,
+     "discoverable": false,
+     "indexable": false,
+     "noindex": true,
+     "bot": false,
+     "created_at": "2026-09-15T12:12:01.883Z",
+     "note": "",
+     "url": "https://localhost.localdomain:40817/actors/alice",
+     "avatar": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon6.webp",
+     "avatar_static": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon6.webp",
+     "avatar_description": "Grayed-out line drawing of a cute sloth (default avatar).",
+     "header": "https://gts.localhost.localdomain/assets/default_header.webp",
+     "header_static": "https://gts.localhost.localdomain/assets/default_header.webp",
+     "header_description": "Flat gray background (default header).",
+     "followers_count": 0,
+     "following_count": 0,
+     "statuses_count": 1,
+     "last_status_at": null,
+     "emojis": [],
+     "fields": [],
+     "group": false
+    },
+    "media_attachments": [],
+    "mentions": [],
+    "tags": [],
+    "emojis": [],
+    "card": null,
+    "poll": null,
+    "interaction_policy": {
+     "can_favourite": {
+      "automatic_approval": [
+       "public",
+       "me"
+      ],
+      "manual_approval": []
+     },
+     "can_reply": {
+      "automatic_approval": [
+       "public",
+       "me"
+      ],
+      "manual_approval": []
+     },
+     "can_reblog": {
+      "automatic_approval": [
+       "public",
+       "me"
+      ],
+      "manual_approval": []
+     }
+    }
+   }
+  ]
+ },
+ {
+  "t": 1789474323.564042,
+  "label": "notifications",
+  "method": "GET",
+  "path": "/api/v1/notifications?limit=5",
+  "request_headers": {
+   "Accept": "application/json",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": null,
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Length": "1012",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json",
+   "Link": "<https://gts.localhost.localdomain/api/v1/notifications?limit=5&max_id=01M2JFPDG57TWJDNSM02YKSA8Q>; rel=\"next\", <https://gts.localhost.localdomain/api/v1/notifications?limit=5&min_id=01M2JFPDG57TWJDNSM02YKSA8Q>; rel=\"prev\"",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy00000g0",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:03 GMT"
+  },
+  "response": [
+   {
+    "id": "01M2JFPDG57TWJDNSM02YKSA8Q",
+    "type": "follow",
+    "created_at": "2026-09-15T12:12:01.000Z",
+    "account": {
+     "id": "01M2JFPDBM37EHTXWH4MB7AP4W",
+     "username": "alice",
+     "acct": "alice@localhost.localdomain:40817",
+     "display_name": "alice",
+     "locked": false,
+     "discoverable": false,
+     "indexable": false,
+     "noindex": true,
+     "bot": false,
+     "created_at": "2026-09-15T12:12:01.883Z",
+     "note": "",
+     "url": "https://localhost.localdomain:40817/actors/alice",
+     "avatar": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon6.webp",
+     "avatar_static": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon6.webp",
+     "avatar_description": "Grayed-out line drawing of a cute sloth (default avatar).",
+     "header": "https://gts.localhost.localdomain/assets/default_header.webp",
+     "header_static": "https://gts.localhost.localdomain/assets/default_header.webp",
+     "header_description": "Flat gray background (default header).",
+     "followers_count": 0,
+     "following_count": 0,
+     "statuses_count": 1,
+     "last_status_at": null,
+     "emojis": [],
+     "fields": [],
+     "group": false
+    }
+   }
+  ]
+ },
+ {
+  "t": 1789474323.6207635,
+  "label": "instance",
+  "method": "GET",
+  "path": "/api/v1/instance",
+  "request_headers": {
+   "Accept": "application/json",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": null,
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Length": "1402",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy00000gg",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:03 GMT"
+  },
+  "response": {
+   "uri": "gts.localhost.localdomain",
+   "account_domain": "gts.localhost.localdomain",
+   "title": "gts.localhost.localdomain",
+   "description": "",
+   "short_description": "",
+   "email": "",
+   "version": "0.22.1+git-fdff42b",
+   "languages": [],
+   "registrations": false,
+   "approval_required": true,
+   "invites_enabled": false,
+   "configuration": {
+    "statuses": {
+     "max_characters": 5000,
+     "max_media_attachments": 6,
+     "characters_reserved_per_url": 25,
+     "supported_mime_types": [
+      "text/plain",
+      "text/markdown"
+     ]
+    },
+    "media_attachments": {
+     "supported_mime_types": [
+      "image/jpeg",
+      "image/gif",
+      "image/webp",
+      "image/avif",
+      "audio/mp2",
+      "audio/mp3",
+      "audio/mpeg",
+      "video/x-msvideo",
+      "audio/flac",
+      "audio/x-flac",
+      "image/png",
+      "image/apng",
+      "audio/ogg",
+      "video/ogg",
+      "audio/mp4",
+      "video/mp4",
+      "video/quicktime",
+      "audio/x-ms-wma",
+      "video/x-ms-wmv",
+      "video/webm",
+      "audio/x-matroska",
+      "video/x-matroska"
+     ],
+     "image_size_limit": 41943040,
+     "image_matrix_limit": 2147483647,
+     "video_size_limit": 41943040,
+     "video_frame_rate_limit": 2147483647,
+     "video_matrix_limit": 2147483647
+    },
+    "polls": {
+     "max_options": 6,
+     "max_characters_per_option": 50,
+     "min_expiration": 300,
+     "max_expiration": 2629746
+    },
+    "accounts": {
+     "allow_custom_css": false,
+     "max_featured_tags": 10,
+     "max_profile_fields": 6
+    },
+    "emojis": {
+     "emoji_size_limit": 51200
+    }
+   },
+   "urls": {
+    "streaming_api": "wss://gts.localhost.localdomain"
+   },
+   "stats": {
+    "domain_count": 1,
+    "status_count": 1,
+    "user_count": 0
+   },
+   "thumbnail": "https://gts.localhost.localdomain/assets/logo.webp",
+   "max_toot_chars": 5000,
+   "rules": []
+  }
+ },
+ {
+  "t": 1789474323.6738853,
+  "label": "account",
+  "method": "GET",
+  "path": "/api/v1/accounts/01M2JFPDBM37EHTXWH4MB7AP4W",
+  "request_headers": {
+   "Accept": "application/json",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": null,
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Length": "908",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy00000h0",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:03 GMT"
+  },
+  "response": {
+   "id": "01M2JFPDBM37EHTXWH4MB7AP4W",
+   "username": "alice",
+   "acct": "alice@localhost.localdomain:40817",
+   "display_name": "alice",
+   "locked": false,
+   "discoverable": false,
+   "indexable": false,
+   "noindex": true,
+   "bot": false,
+   "created_at": "2026-09-15T12:12:01.883Z",
+   "note": "",
+   "url": "https://localhost.localdomain:40817/actors/alice",
+   "avatar": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon6.webp",
+   "avatar_static": "https://gts.localhost.localdomain/assets/default_avatars/GoToSocial_icon6.webp",
+   "avatar_description": "Grayed-out line drawing of a cute sloth (default avatar).",
+   "header": "https://gts.localhost.localdomain/assets/default_header.webp",
+   "header_static": "https://gts.localhost.localdomain/assets/default_header.webp",
+   "header_description": "Flat gray background (default header).",
+   "followers_count": 0,
+   "following_count": 0,
+   "statuses_count": 1,
+   "last_status_at": null,
+   "emojis": [],
+   "fields": [],
+   "group": false
+  }
+ },
+ {
+  "t": 1789474323.7358396,
+  "label": "relationships",
+  "method": "GET",
+  "path": "/api/v1/accounts/relationships?id[]=01M2JFPDBM37EHTXWH4MB7AP4W",
+  "request_headers": {
+   "Accept": "application/json",
+   "Host": "gts.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": null,
+  "status": 200,
+  "response_headers": {
+   "Cache-Control": "no-store",
+   "Content-Length": "287",
+   "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.listenbrainz.org/1/user/ https://traewelling.de/api/v1/user/; object-src 'none'; img-src 'self' blob:; media-src 'self'",
+   "Content-Type": "application/json",
+   "Permissions-Policy": "browsing-topics=()",
+   "Referrer-Policy": "same-origin",
+   "Server": "gotosocial",
+   "X-Content-Type-Options": "nosniff",
+   "X-Frame-Options": "DENY",
+   "X-Request-Id": "00003854zc4xy00000hg",
+   "X-Robots-Tag": "noindex, nofollow, noai, noimageai",
+   "Date": "Tue, 15 Sep 2026 12:12:03 GMT"
+  },
+  "response": [
+   {
+    "id": "01M2JFPDBM37EHTXWH4MB7AP4W",
+    "following": false,
+    "showing_reblogs": false,
+    "notifying": false,
+    "followed_by": false,
+    "blocking": false,
+    "blocked_by": false,
+    "muting": false,
+    "muting_notifications": false,
+    "requested": false,
+    "requested_by": false,
+    "domain_blocking": false,
+    "endorsed": false,
+    "note": ""
+   }
+  ]
+ }
+]

@@ -1,0 +1,74 @@
+===== rec-snac
+12:12:22 snac/2.94 httpd start 127.0.0.3:80
+12:12:22 using 8 threads
+12:12:22 background thread started
+12:12:22 started deferred data integrity check
+12:12:22 finished deferred data integrity check
+12:12:22 oauth x-snac-login: 'alice' success, redirect to 87a8a90b8ec353004ce327bb0ff9047b&state=rec
+12:12:22 [alice] serving actor [stabbypossum-smoke/1]
+12:12:25 [alice] serving actor [stabbypossum-smoke/1]
+12:12:25 post_message to actor https://localhost.localdomain:57077/actors/alice 202
+12:12:25 [alice] new follower https://localhost.localdomain:57077/actors/alice
+12:12:25 [alice] serving actor [stabbypossum-smoke/1]
+12:12:25 output message: sent to inbox https://localhost.localdomain:57077/inbox (202 Accepted) [{}]
+12:12:25 [alice] enqueue_message https://snac.localhost.localdomain/alice/p/1789474345.987951/Create
+12:12:28 [alice] confirmed follow from https://localhost.localdomain:57077/actors/alice
+12:12:28 output message: sent to inbox https://snac.localhost.localdomain/shared-inbox (202 Accepted)
+12:12:28 output message: sent to inbox https://localhost.localdomain:57077/inbox (202 Accepted) [{}]
+12:12:28 [alice] enqueue_message https://snac.localhost.localdomain/alice/l/c2a0bb366918a2840b792d6b8fe2dd6f
+12:12:31 [alice] new 'Note' https://localhost.localdomain:57077/actors/alice https://localhost.localdomain:57077/objects/note-1789474348628638017
+12:12:31 [alice] enqueue_message https://snac.localhost.localdomain/alice/a/c2a0bb366918a2840b792d6b8fe2dd6f
+12:12:31 output message: sent to inbox https://snac.localhost.localdomain/shared-inbox (202 Accepted)
+12:12:31 output message: sent to inbox https://localhost.localdomain:57077/inbox (202 Accepted) [{}]
+12:12:34 output message: sent to inbox https://snac.localhost.localdomain/shared-inbox (202 Accepted)
+12:12:34 output message: sent to inbox https://localhost.localdomain:57077/inbox (202 Accepted) [{}]
+12:12:34 [alice] enqueue_message https://snac.localhost.localdomain/alice/p/1789474354.748452/Create
+12:12:37 output message: sent to inbox https://snac.localhost.localdomain/shared-inbox (202 Accepted)
+12:12:37 output message: sent to inbox https://localhost.localdomain:57077/inbox (202 Accepted) [{}]
+12:12:37 object_unadmire (Like) https://snac.localhost.localdomain/alice ~/object/c2/c2a0bb366918a2840b792d6b8fe2dd6f_l.idx 200
+12:12:37 [alice] enqueue_message https://snac.localhost.localdomain/alice/l/c2a0bb366918a2840b792d6b8fe2dd6f/Undo_1789474357.810117
+12:12:40 object_unadmire (Announce) https://snac.localhost.localdomain/alice ~/object/c2/c2a0bb366918a2840b792d6b8fe2dd6f_a.idx 200
+12:12:40 [alice] enqueue_message https://snac.localhost.localdomain/alice/a/c2a0bb366918a2840b792d6b8fe2dd6f/Undo_1789474360.654630
+12:12:40 output message: sent to inbox https://localhost.localdomain:57077/inbox (202 Accepted) [{}]
+12:12:40 output message: sent to inbox https://snac.localhost.localdomain/shared-inbox (202 Accepted)
+12:12:43 [alice] enqueue_message https://snac.localhost.localdomain/alice/p/1789474345.987951/Update_1789474363.701681
+12:12:43 output message: sent to inbox https://snac.localhost.localdomain/shared-inbox (202 Accepted)
+12:12:43 output message: sent to inbox https://localhost.localdomain:57077/inbox (202 Accepted) [{}]
+12:12:46 output message: sent to inbox https://localhost.localdomain:57077/inbox (202 Accepted) [{}]
+12:12:46 output message: sent to inbox https://snac.localhost.localdomain/shared-inbox (202 Accepted)
+12:12:46 [alice] enqueue_message https://snac.localhost.localdomain/alice/p/1789474345.987951/Delete_1789474366.755584
+12:12:46 [alice] deleted entry https://snac.localhost.localdomain/alice/p/1789474345.987951
+12:12:49 output message: sent to inbox https://localhost.localdomain:57077/inbox (202 Accepted) [{}]
+12:12:49 output message: sent to inbox https://snac.localhost.localdomain/shared-inbox (202 Accepted)
+12:12:49 output message: sent to inbox https://localhost.localdomain:57077/inbox (202 Accepted) [{}]
+===== rec-snac-tls
+2026/09/15 12:12:22 socat[7] E SSL_accept(): error:0A000126:SSL routines::unexpected eof while reading
+2026/09/15 12:12:22 socat[8] E SSL_read(): Connection reset by peer
+2026/09/15 12:12:22 socat[9] E SSL_read(): Connection reset by peer
+2026/09/15 12:12:22 socat[10] E SSL_read(): Connection reset by peer
+2026/09/15 12:12:22 socat[11] E SSL_read(): Connection reset by peer
+2026/09/15 12:12:22 socat[12] E SSL_read(): Connection reset by peer
+2026/09/15 12:12:22 socat[13] E SSL_read(): Connection reset by peer
+2026/09/15 12:12:22 socat[14] E SSL_read(): Connection reset by peer
+2026/09/15 12:12:25 socat[16] E SSL_read(): Connection reset by peer
+2026/09/15 12:12:25 socat[17] E SSL_read(): Connection reset by peer
+2026/09/15 12:12:25 socat[18] E SSL_read(): Connection reset by peer
+2026/09/15 12:12:25 socat[19] E SSL_read(): Connection reset by peer
+2026/09/15 12:12:26 socat[21] E SSL_read(): Connection reset by peer
+2026/09/15 12:12:28 socat[24] E SSL_read(): Connection reset by peer
+2026/09/15 12:12:28 socat[25] E SSL_read(): Connection reset by peer
+2026/09/15 12:12:31 socat[27] E SSL_read(): Connection reset by peer
+2026/09/15 12:12:34 socat[29] E SSL_read(): Connection reset by peer
+2026/09/15 12:12:37 socat[31] E SSL_read(): Connection reset by peer
+2026/09/15 12:12:40 socat[33] E SSL_read(): Connection reset by peer
+2026/09/15 12:12:43 socat[35] E SSL_read(): Connection reset by peer
+2026/09/15 12:12:46 socat[37] E SSL_read(): Connection reset by peer
+2026/09/15 12:12:49 socat[39] E SSL_read(): Connection reset by peer
+2026/09/15 12:12:50 socat[40] E SSL_read(): Connection reset by peer
+2026/09/15 12:13:05 socat[41] E SSL_read(): Connection reset by peer
+2026/09/15 12:13:05 socat[42] E SSL_read(): Connection reset by peer
+2026/09/15 12:13:05 socat[43] E SSL_read(): Connection reset by peer
+2026/09/15 12:13:05 socat[44] E SSL_read(): Connection reset by peer
+2026/09/15 12:13:05 socat[45] E SSL_read(): Connection reset by peer
+2026/09/15 12:13:05 socat[46] E SSL_read(): Connection reset by peer
+2026/09/15 12:13:05 socat[47] E SSL_read(): Connection reset by peer

@@ -1,0 +1,10 @@
+last_build_profile = "keystoreada=RELEASE,stabbypossum=DEVELOPMENT,utilada=RELEASE"
+[toolchain]
+assistant = false
+[toolchain.external]
+gnat = "TRUE"
+gprbuild = "TRUE"
+[toolchain.use]
+gnat = "gnat_external=12.4.0"
+gprbuild = "gprbuild=2024.1.20231009"
+

@@ -1,0 +1,35 @@
+{
+ "t": 1789474220.398634,
+ "path": "/inbox/alice",
+ "headers": {
+  "host": "localhost.localdomain:36135",
+  "user-agent": "honksnonk/5.0; honk.localhost.localdomain",
+  "content-length": "704",
+  "content-type": "application/ld+json; profile=\"https://www.w3.org/ns/activitystreams\"",
+  "date": "Tue, 15 Sep 2026 12:10:20 GMT",
+  "digest": "SHA-256=kM+5LhD/2Lm8wpJ2DpNeE1CvJWco/YvjA+64fR1JS1Y=",
+  "signature": "keyId=\"https://honk.localhost.localdomain/u/carol#key\",algorithm=\"rsa-sha256\",headers=\"(request-target) date host content-type digest\",signature=\"JRoe9tOXwj9eZ1zzxF8cLkSaXmP26fktz++vDHqKeRttN1kUJz6jzaBGO4FgcBZJdJ0PhHalPQekQTkNlX2w3rM6KKmF6qTfcuiZCeRSCrHLp/3CQuBVHga+hqSBnQpvp4Wtv8IobK59hv/ZFA72zpyUAxTVGurmLADFTXhhJKe8IbU0oDW8cCgZWgALJXL+KLSO4bcmH0SrUN1Jp/xP5X7b+JhBInyDqYX4tHlLVUzPx2rcMhjHUkL82RhVP+5p2nj+Lt7tJo4YUhG0IfRl1EBe8aInLRPNDHQwwTlg62upAmEQdQSatXZge1WIvx0qwltXsa5+5Oa+3kc4JpTJhA==\"",
+  "accept-encoding": "gzip"
+ },
+ "activity": {
+  "@context": "https://www.w3.org/ns/activitystreams",
+  "actor": "https://honk.localhost.localdomain/u/carol",
+  "id": "https://honk.localhost.localdomain/u/carol/dub/BSfy16Jp93l9n63Xbk",
+  "object": {
+   "@context": "https://www.w3.org/ns/activitystreams",
+   "actor": "https://localhost.localdomain:36135/actors/alice",
+   "cc": [],
+   "id": "https://localhost.localdomain:36135/activities/follow-1789474220229649882",
+   "object": "https://honk.localhost.localdomain/u/carol",
+   "to": [
+    "https://honk.localhost.localdomain/u/carol"
+   ],
+   "type": "Follow"
+  },
+  "published": "2026-09-15T12:10:20Z",
+  "to": "https://localhost.localdomain:36135/actors/alice",
+  "type": "Accept"
+ },
+ "signature": "ok-host-without-port",
+ "raw": "{\n  \"@context\": \"https://www.w3.org/ns/activitystreams\",\n  \"actor\": \"https://honk.localhost.localdomain/u/carol\",\n  \"id\": \"https://honk.localhost.localdomain/u/carol/dub/BSfy16Jp93l9n63Xbk\",\n  \"object\": {\n    \"@context\": \"https://www.w3.org/ns/activitystreams\",\n    \"actor\": \"https://localhost.localdomain:36135/actors/alice\",\n    \"cc\": [],\n    \"id\": \"https://localhost.localdomain:36135/activities/follow-1789474220229649882\",\n    \"object\": \"https://honk.localhost.localdomain/u/carol\",\n    \"to\": [\n      \"https://honk.localhost.localdomain/u/carol\"\n    ],\n    \"type\": \"Follow\"\n  },\n  \"published\": \"2026-09-15T12:10:20Z\",\n  \"to\": \"https://localhost.localdomain:36135/actors/alice\",\n  \"type\": \"Accept\"\n}\n"
+}

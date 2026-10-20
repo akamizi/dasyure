@@ -1,0 +1,11 @@
+project GZip extends "server.gpr" is
+   for Source_Dirs use (".", "../helpers", "../app", "../../spark");
+   for Source_Files use Server'Source_Files &
+     ("native_gzip.ads", "native_gzip.adb", "gzip_bridge.c", "gzip_selftest.adb");
+   for Object_Dir use "../../obj/native-gzip";
+   for Exec_Dir use "../../bin";
+   for Main use ("gzip_selftest.adb");
+   package Linker is
+      for Default_Switches ("Ada") use ("-lz");
+   end Linker;
+end GZip;

@@ -1,0 +1,21 @@
+# syntax=docker/dockerfile:1
+
+FROM docker.io/loweel/stabbypossum-builder:spark-v1-amd64 AS spark-check
+
+COPY . .
+
+RUN native_gprbuild="$(find /root/.local/share/alire/toolchains -type f \
+      -path '*/bin/gprbuild' -print -quit)" \
+ && native_gnatmake="$(find /root/.local/share/alire/toolchains -type f \
+      -path '*/bin/gnatmake' -print -quit)" \
+ && test -n "${native_gprbuild}" \
+ && test -n "${native_gnatmake}" \
+ && PATH="$(dirname "${native_gprbuild}"):$(dirname "${native_gnatmake}"):${PATH}" \
+      "${native_gprbuild}" -P /src/spool_v2_policy_tests.gpr -p -j2 \
+ && /src/bin/stabbypossum_spool_v2_policy_selftest \
+ && gnatprove -P /src/spark_helpers.gpr \
+      -j2 \
+      --mode=prove \
+      --level=2 \
+      --report=fail \
+      --checks-as-errors

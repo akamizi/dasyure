@@ -1,0 +1,231 @@
+with Ada.Strings.Unbounded;
+
+with Stabbypossum_JSON;
+
+with Stabbypossum_Spool_Envelope.V2;
+with Stabbypossum_Spool_Envelope_Helpers;
+with Stabbypossum_Spool_Helpers;
+with Stabbypossum_Spool_IO.V2;
+
+package Stabbypossum_Durable_Spool.V2 is
+   type Queue_Handle is private;
+   type Claimed_Job is private;
+
+   type Open_Status is
+     (Queue_Ready,
+      Invalid_Queue,
+      Queue_IO_Failure,
+      Queue_Ambiguous);
+
+   type Publication_Status is
+     (Published,
+      Already_Present,
+      Previously_Quarantined,
+      Invalid_Input,
+      Too_Large,
+      Admission_Source_Full,
+      Admission_Global_Full,
+      IO_Failure,
+      Ambiguous_IO);
+
+   type Business_Claim_Status is
+     (No_Eligible_Job,
+      Job_Ready,
+      Invalid_Job_Quarantined,
+      Spool_IO_Failure);
+
+   type Completion_Status is
+     (Completion_Succeeded,
+      Completion_Invalid,
+      Completion_IO_Failure,
+      Completion_Ambiguous);
+
+   function Current_Unix_Microseconds
+     return Stabbypossum_Spool_Helpers.V2_Timestamp;
+
+   --  Allocate an order key from the same process-wide monotonic allocator
+   --  used for physical spool jobs.  Synchronous domain operations must not
+   --  synthesize a timestamp key: two mutations in one microsecond still
+   --  need distinct, ordered identities.
+   procedure Reserve_Order_Key
+     (Order_Key : out Stabbypossum_Spool_Helpers.V2_Queue_ID_String;
+      Success   : out Boolean)
+   with
+     Post =>
+       (if Success then
+          Stabbypossum_Spool_Helpers.Valid_V2_Queue_ID (Order_Key));
+
+   --  Open and recover one typed partition.  Generation is a process-owned
+   --  queue-format identifier; callers cannot supply a path or partition.
+   procedure Open_Queue
+     (Base       : String;
+      Scope      : Stabbypossum_Spool_Envelope_Helpers.Queue_Scope;
+      UID        : String;
+      Generation : String;
+      Now_Us     : Stabbypossum_Spool_Helpers.V2_Timestamp;
+      Queue      : out Queue_Handle;
+      Status     : out Open_Status);
+
+   --  Open one materialized local-delivery partition through its typed
+   --  timeline identity.  No filesystem path or physical partition name is
+   --  accepted at this boundary.
+   procedure Open_Local_Queue
+     (Base       : String;
+      UID        : String;
+      Timeline   : Stabbypossum_Spool_Helpers.V2_Local_Timeline;
+      Generation : String;
+      Now_Us     : Stabbypossum_Spool_Helpers.V2_Timestamp;
+      Queue      : out Queue_Handle;
+      Status     : out Open_Status);
+
+   function Is_Ready (Queue : Queue_Handle) return Boolean;
+
+   --  Activation-only ambiguity resolution: reports, from the disk, whether
+   --  the identity is already held, without republishing.
+   procedure Resolve_Imported_Publication
+     (Queue : in out Queue_Handle;
+      Logical_ID : String;
+      Status : out Publication_Status);
+
+   procedure Publish_Verified_Input_Raw
+     (Queue           : in out Queue_Handle;
+      Raw_Body        : String;
+      Safe_Request    : Stabbypossum_JSON.Value;
+      Content_Type    : String;
+      Verified_Key_ID : String;
+      Logical_ID      : String;
+      Due_Us          : Stabbypossum_Spool_Helpers.V2_Timestamp;
+      Queue_ID        : out Ada.Strings.Unbounded.Unbounded_String;
+      Status          : out Publication_Status);
+
+   --  This enum-bearing operation is the internal typed boundary used only
+   --  by the named constructors in Stabbypossum_Queue_Publisher.  There is no
+   --  source/trust boolean and no caller-controlled kind string.
+   procedure Publish_Canonical
+     (Queue           : in out Queue_Handle;
+      Kind            : Stabbypossum_Spool_Envelope_Helpers.Job_Kind;
+      Principal_UID   : String;
+      Data            : Stabbypossum_JSON.Value;
+      Logical_ID      : String;
+      Due_Us          : Stabbypossum_Spool_Helpers.V2_Timestamp;
+      Source          : Stabbypossum_Spool_Envelope_Helpers.Envelope_Source :=
+        Stabbypossum_Spool_Envelope_Helpers.Internal_Source;
+      Verified_Key_ID : String := "";
+      Queue_ID        : out Ada.Strings.Unbounded.Unbounded_String;
+      Status          : out Publication_Status);
+
+   --  Fenced upgrade-only publication.  It preserves v1 retry/due state and
+   --  maps ambiguous historical terminal controls to quarantine.  Ordinary
+   --  producers cannot select these lifecycle targets.
+   procedure Publish_Imported_Canonical
+     (Queue           : in out Queue_Handle;
+      Kind            : Stabbypossum_Spool_Envelope_Helpers.Job_Kind;
+      Principal_UID   : String;
+      Data            : Stabbypossum_JSON.Value;
+      Logical_ID      : String;
+      Due_Us          : Stabbypossum_Spool_Helpers.V2_Timestamp;
+      Retry_Count     : Natural;
+      Terminal        : Boolean;
+      Verified_Key_ID : String;
+      Queue_ID        : out Ada.Strings.Unbounded.Unbounded_String;
+      Status          : out Publication_Status);
+
+   --  Claim from one folder.  One folder, one worker: the folder named
+   --  here is the only one this call reads.
+   procedure Claim_Next
+     (Queue  : in out Queue_Handle;
+      Stage  : Stabbypossum_Spool_Helpers.V2_Worker_Folder;
+      Now_Us : Stabbypossum_Spool_Helpers.V2_Timestamp;
+      Status : out Business_Claim_Status;
+      Job    : out Claimed_Job);
+
+   --  Work succeeded: move the payload to the folder that records the
+   --  outcome -- sent, delivered, or terminal for internal work.  It is
+   --  not deleted here; the folder's own thread does that.
+   procedure Finish
+     (Queue  : in out Queue_Handle;
+      Job    : in out Claimed_Job;
+      Status : out Completion_Status);
+
+   function Is_Claimed (Job : Claimed_Job) return Boolean;
+   function Queue_ID (Job : Claimed_Job) return String;
+   function Envelope
+     (Job : Claimed_Job)
+      return Stabbypossum_Spool_Envelope.V2.Decoded_Envelope;
+
+   --  A delivery still sitting in ready or waiting has not reached its
+   --  door yet: it was scheduled for later and its hour has now come,
+   --  or an older version put it there.  One whose hour was already
+   --  past at sanitization went straight to its door and pays nothing.
+   function Needs_Dispatch (Job : Claimed_Job) return Boolean;
+
+   --  Move it there.  The control is not worked in this step -- the
+   --  stage that reads that door takes it on the next pass, which is
+   --  also what happens by itself after a crash in between.
+   procedure Dispatch
+     (Queue  : in out Queue_Handle;
+      Job    : in out Claimed_Job;
+      Status : out Completion_Status);
+
+   procedure Acknowledge
+     (Queue  : in out Queue_Handle;
+      Job    : in out Claimed_Job;
+      Status : out Completion_Status);
+
+   --  Only the transport outcome may change during an output retry; the
+   --  signed Activity and all delivery identities remain canonical.
+   type Output_Retry_Status is record
+      Known : Boolean := False;
+      Code  : Natural := 0;
+   end record;
+
+   procedure Defer
+     (Queue           : in out Queue_Handle;
+      Job             : in out Claimed_Job;
+      Next_Due_Us     : Stabbypossum_Spool_Helpers.V2_Timestamp;
+      Next_Retry_Count : Natural;
+      Status          : out Completion_Status;
+      Output_Status   : Output_Retry_Status := (False, 0);
+      --  The work could not reach another machine: it waits in deferred
+      --  with the unreachable peers, not in scheduling.
+      Remote          : Boolean := False;
+      --  Why, kept in the envelope while it waits.
+      Last_Error      : String := "");
+
+   procedure Fail
+     (Queue  : in out Queue_Handle;
+      Job    : in out Claimed_Job;
+      Now_Us : Stabbypossum_Spool_Helpers.V2_Timestamp;
+      Status : out Completion_Status);
+
+   procedure Exhaust
+     (Queue      : in out Queue_Handle;
+      Job        : in out Claimed_Job;
+      Now_Us     : Stabbypossum_Spool_Helpers.V2_Timestamp;
+      Status     : out Completion_Status;
+      --  Why it was given up, kept in the envelope in terminal.
+      Last_Error : String := "");
+
+   procedure Quarantine
+     (Queue  : in out Queue_Handle;
+      Job    : in out Claimed_Job;
+      Now_Us : Stabbypossum_Spool_Helpers.V2_Timestamp;
+      Status : out Completion_Status);
+
+private
+   subtype Text is Ada.Strings.Unbounded.Unbounded_String;
+
+   type Queue_Handle is record
+      Partition : Stabbypossum_Spool_IO.V2.Partition_Handle;
+      Scope     : Stabbypossum_Spool_Envelope_Helpers.Queue_Scope :=
+        Stabbypossum_Spool_Envelope_Helpers.Unknown_Scope;
+      User_ID   : Text;
+      Ready     : Boolean := False;
+   end record;
+
+   type Claimed_Job is record
+      Raw     : Stabbypossum_Spool_IO.V2.Physical_Job;
+      Decoded : Stabbypossum_Spool_Envelope.V2.Decoded_Envelope;
+      Valid   : Boolean := False;
+   end record;
+end Stabbypossum_Durable_Spool.V2;

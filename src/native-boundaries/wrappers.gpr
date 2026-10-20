@@ -1,0 +1,18 @@
+project Wrappers is
+   for Languages use ("Ada", "C");
+   for Source_Dirs use (".");
+   for Source_Files use ("native_json.ads", "native_json.adb",
+     "json_limits.ads", "json_limits.adb", "json_selftest.adb", "jansson_bridge.c");
+   for Object_Dir use "../../obj/native-boundaries";
+   for Exec_Dir use "../../bin";
+   for Main use ("json_selftest.adb");
+   package Compiler is
+      for Default_Switches ("Ada") use ("-gnat2022", "-gnata", "-gnatwa", "-g");
+      for Default_Switches ("C") use
+        ("-std=c11", "-Wall", "-Wextra", "-Werror", "-g",
+         "-I" & external ("JANSSON_INCLUDE", "/usr/include"));
+   end Compiler;
+   package Linker is
+      for Default_Switches ("Ada") use ("-l:libjansson.so.4", "-lpthread");
+   end Linker;
+end Wrappers;

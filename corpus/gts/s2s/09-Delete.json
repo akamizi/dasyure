@@ -1,0 +1,27 @@
+{
+ "t": 1789474323.2541506,
+ "path": "/inbox",
+ "headers": {
+  "host": "localhost.localdomain:40817",
+  "user-agent": "gotosocial/0.22.1+git-fdff42b (+https://gts.localhost.localdomain)",
+  "content-length": "472",
+  "accept-charset": "utf-8",
+  "accept-encoding": "zstd,gzip",
+  "content-type": "application/ld+json; profile=\"https://www.w3.org/ns/activitystreams\"",
+  "date": "Tue, 15 Sep 2026 12:12:03 GMT",
+  "digest": "SHA-256=ugZBchsB3UpUT8BpfXlJV7Ie8qv0WNj0GDK5tGEKKO8=",
+  "signature": "keyId=\"https://gts.localhost.localdomain/users/alice/main-key\",algorithm=\"hs2019\",headers=\"(request-target) host date digest\",signature=\"Hf+TCJ4MDTzMlwfnh0Tg9d0+VgzKoHn/DWvMkM7dLP8WHkL/V09IBTr4neFYc1uuhtKz9eejJBP/Itoaqt7E4PraHsFlq5w4S8QzWiVEXqVkXCccL7d35NoRI7iwOSvlihOOayHLRI198Ril4CEZIb37SB8u1B/CysRMVaOx2IUTUIAQUtjKR6UqypATiY89Hlhlj5N8YRACro/ygt/qf3nZc8u+4xBc5M3y/XzinjvsN9tKLRouumzhN9BNzmO2hvs9/yr1XpSmK0vBtCQz+9Fh9TJL958ejgDObshE3nzlJSi4PY60CmiMui+KrP8iIi7+lgYels1Xrt+ZV1fk2w==\""
+ },
+ "activity": {
+  "@context": "https://www.w3.org/ns/activitystreams",
+  "actor": "https://gts.localhost.localdomain/users/alice",
+  "cc": "https://gts.localhost.localdomain/users/alice/followers",
+  "id": "https://gts.localhost.localdomain/users/alice/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR/activity#Delete",
+  "object": "https://gts.localhost.localdomain/users/alice/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR",
+  "published": "2026-09-15T12:12:02Z",
+  "to": "https://www.w3.org/ns/activitystreams#Public",
+  "type": "Delete"
+ },
+ "signature": "ok",
+ "raw": "{\"@context\":\"https://www.w3.org/ns/activitystreams\",\"actor\":\"https://gts.localhost.localdomain/users/alice\",\"cc\":\"https://gts.localhost.localdomain/users/alice/followers\",\"id\":\"https://gts.localhost.localdomain/users/alice/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR/activity#Delete\",\"object\":\"https://gts.localhost.localdomain/users/alice/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR\",\"published\":\"2026-09-15T12:12:02Z\",\"to\":\"https://www.w3.org/ns/activitystreams#Public\",\"type\":\"Delete\"}"
+}

@@ -1,0 +1,20 @@
+with "json.gpr";
+project Envelope_Regression is
+   for Source_Dirs use
+     (".", "../../tests", "../storage", "../helpers", "../app", "../../spark");
+   for Excluded_Source_Files use
+     ("native_json.ads", "native_json.adb", "native_json_values.ads",
+      "native_json_values.adb", "json_limits.ads", "json_limits.adb");
+   for Object_Dir use "../../obj/native-envelope-regression";
+   for Exec_Dir use "../../bin";
+   for Main use
+     ("stabbypossum_spool_v2_envelope_selftest.adb",
+      "stabbypossum_spool_v2_envelope_boundary_selftest.adb",
+      "base64_selftest.adb");
+   package Compiler is
+      for Default_Switches ("Ada") use ("-gnat2022", "-gnata", "-gnatVa", "-g");
+   end Compiler;
+   package Linker is
+      for Default_Switches ("Ada") use ("-l:libjansson.so.4", "-lpthread");
+   end Linker;
+end Envelope_Regression;

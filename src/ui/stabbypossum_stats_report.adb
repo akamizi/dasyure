@@ -1,0 +1,722 @@
+with Ada.Containers.Vectors;
+with Ada.Directories;
+with Ada.Exceptions;
+with Ada.Strings.Fixed;
+with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+
+with Stabbypossum_Host_Resources;
+with Stabbypossum_Log;
+with Stabbypossum_Markdown_Render;
+with Stabbypossum_Stats;
+with Stabbypossum_Version;
+
+package body Stabbypossum_Stats_Report is
+   use type Ada.Calendar.Time;
+   use Stabbypossum_Stats;
+
+   Chart_Hours : constant := 48;
+
+   --  Spool states a job only passes through: one that sits in them is
+   --  a queue that stopped.
+   Waiting_States : constant array (1 .. 5) of access constant String :=
+     [new String'("ingress"), new String'("validation"),
+      new String'("ready"), new String'("egress"), new String'("local")];
+
+   Inbound_Accepted : constant String := "info|activitypub.inbound|accepted|";
+   Inbound_Rejected : constant String := "|activitypub.inbound|reject|";
+   Out_Delivered    : constant String := "info|queue.output|delivered|";
+   Out_Failed       : constant String := "|queue.output|delivery-failed|";
+   Out_Declined     : constant String := "info|queue.output|broadcast-declined|";
+
+   function Esc (Text : String) return String
+     renames Stabbypossum_Markdown_Render.HTML_Escape;
+
+   function Big (N : Long_Long_Integer) return String is
+     (Ada.Strings.Fixed.Trim (Long_Long_Integer'Image (N), Ada.Strings.Left));
+
+   function Num (N : Natural) return String is (Big (Long_Long_Integer (N)));
+
+   function Percent (Part, Whole : Natural) return Float is
+     (if Whole = 0 then 0.0 else 100.0 * Float (Part) / Float (Whole));
+
+   function Pct (Value : Float) return String is
+     (Num (Natural (Float'Max (0.0, Float'Rounding (Value)))) & "%");
+
+   function Age (Seconds : Duration) return String is
+      S : constant Long_Long_Integer :=
+        Long_Long_Integer (Duration'Max (0.0, Seconds));
+   begin
+      if S < 120 then
+         return Big (S) & " s";
+      elsif S < 7_200 then
+         return Big (S / 60) & " min";
+      elsif S < 172_800 then
+         return Big (S / 3_600) & " h";
+      else
+         return Big (S / 86_400) & " d";
+      end if;
+   end Age;
+
+   function Bytes (N : Long_Long_Integer) return String is
+     (if N >= 2 ** 30 then Big (N / 2 ** 20 / 1024) & "."
+        & Big ((N / 2 ** 20 mod 1024) * 10 / 1024) & " GiB"
+      else Big (N / 2 ** 20) & " MiB");
+
+   --  Lights ---------------------------------------------------------------
+
+   function Inbound_Light (Last_Hour : Natural; Average : Float) return Light is
+     (if Average < 1.0 then Unknown
+      elsif Float (Last_Hour) < 0.2 * Average then Red
+      elsif Float (Last_Hour) < 0.5 * Average then Yellow
+      else Green);
+
+   function Errors_Light (This_Hour : Natural) return Light is
+     (if This_Hour > 10 then Red elsif This_Hour >= 1 then Yellow else Green);
+
+   function Waiting_Light (Oldest_Seconds : Duration) return Light is
+     (if Oldest_Seconds > 600.0 then Red
+      elsif Oldest_Seconds > 120.0 then Yellow
+      else Green);
+
+   function Outbound_Light (Delivered, Failed : Natural) return Light is
+     (if Delivered + Failed = 0 then Unknown
+      elsif Percent (Failed, Delivered + Failed) > 60.0 then Red
+      elsif Percent (Failed, Delivered + Failed) > 30.0 then Yellow
+      else Green);
+
+   function Duplicates_Light (Inbound, Duplicates : Natural) return Light is
+     (if Inbound = 0 then Unknown
+      elsif Percent (Duplicates, Inbound) > 20.0 then Yellow
+      else Green);
+
+   function Disk_Light (Free_Percent : Float) return Light is
+     (if Free_Percent < 10.0 then Red
+      elsif Free_Percent < 20.0 then Yellow
+      else Green);
+
+   function Stale_Light (Stale_Users : Natural) return Light is
+     (if Stale_Users > 0 then Yellow else Green);
+
+   Light_Color : constant array (Light) of access constant String :=
+     [Green  => new String'("#21ba45"), Yellow => new String'("#fbbd08"),
+      Red    => new String'("#db2828"), Unknown => new String'("#a0a0a0")];
+
+   function Tile (Label, Value, Detail : String; State : Light) return String is
+     ("<div class=""ui segment"" style=""margin:0;border-left:8px solid "
+      & Light_Color (State).all & """>"
+      & "<div style=""font-size:.85em;opacity:.75"">" & Esc (Label) & "</div>"
+      & "<div style=""font-size:1.6em;font-weight:bold"">" & Esc (Value)
+      & "</div>"
+      & "<div style=""font-size:.8em;opacity:.7"">" & Esc (Detail) & "</div>"
+      & "</div>");
+
+   --  Counting -------------------------------------------------------------
+
+   function Sum (Counts : Hour_Counts; Pattern : String) return Natural is
+      Total : Natural := 0;
+   begin
+      for Position in Counts.Events.Iterate loop
+         declare
+            Key : constant String := Count_Maps.Key (Position);
+         begin
+            if (Pattern (Pattern'First) = '|'
+                and then Ada.Strings.Fixed.Index (Key, Pattern) > 0)
+              or else (Key'Length >= Pattern'Length
+                       and then Key (Key'First .. Key'First + Pattern'Length - 1)
+                         = Pattern)
+            then
+               Total := Total + Count_Maps.Element (Position);
+            end if;
+         end;
+      end loop;
+      return Total;
+   end Sum;
+
+   function Total (Map : Count_Maps.Map) return Natural is
+      Result : Natural := 0;
+   begin
+      for N of Map loop
+         Result := Result + N;
+      end loop;
+      return Result;
+   end Total;
+
+   procedure Merge (Into : in out Count_Maps.Map; From : Count_Maps.Map) is
+   begin
+      for Position in From.Iterate loop
+         declare
+            Key : constant String := Count_Maps.Key (Position);
+         begin
+            if Into.Contains (Key) then
+               Into.Replace
+                 (Key, Into.Element (Key) + Count_Maps.Element (Position));
+            else
+               Into.Insert (Key, Count_Maps.Element (Position));
+            end if;
+         end;
+      end loop;
+   end Merge;
+
+   type Pair is record
+      Key   : Unbounded_String;
+      Count : Natural;
+   end record;
+
+   function Before (Left, Right : Pair) return Boolean is
+     (Left.Count > Right.Count
+      or else (Left.Count = Right.Count and then Left.Key < Right.Key));
+
+   package Pair_Vectors is new Ada.Containers.Vectors (Positive, Pair);
+   package Pair_Sorting is new Pair_Vectors.Generic_Sorting (Before);
+
+   function Sorted (Map : Count_Maps.Map) return Pair_Vectors.Vector is
+      Result : Pair_Vectors.Vector;
+   begin
+      for Position in Map.Iterate loop
+         Result.Append
+           (Pair'(To_Unbounded_String (Count_Maps.Key (Position)),
+                  Count_Maps.Element (Position)));
+      end loop;
+      Pair_Sorting.Sort (Result);
+      return Result;
+   end Sorted;
+
+   --  Files ----------------------------------------------------------------
+
+   function Count_Files
+     (Dir    : String;
+      Oldest : in out Ada.Calendar.Time;
+      Track  : Boolean) return Natural
+   is
+      Search : Ada.Directories.Search_Type;
+      Item   : Ada.Directories.Directory_Entry_Type;
+      Result : Natural := 0;
+      use Ada.Directories;
+   begin
+      if not Exists (Dir) or else Kind (Dir) /= Directory then
+         return 0;
+      end if;
+      Start_Search (Search, Dir, "");
+      while More_Entries (Search) loop
+         Get_Next_Entry (Search, Item);
+         declare
+            Name : constant String := Simple_Name (Item);
+         begin
+            if Name /= "." and then Name /= ".." then
+               if Kind (Item) = Directory then
+                  Result := Result + Count_Files (Full_Name (Item), Oldest, Track);
+               elsif Kind (Item) = Ordinary_File then
+                  Result := Result + 1;
+                  if Track and then Modification_Time (Item) < Oldest then
+                     Oldest := Modification_Time (Item);
+                  end if;
+               end if;
+            end if;
+         end;
+      end loop;
+      End_Search (Search);
+      return Result;
+   exception
+      when others =>
+         return Result;
+   end Count_Files;
+
+   --  Entries of a folder that are not the cached copy "<md5>_a.json".
+   function Count_Records (Dir : String) return Natural is
+      Search : Ada.Directories.Search_Type;
+      Item   : Ada.Directories.Directory_Entry_Type;
+      Result : Natural := 0;
+      use Ada.Directories;
+   begin
+      if not Exists (Dir) then
+         return 0;
+      end if;
+      Start_Search (Search, Dir, "*.json", [Ordinary_File => True, others => False]);
+      while More_Entries (Search) loop
+         Get_Next_Entry (Search, Item);
+         declare
+            Name : constant String := Simple_Name (Item);
+         begin
+            if Name'Length < 7
+              or else Name (Name'Last - 6 .. Name'Last) /= "_a.json"
+            then
+               Result := Result + 1;
+            end if;
+         end;
+      end loop;
+      End_Search (Search);
+      return Result;
+   exception
+      when others =>
+         return Result;
+   end Count_Records;
+
+   function Subdirectories (Dir : String) return Pair_Vectors.Vector is
+      Search : Ada.Directories.Search_Type;
+      Item   : Ada.Directories.Directory_Entry_Type;
+      Result : Pair_Vectors.Vector;
+      use Ada.Directories;
+   begin
+      if not Exists (Dir) then
+         return Result;
+      end if;
+      Start_Search (Search, Dir, "", [Directory => True, others => False]);
+      while More_Entries (Search) loop
+         Get_Next_Entry (Search, Item);
+         if Simple_Name (Item) /= "." and then Simple_Name (Item) /= ".." then
+            Result.Append (Pair'(To_Unbounded_String (Simple_Name (Item)), 0));
+         end if;
+      end loop;
+      End_Search (Search);
+      return Result;
+   exception
+      when others =>
+         return Result;
+   end Subdirectories;
+
+   --  Chart ----------------------------------------------------------------
+
+   type Row is array (1 .. Chart_Hours) of Natural;
+   type Rows is array (Positive range <>) of Row;
+   type Names is array (Positive range <>) of access constant String;
+
+   --  Stacked bars, one per hour, oldest on the left; the hour of day
+   --  under every sixth.
+   function Chart
+     (Title  : String;
+      Labels : Names;
+      Colors : Names;
+      Series : Rows;
+      Hours  : Pair_Vectors.Vector) return String
+   is
+      Width  : constant := 10;
+      Height : constant := 110;
+      Peak   : Natural := 1;
+      Result : Unbounded_String;
+   begin
+      for H in Row'Range loop
+         declare
+            Stack : Natural := 0;
+         begin
+            for S of Series loop
+               Stack := Stack + S (H);
+            end loop;
+            Peak := Natural'Max (Peak, Stack);
+         end;
+      end loop;
+      Append
+        (Result,
+         "<h4 class=""ui header"">" & Esc (Title)
+         & " <span style=""font-weight:normal;font-size:.8em;opacity:.7"">"
+         & "peak " & Num (Peak) & "/h</span></h4>"
+         & "<svg viewBox=""0 0 " & Num (Chart_Hours * Width) & " "
+         & Num (Height + 14) & """ style=""width:100%;max-width:720px;"
+         & "height:auto"" role=""img"" aria-label=""" & Esc (Title) & """>"
+         & "<line x1=""0"" y1=""" & Num (Height) & """ x2="""
+         & Num (Chart_Hours * Width) & """ y2=""" & Num (Height)
+         & """ stroke=""#999"" stroke-width=""0.5""/>");
+      for H in Row'Range loop
+         declare
+            Y   : Natural := Height;
+            Tip : Unbounded_String :=
+              To_Unbounded_String
+                (To_String (Hours (H).Key) (9 .. 10) & ":00 UTC");
+         begin
+            for S in Series'Range loop
+               declare
+                  Bar : constant Natural := Series (S) (H) * Height / Peak;
+               begin
+                  Append (Tip, ", " & Labels (S).all & " " & Num (Series (S) (H)));
+                  if Bar > 0 then
+                     Y := Y - Bar;
+                     Append
+                       (Result,
+                        "<rect x=""" & Num ((H - 1) * Width + 1) & """ y="""
+                        & Num (Y) & """ width=""" & Num (Width - 2)
+                        & """ height=""" & Num (Bar) & """ fill="""
+                        & Colors (S).all & """/>");
+                  end if;
+               end;
+            end loop;
+            Append
+              (Result,
+               "<rect x=""" & Num ((H - 1) * Width) & """ y=""0"" width="""
+               & Num (Width) & """ height=""" & Num (Height)
+               & """ fill=""transparent""><title>" & Esc (To_String (Tip))
+               & "</title></rect>");
+            if (H - 1) mod 6 = 0 then
+               Append
+                 (Result,
+                  "<text x=""" & Num ((H - 1) * Width) & """ y="""
+                  & Num (Height + 12) & """ font-size=""9"" fill=""#888"">"
+                  & To_String (Hours (H).Key) (9 .. 10) & "h</text>");
+            end if;
+         end;
+      end loop;
+      Append (Result, "</svg><div style=""font-size:.85em"">");
+      for S in Series'Range loop
+         Append
+           (Result,
+            "<span style=""margin-right:1em""><span style=""display:inline-"
+            & "block;width:.8em;height:.8em;background:" & Colors (S).all
+            & """></span> " & Esc (Labels (S).all) & "</span>");
+      end loop;
+      Append (Result, "</div>");
+      return To_String (Result);
+   end Chart;
+
+   --  Tables ---------------------------------------------------------------
+
+   function Table
+     (Title : String; Head_1, Head_2 : String;
+      Items : Pair_Vectors.Vector; Limit : Positive := 10) return String
+   is
+      Result : Unbounded_String;
+      Shown  : Natural := 0;
+   begin
+      Append
+        (Result,
+         "<h4 class=""ui header"">" & Esc (Title) & "</h4>"
+         & "<table class=""ui very compact celled unstackable table"">"
+         & "<thead><tr><th>" & Esc (Head_1) & "</th><th class=""right "
+         & "aligned"">" & Esc (Head_2) & "</th></tr></thead><tbody>");
+      for Item of Items loop
+         exit when Shown = Limit;
+         Append
+           (Result,
+            "<tr><td style=""word-break:break-all""><code>"
+            & Esc (To_String (Item.Key)) & "</code></td>"
+            & "<td class=""right aligned"">" & Num (Item.Count) & "</td></tr>");
+         Shown := Shown + 1;
+      end loop;
+      if Shown = 0 then
+         Append (Result, "<tr><td colspan=""2"">Nothing.</td></tr>");
+      end if;
+      Append (Result, "</tbody></table>");
+      return To_String (Result);
+   end Table;
+
+   --  The page -------------------------------------------------------------
+
+   function Body_HTML
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      Now    : Ada.Calendar.Time := Ada.Calendar.Clock) return String
+   is
+      Base : constant String := To_String (Config.Basedir);
+
+      Stamps : Pair_Vectors.Vector;
+      type Hour_Array is array (1 .. Chart_Hours) of Hour_Counts;
+      Hours  : Hour_Array;
+      This_Hour : constant Positive := Chart_Hours;
+      Last_Hour : constant Positive := Chart_Hours - 1;
+
+      Accepted, Rejected, Delivered, Failed, Declined, Errors, Warnings : Row;
+
+      Day : Hour_Counts;
+      Same_Hour_Sum : Natural := 0;
+      Same_Hour_Days : Natural := 0;
+
+      Spool_Root : constant String := Ada.Directories.Compose (Base, "spool");
+      Spool_Rows : Count_Maps.Map;
+      State_Totals : Count_Maps.Map;
+      Oldest : Ada.Calendar.Time := Now;
+
+      Users_HTML : Unbounded_String;
+      Stale_Users : Natural := 0;
+
+      Disk : constant Stabbypossum_Host_Resources.Disk_Space :=
+        Stabbypossum_Host_Resources.Disk (Base);
+      Free_Percent : constant Float :=
+        (if Disk.Known and then Disk.Total_Bytes > 0
+         then 100.0 * Float (Disk.Free_Bytes) / Float (Disk.Total_Bytes)
+         else 100.0);
+
+      Result : Unbounded_String;
+   begin
+      for H in 1 .. Chart_Hours loop
+         Stamps.Append
+           (Pair'(To_Unbounded_String
+               (Hour_Stamp (Now - Duration (Chart_Hours - H) * 3_600.0)), 0));
+         Hours (H) := Read_Hour (To_String (Stamps (H).Key));
+         Accepted (H)  := Sum (Hours (H), Inbound_Accepted);
+         Rejected (H)  := Sum (Hours (H), Inbound_Rejected);
+         Delivered (H) := Sum (Hours (H), Out_Delivered);
+         Failed (H)    := Sum (Hours (H), Out_Failed);
+         Declined (H)  := Sum (Hours (H), Out_Declined);
+         Errors (H)    := Sum (Hours (H), "error|");
+         Warnings (H)  := Sum (Hours (H), "warn|");
+      end loop;
+
+      --  The last whole hour against the same hour on the seven days
+      --  before; a day with nothing counted is a day before the counts.
+      for D in 1 .. 7 loop
+         declare
+            Past : constant Hour_Counts :=
+              Read_Hour
+                (Hour_Stamp
+                   (Now - 3_600.0 - Duration (D) * 86_400.0));
+            Seen : constant Natural := Sum (Past, Inbound_Accepted);
+         begin
+            if not Past.Events.Is_Empty then
+               Same_Hour_Sum := Same_Hour_Sum + Seen;
+               Same_Hour_Days := Same_Hour_Days + 1;
+            end if;
+         end;
+      end loop;
+
+      --  The last day, merged, for the tables.
+      for H in Chart_Hours - 23 .. Chart_Hours loop
+         Merge (Day.Events, Hours (H).Events);
+         for Kind in Host_Kind loop
+            Merge (Day.Hosts (Kind), Hours (H).Hosts (Kind));
+         end loop;
+      end loop;
+
+      --  The spool: what each partition holds in each state.
+      for Partition of Subdirectories (Spool_Root) loop
+         for State of Subdirectories
+           (Ada.Directories.Compose (Spool_Root, To_String (Partition.Key)))
+         loop
+            declare
+               Name    : constant String := To_String (State.Key);
+               Waiting : Boolean := False;
+               Files   : Natural;
+            begin
+               for W of Waiting_States loop
+                  Waiting := Waiting or else W.all = Name;
+               end loop;
+               Files := Count_Files
+                 (Ada.Directories.Compose
+                    (Ada.Directories.Compose
+                       (Spool_Root, To_String (Partition.Key)), Name),
+                  Oldest, Waiting);
+               if Files > 0 then
+                  Spool_Rows.Include
+                    (To_String (Partition.Key) & " / " & Name, Files);
+                  if State_Totals.Contains (Name) then
+                     State_Totals.Replace
+                       (Name, State_Totals.Element (Name) + Files);
+                  else
+                     State_Totals.Insert (Name, Files);
+                  end if;
+               end if;
+            end;
+         end loop;
+      end loop;
+
+      --  The accounts, and when each Home last moved.
+      declare
+         User_Root : constant String := Ada.Directories.Compose (Base, "user");
+      begin
+         for Account of Subdirectories (User_Root) loop
+            declare
+               UID  : constant String := To_String (Account.Key);
+               Home : constant String :=
+                 Ada.Directories.Compose (User_Root, UID);
+               Head : constant String :=
+                 Home & "/timeline-v1/home/head.json";
+               Following : constant Natural :=
+                 Count_Records (Ada.Directories.Compose (Home, "following"));
+               Followers : constant Natural :=
+                 Count_Records (Ada.Directories.Compose (Home, "followers"));
+               Moved : constant Duration :=
+                 (if Ada.Directories.Exists (Head)
+                  then Now - Ada.Directories.Modification_Time (Head)
+                  else Duration'Last);
+               Stale : constant Boolean :=
+                 Following > 0 and then Moved > 6.0 * 3_600.0;
+            begin
+               if Ada.Directories.Exists
+                 (Ada.Directories.Compose (Home, "user.json"))
+               then
+                  if Stale then
+                     Stale_Users := Stale_Users + 1;
+                  end if;
+                  Append
+                    (Users_HTML,
+                     "<tr" & (if Stale then " class=""warning""" else "")
+                     & "><td>" & Esc (UID) & "</td><td class=""right "
+                     & "aligned"">" & Num (Following) & "</td><td class="""
+                     & "right aligned"">" & Num (Followers) & "</td><td>"
+                     & (if Moved = Duration'Last then "never"
+                        else Age (Moved) & " ago")
+                     & "</td></tr>");
+               end if;
+            end;
+         end loop;
+      end;
+
+      declare
+         Average : constant Float :=
+           (if Same_Hour_Days = 0 then 0.0
+            else Float (Same_Hour_Sum) / Float (Same_Hour_Days));
+         Inbound_Total : constant Natural :=
+           Total (Hours (Last_Hour).Hosts (Inbound));
+         Duplicates : constant Natural :=
+           Total (Hours (Last_Hour).Hosts (Duplicate));
+         Waiting : constant Duration := Now - Oldest;
+      begin
+         Append
+           (Result,
+            "<div style=""display:grid;grid-template-columns:repeat(auto-fill,"
+            & "minmax(190px,1fr));gap:.6em;margin-bottom:1.5em"">"
+            & Tile ("Inbound, last hour",
+                    Num (Accepted (Last_Hour)),
+                    (if Same_Hour_Days = 0 then "no history yet"
+                     else "usually " & Num (Natural (Average))
+                       & " (" & Num (Same_Hour_Days) & " days)"),
+                    Inbound_Light (Accepted (Last_Hour), Average))
+            & Tile ("Errors this hour", Num (Errors (This_Hour)),
+                    Num (Warnings (This_Hour)) & " warnings",
+                    Errors_Light (Errors (This_Hour)))
+            & Tile ("Oldest waiting job",
+                    (if Waiting < 1.0 then "none" else Age (Waiting)),
+                    "ingress, validation, ready, egress, local",
+                    Waiting_Light (Waiting))
+            & Tile ("Outbound failed, last hour",
+                    Pct (Percent (Failed (Last_Hour),
+                                  Delivered (Last_Hour) + Failed (Last_Hour))),
+                    Num (Failed (Last_Hour)) & " of "
+                    & Num (Delivered (Last_Hour) + Failed (Last_Hour)),
+                    Outbound_Light (Delivered (Last_Hour), Failed (Last_Hour)))
+            & Tile ("Duplicates, last hour",
+                    Pct (Percent (Duplicates, Inbound_Total)),
+                    Num (Duplicates) & " of " & Num (Inbound_Total)
+                    & " sent again",
+                    Duplicates_Light (Inbound_Total, Duplicates))
+            & Tile ("Free disk",
+                    (if Disk.Known then Pct (Free_Percent) else "unknown"),
+                    (if Disk.Known
+                     then Bytes (Disk.Free_Bytes) & " of "
+                       & Bytes (Disk.Total_Bytes)
+                     else ""),
+                    (if Disk.Known then Disk_Light (Free_Percent)
+                     else Unknown))
+            & Tile ("Homes standing still", Num (Stale_Users),
+                    "accounts that follow someone, no Home write in 6 h",
+                    Stale_Light (Stale_Users))
+            & "</div>");
+      end;
+
+      Append
+        (Result,
+         Chart ("Inbound", [new String'("accepted"), new String'("rejected")],
+                [new String'("#2185d0"), new String'("#db2828")],
+                [Accepted, Rejected], Stamps)
+         & Chart ("Outbound",
+                  [new String'("delivered"), new String'("failed"),
+                   new String'("broadcast declined")],
+                  [new String'("#21ba45"), new String'("#db2828"),
+                   new String'("#a0a0a0")],
+                  [Delivered, Failed, Declined], Stamps)
+         & Chart ("Errors and warnings",
+                  [new String'("errors"), new String'("warnings")],
+                  [new String'("#db2828"), new String'("#f2711c")],
+                  [Errors, Warnings], Stamps));
+
+      declare
+         Problems : Count_Maps.Map;
+         Rejects  : Count_Maps.Map;
+      begin
+         for Position in Day.Events.Iterate loop
+            declare
+               Key : constant String := Count_Maps.Key (Position);
+            begin
+               if Key'Length > 5
+                 and then (Key (Key'First .. Key'First + 5) = "error|"
+                           or else Key (Key'First .. Key'First + 4) = "warn|")
+               then
+                  Problems.Insert (Key, Count_Maps.Element (Position));
+               end if;
+               if Ada.Strings.Fixed.Index (Key, Inbound_Rejected) > 0 then
+                  Rejects.Insert
+                    (Key (Ada.Strings.Fixed.Index (Key, Inbound_Rejected)
+                          + Inbound_Rejected'Length .. Key'Last),
+                     Count_Maps.Element (Position));
+               end if;
+            end;
+         end loop;
+         Append
+           (Result,
+            Table ("Errors and warnings, last 24 h",
+                   "level | context | event | reason", "count",
+                   Sorted (Problems), 30)
+            & Table ("Hosts failing outbound, last 24 h", "host", "failures",
+                     Sorted (Day.Hosts (Outbound_Failed)))
+            & Table ("Hosts sending again, last 24 h", "host", "duplicates",
+                     Sorted (Day.Hosts (Duplicate)))
+            & Table ("Inbound refused, last 24 h", "reason", "count",
+                     Sorted (Rejects))
+            & Table ("Spool by state", "state", "jobs",
+                     Sorted (State_Totals), 30)
+            & Table ("Spool by partition", "partition / state", "jobs",
+                     Sorted (Spool_Rows), 60));
+      end;
+
+      Append
+        (Result,
+         "<h4 class=""ui header"">Accounts</h4>"
+         & "<table class=""ui very compact celled unstackable table"">"
+         & "<thead><tr><th>account</th><th class=""right aligned"">"
+         & "following</th><th class=""right aligned"">followers</th>"
+         & "<th>last Home write</th></tr></thead><tbody>"
+         & To_String (Users_HTML) & "</tbody></table>");
+
+      declare
+         Instances : constant String :=
+           Ada.Directories.Compose (Base, "dead-instance");
+         Ignored : Ada.Calendar.Time := Now;
+      begin
+         Append
+           (Result,
+            "<h4 class=""ui header"">Instances and process</h4>"
+            & "<table class=""ui very compact celled unstackable table"">"
+            & "<tbody>"
+            & "<tr><td>dead instances</td><td class=""right aligned"">"
+            & Num (Count_Files (Ada.Directories.Compose (Instances, "dead"),
+                                Ignored, False))
+            & "</td></tr>"
+            & "<tr><td>suspect instances</td><td class=""right aligned"">"
+            & Num (Count_Files
+                     (Ada.Directories.Compose (Instances, "suspect"),
+                      Ignored, False))
+            & "</td></tr>"
+            & "<tr><td>accounts in the tarpit</td><td class=""right "
+            & "aligned"">"
+            & Num (Count_Files
+                     (Ada.Directories.Compose (Base, "tarpit-accounts"),
+                      Ignored, False))
+            & "</td></tr>"
+            & "<tr><td>build</td><td class=""right aligned""><code>"
+            & Esc (Stabbypossum_Version.Build) & "</code></td></tr>"
+            & "<tr><td>up for</td><td class=""right aligned"">"
+            & Age (Now - Started_At) & "</td></tr>"
+            & "<tr><td>memory in use</td><td class=""right aligned"">"
+            & Bytes (Stabbypossum_Host_Resources.Resident_Bytes)
+            & "</td></tr>"
+            & "</tbody></table>"
+            & "<p class=""hint"">Counts are kept by the hour, UTC, for "
+            & Num (Retention_Days) & " days. The page reloads every "
+            & "minute.</p>");
+      end;
+
+      return To_String (Result);
+   exception
+      when Error : others =>
+         Stabbypossum_Log.Error_XULF
+           (Context => "stats.page",
+            Event   => "render-failed",
+            Reason  => "exception",
+            File    => "src/ui/stabbypossum_stats_report.adb",
+            Line    => 1,
+            Site    => "xulf-6dcc5195-da96-4bd0-8d7a-3674febb8fdd",
+            Extra   =>
+              Stabbypossum_Log.Field
+                ("exception", Ada.Exceptions.Exception_Name (Error))
+              & Stabbypossum_Log.Field ("retry", "next-reload"),
+            Required_Fields => "exception,retry");
+         return "<div class=""ui warning message"">The statistics could not "
+           & "be read.</div>";
+   end Body_HTML;
+
+end Stabbypossum_Stats_Report;

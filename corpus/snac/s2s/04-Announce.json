@@ -1,0 +1,28 @@
+{
+ "t": 1789474354.6244912,
+ "path": "/inbox",
+ "headers": {
+  "host": "localhost.localdomain:57077",
+  "accept": "*/*",
+  "content-type": "application/activity+json",
+  "date": "Tue, 15 Sep 2026 12:12:34 GMT",
+  "signature": "keyId=\"https://snac.localhost.localdomain/alice#main-key\",algorithm=\"rsa-sha256\",headers=\"(request-target) host digest date\",signature=\"aAEccrNJZMhHG4aWhb+MEiZee8ckccH7vGdRAYhsA1QgpPPxUCeCxe5Lf3QKnz6rjUTCBDpSMWNlV3N153qytXlNprrK0JWF2lvzIChsSfPd/syTQLlDg/my+YKGucx3gpF2+CwsL0fIyhLCfEUMMi+g1knzw8iLKH1YjMEgKu1slopJJtQ5/od3pcYb8oTU4PxSE7xdtIk8DuaLJw/likcrr516ODlPrdQC5Hpq5r5urdgptl7+1nONr02IUHFW8zBkY4f4yBcXtc+Nu2R/uYlDlOO6qqHfhmdKk3G3KErhDVrdhUKUzLP6xlCfuvHmfGuzoBBMzSoAl6hL8SvxIw==\"",
+  "digest": "SHA-256=fpE/HHYCo6A/5Sn4CBzMS7YE0aZ+kzCguiI6ss2ZTp8=",
+  "user-agent": "snac/2.94; +https://snac.localhost.localdomain/",
+  "content-length": "490"
+ },
+ "activity": {
+  "@context": "https://www.w3.org/ns/activitystreams",
+  "type": "Announce",
+  "id": "https://snac.localhost.localdomain/alice/a/c2a0bb366918a2840b792d6b8fe2dd6f",
+  "actor": "https://snac.localhost.localdomain/alice",
+  "published": "2026-09-15T12:12:31Z",
+  "object": "https://localhost.localdomain:57077/objects/note-1789474348628638017",
+  "to": [
+   "https://www.w3.org/ns/activitystreams#Public",
+   "https://localhost.localdomain:57077/actors/alice"
+  ]
+ },
+ "signature": "ok",
+ "raw": "{\n    \"@context\": \"https://www.w3.org/ns/activitystreams\",\n    \"type\": \"Announce\",\n    \"id\": \"https://snac.localhost.localdomain/alice/a/c2a0bb366918a2840b792d6b8fe2dd6f\",\n    \"actor\": \"https://snac.localhost.localdomain/alice\",\n    \"published\": \"2026-09-15T12:12:31Z\",\n    \"object\": \"https://localhost.localdomain:57077/objects/note-1789474348628638017\",\n    \"to\": [\n        \"https://www.w3.org/ns/activitystreams#Public\",\n        \"https://localhost.localdomain:57077/actors/alice\"\n    ]\n}"
+}

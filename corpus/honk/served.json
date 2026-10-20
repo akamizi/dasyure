@@ -1,0 +1,80 @@
+[
+ {
+  "t": 1789474220.2666059,
+  "method": "GET",
+  "path": "/actors/alice",
+  "status": 200,
+  "headers": {
+   "host": "localhost.localdomain:36135",
+   "user-agent": "honksnonk/5.0; honk.localhost.localdomain",
+   "accept": "application/ld+json; profile=\"https://www.w3.org/ns/activitystreams\",application/activity+json",
+   "accept-encoding": "gzip"
+  }
+ },
+ {
+  "t": 1789474220.3986402,
+  "method": "POST",
+  "path": "/inbox/alice",
+  "status": 202,
+  "signature": "ok-host-without-port"
+ },
+ {
+  "t": 1789474220.5194361,
+  "method": "GET",
+  "path": "/actors/alice",
+  "status": 200,
+  "headers": {
+   "host": "localhost.localdomain:36135",
+   "user-agent": "honksnonk/5.0; honk.localhost.localdomain",
+   "accept": "application/ld+json; profile=\"https://www.w3.org/ns/activitystreams\",application/activity+json",
+   "accept-encoding": "gzip"
+  }
+ },
+ {
+  "t": 1789474220.5898201,
+  "method": "POST",
+  "path": "/inbox/alice",
+  "status": 202,
+  "signature": "ok-host-without-port"
+ },
+ {
+  "t": 1789474220.8150043,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok-host-without-port"
+ },
+ {
+  "t": 1789474222.8631756,
+  "method": "GET",
+  "path": "/followers/alice",
+  "status": 200,
+  "headers": {
+   "host": "localhost.localdomain:36135",
+   "user-agent": "honksnonk/5.0; honk.localhost.localdomain",
+   "accept": "application/ld+json; profile=\"https://www.w3.org/ns/activitystreams\",application/activity+json",
+   "accept-encoding": "gzip"
+  }
+ },
+ {
+  "t": 1789474222.943213,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok-host-without-port"
+ },
+ {
+  "t": 1789474223.1651368,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok-host-without-port"
+ },
+ {
+  "t": 1789474223.4324772,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok-host-without-port"
+ }
+]

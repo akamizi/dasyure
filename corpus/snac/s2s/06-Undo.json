@@ -1,0 +1,38 @@
+{
+ "t": 1789474360.6392975,
+ "path": "/inbox",
+ "headers": {
+  "host": "localhost.localdomain:57077",
+  "accept": "*/*",
+  "content-type": "application/activity+json",
+  "date": "Tue, 15 Sep 2026 12:12:40 GMT",
+  "signature": "keyId=\"https://snac.localhost.localdomain/alice#main-key\",algorithm=\"rsa-sha256\",headers=\"(request-target) host digest date\",signature=\"PS1ZyEMsgsCSITDs8Vl0FqyPx30CHQ3Wisl6xK/+TEIhxKCnRTzUs205gMwYNy58rtDU3D4BSBba+4f/aNWB0mhyLpPgvJqIZxTrtB8gbZW0JRbe5fBcKbgz8inzmi8w9CpNhYL9GkHyRp1iimk01BVwyXKmIad30LvJ1w7fe9Kbl7e+olnI1b4pmlM1Ez39lStXD9KIHrf7hUkfW8sU05UIRBJlAcYjJMrCr6fg/6giCLOh56eolgBg2ix41BXdxQ1NpxPnT9/BEzY4I824lJlbPP22cwT8y7p1PPGVIHL1gB4N6RqVCCwba8PXuxRjQEWRWRkIs9+H6gYaIaInFA==\"",
+  "digest": "SHA-256=XVeQopy+iTtvfh0lqM8ZLgd4I3P9NkUT3ra/ZEM0Dl0=",
+  "user-agent": "snac/2.94; +https://snac.localhost.localdomain/",
+  "content-length": "924"
+ },
+ "activity": {
+  "@context": "https://www.w3.org/ns/activitystreams",
+  "type": "Undo",
+  "id": "https://snac.localhost.localdomain/alice/l/c2a0bb366918a2840b792d6b8fe2dd6f/Undo_1789474357.810117",
+  "actor": "https://snac.localhost.localdomain/alice",
+  "published": "2026-09-15T12:12:37Z",
+  "object": {
+   "@context": "https://www.w3.org/ns/activitystreams",
+   "type": "Like",
+   "id": "https://snac.localhost.localdomain/alice/l/c2a0bb366918a2840b792d6b8fe2dd6f",
+   "actor": "https://snac.localhost.localdomain/alice",
+   "object": "https://localhost.localdomain:57077/objects/note-1789474348628638017",
+   "to": [
+    "https://www.w3.org/ns/activitystreams#Public",
+    "https://localhost.localdomain:57077/actors/alice"
+   ]
+  },
+  "to": [
+   "https://www.w3.org/ns/activitystreams#Public",
+   "https://localhost.localdomain:57077/actors/alice"
+  ]
+ },
+ "signature": "ok",
+ "raw": "{\n    \"@context\": \"https://www.w3.org/ns/activitystreams\",\n    \"type\": \"Undo\",\n    \"id\": \"https://snac.localhost.localdomain/alice/l/c2a0bb366918a2840b792d6b8fe2dd6f/Undo_1789474357.810117\",\n    \"actor\": \"https://snac.localhost.localdomain/alice\",\n    \"published\": \"2026-09-15T12:12:37Z\",\n    \"object\": {\n        \"@context\": \"https://www.w3.org/ns/activitystreams\",\n        \"type\": \"Like\",\n        \"id\": \"https://snac.localhost.localdomain/alice/l/c2a0bb366918a2840b792d6b8fe2dd6f\",\n        \"actor\": \"https://snac.localhost.localdomain/alice\",\n        \"object\": \"https://localhost.localdomain:57077/objects/note-1789474348628638017\",\n        \"to\": [\n            \"https://www.w3.org/ns/activitystreams#Public\",\n            \"https://localhost.localdomain:57077/actors/alice\"\n        ]\n    },\n    \"to\": [\n        \"https://www.w3.org/ns/activitystreams#Public\",\n        \"https://localhost.localdomain:57077/actors/alice\"\n    ]\n}"
+}

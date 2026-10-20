@@ -1,0 +1,41 @@
+{
+ "t": 1789474220.8150015,
+ "path": "/inbox",
+ "headers": {
+  "host": "localhost.localdomain:36135",
+  "user-agent": "honksnonk/5.0; honk.localhost.localdomain",
+  "content-length": "1014",
+  "content-type": "application/ld+json; profile=\"https://www.w3.org/ns/activitystreams\"",
+  "date": "Tue, 15 Sep 2026 12:10:20 GMT",
+  "digest": "SHA-256=YCicyFv7cB1XCpL4uTs8iQrlDu2I/N0CLM8oM+80gJE=",
+  "signature": "keyId=\"https://honk.localhost.localdomain/u/carol#key\",algorithm=\"rsa-sha256\",headers=\"(request-target) date host content-type digest\",signature=\"ZeFFAhxyEjYxNx/z28Zips8rbCCRqvcZlEm/S++1lFOlSGRhHJUjg2BXLNiFyh3X9yJs3jA5N1fea1zoEyBZU/js5m/eMlALJwBKh7AVKnLjVFd3wro62NgRV+nTurWG2iw+9leecX7PGSICz7TxSpmHaOHMnVokPzeyUrfncqJPE6OF2OFnIjkeroJlPwaa7eHgip5JEnkxB8Gu6sYXNE36hVOoPMoRCD+mVNd/Y16KGKS0ByaZ+y2jCZGLOiplfbMHHlx/aOvyPLjjQVQ8vEk6jymxz4UOjGe/0jJVwazgUjmO5PVC+lRvUnYx9UU2Bt2ZRDjUR6y5+itrwLzzyg==\"",
+  "accept-encoding": "gzip"
+ },
+ "activity": {
+  "@context": "https://www.w3.org/ns/activitystreams",
+  "actor": "https://honk.localhost.localdomain/u/carol",
+  "cc": [
+   "https://honk.localhost.localdomain/u/carol/followers"
+  ],
+  "id": "https://honk.localhost.localdomain/u/carol/honk/6ND31X95RD98x88LFcPJ",
+  "object": {
+   "attributedTo": "https://honk.localhost.localdomain/u/carol",
+   "cc": [
+    "https://honk.localhost.localdomain/u/carol/followers"
+   ],
+   "content": "<p>hello corpus-honk-1789474220761803307</p>\n",
+   "context": "data:,electrichonkytonk-X1Y6RP4DTZ9W8R6CHP",
+   "conversation": "data:,electrichonkytonk-X1Y6RP4DTZ9W8R6CHP",
+   "id": "https://honk.localhost.localdomain/u/carol/h/P3Lp13XNwd6R6M628Q",
+   "published": "2026-09-15T12:10:20Z",
+   "to": "https://www.w3.org/ns/activitystreams#Public",
+   "type": "Note",
+   "url": "https://honk.localhost.localdomain/u/carol/h/P3Lp13XNwd6R6M628Q"
+  },
+  "published": "2026-09-15T12:10:20Z",
+  "to": "https://www.w3.org/ns/activitystreams#Public",
+  "type": "Create"
+ },
+ "signature": "ok-host-without-port",
+ "raw": "{\n  \"@context\": \"https://www.w3.org/ns/activitystreams\",\n  \"actor\": \"https://honk.localhost.localdomain/u/carol\",\n  \"cc\": [\n    \"https://honk.localhost.localdomain/u/carol/followers\"\n  ],\n  \"id\": \"https://honk.localhost.localdomain/u/carol/honk/6ND31X95RD98x88LFcPJ\",\n  \"object\": {\n    \"attributedTo\": \"https://honk.localhost.localdomain/u/carol\",\n    \"cc\": [\n      \"https://honk.localhost.localdomain/u/carol/followers\"\n    ],\n    \"content\": \"<p>hello corpus-honk-1789474220761803307</p>\\n\",\n    \"context\": \"data:,electrichonkytonk-X1Y6RP4DTZ9W8R6CHP\",\n    \"conversation\": \"data:,electrichonkytonk-X1Y6RP4DTZ9W8R6CHP\",\n    \"id\": \"https://honk.localhost.localdomain/u/carol/h/P3Lp13XNwd6R6M628Q\",\n    \"published\": \"2026-09-15T12:10:20Z\",\n    \"to\": \"https://www.w3.org/ns/activitystreams#Public\",\n    \"type\": \"Note\",\n    \"url\": \"https://honk.localhost.localdomain/u/carol/h/P3Lp13XNwd6R6M628Q\"\n  },\n  \"published\": \"2026-09-15T12:10:20Z\",\n  \"to\": \"https://www.w3.org/ns/activitystreams#Public\",\n  \"type\": \"Create\"\n}\n"
+}

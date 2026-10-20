@@ -1,0 +1,265 @@
+[
+ {
+  "t": 1789474220.1394286,
+  "label": "login",
+  "method": "POST",
+  "path": "/dologin",
+  "request_headers": {
+   "Content-Type": "application/x-www-form-urlencoded",
+   "Host": "honk.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": "username=carol&password=carol-smoke-password&gettoken=1",
+  "status": 200,
+  "response_headers": {
+   "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; report-uri /csp-violation",
+   "Date": "Tue, 15 Sep 2026 12:10:20 GMT",
+   "Content-Length": "32",
+   "Content-Type": "text/plain; charset=utf-8"
+  },
+  "response": "9b0d8226baaf94ff114e6fee68d30b44"
+ },
+ {
+  "t": 1789474220.1842084,
+  "label": "webfinger",
+  "method": "GET",
+  "path": "/.well-known/webfinger?resource=acct:carol@honk.localhost.localdomain",
+  "request_headers": {
+   "Accept": "application/jrd+json",
+   "Host": "honk.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": null,
+  "status": 200,
+  "response_headers": {
+   "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; report-uri /csp-violation",
+   "Content-Type": "application/jrd+json",
+   "Date": "Tue, 15 Sep 2026 12:10:20 GMT",
+   "Content-Length": "279"
+  },
+  "response": {
+   "aliases": [
+    "https://honk.localhost.localdomain/u/carol"
+   ],
+   "links": [
+    {
+     "href": "https://honk.localhost.localdomain/u/carol",
+     "rel": "self",
+     "type": "application/activity+json"
+    }
+   ],
+   "subject": "acct:carol@honk.localhost.localdomain"
+  }
+ },
+ {
+  "t": 1789474220.2295535,
+  "label": "actor",
+  "method": "GET",
+  "path": "/u/carol",
+  "request_headers": {
+   "Accept": "application/activity+json",
+   "Host": "honk.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": null,
+  "status": 200,
+  "response_headers": {
+   "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; report-uri /csp-violation",
+   "Content-Type": "application/ld+json; profile=\"https://www.w3.org/ns/activitystreams\"",
+   "Date": "Tue, 15 Sep 2026 12:10:20 GMT",
+   "Content-Length": "1448"
+  },
+  "response": {
+   "@context": [
+    "https://www.w3.org/ns/activitystreams",
+    "https://w3id.org/security/v1"
+   ],
+   "chatKeyV0": "QIq6sNXE0J06r/9HGtc6tzU5D405uvXzilmeE1ShzXk=",
+   "followers": "https://honk.localhost.localdomain/u/carol/followers",
+   "following": "https://honk.localhost.localdomain/u/carol/following",
+   "icon": {
+    "mediaType": "image/png",
+    "type": "Image",
+    "url": "https://honk.localhost.localdomain/a?a=https%3A%2F%2Fhonk.localhost.localdomain%2Fu%2Fcarol"
+   },
+   "id": "https://honk.localhost.localdomain/u/carol",
+   "inbox": "https://honk.localhost.localdomain/u/carol/inbox",
+   "name": "carol",
+   "outbox": "https://honk.localhost.localdomain/u/carol/outbox",
+   "preferredUsername": "carol",
+   "publicKey": {
+    "id": "https://honk.localhost.localdomain/u/carol#key",
+    "owner": "https://honk.localhost.localdomain/u/carol",
+    "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAszZ8YylLbSl4noncdipQ\nBavGtofKqCcffOKZrax3ks5Zqa6hVqwr6O7I9zIaD+E/wY5bZoUCSBgw7YG7CZZe\nNiLPM3PvpXstpYPllI/WOkKVVG0OoqgueNXWg4hJ9x/gh9ZIfuZrUSvJuxTnLP+B\n0UuxFSWhjB8gqZgdRbZeWrjIK6V9hmuVYQMCtI+It9ppfbMUha2sajRYozl7ea6t\nUO7Ou9Bze8NfXt4aTt5+m+3SOVqwFbFRyABVCYPmaKdyi1Fqf+bAhndgS+yx8bgv\n4INmAeV7qU22jLtg7lH0OsJcKX1+2ko+0TNml6VwzOsvNgnNcXtClyP9CwE8BYCd\nRwIDAQAB\n-----END PUBLIC KEY-----\n"
+   },
+   "summary": "<p>what about me?",
+   "type": "Person",
+   "url": "https://honk.localhost.localdomain/u/carol"
+  }
+ },
+ {
+  "t": 1789474220.5613954,
+  "label": "follow",
+  "method": "POST",
+  "path": "/api",
+  "request_headers": {
+   "Content-Type": "application/x-www-form-urlencoded",
+   "Host": "honk.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": "token=9b0d8226baaf94ff114e6fee68d30b44&action=savehonker&url=https%3A%2F%2Flocalhost.localdomain%3A36135%2Factors%2Falice&name=alice&flavor=presub",
+  "status": 200,
+  "response_headers": {
+   "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; report-uri /csp-violation",
+   "Date": "Tue, 15 Sep 2026 12:10:20 GMT",
+   "Content-Length": "1",
+   "Content-Type": "text/plain; charset=utf-8"
+  },
+  "response": 2
+ },
+ {
+  "t": 1789474220.8201942,
+  "label": "post",
+  "method": "POST",
+  "path": "/api",
+  "request_headers": {
+   "Content-Type": "application/x-www-form-urlencoded",
+   "Host": "honk.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": "token=9b0d8226baaf94ff114e6fee68d30b44&action=honk&noise=hello+corpus-honk-1789474220761803307&format=markdown",
+  "status": 200,
+  "response_headers": {
+   "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; report-uri /csp-violation",
+   "Date": "Tue, 15 Sep 2026 12:10:20 GMT",
+   "Content-Length": "63",
+   "Content-Type": "text/plain; charset=utf-8"
+  },
+  "response": "https://honk.localhost.localdomain/u/carol/h/P3Lp13XNwd6R6M628Q"
+ },
+ {
+  "t": 1789474222.8888025,
+  "label": "reply",
+  "method": "POST",
+  "path": "/api",
+  "request_headers": {
+   "Content-Type": "application/x-www-form-urlencoded",
+   "Host": "honk.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": "token=9b0d8226baaf94ff114e6fee68d30b44&action=honk&noise=reply+corpus-honk-1789474220761803307&format=markdown&rid=https%3A%2F%2Flocalhost.localdomain%3A36135%2Fobjects%2Fnote-1789474220820266324",
+  "status": 200,
+  "response_headers": {
+   "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; report-uri /csp-violation",
+   "Date": "Tue, 15 Sep 2026 12:10:22 GMT",
+   "Content-Length": "63",
+   "Content-Type": "text/plain; charset=utf-8"
+  },
+  "response": "https://honk.localhost.localdomain/u/carol/h/cK7ZH9TwsyWDCX8CCL"
+ },
+ {
+  "t": 1789474223.1477044,
+  "label": "bonk",
+  "method": "POST",
+  "path": "/api",
+  "request_headers": {
+   "Content-Type": "application/x-www-form-urlencoded",
+   "Host": "honk.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": "token=9b0d8226baaf94ff114e6fee68d30b44&action=zonkit&wherefore=bonk&what=https%3A%2F%2Flocalhost.localdomain%3A36135%2Fobjects%2Fnote-1789474220820266324",
+  "status": 200,
+  "response_headers": {
+   "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; report-uri /csp-violation",
+   "Date": "Tue, 15 Sep 2026 12:10:23 GMT",
+   "Content-Length": "0"
+  },
+  "response": ""
+ },
+ {
+  "t": 1789474223.4048195,
+  "label": "delete",
+  "method": "POST",
+  "path": "/api",
+  "request_headers": {
+   "Content-Type": "application/x-www-form-urlencoded",
+   "Host": "honk.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": "token=9b0d8226baaf94ff114e6fee68d30b44&action=zonkit&wherefore=zonk&what=https%3A%2F%2Fhonk.localhost.localdomain%2Fu%2Fcarol%2Fh%2FP3Lp13XNwd6R6M628Q",
+  "status": 200,
+  "response_headers": {
+   "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; report-uri /csp-violation",
+   "Date": "Tue, 15 Sep 2026 12:10:23 GMT",
+   "Content-Length": "0"
+  },
+  "response": ""
+ },
+ {
+  "t": 1789474223.661833,
+  "label": "gethonks",
+  "method": "POST",
+  "path": "/api",
+  "request_headers": {
+   "Content-Type": "application/x-www-form-urlencoded",
+   "Host": "honk.localhost.localdomain",
+   "User-Agent": "stabbypossum-smoke/1"
+  },
+  "request_body": "token=9b0d8226baaf94ff114e6fee68d30b44&action=gethonks&page=home&after=0",
+  "status": 200,
+  "response_headers": {
+   "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; report-uri /csp-violation",
+   "Date": "Tue, 15 Sep 2026 12:10:23 GMT",
+   "Content-Length": "1443",
+   "Content-Type": "text/plain; charset=utf-8"
+  },
+  "response": {
+   "chatcount": 0,
+   "honks": [
+    {
+     "ID": 2,
+     "UserID": 1,
+     "Username": "alice",
+     "What": "honked",
+     "Honker": "https://localhost.localdomain:36135/actors/alice",
+     "Handle": "alice@localhost.localdomain:36135",
+     "Handles": "@alice@localhost.localdomain:36135",
+     "Oonker": "",
+     "Oondle": "",
+     "XID": "https://localhost.localdomain:36135/objects/note-1789474220820266324",
+     "RID": "",
+     "Date": "2026-09-15T12:10:20Z",
+     "URL": "https://localhost.localdomain:36135/objects/note-1789474220820266324",
+     "Noise": "<p>note from the stub corpus-honk-1789474220761803307</p>\n",
+     "Precis": "",
+     "Format": "html",
+     "Convoy": "https://localhost.localdomain:36135/objects/note-1789474220820266324",
+     "Audience": [
+      "https://www.w3.org/ns/activitystreams#Public",
+      "https://localhost.localdomain:36135/followers/alice",
+      "https://localhost.localdomain:36135/actors/alice"
+     ],
+     "Public": true,
+     "Whofore": 0,
+     "Replies": null,
+     "Flags": 2,
+     "HTPrecis": "",
+     "HTML": "<p>note from the stub corpus-honk-1789474220761803307</p>\n",
+     "Style": "",
+     "Open": "open",
+     "Donks": null,
+     "Onts": null,
+     "Place": null,
+     "Time": null,
+     "Link": "",
+     "Mentions": null,
+     "Badonks": null,
+     "SeeAlso": "",
+     "Onties": "",
+     "LegalName": ""
+    }
+   ],
+   "mecount": 0
+  }
+ }
+]

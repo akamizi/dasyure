@@ -1,0 +1,30 @@
+{
+ "t": 1789474223.1651325,
+ "path": "/inbox",
+ "headers": {
+  "host": "localhost.localdomain:36135",
+  "user-agent": "honksnonk/5.0; honk.localhost.localdomain",
+  "content-length": "611",
+  "content-type": "application/ld+json; profile=\"https://www.w3.org/ns/activitystreams\"",
+  "date": "Tue, 15 Sep 2026 12:10:23 GMT",
+  "digest": "SHA-256=nMc9txOc3VCce9KCZNJ4k8rjZTVnzA0I012aa3FUgI8=",
+  "signature": "keyId=\"https://honk.localhost.localdomain/u/carol#key\",algorithm=\"rsa-sha256\",headers=\"(request-target) date host content-type digest\",signature=\"lpC1hKcYxIH2lVlLDnkeCkQ7QLLPvGE576pwdlJwyfR+uMEtuw6OPXwhaxkjG5/zL6yaXwTKsfH59rrfh1wqetdnjMmPSOWAnBbR/hJdGZ+IiGMpY+qYKjE+rAAYHvUfA1fp1p0SP+Ll8tHb2ni1uX9H1HGupQ+4DrRXZjpiW/Coq24Ev+q7l8p2bsIshk0Jx5zP6BjCBFwrCCIBw6gDrOg5xtGGq99LGR9V+C2zt8TUYqwWzHzT/Jvmh8SB4GxjiW0NaH6JLGo4V+nRmtHmBZ1ZrvIzgL330/DPDPfvAPG2Rph3pSwGdRzxQi+k/4S5otnPYhm7YlP0qlkg9AvqZg==\"",
+  "accept-encoding": "gzip"
+ },
+ "activity": {
+  "@context": "https://www.w3.org/ns/activitystreams",
+  "actor": "https://honk.localhost.localdomain/u/carol",
+  "cc": [
+   "https://localhost.localdomain:36135/actors/alice",
+   "https://honk.localhost.localdomain/u/carol/followers"
+  ],
+  "context": "https://localhost.localdomain:36135/objects/note-1789474220820266324",
+  "id": "https://honk.localhost.localdomain/u/carol/bonk/R23s8Nvh964Qz25j91Ww",
+  "object": "https://localhost.localdomain:36135/objects/note-1789474220820266324",
+  "published": "2026-09-15T12:10:23Z",
+  "to": "https://www.w3.org/ns/activitystreams#Public",
+  "type": "Announce"
+ },
+ "signature": "ok-host-without-port",
+ "raw": "{\n  \"@context\": \"https://www.w3.org/ns/activitystreams\",\n  \"actor\": \"https://honk.localhost.localdomain/u/carol\",\n  \"cc\": [\n    \"https://localhost.localdomain:36135/actors/alice\",\n    \"https://honk.localhost.localdomain/u/carol/followers\"\n  ],\n  \"context\": \"https://localhost.localdomain:36135/objects/note-1789474220820266324\",\n  \"id\": \"https://honk.localhost.localdomain/u/carol/bonk/R23s8Nvh964Qz25j91Ww\",\n  \"object\": \"https://localhost.localdomain:36135/objects/note-1789474220820266324\",\n  \"published\": \"2026-09-15T12:10:23Z\",\n  \"to\": \"https://www.w3.org/ns/activitystreams#Public\",\n  \"type\": \"Announce\"\n}\n"
+}

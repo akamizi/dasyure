@@ -1,0 +1,1403 @@
++ docker build -f Dockerfile.spark -t stabbypossum:spark-check-amd64 .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.spark
+#1 transferring dockerfile: 811B done
+#1 DONE 0.0s
+
+#2 resolve image config for docker-image://docker.io/docker/dockerfile:1
+#2 DONE 0.8s
+
+#3 docker-image://docker.io/docker/dockerfile:1@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32
+#3 CACHED
+
+#4 [internal] load metadata for docker.io/******/stabbypossum-builder:spark-v1-amd64
+#4 DONE 0.0s
+
+#5 [internal] load .dockerignore
+#5 transferring context: 306B done
+#5 DONE 0.0s
+
+#6 [1/3] FROM docker.io/******/stabbypossum-builder:spark-v1-amd64
+#6 DONE 0.0s
+
+#7 [internal] load build context
+#7 transferring context: 20.24MB 0.6s done
+#7 DONE 0.7s
+
+#6 [1/3] FROM docker.io/******/stabbypossum-builder:spark-v1-amd64
+#6 CACHED
+
+#8 [2/3] COPY . .
+#8 DONE 0.8s
+
+#9 [3/3] RUN native_gprbuild="$(find /root/.local/share/alire/toolchains -type f       -path '*/bin/gprbuild' -print -quit)"  && native_gnatmake="$(find /root/.local/share/alire/toolchains -type f       -path '*/bin/gnatmake' -print -quit)"  && test -n "${native_gprbuild}"  && test -n "${native_gnatmake}"  && PATH="$(dirname "${native_gprbuild}"):$(dirname "${native_gnatmake}"):/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"       "${native_gprbuild}" -P /src/spool_v2_policy_tests.gpr -p -j2  && /src/bin/stabbypossum_spool_v2_policy_selftest  && gnatprove -P /src/spark_helpers.gpr       -j2       --mode=prove       --level=2       --report=fail       --checks-as-errors
+#9 0.449 Setup
+#9 0.449    [mkdir]        object directory for project Spool_V2_Policy_Tests
+#9 0.449    [mkdir]        exec directory for project Spool_V2_Policy_Tests
+#9 0.450 Compile
+#9 0.450    [Ada]          stabbypossum_spool_v2_policy_selftest.adb
+#9 0.642    [Ada]          stabbypossum_delete_evidence_helpers.adb
+#9 0.643    [Ada]          stabbypossum_fs_helpers.adb
+#9 0.685    [Ada]          stabbypossum_instance_policy_helpers.adb
+#9 0.753    [Ada]          stabbypossum_json_lexical_helpers.adb
+#9 0.756    [Ada]          stabbypossum_local_delivery_emission_helpers.adb
+#9 0.795    [Ada]          stabbypossum_local_delivery_helpers.adb
+#9 0.816    [Ada]          stabbypossum_queue_worker_helpers.adb
+#9 0.878    [Ada]          stabbypossum_requested_content_helpers.adb
+#9 0.906    [Ada]          stabbypossum_sanitization_helpers.adb
+#9 0.965    [Ada]          stabbypossum_spool_envelope_helpers.adb
+#9 0.997    [Ada]          stabbypossum_spool_helpers.adb
+#9 1.105    [Ada]          stabbypossum_string_helpers.adb
+#9 1.377 Bind
+#9 1.377    [gprbind]      stabbypossum_spool_v2_policy_selftest.bexch
+#9 1.380    [Ada]          stabbypossum_spool_v2_policy_selftest.ali
+#9 1.444 Link
+#9 1.444    [link]         stabbypossum_spool_v2_policy_selftest.adb
+#9 1.692 Phase 1 of 2: generation of Global contracts ...
+#9 2.325 Phase 2 of 2: flow analysis and proof ...
+#9 449.4 Summary logged in /src/obj/spark/gnatprove/gnatprove.out
+#9 DONE 449.5s
+
+#10 exporting to image
+#10 exporting layers
+#10 exporting layers 0.8s done
+#10 writing image sha256:1e3589480065e6dc73f4d8648de891195756134f7cf12af353137efcf00b0967 done
+#10 naming to docker.io/library/stabbypossum:spark-check-amd64 0.0s done
+#10 DONE 0.8s
++ docker build --build-arg STABBYPOSSUM_BUILD="$DRONE_COMMIT_SHA" -f Dockerfile.amd64 -t "******/stabbypossum:3ee2f149a743bd3182c9654fa7f1458a558bcc56-amd64" -t ******/stabbypossum:latest .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.amd64
+#1 transferring dockerfile: 2.30kB done
+#1 DONE 0.0s
+
+#2 resolve image config for docker-image://docker.io/docker/dockerfile:1
+#2 DONE 0.7s
+
+#3 docker-image://docker.io/docker/dockerfile:1@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32
+#3 CACHED
+
+#4 [internal] load metadata for docker.io/library/debian:12
+#4 DONE 0.0s
+
+#5 [internal] load metadata for docker.io/******/stabbypossum-builder:app-v1-amd64
+#5 DONE 0.0s
+
+#6 [internal] load .dockerignore
+#6 transferring context: 306B done
+#6 DONE 0.0s
+
+#7 [build 1/6] FROM docker.io/******/stabbypossum-builder:app-v1-amd64
+#7 DONE 0.0s
+
+#8 [runtime 1/6] FROM docker.io/library/debian:12
+#8 CACHED
+
+#9 [internal] load build context
+#9 transferring context: 497.90kB 0.2s done
+#9 DONE 0.2s
+
+#10 [runtime 2/6] RUN apt-get update  && apt-get install -y --no-install-recommends       ca-certificates       curl       libgnat-12       libjansson4 libmicrohttpd12 libcurl4 libxml2       libmagickwand-6.q16-6       libssl3       net-tools       procps  && rm -rf /var/lib/apt/lists/*  && groupadd --system --gid 10001 stabbypossum  && useradd --system --uid 10001 --gid stabbypossum       --home-dir /var/lib/stabbypossum --no-create-home       --shell /usr/sbin/nologin stabbypossum
+#10 ...
+
+#11 [build 2/6] RUN test "$(uname -m)" = "x86_64"
+#11 CACHED
+
+#12 [build 3/6] WORKDIR /src
+#12 CACHED
+
+#13 [build 4/6] RUN apt-get update  && apt-get install -y --no-install-recommends libmagickwand-6.q16-6 libjansson-dev libmicrohttpd-dev libcurl4-openssl-dev libxml2-dev  && rm -rf /var/lib/apt/lists/*
+#13 CACHED
+
+#10 [runtime 2/6] RUN apt-get update  && apt-get install -y --no-install-recommends       ca-certificates       curl       libgnat-12       libjansson4 libmicrohttpd12 libcurl4 libxml2       libmagickwand-6.q16-6       libssl3       net-tools       procps  && rm -rf /var/lib/apt/lists/*  && groupadd --system --gid 10001 stabbypossum  && useradd --system --uid 10001 --gid stabbypossum       --home-dir /var/lib/stabbypossum --no-create-home       --shell /usr/sbin/nologin stabbypossum
+#10 0.424 Get:1 http://deb.debian.org/debian bookworm InRelease [151 kB]
+#10 0.492 Get:2 http://deb.debian.org/debian bookworm-updates InRelease [55.4 kB]
+#10 0.514 Get:3 http://deb.debian.org/debian-security bookworm-security InRelease [34.8 kB]
+#10 0.556 Get:4 http://deb.debian.org/debian bookworm/main amd64 Packages [8790 kB]
+#10 ...
+
+#14 [build 5/6] COPY . .
+#14 DONE 0.8s
+
+#10 [runtime 2/6] RUN apt-get update  && apt-get install -y --no-install-recommends       ca-certificates       curl       libgnat-12       libjansson4 libmicrohttpd12 libcurl4 libxml2       libmagickwand-6.q16-6       libssl3       net-tools       procps  && rm -rf /var/lib/apt/lists/*  && groupadd --system --gid 10001 stabbypossum  && useradd --system --uid 10001 --gid stabbypossum       --home-dir /var/lib/stabbypossum --no-create-home       --shell /usr/sbin/nologin stabbypossum
+#10 1.117 Get:5 http://deb.debian.org/debian bookworm-updates/main amd64 Packages [6924 B]
+#10 1.117 Get:6 http://deb.debian.org/debian-security bookworm-security/main amd64 Packages [338 kB]
+#10 1.959 Fetched 9376 kB in 2s (5810 kB/s)
+#10 1.959 Reading package lists...
+#10 2.442 Reading package lists...
+#10 2.973 Building dependency tree...
+#10 3.116 Reading state information...
+#10 3.316 The following additional packages will be installed:
+#10 3.316   fontconfig-config fonts-dejavu-core imagemagick-6-common libaom3 libbrotli1
+#10 3.316   libbsd0 libdav1d6 libde265-0 libdeflate0 libexpat1 libfftw3-double3
+#10 3.317   libfontconfig1 libfreetype6 libglib2.0-0 libgomp1 libgssapi-krb5-2 libheif1
+#10 3.317   libicu72 libjbig0 libjpeg62-turbo libk5crypto3 libkeyutils1 libkrb5-3
+#10 3.317   libkrb5support0 liblcms2-2 libldap-2.5-0 liblerc4 liblqr-1-0 libltdl7
+#10 3.317   libmagickcore-6.q16-6 libncursesw6 libnghttp2-14 libnuma1 libopenjp2-7
+#10 3.317   libpng16-16 libproc2-0 libpsl5 librtmp1 libsasl2-2 libsasl2-modules-db
+#10 3.317   libssh2-1 libtiff6 libwebp7 libwebpdemux2 libwebpmux3 libx11-6 libx11-data
+#10 3.317   libx265-199 libxau6 libxcb1 libxdmcp6 libxext6 openssl
+#10 3.319 Suggested packages:
+#10 3.319   libfftw3-bin libfftw3-dev low-memory-monitor krb5-doc krb5-user
+#10 3.319   liblcms2-utils libmagickcore-6.q16-6-extra
+#10 3.319 Recommended packages:
+#10 3.319   libglib2.0-data shared-mime-info xdg-user-dirs krb5-locales libldap-common
+#10 3.319   ghostscript gsfonts libgpm2 publicsuffix libsasl2-modules psmisc
+#10 3.659 The following NEW packages will be installed:
+#10 3.659   ca-certificates curl fontconfig-config fonts-dejavu-core
+#10 3.659   imagemagick-6-common libaom3 libbrotli1 libbsd0 libcurl4 libdav1d6
+#10 3.659   libde265-0 libdeflate0 libexpat1 libfftw3-double3 libfontconfig1
+#10 3.659   libfreetype6 libglib2.0-0 libgnat-12 libgomp1 libgssapi-krb5-2 libheif1
+#10 3.659   libicu72 libjansson4 libjbig0 libjpeg62-turbo libk5crypto3 libkeyutils1
+#10 3.659   libkrb5-3 libkrb5support0 liblcms2-2 libldap-2.5-0 liblerc4 liblqr-1-0
+#10 3.659   libltdl7 libmagickcore-6.q16-6 libmagickwand-6.q16-6 libmicrohttpd12
+#10 3.659   libncursesw6 libnghttp2-14 libnuma1 libopenjp2-7 libpng16-16 libproc2-0
+#10 3.660   libpsl5 librtmp1 libsasl2-2 libsasl2-modules-db libssh2-1 libssl3 libtiff6
+#10 3.660   libwebp7 libwebpdemux2 libwebpmux3 libx11-6 libx11-data libx265-199 libxau6
+#10 3.660   libxcb1 libxdmcp6 libxext6 libxml2 net-tools openssl procps
+#10 3.747 0 upgraded, 64 newly installed, 0 to remove and 1 not upgraded.
+#10 3.747 Need to get 33.1 MB of archives.
+#10 3.747 After this operation, 118 MB of additional disk space will be used.
+#10 3.747 Get:1 http://deb.debian.org/debian bookworm/main amd64 libgomp1 amd64 12.2.0-14+deb12u1 [116 kB]
+#10 3.804 Get:2 http://deb.debian.org/debian bookworm/main amd64 libfftw3-double3 amd64 3.3.10-1 [776 kB]
+#10 3.851 Get:3 http://deb.debian.org/debian-security bookworm-security/main amd64 libexpat1 amd64 2.5.0-1+deb12u3 [104 kB]
+#10 3.852 Get:4 http://deb.debian.org/debian bookworm/main amd64 libbrotli1 amd64 1.0.9-2+b6 [275 kB]
+#10 3.898 Get:5 http://deb.debian.org/debian bookworm/main amd64 libpng16-16 amd64 1.6.39-2+deb12u5 [277 kB]
+#10 3.905 Get:6 http://deb.debian.org/debian bookworm/main amd64 libfreetype6 amd64 2.12.1+dfsg-5+deb12u4 [398 kB]
+#10 3.908 Get:7 http://deb.debian.org/debian bookworm/main amd64 fonts-dejavu-core all 2.37-6 [1068 kB]
+#10 3.917 Get:8 http://deb.debian.org/debian bookworm/main amd64 fontconfig-config amd64 2.14.1-4 [315 kB]
+#10 3.921 Get:9 http://deb.debian.org/debian bookworm/main amd64 libfontconfig1 amd64 2.14.1-4 [386 kB]
+#10 3.928 Get:10 http://deb.debian.org/debian-security bookworm-security/main amd64 libaom3 amd64 3.6.0-1+deb12u3 [1851 kB]
+#10 3.985 Get:11 http://deb.debian.org/debian bookworm/main amd64 libdav1d6 amd64 1.0.0-2+deb12u1 [513 kB]
+#10 4.004 Get:12 http://deb.debian.org/debian bookworm/main amd64 libde265-0 amd64 1.0.11-1+deb12u2 [185 kB]
+#10 4.014 Get:13 http://deb.debian.org/debian bookworm/main amd64 libnuma1 amd64 2.0.16-1 [21.0 kB]
+#10 4.014 Get:14 http://deb.debian.org/debian bookworm/main amd64 libx265-199 amd64 3.5-2+b1 [1150 kB]
+#10 4.019 Get:15 http://deb.debian.org/debian bookworm/main amd64 libheif1 amd64 1.15.1-1+deb12u1 [215 kB]
+#10 4.020 Get:16 http://deb.debian.org/debian bookworm/main amd64 libjbig0 amd64 2.1-6.1 [31.7 kB]
+#10 4.021 Get:17 http://deb.debian.org/debian bookworm/main amd64 libjpeg62-turbo amd64 1:2.1.5-2 [166 kB]
+#10 4.021 Get:18 http://deb.debian.org/debian bookworm/main amd64 liblcms2-2 amd64 2.14-2+deb12u1 [154 kB]
+#10 4.022 Get:19 http://deb.debian.org/debian bookworm/main amd64 libglib2.0-0 amd64 2.74.6-2+deb12u9 [1403 kB]
+#10 4.038 Get:20 http://deb.debian.org/debian bookworm/main amd64 liblqr-1-0 amd64 0.4.2-2.1 [29.1 kB]
+#10 4.060 Get:21 http://deb.debian.org/debian bookworm/main amd64 libltdl7 amd64 2.4.7-7~deb12u1 [393 kB]
+#10 4.065 Get:22 http://deb.debian.org/debian bookworm/main amd64 libopenjp2-7 amd64 2.5.0-2+deb12u3 [189 kB]
+#10 4.066 Get:23 http://deb.debian.org/debian bookworm/main amd64 libdeflate0 amd64 1.14-1 [61.4 kB]
+#10 4.178 Get:24 http://deb.debian.org/debian bookworm/main amd64 liblerc4 amd64 4.0.0+ds-2 [170 kB]
+#10 4.186 Get:25 http://deb.debian.org/debian bookworm/main amd64 libwebp7 amd64 1.2.4-0.2+deb12u1 [286 kB]
+#10 4.187 Get:26 http://deb.debian.org/debian bookworm/main amd64 libtiff6 amd64 4.5.0-6+deb12u4 [316 kB]
+#10 4.189 Get:27 http://deb.debian.org/debian bookworm/main amd64 libwebpdemux2 amd64 1.2.4-0.2+deb12u1 [99.4 kB]
+#10 4.190 Get:28 http://deb.debian.org/debian bookworm/main amd64 libwebpmux3 amd64 1.2.4-0.2+deb12u1 [109 kB]
+#10 4.190 Get:29 http://deb.debian.org/debian bookworm/main amd64 libxau6 amd64 1:1.0.9-1 [19.7 kB]
+#10 4.191 Get:30 http://deb.debian.org/debian bookworm/main amd64 libbsd0 amd64 0.11.7-2 [117 kB]
+#10 4.191 Get:31 http://deb.debian.org/debian bookworm/main amd64 libxdmcp6 amd64 1:1.1.2-3 [26.3 kB]
+#10 4.192 Get:32 http://deb.debian.org/debian bookworm/main amd64 libxcb1 amd64 1.15-1 [144 kB]
+#10 4.193 Get:33 http://deb.debian.org/debian bookworm/main amd64 libx11-data all 2:1.8.4-2+deb12u2 [292 kB]
+#10 4.209 Get:34 http://deb.debian.org/debian bookworm/main amd64 libx11-6 amd64 2:1.8.4-2+deb12u2 [760 kB]
+#10 4.224 Get:35 http://deb.debian.org/debian bookworm/main amd64 libxext6 amd64 2:1.3.4-1+b1 [52.9 kB]
+#10 4.227 Get:36 http://deb.debian.org/debian bookworm/main amd64 libicu72 amd64 72.1-3+deb12u1 [9376 kB]
+#10 4.359 Get:37 http://deb.debian.org/debian bookworm/main amd64 libxml2 amd64 2.9.14+dfsg-1.3~deb12u6 [689 kB]
+#10 4.367 Get:38 http://deb.debian.org/debian-security bookworm-security/main amd64 imagemagick-6-common all 8:6.9.11.60+dfsg-1.6+deb12u13 [175 kB]
+#10 4.422 Get:39 http://deb.debian.org/debian-security bookworm-security/main amd64 libmagickcore-6.q16-6 amd64 8:6.9.11.60+dfsg-1.6+deb12u13 [1806 kB]
+#10 4.447 Get:40 http://deb.debian.org/debian-security bookworm-security/main amd64 libmagickwand-6.q16-6 amd64 8:6.9.11.60+dfsg-1.6+deb12u13 [417 kB]
+#10 4.448 Get:41 http://deb.debian.org/debian bookworm/main amd64 libncursesw6 amd64 6.4-4 [134 kB]
+#10 4.449 Get:42 http://deb.debian.org/debian bookworm/main amd64 libproc2-0 amd64 2:4.0.2-3 [62.8 kB]
+#10 4.449 Get:43 http://deb.debian.org/debian bookworm/main amd64 procps amd64 2:4.0.2-3 [709 kB]
+#10 4.465 Get:44 http://deb.debian.org/debian bookworm/main amd64 libssl3 amd64 3.0.20-1~deb12u2 [2036 kB]
+#10 4.484 Get:45 http://deb.debian.org/debian bookworm/main amd64 openssl amd64 3.0.20-1~deb12u2 [1439 kB]
+#10 4.499 Get:46 http://deb.debian.org/debian-security bookworm-security/main amd64 ca-certificates all 20250419~deb12u1 [162 kB]
+#10 4.500 Get:47 http://deb.debian.org/debian bookworm/main amd64 libkrb5support0 amd64 1.20.1-2+deb12u5 [33.2 kB]
+#10 4.500 Get:48 http://deb.debian.org/debian bookworm/main amd64 libk5crypto3 amd64 1.20.1-2+deb12u5 [79.7 kB]
+#10 4.501 Get:49 http://deb.debian.org/debian bookworm/main amd64 libkeyutils1 amd64 1.6.3-2 [8808 B]
+#10 4.501 Get:50 http://deb.debian.org/debian bookworm/main amd64 libkrb5-3 amd64 1.20.1-2+deb12u5 [332 kB]
+#10 4.504 Get:51 http://deb.debian.org/debian bookworm/main amd64 libgssapi-krb5-2 amd64 1.20.1-2+deb12u5 [135 kB]
+#10 4.506 Get:52 http://deb.debian.org/debian bookworm/main amd64 libsasl2-modules-db amd64 2.1.28+dfsg-10 [20.3 kB]
+#10 4.508 Get:53 http://deb.debian.org/debian bookworm/main amd64 libsasl2-2 amd64 2.1.28+dfsg-10 [59.7 kB]
+#10 4.508 Get:54 http://deb.debian.org/debian bookworm/main amd64 libldap-2.5-0 amd64 2.5.13+dfsg-5 [183 kB]
+#10 4.520 Get:55 http://deb.debian.org/debian bookworm/main amd64 libnghttp2-14 amd64 1.52.0-1+deb12u3 [72.4 kB]
+#10 4.522 Get:56 http://deb.debian.org/debian bookworm/main amd64 libpsl5 amd64 0.21.2-1 [58.7 kB]
+#10 4.525 Get:57 http://deb.debian.org/debian bookworm/main amd64 librtmp1 amd64 2.4+20151223.gitfa8646d.1-2+b2 [60.8 kB]
+#10 4.526 Get:58 http://deb.debian.org/debian-security bookworm-security/main amd64 libssh2-1 amd64 1.10.0-3+deb12u1 [176 kB]
+#10 4.528 Get:59 http://deb.debian.org/debian bookworm/main amd64 libcurl4 amd64 7.88.1-10+deb12u15 [392 kB]
+#10 4.537 Get:60 http://deb.debian.org/debian bookworm/main amd64 curl amd64 7.88.1-10+deb12u15 [316 kB]
+#10 4.566 Get:61 http://deb.debian.org/debian bookworm/main amd64 libgnat-12 amd64 12.2.0-14+deb12u1 [1266 kB]
+#10 4.576 Get:62 http://deb.debian.org/debian bookworm/main amd64 libjansson4 amd64 2.14-2 [40.8 kB]
+#10 4.576 Get:63 http://deb.debian.org/debian bookworm/main amd64 libmicrohttpd12 amd64 0.9.75-6 [119 kB]
+#10 4.577 Get:64 http://deb.debian.org/debian bookworm/main amd64 net-tools amd64 2.10-0.1+deb12u2 [243 kB]
+#10 4.695 debconf: delaying package configuration, since apt-utils is not installed
+#10 4.724 Fetched 33.1 MB in 1s (36.4 MB/s)
+#10 4.764 Selecting previously unselected package libgomp1:amd64.
+#10 4.764 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 6096 files and directories currently installed.)
+#10 4.771 Preparing to unpack .../00-libgomp1_12.2.0-14+deb12u1_amd64.deb ...
+#10 4.789 Unpacking libgomp1:amd64 (12.2.0-14+deb12u1) ...
+#10 4.870 Selecting previously unselected package libfftw3-double3:amd64.
+#10 4.871 Preparing to unpack .../01-libfftw3-double3_3.3.10-1_amd64.deb ...
+#10 4.880 Unpacking libfftw3-double3:amd64 (3.3.10-1) ...
+#10 5.012 Selecting previously unselected package libexpat1:amd64.
+#10 5.013 Preparing to unpack .../02-libexpat1_2.5.0-1+deb12u3_amd64.deb ...
+#10 5.023 Unpacking libexpat1:amd64 (2.5.0-1+deb12u3) ...
+#10 5.103 Selecting previously unselected package libbrotli1:amd64.
+#10 5.105 Preparing to unpack .../03-libbrotli1_1.0.9-2+b6_amd64.deb ...
+#10 5.114 Unpacking libbrotli1:amd64 (1.0.9-2+b6) ...
+#10 5.206 Selecting previously unselected package libpng16-16:amd64.
+#10 5.207 Preparing to unpack .../04-libpng16-16_1.6.39-2+deb12u5_amd64.deb ...
+#10 5.216 Unpacking libpng16-16:amd64 (1.6.39-2+deb12u5) ...
+#10 5.314 Selecting previously unselected package libfreetype6:amd64.
+#10 5.315 Preparing to unpack .../05-libfreetype6_2.12.1+dfsg-5+deb12u4_amd64.deb ...
+#10 5.324 Unpacking libfreetype6:amd64 (2.12.1+dfsg-5+deb12u4) ...
+#10 5.413 Selecting previously unselected package fonts-dejavu-core.
+#10 5.414 Preparing to unpack .../06-fonts-dejavu-core_2.37-6_all.deb ...
+#10 5.423 Unpacking fonts-dejavu-core (2.37-6) ...
+#10 5.591 Selecting previously unselected package fontconfig-config.
+#10 5.592 Preparing to unpack .../07-fontconfig-config_2.14.1-4_amd64.deb ...
+#10 5.711 Unpacking fontconfig-config (2.14.1-4) ...
+#10 5.801 Selecting previously unselected package libfontconfig1:amd64.
+#10 5.802 Preparing to unpack .../08-libfontconfig1_2.14.1-4_amd64.deb ...
+#10 5.812 Unpacking libfontconfig1:amd64 (2.14.1-4) ...
+#10 5.899 Selecting previously unselected package libaom3:amd64.
+#10 5.900 Preparing to unpack .../09-libaom3_3.6.0-1+deb12u3_amd64.deb ...
+#10 5.910 Unpacking libaom3:amd64 (3.6.0-1+deb12u3) ...
+#10 6.108 Selecting previously unselected package libdav1d6:amd64.
+#10 6.110 Preparing to unpack .../10-libdav1d6_1.0.0-2+deb12u1_amd64.deb ...
+#10 6.119 Unpacking libdav1d6:amd64 (1.0.0-2+deb12u1) ...
+#10 6.227 Selecting previously unselected package libde265-0:amd64.
+#10 6.229 Preparing to unpack .../11-libde265-0_1.0.11-1+deb12u2_amd64.deb ...
+#10 6.238 Unpacking libde265-0:amd64 (1.0.11-1+deb12u2) ...
+#10 6.334 Selecting previously unselected package libnuma1:amd64.
+#10 6.335 Preparing to unpack .../12-libnuma1_2.0.16-1_amd64.deb ...
+#10 6.345 Unpacking libnuma1:amd64 (2.0.16-1) ...
+#10 6.415 Selecting previously unselected package libx265-199:amd64.
+#10 6.416 Preparing to unpack .../13-libx265-199_3.5-2+b1_amd64.deb ...
+#10 6.426 Unpacking libx265-199:amd64 (3.5-2+b1) ...
+#10 6.589 Selecting previously unselected package libheif1:amd64.
+#10 6.591 Preparing to unpack .../14-libheif1_1.15.1-1+deb12u1_amd64.deb ...
+#10 6.600 Unpacking libheif1:amd64 (1.15.1-1+deb12u1) ...
+#10 6.692 Selecting previously unselected package libjbig0:amd64.
+#10 6.694 Preparing to unpack .../15-libjbig0_2.1-6.1_amd64.deb ...
+#10 6.703 Unpacking libjbig0:amd64 (2.1-6.1) ...
+#10 6.779 Selecting previously unselected package libjpeg62-turbo:amd64.
+#10 6.781 Preparing to unpack .../16-libjpeg62-turbo_1%3a2.1.5-2_amd64.deb ...
+#10 6.790 Unpacking libjpeg62-turbo:amd64 (1:2.1.5-2) ...
+#10 6.879 Selecting previously unselected package liblcms2-2:amd64.
+#10 6.881 Preparing to unpack .../17-liblcms2-2_2.14-2+deb12u1_amd64.deb ...
+#10 6.890 Unpacking liblcms2-2:amd64 (2.14-2+deb12u1) ...
+#10 6.988 Selecting previously unselected package libglib2.0-0:amd64.
+#10 6.989 Preparing to unpack .../18-libglib2.0-0_2.74.6-2+deb12u9_amd64.deb ...
+#10 6.999 Unpacking libglib2.0-0:amd64 (2.74.6-2+deb12u9) ...
+#10 7.164 Selecting previously unselected package liblqr-1-0:amd64.
+#10 7.166 Preparing to unpack .../19-liblqr-1-0_0.4.2-2.1_amd64.deb ...
+#10 7.175 Unpacking liblqr-1-0:amd64 (0.4.2-2.1) ...
+#10 7.245 Selecting previously unselected package libltdl7:amd64.
+#10 7.247 Preparing to unpack .../20-libltdl7_2.4.7-7~deb12u1_amd64.deb ...
+#10 7.256 Unpacking libltdl7:amd64 (2.4.7-7~deb12u1) ...
+#10 7.336 Selecting previously unselected package libopenjp2-7:amd64.
+#10 7.338 Preparing to unpack .../21-libopenjp2-7_2.5.0-2+deb12u3_amd64.deb ...
+#10 7.348 Unpacking libopenjp2-7:amd64 (2.5.0-2+deb12u3) ...
+#10 7.434 Selecting previously unselected package libdeflate0:amd64.
+#10 7.435 Preparing to unpack .../22-libdeflate0_1.14-1_amd64.deb ...
+#10 7.445 Unpacking libdeflate0:amd64 (1.14-1) ...
+#10 7.523 Selecting previously unselected package liblerc4:amd64.
+#10 7.525 Preparing to unpack .../23-liblerc4_4.0.0+ds-2_amd64.deb ...
+#10 7.534 Unpacking liblerc4:amd64 (4.0.0+ds-2) ...
+#10 7.617 Selecting previously unselected package libwebp7:amd64.
+#10 7.618 Preparing to unpack .../24-libwebp7_1.2.4-0.2+deb12u1_amd64.deb ...
+#10 7.627 Unpacking libwebp7:amd64 (1.2.4-0.2+deb12u1) ...
+#10 7.719 Selecting previously unselected package libtiff6:amd64.
+#10 7.720 Preparing to unpack .../25-libtiff6_4.5.0-6+deb12u4_amd64.deb ...
+#10 7.729 Unpacking libtiff6:amd64 (4.5.0-6+deb12u4) ...
+#10 7.822 Selecting previously unselected package libwebpdemux2:amd64.
+#10 7.825 Preparing to unpack .../26-libwebpdemux2_1.2.4-0.2+deb12u1_amd64.deb ...
+#10 7.835 Unpacking libwebpdemux2:amd64 (1.2.4-0.2+deb12u1) ...
+#10 7.907 Selecting previously unselected package libwebpmux3:amd64.
+#10 7.908 Preparing to unpack .../27-libwebpmux3_1.2.4-0.2+deb12u1_amd64.deb ...
+#10 7.916 Unpacking libwebpmux3:amd64 (1.2.4-0.2+deb12u1) ...
+#10 7.986 Selecting previously unselected package libxau6:amd64.
+#10 7.987 Preparing to unpack .../28-libxau6_1%3a1.0.9-1_amd64.deb ...
+#10 7.996 Unpacking libxau6:amd64 (1:1.0.9-1) ...
+#10 8.098 Selecting previously unselected package libbsd0:amd64.
+#10 8.099 Preparing to unpack .../29-libbsd0_0.11.7-2_amd64.deb ...
+#10 8.109 Unpacking libbsd0:amd64 (0.11.7-2) ...
+#10 8.181 Selecting previously unselected package libxdmcp6:amd64.
+#10 8.182 Preparing to unpack .../30-libxdmcp6_1%3a1.1.2-3_amd64.deb ...
+#10 8.191 Unpacking libxdmcp6:amd64 (1:1.1.2-3) ...
+#10 8.258 Selecting previously unselected package libxcb1:amd64.
+#10 8.259 Preparing to unpack .../31-libxcb1_1.15-1_amd64.deb ...
+#10 8.268 Unpacking libxcb1:amd64 (1.15-1) ...
+#10 8.326 Selecting previously unselected package libx11-data.
+#10 8.327 Preparing to unpack .../32-libx11-data_2%3a1.8.4-2+deb12u2_all.deb ...
+#10 8.336 Unpacking libx11-data (2:1.8.4-2+deb12u2) ...
+#10 8.443 Selecting previously unselected package libx11-6:amd64.
+#10 8.444 Preparing to unpack .../33-libx11-6_2%3a1.8.4-2+deb12u2_amd64.deb ...
+#10 8.454 Unpacking libx11-6:amd64 (2:1.8.4-2+deb12u2) ...
+#10 8.568 Selecting previously unselected package libxext6:amd64.
+#10 8.569 Preparing to unpack .../34-libxext6_2%3a1.3.4-1+b1_amd64.deb ...
+#10 8.579 Unpacking libxext6:amd64 (2:1.3.4-1+b1) ...
+#10 8.646 Selecting previously unselected package libicu72:amd64.
+#10 8.647 Preparing to unpack .../35-libicu72_72.1-3+deb12u1_amd64.deb ...
+#10 8.657 Unpacking libicu72:amd64 (72.1-3+deb12u1) ...
+#10 9.305 Selecting previously unselected package libxml2:amd64.
+#10 9.305 Preparing to unpack .../36-libxml2_2.9.14+dfsg-1.3~deb12u6_amd64.deb ...
+#10 9.321 Unpacking libxml2:amd64 (2.9.14+dfsg-1.3~deb12u6) ...
+#10 9.481 Selecting previously unselected package imagemagick-6-common.
+#10 9.482 Preparing to unpack .../37-imagemagick-6-common_8%3a6.9.11.60+dfsg-1.6+deb12u13_all.deb ...
+#10 9.494 Unpacking imagemagick-6-common (8:6.9.11.60+dfsg-1.6+deb12u13) ...
+#10 9.622 Selecting previously unselected package libmagickcore-6.q16-6:amd64.
+#10 9.623 Preparing to unpack .../38-libmagickcore-6.q16-6_8%3a6.9.11.60+dfsg-1.6+deb12u13_amd64.deb ...
+#10 9.632 Unpacking libmagickcore-6.q16-6:amd64 (8:6.9.11.60+dfsg-1.6+deb12u13) ...
+#10 9.948 Selecting previously unselected package libmagickwand-6.q16-6:amd64.
+#10 9.950 Preparing to unpack .../39-libmagickwand-6.q16-6_8%3a6.9.11.60+dfsg-1.6+deb12u13_amd64.deb ...
+#10 9.959 Unpacking libmagickwand-6.q16-6:amd64 (8:6.9.11.60+dfsg-1.6+deb12u13) ...
+#10 10.11 Selecting previously unselected package libncursesw6:amd64.
+#10 10.11 Preparing to unpack .../40-libncursesw6_6.4-4_amd64.deb ...
+#10 10.13 Unpacking libncursesw6:amd64 (6.4-4) ...
+#10 10.21 Selecting previously unselected package libproc2-0:amd64.
+#10 10.21 Preparing to unpack .../41-libproc2-0_2%3a4.0.2-3_amd64.deb ...
+#10 10.22 Unpacking libproc2-0:amd64 (2:4.0.2-3) ...
+#10 10.33 Selecting previously unselected package procps.
+#10 10.33 Preparing to unpack .../42-procps_2%3a4.0.2-3_amd64.deb ...
+#10 10.36 Unpacking procps (2:4.0.2-3) ...
+#10 10.57 Selecting previously unselected package libssl3:amd64.
+#10 10.57 Preparing to unpack .../43-libssl3_3.0.20-1~deb12u2_amd64.deb ...
+#10 10.58 Unpacking libssl3:amd64 (3.0.20-1~deb12u2) ...
+#10 10.87 Selecting previously unselected package openssl.
+#10 10.87 Preparing to unpack .../44-openssl_3.0.20-1~deb12u2_amd64.deb ...
+#10 10.89 Unpacking openssl (3.0.20-1~deb12u2) ...
+#10 ...
+
+#15 [build 6/6] RUN echo "Building with gprbuild jobs=$(nproc)"  && GIT_CONFIG_COUNT=1     GIT_CONFIG_KEY_0=http.version     GIT_CONFIG_VALUE_0=HTTP/1.1     alr -n build --release -- -j"$(nproc)"  && alr -n exec -- gprbuild -P spool_v2_phase_three_tests.gpr       -p -j"$(nproc)"  && /src/bin/stabbypossum_spool_v2_phase_three_selftest  && /src/bin/stabbypossum_spool_v2_envelope_selftest  && /src/bin/stabbypossum_spool_v2_envelope_boundary_selftest  && phase_three_root="$(mktemp -d /tmp/stabbypossum-phase-three.XXXXXX)"  && /src/bin/stabbypossum_local_delivery_phase_three_selftest       "${phase_three_root}"  && strip /src/bin/stabbypossum
+#15 0.223 Building with gprbuild jobs=4
+#15 0.242 Note: Deploying utilada=2.5.0...
+#15 2.480 Note: Deploying keystoreada=1.3.3...
+#15 7.729 Note: Building stabbypossum=0.1.0-dev/stabbypossum.gpr...
+#15 8.061 Setup
+#15 8.061    [mkdir]        object directory for project UtilAda_Core
+#15 8.062    [mkdir]        library directory for project UtilAda_Core
+#15 8.063    [mkdir]        object directory for project UtilAda_Sys
+#15 8.063    [mkdir]        library directory for project UtilAda_Sys
+#15 8.064    [mkdir]        object directory for project KeystoreAda
+#15 8.064    [mkdir]        library directory for project KeystoreAda
+#15 8.065    [mkdir]        object directory for project JSON
+#15 8.065    [mkdir]        exec directory for project Stabbypossum
+#15 8.072 Compile
+#15 8.072    [Ada]          stabbypossum.adb
+#15 8.072    [C]            jansson_bridge.c
+#15 8.074    [Ada]          util-systems-types.ads
+#15 8.076    [Ada]          util-systems-constants.ads
+#15 8.116    [Ada]          util-systems-os.ads
+#15 8.130    [Ada]          util-properties-basic.adb
+#15 8.154    [Ada]          util-properties-discrete.adb
+#15 8.169    [Ada]          util-properties-bundles.adb
+#15 8.433    [Ada]          util-properties.adb
+#15 8.541    [Ada]          util-log-loggers.adb
+#15 9.190    [Ada]          util-log-locations.adb
+#15 9.202    [Ada]          util-log-appenders-rolling_files.adb
+#15 9.436    [Ada]          util-log.adb
+#15 9.599    [Ada]          util-log-appenders.adb
+#15 10.06    [Ada]          util-log-appenders-consoles.adb
+#15 10.06    [Ada]          util-log-appenders-factories.adb
+#15 10.13    [Ada]          util-log-appenders-files.adb
+#15 ...
+
+#10 [runtime 2/6] RUN apt-get update  && apt-get install -y --no-install-recommends       ca-certificates       curl       libgnat-12       libjansson4 libmicrohttpd12 libcurl4 libxml2       libmagickwand-6.q16-6       libssl3       net-tools       procps  && rm -rf /var/lib/apt/lists/*  && groupadd --system --gid 10001 stabbypossum  && useradd --system --uid 10001 --gid stabbypossum       --home-dir /var/lib/stabbypossum --no-create-home       --shell /usr/sbin/nologin stabbypossum
+#10 11.15 Selecting previously unselected package ca-certificates.
+#10 11.15 Preparing to unpack .../45-ca-certificates_20250419~deb12u1_all.deb ...
+#10 11.16 Unpacking ca-certificates (20250419~deb12u1) ...
+#10 11.32 Selecting previously unselected package libkrb5support0:amd64.
+#10 11.32 Preparing to unpack .../46-libkrb5support0_1.20.1-2+deb12u5_amd64.deb ...
+#10 11.33 Unpacking libkrb5support0:amd64 (1.20.1-2+deb12u5) ...
+#10 11.41 Selecting previously unselected package libk5crypto3:amd64.
+#10 11.41 Preparing to unpack .../47-libk5crypto3_1.20.1-2+deb12u5_amd64.deb ...
+#10 11.42 Unpacking libk5crypto3:amd64 (1.20.1-2+deb12u5) ...
+#10 11.53 Selecting previously unselected package libkeyutils1:amd64.
+#10 11.53 Preparing to unpack .../48-libkeyutils1_1.6.3-2_amd64.deb ...
+#10 11.54 Unpacking libkeyutils1:amd64 (1.6.3-2) ...
+#10 11.63 Selecting previously unselected package libkrb5-3:amd64.
+#10 11.63 Preparing to unpack .../49-libkrb5-3_1.20.1-2+deb12u5_amd64.deb ...
+#10 11.64 Unpacking libkrb5-3:amd64 (1.20.1-2+deb12u5) ...
+#10 11.80 Selecting previously unselected package libgssapi-krb5-2:amd64.
+#10 11.80 Preparing to unpack .../50-libgssapi-krb5-2_1.20.1-2+deb12u5_amd64.deb ...
+#10 11.81 Unpacking libgssapi-krb5-2:amd64 (1.20.1-2+deb12u5) ...
+#10 11.90 Selecting previously unselected package libsasl2-modules-db:amd64.
+#10 11.90 Preparing to unpack .../51-libsasl2-modules-db_2.1.28+dfsg-10_amd64.deb ...
+#10 11.91 Unpacking libsasl2-modules-db:amd64 (2.1.28+dfsg-10) ...
+#10 12.01 Selecting previously unselected package libsasl2-2:amd64.
+#10 12.02 Preparing to unpack .../52-libsasl2-2_2.1.28+dfsg-10_amd64.deb ...
+#10 12.03 Unpacking libsasl2-2:amd64 (2.1.28+dfsg-10) ...
+#10 12.16 Selecting previously unselected package libldap-2.5-0:amd64.
+#10 12.16 Preparing to unpack .../53-libldap-2.5-0_2.5.13+dfsg-5_amd64.deb ...
+#10 12.17 Unpacking libldap-2.5-0:amd64 (2.5.13+dfsg-5) ...
+#10 12.29 Selecting previously unselected package libnghttp2-14:amd64.
+#10 12.29 Preparing to unpack .../54-libnghttp2-14_1.52.0-1+deb12u3_amd64.deb ...
+#10 12.30 Unpacking libnghttp2-14:amd64 (1.52.0-1+deb12u3) ...
+#10 12.41 Selecting previously unselected package libpsl5:amd64.
+#10 12.41 Preparing to unpack .../55-libpsl5_0.21.2-1_amd64.deb ...
+#10 12.42 Unpacking libpsl5:amd64 (0.21.2-1) ...
+#10 12.52 Selecting previously unselected package librtmp1:amd64.
+#10 12.52 Preparing to unpack .../56-librtmp1_2.4+20151223.gitfa8646d.1-2+b2_amd64.deb ...
+#10 12.54 Unpacking librtmp1:amd64 (2.4+20151223.gitfa8646d.1-2+b2) ...
+#10 12.65 Selecting previously unselected package libssh2-1:amd64.
+#10 12.65 Preparing to unpack .../57-libssh2-1_1.10.0-3+deb12u1_amd64.deb ...
+#10 12.66 Unpacking libssh2-1:amd64 (1.10.0-3+deb12u1) ...
+#10 12.78 Selecting previously unselected package libcurl4:amd64.
+#10 12.78 Preparing to unpack .../58-libcurl4_7.88.1-10+deb12u15_amd64.deb ...
+#10 12.79 Unpacking libcurl4:amd64 (7.88.1-10+deb12u15) ...
+#10 12.90 Selecting previously unselected package curl.
+#10 12.90 Preparing to unpack .../59-curl_7.88.1-10+deb12u15_amd64.deb ...
+#10 12.91 Unpacking curl (7.88.1-10+deb12u15) ...
+#10 13.05 Selecting previously unselected package libgnat-12:amd64.
+#10 13.05 Preparing to unpack .../60-libgnat-12_12.2.0-14+deb12u1_amd64.deb ...
+#10 13.06 Unpacking libgnat-12:amd64 (12.2.0-14+deb12u1) ...
+#10 13.28 Selecting previously unselected package libjansson4:amd64.
+#10 13.29 Preparing to unpack .../61-libjansson4_2.14-2_amd64.deb ...
+#10 13.30 Unpacking libjansson4:amd64 (2.14-2) ...
+#10 13.41 Selecting previously unselected package libmicrohttpd12:amd64.
+#10 13.41 Preparing to unpack .../62-libmicrohttpd12_0.9.75-6_amd64.deb ...
+#10 13.42 Unpacking libmicrohttpd12:amd64 (0.9.75-6) ...
+#10 13.51 Selecting previously unselected package net-tools.
+#10 13.51 Preparing to unpack .../63-net-tools_2.10-0.1+deb12u2_amd64.deb ...
+#10 13.52 Unpacking net-tools (2.10-0.1+deb12u2) ...
+#10 13.63 Setting up libexpat1:amd64 (2.5.0-1+deb12u3) ...
+#10 13.66 Setting up liblcms2-2:amd64 (2.14-2+deb12u1) ...
+#10 13.69 Setting up libaom3:amd64 (3.6.0-1+deb12u3) ...
+#10 13.72 Setting up libxau6:amd64 (1:1.0.9-1) ...
+#10 13.75 Setting up net-tools (2.10-0.1+deb12u2) ...
+#10 13.77 Setting up imagemagick-6-common (8:6.9.11.60+dfsg-1.6+deb12u13) ...
+#10 13.94 Setting up libkeyutils1:amd64 (1.6.3-2) ...
+#10 13.97 Setting up libpsl5:amd64 (0.21.2-1) ...
+#10 13.99 Setting up libicu72:amd64 (72.1-3+deb12u1) ...
+#10 14.02 Setting up liblerc4:amd64 (4.0.0+ds-2) ...
+#10 14.05 Setting up libglib2.0-0:amd64 (2.74.6-2+deb12u9) ...
+#10 14.07 No schema files found: doing nothing.
+#10 14.09 Setting up libbrotli1:amd64 (1.0.9-2+b6) ...
+#10 14.12 Setting up libssl3:amd64 (3.0.20-1~deb12u2) ...
+#10 14.15 Setting up libnghttp2-14:amd64 (1.52.0-1+deb12u3) ...
+#10 14.18 Setting up libdeflate0:amd64 (1.14-1) ...
+#10 14.21 Setting up libgomp1:amd64 (12.2.0-14+deb12u1) ...
+#10 14.23 Setting up libjbig0:amd64 (2.1-6.1) ...
+#10 14.27 Setting up libmicrohttpd12:amd64 (0.9.75-6) ...
+#10 14.29 Setting up libjansson4:amd64 (2.14-2) ...
+#10 14.32 Setting up libkrb5support0:amd64 (1.20.1-2+deb12u5) ...
+#10 14.35 Setting up libsasl2-modules-db:amd64 (2.1.28+dfsg-10) ...
+#10 14.38 Setting up libjpeg62-turbo:amd64 (1:2.1.5-2) ...
+#10 14.41 Setting up libx11-data (2:1.8.4-2+deb12u2) ...
+#10 14.44 Setting up librtmp1:amd64 (2.4+20151223.gitfa8646d.1-2+b2) ...
+#10 14.46 Setting up libproc2-0:amd64 (2:4.0.2-3) ...
+#10 14.49 Setting up libgnat-12:amd64 (12.2.0-14+deb12u1) ...
+#10 14.52 Setting up libpng16-16:amd64 (1.6.39-2+deb12u5) ...
+#10 14.55 Setting up fonts-dejavu-core (2.37-6) ...
+#10 14.69 Setting up libncursesw6:amd64 (6.4-4) ...
+#10 14.71 Setting up libk5crypto3:amd64 (1.20.1-2+deb12u5) ...
+#10 14.75 Setting up libdav1d6:amd64 (1.0.0-2+deb12u1) ...
+#10 14.77 Setting up libltdl7:amd64 (2.4.7-7~deb12u1) ...
+#10 14.80 Setting up libfftw3-double3:amd64 (3.3.10-1) ...
+#10 14.83 Setting up libsasl2-2:amd64 (2.1.28+dfsg-10) ...
+#10 14.86 Setting up libwebp7:amd64 (1.2.4-0.2+deb12u1) ...
+#10 14.89 Setting up libnuma1:amd64 (2.0.16-1) ...
+#10 14.91 Setting up liblqr-1-0:amd64 (0.4.2-2.1) ...
+#10 14.95 Setting up libtiff6:amd64 (4.5.0-6+deb12u4) ...
+#10 14.98 Setting up procps (2:4.0.2-3) ...
+#10 15.07 Setting up libopenjp2-7:amd64 (2.5.0-2+deb12u3) ...
+#10 15.09 Setting up libssh2-1:amd64 (1.10.0-3+deb12u1) ...
+#10 15.12 Setting up libkrb5-3:amd64 (1.20.1-2+deb12u5) ...
+#10 15.15 Setting up libde265-0:amd64 (1.0.11-1+deb12u2) ...
+#10 15.18 Setting up openssl (3.0.20-1~deb12u2) ...
+#10 15.21 Setting up libwebpmux3:amd64 (1.2.4-0.2+deb12u1) ...
+#10 15.27 Setting up libbsd0:amd64 (0.11.7-2) ...
+#10 15.51 Setting up libxml2:amd64 (2.9.14+dfsg-1.3~deb12u6) ...
+#10 15.54 Setting up libxdmcp6:amd64 (1:1.1.2-3) ...
+#10 15.57 Setting up libxcb1:amd64 (1.15-1) ...
+#10 15.60 Setting up fontconfig-config (2.14.1-4) ...
+#10 15.95 Setting up libwebpdemux2:amd64 (1.2.4-0.2+deb12u1) ...
+#10 15.97 Setting up libldap-2.5-0:amd64 (2.5.13+dfsg-5) ...
+#10 16.00 Setting up ca-certificates (20250419~deb12u1) ...
+#10 17.44 Updating certificates in /etc/ssl/certs...
+#10 18.38 150 added, 0 removed; done.
+#10 18.43 Setting up libfreetype6:amd64 (2.12.1+dfsg-5+deb12u4) ...
+#10 18.46 Setting up libgssapi-krb5-2:amd64 (1.20.1-2+deb12u5) ...
+#10 18.49 Setting up libx265-199:amd64 (3.5-2+b1) ...
+#10 18.52 Setting up libcurl4:amd64 (7.88.1-10+deb12u15) ...
+#10 18.55 Setting up libx11-6:amd64 (2:1.8.4-2+deb12u2) ...
+#10 18.58 Setting up curl (7.88.1-10+deb12u15) ...
+#10 18.61 Setting up libfontconfig1:amd64 (2.14.1-4) ...
+#10 18.63 Setting up libheif1:amd64 (1.15.1-1+deb12u1) ...
+#10 18.66 Setting up libxext6:amd64 (2:1.3.4-1+b1) ...
+#10 18.69 Setting up libmagickcore-6.q16-6:amd64 (8:6.9.11.60+dfsg-1.6+deb12u13) ...
+#10 18.72 Setting up libmagickwand-6.q16-6:amd64 (8:6.9.11.60+dfsg-1.6+deb12u13) ...
+#10 18.75 Processing triggers for libc-bin (2.36-9+deb12u14) ...
+#10 18.79 Processing triggers for ca-certificates (20250419~deb12u1) ...
+#10 18.81 Updating certificates in /etc/ssl/certs...
+#10 19.86 0 added, 0 removed; done.
+#10 19.86 Running hooks in /etc/ca-certificates/update.d...
+#10 19.86 done.
+#10 20.01 useradd warning: stabbypossum's uid 10001 is greater than SYS_UID_MAX 999
+#10 DONE 20.2s
+
+#16 [runtime 3/6] WORKDIR /opt/stabbypossum
+#16 DONE 0.1s
+
+#15 [build 6/6] RUN echo "Building with gprbuild jobs=$(nproc)"  && GIT_CONFIG_COUNT=1     GIT_CONFIG_KEY_0=http.version     GIT_CONFIG_VALUE_0=HTTP/1.1     alr -n build --release -- -j"$(nproc)"  && alr -n exec -- gprbuild -P spool_v2_phase_three_tests.gpr       -p -j"$(nproc)"  && /src/bin/stabbypossum_spool_v2_phase_three_selftest  && /src/bin/stabbypossum_spool_v2_envelope_selftest  && /src/bin/stabbypossum_spool_v2_envelope_boundary_selftest  && phase_three_root="$(mktemp -d /tmp/stabbypossum-phase-three.XXXXXX)"  && /src/bin/stabbypossum_local_delivery_phase_three_selftest       "${phase_three_root}"  && strip /src/bin/stabbypossum
+#15 10.37    [Ada]          util-log-appenders-formatter.adb
+#15 10.50    [Ada]          util-files.adb
+#15 10.61    [Ada]          util-files-rolling.adb
+#15 10.72    [Ada]          util-events-channels.adb
+#15 10.96    [Ada]          util-events-timers.adb
+#15 11.26    [Ada]          util-events.adb
+#15 11.34    [Ada]          util-dates-simple_format.adb
+#15 11.42    [Ada]          util-dates-rfc7231.adb
+#15 11.43    [Ada]          util-dates-iso8601.adb
+#15 11.49    [Ada]          util-dates-formats.adb
+#15 11.63    [Ada]          util-dates.adb
+#15 11.70    [Ada]          util-commands-consoles-text.adb
+#15 11.72    [Ada]          util-commands-drivers.adb
+#15 11.91    [Ada]          util-commands-parsers.adb
+#15 12.12    [Ada]          util-commands-consoles.adb
+#15 12.13    [Ada]          util-commands.adb
+#15 12.23    [Ada]          util-commands-parsers-gnat_parser.adb
+#15 12.31    [Ada]          util-beans-objects.adb
+#15 12.50    [Ada]          util-beans-objects-vectors.adb
+#15 12.54    [Ada]          util-beans-objects-hash.adb
+#15 12.74    [Ada]          util-beans-factory.adb
+#15 13.48    [Ada]          util-beans-basic-lists.adb
+#15 13.67    [Ada]          util-beans-objects-to_access.adb
+#15 13.73    [Ada]          util-beans-objects-maps.adb
+#15 13.73    [Ada]          util-beans-objects-lists.adb
+#15 13.83    [Ada]          util-beans-basic.ads
+#15 14.05    [Ada]          util-beans-lists.ads
+#15 14.07    [Ada]          util-beans-basic-ranges.adb
+#15 14.07    [Ada]          util-beans-methods.ads
+#15 14.26    [Ada]          util-beans-objects-iterators.adb
+#15 14.26    [Ada]          util-beans-lists-strings.adb
+#15 14.61    [Ada]          util-beans-objects-records.adb
+#15 14.67    [Ada]          util-beans-objects-pairs.adb
+#15 14.78    [Ada]          util-beans-objects-time.adb
+#15 14.81    [Ada]          util-beans-objects-datasets.adb
+#15 14.91    [Ada]          util-beans-objects-enums.adb
+#15 15.08    [Ada]          util-beans.ads
+#15 15.10    [Ada]          util-beans-ranges.ads
+#15 15.19    [Ada]          util-systems.ads
+#15 15.23    [Ada]          util-texts-builders.adb
+#15 15.30    [Ada]          util-texts-formats.adb
+#15 15.32    [Ada]          util-texts-transforms.adb
+#15 15.33    [Ada]          util-texts-tokenizers.adb
+#15 15.36    [Ada]          util-texts.ads
+#15 15.37    [Ada]          util-strings-builders.ads
+#15 15.40    [Ada]          util-strings-builders-transforms.ads
+#15 15.67    [Ada]          util-strings-transforms.adb
+#15 15.69    [Ada]          util-strings-formats.adb
+#15 15.97    [Ada]          util-strings-vectors.ads
+#15 16.02    [Ada]          util-strings.adb
+#15 16.06    [Ada]          util-strings-tokenizers.ads
+#15 16.26    [Ada]          util-strings-sets.ads
+#15 17.04    [Ada]          util-strings-maps.ads
+#15 17.31    [Ada]          util-listeners.ads
+#15 17.50    [Ada]          util-listeners-lifecycles.adb
+#15 17.61    [Ada]          util-listeners-observers.adb
+#15 17.71    [Ada]          util-concurrent-counters.adb
+#15 17.75    [Ada]          util-concurrent-pools.adb
+#15 17.81    [Ada]          util-concurrent-locks.adb
+#15 17.81    [Ada]          util-concurrent.ads
+#15 17.83    [Ada]          util-concurrent-fifos.adb
+#15 17.89    [Ada]          util-concurrent-sequence_queues.adb
+#15 17.89    [Ada]          util-concurrent-copies.adb
+#15 17.93    [Ada]          util-concurrent-arrays.adb
+#15 17.94    [Ada]          util-executors.adb
+#15 17.95    [Ada]          util-algorithms.ads
+#15 17.99    [Ada]          util-nullables.ads
+#15 18.01    [Ada]          util-refs.adb
+#15 18.05    [Ada]          util-blobs.adb
+#15 18.10    [Ada]          util.ads
+#15 18.13    [Ada]          util-locales.adb
+#15 18.13    [Ada]          util-stacks.adb
+#15 18.20    [Ada]          util-systems-dlls.adb
+#15 18.21    [Ada]          util-processes-os.adb
+#15 18.30    [Ada]          util-streams-raw.adb
+#15 18.34    [Ada]          util-processes-tools.adb
+#15 18.45    [Ada]          util-processes.adb
+#15 18.63    [Ada]          util-http-headers.adb
+#15 18.67    [Ada]          util-http-parts.adb
+#15 18.97    [Ada]          util-http-clients.adb
+#15 19.01    [Ada]          util-http-mockups.adb
+#15 19.03    [Ada]          util-http-rest.adb
+#15 19.16    [Ada]          util-http-rest-rest_get_vector.adb
+#15 19.40 util-http-mockups.adb:123:07: (style) subprogram body has no previous spec
+#15 19.40    [Ada]          util-mail.adb
+#15 19.51    [Ada]          util-http-mimes.adb
+#15 19.52    [Ada]          util-http-cookies.adb
+#15 19.56    [Ada]          util-http-clients-mockups.adb
+#15 19.60    [Ada]          util-http.adb
+#15 19.68    [Ada]          util-http-tools.adb
+#15 19.79    [Ada]          util-encoders-hmac-sha256.adb
+#15 19.86    [Ada]          util-encoders-uri.adb
+#15 19.91    [Ada]          util-encoders-kdf-pbkdf2.adb
+#15 19.94    [Ada]          util-encoders-hmac-sha1.adb
+#15 19.97    [Ada]          util-encoders.adb
+#15 19.97    [Ada]          util-encoders-hmac.ads
+#15 20.03    [Ada]          util-encoders-base16.adb
+#15 20.08    [Ada]          util-encoders-aes.adb
+#15 20.09    [Ada]          util-encoders-quoted_printable.adb
+#15 20.17    [Ada]          util-encoders-kdf.ads
+#15 20.20    [Ada]          util-encoders-sha1.adb
+#15 20.24    [Ada]          util-encoders-kdf-pbkdf2_hmac_sha256.ads
+#15 20.34    [Ada]          util-encoders-ecc.adb
+#15 20.34    [Ada]          util-encoders-sha256.adb
+#15 20.38    [Ada]          util-encoders-base64.adb
+#15 20.44    [Ada]          util-measures.adb
+#15 20.45    [Ada]          util-streams-base64.ads
+#15 20.56    [Ada]          util-streams-sockets.adb
+#15 20.73    [Ada]          util-streams-texts.adb
+#15 20.76    [Ada]          util-streams-buffered-encoders.adb
+#15 20.80    [Ada]          util-streams-buffered.adb
+#15 20.89    [Ada]          util-streams-base16.ads
+#15 20.93    [Ada]          util-streams-texts-tr.ads
+#15 20.94    [Ada]          util-streams-texts-wtr.ads
+#15 21.05    [Ada]          util-streams-files.adb
+#15 21.15    [Ada]          util-streams.adb
+#15 21.16    [Ada]          util-streams-pipes.adb
+#15 21.16    [Ada]          util-streams-aes.adb
+#15 21.19    [Ada]          util-properties-json.adb
+#15 21.25    [Ada]          util-beans-objects-readers.adb
+#15 21.39    [Ada]          util-properties-form.adb
+#15 21.49    [Ada]          util-serialize-io-csv.adb
+#15 21.68    [Ada]          util-serialize-io-form.adb
+#15 21.80    [Ada]          util-serialize-mappers-record_mapper.adb
+#15 21.86    [Ada]          util-serialize-io-json.adb
+#15 22.05    [Ada]          util-serialize-contexts.adb
+#15 22.17    [Ada]          util-serialize-tools.adb
+#15 22.29    [Ada]          util-serialize-mappers.adb
+#15 22.64    [Ada]          util-serialize-io.adb
+#15 22.73    [Ada]          util-serialize-mappers-vector_mapper.adb
+#15 22.80    [Ada]          util-serialize.ads
+#15 22.82    [Ada]          keystore-tools.adb
+#15 22.92    [Ada]          keystore-logs.adb
+#15 23.09    [Ada]          keystore-passwords-files.adb
+#15 23.12    [Ada]          keystore-keys.adb
+#15 23.25    [Ada]          keystore-files.adb
+#15 23.39    [Ada]          keystore-repository-workers.adb
+#15 23.62    [Ada]          keystore-repository-keys.adb
+#15 23.78    [Ada]          keystore-gpg.adb
+#15 24.17    [Ada]          keystore-io-refs.adb
+#15 24.29    [Ada]          keystore-marshallers.adb
+#15 24.29    [Ada]          keystore-passwords-input.adb
+#15 24.33    [Ada]          keystore-passwords-cmds.adb
+#15 24.49    [Ada]          keystore-io-files.adb
+#15 24.55    [Ada]          keystore-repository-data.adb
+#15 24.62    [Ada]          keystore-repository.adb
+#15 24.71    [Ada]          keystore-passwords-unsafe.adb
+#15 24.90    [Ada]          keystore-io.adb
+#15 25.24    [Ada]          keystore-containers.adb
+#15 25.40    [Ada]          keystore-passwords-keys.adb
+#15 25.65 keystore-passwords-keys.adb:53:42: warning: writable actual for "Key" overlaps with actual for "Result" [-gnatw.i]
+#15 25.65 keystore-passwords-keys.adb:53:48: warning: writable actual for "Data" overlaps with actual for "Result" [-gnatw.i]
+#15 25.65    [Ada]          keystore-passwords.adb
+#15 25.85    [Ada]          keystore-properties.adb
+#15 25.92    [Ada]          keystore-repository-entries.adb
+#15 26.41    [Ada]          keystore-buffers.adb
+#15 26.66    [Ada]          keystore-random.adb
+#15 26.75    [Ada]          keystore.adb
+#15 26.98    [Ada]          keystore-passwords-gpg.adb
+#15 27.14    [Ada]          keystore-io-headers.adb
+#15 27.32    [C]            xml_bridge.c
+#15 27.38    [C]            mhd_bridge.c
+#15 27.45    [C]            gzip_bridge.c
+#15 27.49    [C]            curl_bridge.c
+#15 27.61    [Ada]          stabbypossum_cli_spool_boundary.adb
+#15 27.73    [Ada]          stabbypossum_content_type_helpers.adb
+#15 27.85    [Ada]          stabbypossum_durable_spool.ads
+#15 27.86    [Ada]          stabbypossum_durable_spool-v2.adb
+#15 27.96    [Ada]          stabbypossum_emoji_content.adb
+#15 27.96    [Ada]          stabbypossum_form_helpers.adb
+#15 27.98 keystore.ads:347:25: warning: redundant conversion, "Container" is of type "Wallet'Class" [-gnatwr]
+#15 27.98    [Ada]          stabbypossum_fs.adb
+#15 28.17    [Ada]          stabbypossum_http.adb
+#15 29.44    [Ada]          stabbypossum_http_in_helpers.adb
+#15 29.73    [Ada]          stabbypossum_http_service.adb
+#15 30.23    [Ada]          stabbypossum_json.adb
+#15 30.41 stabbypossum_http_service.adb:26:111: (style) this line is too long
+#15 30.41 stabbypossum_http_service.adb:30:111: (style) this line is too long
+#15 30.41    [Ada]          stabbypossum_log.adb
+#15 30.94    [Ada]          stabbypossum_misc_format_helpers.adb
+#15 31.01    [Ada]          stabbypossum_number_format_helpers.adb
+#15 31.08    [Ada]          stabbypossum_queue.adb
+#15 31.25    [Ada]          stabbypossum_queue_worker_helpers.adb
+#15 31.36    [Ada]          stabbypossum_s2s_http.adb
+#15 31.38    [Ada]          stabbypossum_sanitizer_session.adb
+#15 34.46 stabbypossum_emoji_content.adb:659:111: (style) this line is too long
+#15 34.46 stabbypossum_emoji_content.adb:721:111: (style) this line is too long
+#15 34.46    [Ada]          stabbypossum_server_config.adb
+#15 35.03    [Ada]          stabbypossum_spool_envelope.adb
+#15 35.59    [Ada]          stabbypossum_spool_envelope_helpers.adb
+#15 36.07    [Ada]          stabbypossum_spool_sanitizer.adb
+#15 36.14    [Ada]          stabbypossum_spool_selftest.adb
+#15 36.90 stabbypossum_spool_sanitizer.adb:442:111: (style) this line is too long
+#15 36.90    [Ada]          stabbypossum_spool_v2_activation.adb
+#15 37.26 stabbypossum_spool_selftest.adb:193:111: (style) this line is too long
+#15 37.26 stabbypossum_spool_selftest.adb:195:111: (style) this line is too long
+#15 37.26 stabbypossum_spool_selftest.adb:278:111: (style) this line is too long
+#15 37.26 stabbypossum_spool_selftest.adb:279:111: (style) this line is too long
+#15 37.26 stabbypossum_spool_selftest.adb:282:111: (style) this line is too long
+#15 37.26 stabbypossum_spool_selftest.adb:283:111: (style) this line is too long
+#15 37.26 stabbypossum_spool_selftest.adb:284:111: (style) this line is too long
+#15 37.26 stabbypossum_spool_selftest.adb:285:111: (style) this line is too long
+#15 37.26 stabbypossum_spool_selftest.adb:289:111: (style) this line is too long
+#15 37.26    [Ada]          stabbypossum_spool_v2_runtime.adb
+#15 37.38    [Ada]          stabbypossum_spool_worker_session.adb
+#15 37.53    [Ada]          stabbypossum_storage.adb
+#15 40.67    [Ada]          stabbypossum_version.adb
+#15 40.96    [Ada]          stabbypossum_string_helpers.adb
+#15 41.34    [Ada]          stabbypossum_url_helpers.adb
+#15 41.89    [Ada]          stabbypossum_http_out_helpers.adb
+#15 42.11    [Ada]          stabbypossum_sanitization_helpers.adb
+#15 42.43    [Ada]          stabbypossum_spool_envelope-v2.adb
+#15 45.44 stabbypossum_spool_envelope-v2.adb:948:111: (style) this line is too long
+#15 45.44 stabbypossum_spool_envelope-v2.adb:949:111: (style) this line is too long
+#15 45.45    [Ada]          stabbypossum_spool_helpers.adb
+#15 46.40 stabbypossum_s2s_http.adb:314:111: (style) this line is too long
+#15 46.40 stabbypossum_s2s_http.adb:316:111: (style) this line is too long
+#15 46.40 stabbypossum_s2s_http.adb:1113:111: (style) this line is too long
+#15 46.40 stabbypossum_s2s_http.adb:1145:111: (style) this line is too long
+#15 46.40 stabbypossum_s2s_http.adb:1369:111: (style) this line is too long
+#15 46.40 stabbypossum_s2s_http.adb:1405:111: (style) this line is too long
+#15 46.40 stabbypossum_s2s_http.adb:2003:111: (style) this line is too long
+#15 46.40 stabbypossum_s2s_http.adb:2063:111: (style) this line is too long
+#15 46.40 stabbypossum_s2s_http.adb:2566:111: (style) this line is too long
+#15 46.40 stabbypossum_s2s_http.adb:2690:111: (style) this line is too long
+#15 46.40 stabbypossum_s2s_http.adb:3040:111: (style) this line is too long
+#15 46.40 stabbypossum_s2s_http.adb:3042:111: (style) this line is too long
+#15 46.40 stabbypossum_s2s_http.adb:3274:111: (style) this line is too long
+#15 46.40    [Ada]          stabbypossum_spool_io.ads
+#15 46.43    [Ada]          stabbypossum_spool_io-v2.adb
+#15 46.67    [Ada]          stabbypossum_http_helpers.adb
+#15 46.93    [Ada]          stabbypossum_payload_limits_helpers.adb
+#15 46.97    [Ada]          stabbypossum_activitypub.adb
+#15 56.15 stabbypossum_activitypub.adb:487:111: (style) this line is too long
+#15 56.15 stabbypossum_activitypub.adb:932:111: (style) this line is too long
+#15 56.15    [Ada]          stabbypossum_authentication_helpers.adb
+#15 56.19    [Ada]          stabbypossum_c2s_congestion.adb
+#15 56.29    [Ada]          stabbypossum_c2s_congestion_helpers.adb
+#15 56.37    [Ada]          stabbypossum_http_compression.adb
+#15 57.15    [Ada]          stabbypossum_http_messages.adb
+#15 57.33    [Ada]          stabbypossum_http_response.adb
+#15 57.82    [Ada]          stabbypossum_http_strict.adb
+#15 58.03    [Ada]          stabbypossum_http_strict_helpers.adb
+#15 58.08    [Ada]          stabbypossum_mastoapi.adb
+#15 63.83 stabbypossum_storage.adb:578:111: (style) this line is too long
+#15 63.83 stabbypossum_storage.adb:2151:111: (style) this line is too long
+#15 63.83 stabbypossum_storage.adb:2759:111: (style) this line is too long
+#15 63.83 stabbypossum_storage.adb:4380:111: (style) this line is too long
+#15 63.83 stabbypossum_storage.adb:4443:111: (style) this line is too long
+#15 63.83 stabbypossum_storage.adb:4866:111: (style) this line is too long
+#15 63.83 stabbypossum_storage.adb:5566:111: (style) this line is too long
+#15 63.83 stabbypossum_storage.adb:5960:111: (style) this line is too long
+#15 63.83 stabbypossum_storage.adb:6678:111: (style) this line is too long
+#15 63.84    [Ada]          stabbypossum_mental_health.adb
+#15 64.06    [Ada]          stabbypossum_rate_limit.adb
+#15 64.82    [Ada]          stabbypossum_remote_emoji_helpers.adb
+#15 64.99    [Ada]          stabbypossum_request_auth.adb
+#15 65.61    [Ada]          stabbypossum_ui.adb
+#15 74.46 stabbypossum_spool_io-v2.adb:74:111: (style) this line is too long
+#15 74.46    [Ada]          stabbypossum_webfinger.adb
+#15 75.34    [Ada]          stabbypossum_http_request.adb
+#15 76.20 stabbypossum_http_request.adb:77:111: (style) this line is too long
+#15 76.20    [Ada]          native_http_server.adb
+#15 77.16 native_http_server.adb:149:111: (style) this line is too long
+#15 77.16    [Ada]          stabbypossum_xulf_helpers.adb
+#15 77.37    [Ada]          stabbypossum_fs_helpers.adb
+#15 77.60    [Ada]          stabbypossum_fs_test_hooks.adb
+#15 77.72    [Ada]          json_limits.adb
+#15 77.76    [Ada]          stabbypossum_json_helpers.adb
+#15 77.90    [Ada]          native_json.adb
+#15 77.96    [Ada]          native_json_values.adb
+#15 78.16    [Ada]          stabbypossum_emoji_helpers.adb
+#15 78.29    [Ada]          stabbypossum_escaping_helpers.adb
+#15 78.72    [Ada]          stabbypossum_remote_emoji_content.adb
+#15 80.17 stabbypossum_ui.adb:1575:111: (style) this line is too long
+#15 80.17 stabbypossum_ui.adb:1612:111: (style) this line is too long
+#15 80.17    [Ada]          stabbypossum_json_boundary.adb
+#15 80.18    [Ada]          stabbypossum_queue_publisher.adb
+#15 80.51    [Ada]          stabbypossum_base64.adb
+#15 80.75    [Ada]          stabbypossum_instance_policy_helpers.adb
+#15 80.93    [Ada]          stabbypossum_ip_safety_helpers.adb
+#15 81.00    [Ada]          stabbypossum_json_lexical_boundary.adb
+#15 81.43 stabbypossum_queue.adb:268:111: (style) this line is too long
+#15 81.43 stabbypossum_queue.adb:633:111: (style) this line is too long
+#15 81.43 stabbypossum_queue.adb:730:111: (style) this line is too long
+#15 81.43 stabbypossum_queue.adb:2855:111: (style) this line is too long
+#15 81.43 stabbypossum_queue.adb:3040:111: (style) this line is too long
+#15 81.43 stabbypossum_queue.adb:4652:111: (style) this line is too long
+#15 81.43 stabbypossum_queue_rendering.adb:408:111: (style) this line is too long
+#15 81.43 stabbypossum_queue_messages.adb:24:111: (style) this line is too long
+#15 81.43 stabbypossum_queue_messages.adb:31:111: (style) this line is too long
+#15 81.43 stabbypossum_queue_worker.adb:654:111: (style) this line is too long
+#15 81.44    [Ada]          stabbypossum_local_delivery_helpers.adb
+#15 81.92    [Ada]          native_http_client.adb
+#15 82.51    [Ada]          native_http_fetch.adb
+#15 83.18    [Ada]          stabbypossum_actor.adb
+#15 84.44    [Ada]          stabbypossum_byte_strings.adb
+#15 84.56    [Ada]          stabbypossum_http_date_format_helpers.adb
+#15 84.75    [Ada]          stabbypossum_http_date_helpers.adb
+#15 84.89    [Ada]          stabbypossum_http_fields.adb
+#15 85.14    [Ada]          stabbypossum_http_signature_boundary.adb
+#15 85.89 stabbypossum_queue_publisher.adb:1056:111: (style) this line is too long
+#15 85.89 stabbypossum_queue_publisher.adb:1057:111: (style) this line is too long
+#15 85.89    [Ada]          stabbypossum_http_signature_helpers.adb
+#15 86.22    [Ada]          stabbypossum_http_structured_signatures.adb
+#15 88.35    [Ada]          stabbypossum_inbound_signature_helpers.adb
+#15 88.41    [Ada]          stabbypossum_rsa_verification.adb
+#15 88.42    [Ada]          stabbypossum_signing_keystore.adb
+#15 88.74    [Ada]          stabbypossum_activitypub_helpers.adb
+#15 88.76    [Ada]          stabbypossum_auth.adb
+#15 88.93    [Ada]          stabbypossum_blog.adb
+#15 89.86    [Ada]          stabbypossum_http_in_boundary.adb
+#15 90.95 stabbypossum_mastoapi.adb:701:111: (style) this line is too long
+#15 90.95 stabbypossum_mastoapi.adb:894:111: (style) this line is too long
+#15 90.95 stabbypossum_mastoapi.adb:1135:111: (style) this line is too long
+#15 90.95 stabbypossum_mastoapi.adb:2945:111: (style) this line is too long
+#15 90.95 stabbypossum_mastoapi.adb:2947:111: (style) this line is too long
+#15 90.95 stabbypossum_mastoapi.adb:2949:111: (style) this line is too long
+#15 90.95 stabbypossum_mastoapi.adb:2973:111: (style) this line is too long
+#15 90.95 stabbypossum_mastoapi.adb:3386:111: (style) this line is too long
+#15 90.95 stabbypossum_mastoapi.adb:3507:111: (style) this line is too long
+#15 90.95 stabbypossum_mastoapi.adb:3722:111: (style) this line is too long
+#15 90.95 stabbypossum_mastoapi.adb:5988:111: (style) this line is too long
+#15 90.95 stabbypossum_mastoapi.adb:6641:111: (style) this line is too long
+#15 90.95 stabbypossum_mastoapi.adb:6647:111: (style) this line is too long
+#15 90.95 stabbypossum_mastoapi.adb:7615:111: (style) this line is too long
+#15 90.95 stabbypossum_mastoapi.adb:7619:111: (style) this line is too long
+#15 90.95 stabbypossum_mastoapi.adb:7784:111: (style) this line is too long
+#15 90.96    [Ada]          stabbypossum_http_parameters.adb
+#15 91.01 stabbypossum_http_in_boundary.adb:43:111: (style) this line is too long
+#15 91.01 stabbypossum_http_in_boundary.adb:44:111: (style) this line is too long
+#15 91.01 stabbypossum_http_in_boundary.adb:62:111: (style) this line is too long
+#15 91.01 stabbypossum_http_in_boundary.adb:76:111: (style) this line is too long
+#15 91.01 stabbypossum_http_in_boundary.adb:77:111: (style) this line is too long
+#15 91.01 stabbypossum_http_in_boundary.adb:78:111: (style) this line is too long
+#15 91.01 stabbypossum_http_in_boundary.adb:79:111: (style) this line is too long
+#15 91.01 stabbypossum_http_in_boundary.adb:254:111: (style) this line is too long
+#15 91.01 stabbypossum_http_in_boundary.adb:259:111: (style) this line is too long
+#15 91.01    [Ada]          stabbypossum_inbound_disposition_helpers.adb
+#15 91.15    [Ada]          stabbypossum_local_delivery.adb
+#15 93.22 stabbypossum_blog.adb:37:111: (style) this line is too long
+#15 93.22 stabbypossum_blog.adb:85:111: (style) this line is too long
+#15 93.22    [Ada]          stabbypossum_local_timeline_query.adb
+#15 93.75    [Ada]          stabbypossum_path_safety_helpers.adb
+#15 93.83    [Ada]          stabbypossum_webfinger_aliases.adb
+#15 93.93    [Ada]          native_gzip.adb
+#15 94.16    [Ada]          stabbypossum_compression_helpers.adb
+#15 94.47 stabbypossum_compression_helpers.adb:39:111: (style) this line is too long
+#15 94.47    [Ada]          stabbypossum_http_request_gate.adb
+#15 94.64    [Ada]          stabbypossum_account_block_helpers.adb
+#15 94.71    [Ada]          stabbypossum_email_delivery.adb
+#15 95.34    [Ada]          stabbypossum_greeting_helpers.adb
+#15 95.41    [Ada]          stabbypossum_instance_auto_block.adb
+#15 96.76 stabbypossum_webfinger_aliases.adb:723:111: (style) this line is too long
+#15 96.76    [Ada]          stabbypossum_keystore.adb
+#15 97.08    [Ada]          stabbypossum_local_delivery_purge.adb
+#15 97.53    [Ada]          stabbypossum_password_hash_helpers.adb
+#15 97.59    [Ada]          stabbypossum_purge_helpers.adb
+#15 97.63    [Ada]          stabbypossum_timeline_helpers.adb
+#15 97.63    [Ada]          stabbypossum_mental_health_helpers.adb
+#15 97.67    [Ada]          stabbypossum_unpredictable_token.adb
+#15 97.70    [Ada]          stabbypossum_cookie_helpers.adb
+#15 97.73    [Ada]          stabbypossum_rate_limit_helpers.adb
+#15 97.77    [Ada]          stabbypossum_session_helpers.adb
+#15 97.81    [Ada]          stabbypossum_oauth.adb
+#15 97.89    [Ada]          stabbypossum_recovery_gate_helpers.adb
+#15 97.91    [Ada]          stabbypossum_spool_admission.adb
+#15 97.95    [Ada]          stabbypossum_form_boundary.adb
+#15 98.46    [Ada]          stabbypossum_http_attachments.adb
+#15 100.8    [Ada]          native_http_uploads.adb
+#15 101.5 native_http_uploads.adb:45:111: (style) this line is too long
+#15 101.5 native_http_uploads.adb:47:111: (style) this line is too long
+#15 101.5    [Ada]          stabbypossum_group_federation.adb
+#15 101.6    [Ada]          stabbypossum_html_sanitizer_helpers.adb
+#15 102.0    [Ada]          stabbypossum_instance_health_helpers.adb
+#15 102.1    [Ada]          stabbypossum_pem_boundary.adb
+#15 102.5    [Ada]          stabbypossum_pem_helpers.adb
+#15 102.6    [Ada]          stabbypossum_blog_helpers.adb
+#15 102.7    [Ada]          stabbypossum_delete_evidence.adb
+#15 103.0    [Ada]          stabbypossum_delete_evidence_helpers.adb
+#15 103.1    [Ada]          stabbypossum_feeds.adb
+#15 103.6    [Ada]          stabbypossum_follow_maturity.adb
+#15 105.0 stabbypossum_local_delivery.adb:550:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:554:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:601:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:605:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:664:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:925:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:926:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:927:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:928:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:929:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:930:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:931:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:932:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:933:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:1496:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:1498:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:1500:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:1502:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:1593:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:1594:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:1595:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:1601:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:2359:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:2361:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:2362:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:2363:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:2364:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:2522:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:2524:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:2989:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:2992:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:2999:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:3002:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:3005:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:3018:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:3021:111: (style) this line is too long
+#15 105.0 stabbypossum_local_delivery.adb:3028:111: (style) this line is too long
+#15 105.0    [Ada]          stabbypossum_follow_maturity_helpers.adb
+#15 105.1    [Ada]          stabbypossum_instance_policy_probe.adb
+#15 106.8    [Ada]          stabbypossum_language_helpers.adb
+#15 106.9    [Ada]          stabbypossum_local_delivery_emission_helpers.adb
+#15 107.0    [Ada]          stabbypossum_note_audience_helpers.adb
+#15 107.0    [Ada]          stabbypossum_queue_common.adb
+#15 107.1    [Ada]          stabbypossum_queue_webmention.adb
+#15 107.4    [Ada]          stabbypossum_requested_content_helpers.adb
+#15 107.5    [Ada]          stabbypossum_status_projection.adb
+#15 108.4    [Ada]          stabbypossum_timeline_privacy_helpers.adb
+#15 108.5    [Ada]          http_limits.adb
+#15 108.6    [Ada]          stabbypossum_json_lexical_helpers.adb
+#15 108.7    [Ada]          stabbypossum_activitypub_boundary.adb
+#15 108.9    [Ada]          stabbypossum_http_field_helpers.adb
+#15 108.9    [Ada]          stabbypossum_keystore_io.adb
+#15 109.9 stabbypossum_status_projection.adb:404:111: (style) this line is too long
+#15 109.9    [Ada]          stabbypossum_image_optimizer.adb
+#15 110.1    [Ada]          stabbypossum_mastoapi_classification_helpers.adb
+#15 110.2    [Ada]          stabbypossum_timeline_filter_helpers.adb
+#15 110.3    [Ada]          stabbypossum_visibility_helpers.adb
+#15 110.3    [Ada]          stabbypossum_webfinger_alias_helpers.adb
+#15 110.5    [Ada]          stabbypossum_oauth_helpers.adb
+#15 110.7    [Ada]          stabbypossum_token_naming_helpers.adb
+#15 110.7    [Ada]          stabbypossum_group_federation_helpers.adb
+#15 110.7    [Ada]          stabbypossum_local_delivery_state.adb
+#15 110.7    [Ada]          stabbypossum_local_delivery_state_helpers.adb
+#15 110.8    [Ada]          stabbypossum_feed_helpers.adb
+#15 110.9    [Ada]          stabbypossum_feed_parser.adb
+#15 111.6 stabbypossum_instance_policy_probe.adb:365:111: (style) this line is too long
+#15 111.6 stabbypossum_instance_policy_probe.adb:368:111: (style) this line is too long
+#15 111.6    [Ada]          stabbypossum_wordpress_feed_parser.adb
+#15 111.9 stabbypossum_queue_webmention.adb:57:111: (style) this line is too long
+#15 111.9    [Ada]          stabbypossum_image_optimization_helpers.adb
+#15 113.0 stabbypossum_local_delivery_state.adb:152:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:154:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:155:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:156:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:157:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:158:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:164:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:168:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:169:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:170:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:171:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:172:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:173:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:174:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:175:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:178:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:294:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:303:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:308:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:344:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:346:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:347:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:348:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:559:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:561:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:562:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:563:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:682:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:684:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:685:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:686:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:687:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:941:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:943:111: (style) this line is too long
+#15 113.0 stabbypossum_local_delivery_state.adb:946:111: (style) this line is too long
+#15 114.2    [Ada]          native_xml_sax.adb
+#15 114.4 Build Libraries
+#15 114.4    [gprlib]       utilada_core.lexch
+#15 114.4    [gprlib]       utilada_base.lexch
+#15 114.4    [archive]      libutilada_core.a
+#15 114.5    [index]        libutilada_core.a
+#15 114.5    [gprlib]       utilada_sys.lexch
+#15 114.5    [archive]      libutilada_base.a
+#15 114.5    [index]        libutilada_base.a
+#15 114.6    [gprlib]       keystoreada.lexch
+#15 114.6    [archive]      libutilada_sys.a
+#15 114.6    [index]        libutilada_sys.a
+#15 114.7    [archive]      libkeystoreada.a
+#15 114.7    [index]        libkeystoreada.a
+#15 114.8 Bind
+#15 114.8    [gprbind]      stabbypossum.bexch
+#15 114.8    [Ada]          stabbypossum.ali
+#15 115.1 Link
+#15 115.1    [archive]      libstabbypossum.a
+#15 115.1    [index]        libstabbypossum.a
+#15 115.1    [link]         stabbypossum.adb
+#15 115.9 Success: Build finished successfully in 108.71 seconds.
+#15 116.3 Setup
+#15 116.3    [mkdir]        object directory for project Spool_V2_Phase_Three_Tests
+#15 116.3 Compile
+#15 116.3    [Ada]          stabbypossum_spool_v2_phase_three_selftest.adb
+#15 116.3    [Ada]          stabbypossum_spool_v2_envelope_selftest.adb
+#15 116.4    [Ada]          stabbypossum_spool_v2_envelope_boundary_selftest.adb
+#15 116.4    [Ada]          stabbypossum_local_delivery_publisher_selftest.adb
+#15 116.6    [Ada]          stabbypossum_local_delivery_phase_three_selftest.adb
+#15 116.6    [Ada]          stabbypossum_local_delivery_window_selftest.adb
+#15 116.7    [Ada]          stabbypossum_durable_spool.ads
+#15 116.8    [Ada]          stabbypossum_durable_spool-v2.adb
+#15 116.8 stabbypossum_spool_v2_envelope_selftest.adb:362:111: (style) this line is too long
+#15 116.8    [Ada]          stabbypossum_json.adb
+#15 117.2 stabbypossum_json.adb:9:23: warning: "Integer_64" is already use-visible through previous use_type_clause [enabled by default]
+#15 117.2    [Ada]          stabbypossum_local_delivery_helpers.adb
+#15 117.4 stabbypossum_durable_spool-v2.adb:5:06: warning: redundant with clause in body [-gnatwr]
+#15 117.4 stabbypossum_durable_spool-v2.ads:5:06: warning: unit "Stabbypossum_Sanitization_Helpers" is not referenced in spec [-gnatwu]
+#15 117.4 stabbypossum_durable_spool-v2.ads:5:06: warning: with clause might be moved to body [-gnatwu]
+#15 117.4    [Ada]          stabbypossum_queue_publisher.adb
+#15 117.4    [Ada]          stabbypossum_spool_envelope.adb
+#15 117.6 stabbypossum_local_delivery_window_selftest.adb:62:07: warning: "Projection" is not modified, could be declared constant [-gnatwk]
+#15 117.6 stabbypossum_local_delivery_window_selftest.adb:96:07: warning: "Projection" is not modified, could be declared constant [-gnatwk]
+#15 117.6 stabbypossum_local_delivery_window_selftest.adb:146:40: warning: aggregate not fully initialized [-gnatwv]
+#15 117.6 stabbypossum_local_delivery_window_selftest.adb:147:46: warning: aggregate not fully initialized [-gnatwv]
+#15 117.6 stabbypossum_local_delivery_window_selftest.adb:148:47: warning: aggregate not fully initialized [-gnatwv]
+#15 117.6 stabbypossum_local_delivery_window_selftest.adb:168:10: warning: "First" is not modified, could be declared constant [-gnatwk]
+#15 117.6 stabbypossum_local_delivery_window_selftest.adb:350:13: warning: "Projection" is not modified, could be declared constant [-gnatwk]
+#15 117.6 stabbypossum_local_delivery_window_selftest.adb:632:13: warning: "Projection" is not modified, could be declared constant [-gnatwk]
+#15 117.6 stabbypossum_local_delivery_window_selftest.adb:734:52: warning: aggregate not fully initialized [-gnatwv]
+#15 117.6 stabbypossum_local_delivery_window_selftest.adb:744:13: warning: "Projection" is not modified, could be declared constant [-gnatwk]
+#15 117.6    [Ada]          stabbypossum_spool_envelope-v2.adb
+#15 117.6 stabbypossum_local_delivery_phase_three_selftest.adb:72:111: (style) this line is too long
+#15 117.6 stabbypossum_local_delivery_phase_three_selftest.adb:177:07: warning: "Projection" is not modified, could be declared constant [-gnatwk]
+#15 117.6 stabbypossum_local_delivery_phase_three_selftest.adb:220:07: warning: "Projection" is not modified, could be declared constant [-gnatwk]
+#15 117.6 stabbypossum_local_delivery_phase_three_selftest.adb:559:07: warning: "Projection" is not modified, could be declared constant [-gnatwk]
+#15 117.6 stabbypossum_local_delivery_phase_three_selftest.adb:1117:57: warning: aggregate not fully initialized [-gnatwv]
+#15 117.6 stabbypossum_local_delivery_phase_three_selftest.adb:1118:42: warning: aggregate not fully initialized [-gnatwv]
+#15 117.6 stabbypossum_local_delivery_phase_three_selftest.adb:1119:49: warning: aggregate not fully initialized [-gnatwv]
+#15 117.6 stabbypossum_local_delivery_phase_three_selftest.adb:1120:43: warning: aggregate not fully initialized [-gnatwv]
+#15 117.6 stabbypossum_local_delivery_phase_three_selftest.adb:1121:51: warning: aggregate not fully initialized [-gnatwv]
+#15 117.6 stabbypossum_local_delivery_phase_three_selftest.adb:1122:51: warning: aggregate not fully initialized [-gnatwv]
+#15 117.6 stabbypossum_local_delivery_phase_three_selftest.adb:1123:52: warning: aggregate not fully initialized [-gnatwv]
+#15 117.6 stabbypossum_local_delivery_phase_three_selftest.adb:1124:51: warning: aggregate not fully initialized [-gnatwv]
+#15 117.6 stabbypossum_local_delivery_phase_three_selftest.adb:1125:53: warning: aggregate not fully initialized [-gnatwv]
+#15 117.6 stabbypossum_local_delivery_phase_three_selftest.adb:1126:07: warning: "Empty_Config" is not modified, could be declared constant [-gnatwk]
+#15 117.6 stabbypossum_local_delivery_phase_three_selftest.adb:1126:63: warning: aggregate not fully initialized [-gnatwv]
+#15 117.6    [Ada]          stabbypossum_spool_envelope_helpers.adb
+#15 117.7 stabbypossum_spool_envelope.adb:2:06: warning: redundant with clause in body [-gnatwr]
+#15 117.7 stabbypossum_spool_envelope.adb:5:06: warning: redundant with clause in body [-gnatwr]
+#15 117.7    [Ada]          stabbypossum_spool_helpers.adb
+#15 117.8 stabbypossum_spool_envelope_helpers.adb:361:32: warning: lower bound test optimized away [enabled by default]
+#15 117.8 stabbypossum_spool_envelope_helpers.adb:361:32: warning: value is known to be in range [enabled by default]
+#15 117.8 stabbypossum_spool_envelope_helpers.adb:362:31: warning: lower bound test optimized away [enabled by default]
+#15 117.8 stabbypossum_spool_envelope_helpers.adb:362:31: warning: value is known to be in range [enabled by default]
+#15 117.8    [Ada]          stabbypossum_json_lexical_boundary.adb
+#15 118.3 stabbypossum_spool_helpers.adb:105:53: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 118.3 stabbypossum_spool_helpers.adb:434:09: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 118.3 stabbypossum_spool_helpers.adb:1056:56: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 118.3    [Ada]          stabbypossum_sanitization_helpers.adb
+#15 118.5 stabbypossum_spool_envelope-v2.adb:2:06: warning: redundant with clause in body [-gnatwr]
+#15 118.5 stabbypossum_spool_envelope-v2.adb:8:06: warning: redundant with clause in body [-gnatwr]
+#15 118.5 stabbypossum_spool_envelope-v2.adb:948:111: (style) this line is too long
+#15 118.5 stabbypossum_spool_envelope-v2.adb:949:111: (style) this line is too long
+#15 118.5    [Ada]          stabbypossum_json_helpers.adb
+#15 118.5    [Ada]          stabbypossum_log.adb
+#15 118.6    [Ada]          stabbypossum_spool_io.ads
+#15 118.6    [Ada]          stabbypossum_spool_io-v2.adb
+#15 118.7    [Ada]          stabbypossum_fs.adb
+#15 118.8    [Ada]          stabbypossum_local_delivery.adb
+#15 119.1 stabbypossum_queue_publisher.adb:8:06: warning: redundant with clause in body [-gnatwr]
+#15 119.1 stabbypossum_queue_publisher.adb:12:06: warning: redundant with clause in body [-gnatwr]
+#15 119.1 stabbypossum_queue_publisher.adb:960:07: warning: "Data" is not modified, could be declared constant [-gnatwk]
+#15 119.1 stabbypossum_queue_publisher.adb:1056:111: (style) this line is too long
+#15 119.1 stabbypossum_queue_publisher.adb:1057:111: (style) this line is too long
+#15 119.1    [Ada]          stabbypossum_local_timeline_query.adb
+#15 119.3 stabbypossum_local_timeline_query.adb:8:04: warning: use clause for type "Value_Kind" defined at stabbypossum_json.ads:12 has no effect [-gnatwu]
+#15 119.3    [Ada]          stabbypossum_storage.adb
+#15 119.8 stabbypossum_fs.adb:2:06: warning: redundant with clause in body [-gnatwr]
+#15 119.8 stabbypossum_fs.adb:7:06: warning: redundant with clause in body [-gnatwr]
+#15 119.8 stabbypossum_fs.adb:16:06: warning: redundant with clause in body [-gnatwr]
+#15 119.8 stabbypossum_fs.adb:840:50: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 119.8 stabbypossum_fs.adb:1023:12: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 119.8 stabbypossum_fs.adb:1066:39: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 119.8 stabbypossum_fs.adb:1144:20: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 119.8 stabbypossum_fs.ads:61:50: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 119.8    [Ada]          stabbypossum_local_delivery_purge.adb
+#15 120.0    [Ada]          stabbypossum_server_config.adb
+#15 120.3 stabbypossum_server_config.adb:8:06: warning: redundant with clause in body [-gnatwr]
+#15 120.3    [Ada]          stabbypossum_json_boundary.adb
+#15 120.5 stabbypossum_json_boundary.adb:1:06: warning: redundant with clause in body [-gnatwr]
+#15 120.5    [Ada]          stabbypossum_base64.adb
+#15 120.6 stabbypossum_base64.adb:114:45: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 120.6    [Ada]          stabbypossum_http_out_helpers.adb
+#15 120.7    [Ada]          stabbypossum_instance_policy_helpers.adb
+#15 120.8    [Ada]          stabbypossum_ip_safety_helpers.adb
+#15 120.9 stabbypossum_ip_safety_helpers.adb:14:30: warning: upper bound check only fails for invalid values [-gnatwc]
+#15 120.9 stabbypossum_ip_safety_helpers.adb:26:33: warning: lower bound check only fails if it is invalid [-gnatwc]
+#15 120.9 stabbypossum_ip_safety_helpers.ads:28:34: warning: upper bound check only fails for invalid values [-gnatwc]
+#15 120.9    [Ada]          stabbypossum_url_helpers.adb
+#15 121.2    [Ada]          stabbypossum_xulf_helpers.adb
+#15 121.4 stabbypossum_xulf_helpers.adb:69:45: warning: lower bound test optimized away [enabled by default]
+#15 121.4 stabbypossum_xulf_helpers.adb:69:45: warning: value is known to be in range [enabled by default]
+#15 121.4 stabbypossum_xulf_helpers.adb:78:48: warning: lower bound test optimized away [enabled by default]
+#15 121.4 stabbypossum_xulf_helpers.adb:78:48: warning: value is known to be in range [enabled by default]
+#15 121.4    [Ada]          stabbypossum_json_lexical_helpers.adb
+#15 121.4 stabbypossum_json_lexical_helpers.ads:1:06: warning: unit "Stabbypossum_Sanitization_Helpers" is not referenced in spec [-gnatwu]
+#15 121.4 stabbypossum_json_lexical_helpers.ads:1:06: warning: with clause might be moved to body [-gnatwu]
+#15 121.4    [Ada]          stabbypossum_local_delivery_emission_helpers.adb
+#15 121.6 stabbypossum_local_delivery_emission_helpers.adb:1:06: warning: redundant with clause in body [-gnatwr]
+#15 121.6 stabbypossum_local_delivery_emission_helpers.adb:17:49: warning: "Evidence_State" is already use-visible through previous use_type_clause [enabled by default]
+#15 121.6    [Ada]          stabbypossum_spool_v2_runtime.adb
+#15 121.7    [Ada]          stabbypossum_fs_helpers.adb
+#15 121.8    [Ada]          stabbypossum_fs_test_hooks.adb
+#15 121.9    [Ada]          stabbypossum_purge_helpers.adb
+#15 122.0    [Ada]          stabbypossum_byte_strings.adb
+#15 122.1    [Ada]          stabbypossum_http_helpers.adb
+#15 122.2    [Ada]          stabbypossum_payload_limits_helpers.adb
+#15 122.2    [Ada]          stabbypossum_string_helpers.adb
+#15 122.4 stabbypossum_local_delivery.adb:173:56: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 122.4 stabbypossum_local_delivery.adb:550:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:554:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:601:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:605:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:664:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:697:13: warning: "Item" is not modified, could be declared constant [-gnatwk]
+#15 122.4 stabbypossum_local_delivery.adb:925:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:926:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:927:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:928:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:929:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:930:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:931:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:932:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:933:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:1322:07: warning: "Item" is not modified, could be declared constant [-gnatwk]
+#15 122.4 stabbypossum_local_delivery.adb:1496:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:1498:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:1500:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:1502:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:1593:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:1594:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:1595:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:1601:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:2353:16: warning: "Value" is not modified, could be declared constant [-gnatwk]
+#15 122.4 stabbypossum_local_delivery.adb:2359:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:2361:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:2362:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:2363:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:2364:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:2515:10: warning: "Value" is not modified, could be declared constant [-gnatwk]
+#15 122.4 stabbypossum_local_delivery.adb:2522:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:2524:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:2673:19: warning: "Item" is not modified, could be declared constant [-gnatwk]
+#15 122.4 stabbypossum_local_delivery.adb:2989:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:2992:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:2999:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:3002:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:3005:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:3018:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:3021:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:3028:111: (style) this line is too long
+#15 122.4 stabbypossum_local_delivery.adb:4247:19: warning: "Item" is not modified, could be declared constant [-gnatwk]
+#15 122.4    [Ada]          stabbypossum_delete_evidence_helpers.adb
+#15 122.4 stabbypossum_delete_evidence_helpers.adb:4:33: warning: "Path_Probe_Status" is already use-visible through previous use_type_clause [enabled by default]
+#15 122.4    [Ada]          stabbypossum_local_delivery_state.adb
+#15 122.5    [Ada]          stabbypossum_local_delivery_state_helpers.adb
+#15 122.6 stabbypossum_local_delivery_state_helpers.adb:11:48: warning: "Mutation_Operation" is already use-visible through previous use_type_clause [enabled by default]
+#15 123.2 stabbypossum_local_delivery_state.adb:152:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:154:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:155:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:156:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:157:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:158:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:164:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:168:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:169:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:170:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:171:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:172:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:173:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:174:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:175:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:178:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:294:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:303:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:308:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:344:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:346:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:347:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:348:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:559:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:561:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:562:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:563:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:682:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:684:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:685:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:686:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:687:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:941:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:943:111: (style) this line is too long
+#15 123.2 stabbypossum_local_delivery_state.adb:946:111: (style) this line is too long
+#15 125.3 stabbypossum_spool_io-v2.adb:8:06: warning: redundant with clause in body [-gnatwr]
+#15 125.3 stabbypossum_spool_io-v2.adb:21:06: warning: redundant with clause in body [-gnatwr]
+#15 125.3 stabbypossum_spool_io-v2.adb:74:111: (style) this line is too long
+#15 125.3 stabbypossum_spool_io-v2.adb:1580:07: warning: "Ambiguous" is not modified, could be declared constant [-gnatwk]
+#15 125.3 stabbypossum_spool_io-v2.adb:1759:50: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.3 stabbypossum_spool_io-v2.adb:1760:50: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.3 stabbypossum_spool_io-v2.adb:2610:09: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.3 stabbypossum_spool_io-v2.adb:2623:09: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.3 stabbypossum_spool_io-v2.adb:2632:09: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.3 stabbypossum_spool_io-v2.adb:2848:12: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.3 stabbypossum_spool_io-v2.adb:2851:12: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.3    [Ada]          stabbypossum_recovery_gate_helpers.adb
+#15 125.3    [Ada]          stabbypossum_spool_admission.adb
+#15 125.4 stabbypossum_storage.adb:1:06: warning: redundant with clause in body [-gnatwr]
+#15 125.4 stabbypossum_storage.adb:16:06: warning: redundant with clause in body [-gnatwr]
+#15 125.4 stabbypossum_storage.adb:21:06: warning: redundant with clause in body [-gnatwr]
+#15 125.4 stabbypossum_storage.adb:24:06: warning: redundant with clause in body [-gnatwr]
+#15 125.4 stabbypossum_storage.adb:70:04: warning: use clause for type "Interfaces.Unsigned_32" has no effect [-gnatwu]
+#15 125.4 stabbypossum_storage.adb:578:111: (style) this line is too long
+#15 125.4 stabbypossum_storage.adb:1178:10: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.4 stabbypossum_storage.adb:1261:13: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.4 stabbypossum_storage.adb:1297:13: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.4 stabbypossum_storage.adb:1347:13: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.4 stabbypossum_storage.adb:1411:13: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.4 stabbypossum_storage.adb:1498:13: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.4 stabbypossum_storage.adb:2008:09: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.4 stabbypossum_storage.adb:2146:16: warning: "Stats" is not modified, could be declared constant [-gnatwk]
+#15 125.4 stabbypossum_storage.adb:2151:111: (style) this line is too long
+#15 125.4 stabbypossum_storage.adb:2280:10: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.4 stabbypossum_storage.adb:2288:13: warning: "Item" is not modified, could be declared constant [-gnatwk]
+#15 125.4 stabbypossum_storage.adb:2351:19: warning: "Ref" is not modified, could be declared constant [-gnatwk]
+#15 125.4 stabbypossum_storage.adb:2484:10: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.4 stabbypossum_storage.adb:2589:13: warning: function "Read_Index_Contains" is not referenced [-gnatwu]
+#15 125.4 stabbypossum_storage.adb:2759:111: (style) this line is too long
+#15 125.4 stabbypossum_storage.adb:2837:30: warning: "Value_Kind" is already use-visible through previous use_type_clause [enabled by default]
+#15 125.4 stabbypossum_storage.adb:3095:10: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.4 stabbypossum_storage.adb:3137:13: warning: "Item" is not modified, could be declared constant [-gnatwk]
+#15 125.4 stabbypossum_storage.adb:3386:07: warning: use clause for package "Stabbypossum_JSON" has no effect [-gnatwu]
+#15 125.4 stabbypossum_storage.adb:3857:16: warning: "Item" is not modified, could be declared constant [-gnatwk]
+#15 125.4 stabbypossum_storage.adb:3919:16: warning: "Item" is not modified, could be declared constant [-gnatwk]
+#15 125.4 stabbypossum_storage.adb:3978:16: warning: "Item" is not modified, could be declared constant [-gnatwk]
+#15 125.4 stabbypossum_storage.adb:4093:16: warning: "Item" is not modified, could be declared constant [-gnatwk]
+#15 125.4 stabbypossum_storage.adb:4300:13: warning: "Item" is not modified, could be declared constant [-gnatwk]
+#15 125.4 stabbypossum_storage.adb:4380:111: (style) this line is too long
+#15 125.4 stabbypossum_storage.adb:4424:16: warning: "Item" is not modified, could be declared constant [-gnatwk]
+#15 125.4 stabbypossum_storage.adb:4443:111: (style) this line is too long
+#15 125.4 stabbypossum_storage.adb:4577:16: warning: "Item" is not modified, could be declared constant [-gnatwk]
+#15 125.4 stabbypossum_storage.adb:4607:16: warning: "Item" is not modified, could be declared constant [-gnatwk]
+#15 125.4 stabbypossum_storage.adb:4659:16: warning: "Item" is not modified, could be declared constant [-gnatwk]
+#15 125.4 stabbypossum_storage.adb:4866:111: (style) this line is too long
+#15 125.4 stabbypossum_storage.adb:5566:111: (style) this line is too long
+#15 125.4 stabbypossum_storage.adb:5904:07: warning: use clause for type "Path_Probe_Status" defined at stabbypossum_fs.ads:69 has no effect [-gnatwu]
+#15 125.4 stabbypossum_storage.adb:5958:13: warning: "Item" is not modified, could be declared constant [-gnatwk]
+#15 125.4 stabbypossum_storage.adb:5960:111: (style) this line is too long
+#15 125.4 stabbypossum_storage.adb:6061:09: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.4 stabbypossum_storage.adb:6155:07: warning: use clause for type "Path_Probe_Status" defined at stabbypossum_fs.ads:69 has no effect [-gnatwu]
+#15 125.4 stabbypossum_storage.adb:6389:07: warning: "Config_JSON" is not modified, could be declared constant [-gnatwk]
+#15 125.4 stabbypossum_storage.adb:6396:09: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.4 stabbypossum_storage.adb:6414:10: warning: use clause for type "Path_Probe_Status" defined at stabbypossum_fs.ads:69 has no effect [-gnatwu]
+#15 125.4 stabbypossum_storage.adb:6500:16: warning: "Item" is not modified, could be declared constant [-gnatwk]
+#15 125.4 stabbypossum_storage.adb:6678:111: (style) this line is too long
+#15 125.4 stabbypossum_storage.adb:6707:09: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.4 stabbypossum_storage.adb:6765:30: warning: "Value_Kind" is already use-visible through previous use_type_clause [enabled by default]
+#15 125.4 stabbypossum_storage.adb:6836:13: warning: "Item" is not modified, could be declared constant [-gnatwk]
+#15 125.4 stabbypossum_storage.adb:6925:13: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.4 stabbypossum_storage.adb:6971:09: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.4 stabbypossum_storage.adb:6973:09: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.4 stabbypossum_storage.adb:7159:09: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.4 stabbypossum_storage.adb:7199:09: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.4 stabbypossum_storage.adb:7211:13: warning: "Ref" is not modified, could be declared constant [-gnatwk]
+#15 125.4 stabbypossum_storage.adb:7278:09: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.4    [Ada]          stabbypossum_account_block_helpers.adb
+#15 125.4    [Ada]          stabbypossum_email_delivery.adb
+#15 125.4    [Ada]          stabbypossum_escaping_helpers.adb
+#15 125.4    [Ada]          stabbypossum_greeting_helpers.adb
+#15 125.5    [Ada]          stabbypossum_instance_auto_block.adb
+#15 125.6 stabbypossum_email_delivery.adb:102:50: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.6 stabbypossum_email_delivery.adb:127:50: warning: array aggregate using () is an obsolescent syntax, use [] instead [-gnatwj]
+#15 125.6    [Ada]          stabbypossum_keystore.adb
+#15 125.6    [Ada]          stabbypossum_number_format_helpers.adb
+#15 125.7    [Ada]          stabbypossum_password_hash_helpers.adb
+#15 125.7    [Ada]          stabbypossum_queue_worker_helpers.adb
+#15 125.8    [Ada]          stabbypossum_signing_keystore.adb
+#15 125.9 stabbypossum_queue_worker_helpers.adb:66:41: warning: condition can only be False if invalid values present [-gnatwc]
+#15 125.9 stabbypossum_queue_worker_helpers.adb:66:41: warning: condition is always True [-gnatwc]
+#15 125.9    [Ada]          stabbypossum_timeline_helpers.adb
+#15 125.9    [Ada]          stabbypossum_unpredictable_token.adb
+#15 126.0 stabbypossum_signing_keystore.adb:70:30: warning: object "Created" is always True at this point [-gnatwc]
+#15 126.0 stabbypossum_signing_keystore.adb:70:30: warning: (see assignment at line 41) [-gnatwc]
+#15 126.0    [Ada]          stabbypossum_keystore_io.adb
+#15 126.1 stabbypossum_instance_auto_block.adb:10:06: warning: redundant with clause in body [-gnatwr]
+#15 126.1    [Ada]          stabbypossum_instance_health_helpers.adb
+#15 126.6    [Ada]          stabbypossum_path_safety_helpers.adb
+#15 127.7 Bind
+#15 127.7    [gprbind]      stabbypossum_spool_v2_phase_three_selftest.bexch
+#15 127.7    [gprbind]      stabbypossum_spool_v2_envelope_selftest.bexch
+#15 127.7    [gprbind]      stabbypossum_spool_v2_envelope_boundary_selftest.bexch
+#15 127.7    [Ada]          stabbypossum_spool_v2_phase_three_selftest.ali
+#15 127.7    [gprbind]      stabbypossum_local_delivery_publisher_selftest.bexch
+#15 127.7    [Ada]          stabbypossum_spool_v2_envelope_selftest.ali
+#15 127.7    [Ada]          stabbypossum_spool_v2_envelope_boundary_selftest.ali
+#15 127.7    [Ada]          stabbypossum_local_delivery_publisher_selftest.ali
+#15 127.8    [gprbind]      stabbypossum_local_delivery_phase_three_selftest.bexch
+#15 127.8    [Ada]          stabbypossum_local_delivery_phase_three_selftest.ali
+#15 127.8    [gprbind]      stabbypossum_local_delivery_window_selftest.bexch
+#15 127.8    [Ada]          stabbypossum_local_delivery_window_selftest.ali
+#15 128.0 Link
+#15 128.0    [archive]      libspool_v2_phase_three_tests.a
+#15 128.0    [index]        libspool_v2_phase_three_tests.a
+#15 128.0    [link]         stabbypossum_spool_v2_phase_three_selftest.adb
+#15 128.0    [link]         stabbypossum_spool_v2_envelope_selftest.adb
+#15 128.0    [link]         stabbypossum_spool_v2_envelope_boundary_selftest.adb
+#15 128.0    [link]         stabbypossum_local_delivery_publisher_selftest.adb
+#15 128.1    [link]         stabbypossum_local_delivery_phase_three_selftest.adb
+#15 128.1    [link]         stabbypossum_local_delivery_window_selftest.adb
+#15 128.5 spool v2 phase-three lexical self-test ok
+#15 128.5 spool v2 envelope self-test ok
+#15 128.5 spool v2 envelope boundary self-test ok
+#15 128.7 {"format":"XULF","version":1,"timestamp":"2026-09-13 20:43:09.77","level":"error","context":"fs.rename","info":"no-replace-failed","reason":"native-rename-error","path":"src/helpers/stabbypossum_fs.adb","line": 1,"site":"xulf-f252ee65-4292-412f-87e3-794b301a97ed","action":"rename-no-replace","source":"/tmp/stabbypossum-phase-three.kSbkJV/purge-lazy-empty-store/local-delivery-state-v1/home/keys/key-0000000000000100-000.json.tmp","target":"/tmp/stabbypossum-phase-three.kSbkJV/purge-lazy-empty-store/local-delivery-state-v1/home/keys/key-0000000000000100-000.json","errno": 17,"retry":"true"}
+#15 128.7 {"format":"XULF","version":1,"timestamp":"2026-09-13 20:43:09.78","level":"error","context":"fs.rename","info":"no-replace-failed","reason":"native-rename-error","path":"src/helpers/stabbypossum_fs.adb","line": 1,"site":"xulf-f252ee65-4292-412f-87e3-794b301a97ed","action":"rename-no-replace","source":"/tmp/stabbypossum-phase-three.kSbkJV/purge-lazy-empty-store/local-delivery-state-v1/home/objects/object-c8d94376c2ce66e33a0942fba7833f188cb6fa1f4d5fe17ee666ffb300552733.json.tmp","target":"/tmp/stabbypossum-phase-three.kSbkJV/purge-lazy-empty-store/local-delivery-state-v1/home/objects/object-c8d94376c2ce66e33a0942fba7833f188cb6fa1f4d5fe17ee666ffb300552733.json","errno": 17,"retry":"true"}
+#15 129.4 {"format":"XULF","version":1,"timestamp":"2026-09-13 20:43:10.49","level":"error","context":"fs.rename","info":"no-replace-failed","reason":"native-rename-error","path":"src/helpers/stabbypossum_fs.adb","line": 1,"site":"xulf-f252ee65-4292-412f-87e3-794b301a97ed","action":"rename-no-replace","source":"/tmp/stabbypossum-phase-three.kSbkJV/user-store/local-delivery-journal-v1/home/mutation-0000000000000100-000-8c4d66e644ad65a027b49fc257a1dff0927d2a8ac8a5e64fa359c9e06a56d8f2.json.tmp","target":"/tmp/stabbypossum-phase-three.kSbkJV/user-store/local-delivery-journal-v1/home/mutation-0000000000000100-000-8c4d66e644ad65a027b49fc257a1dff0927d2a8ac8a5e64fa359c9e06a56d8f2.json","errno": 17,"retry":"true"}
+#15 129.5 {"format":"XULF","version":1,"timestamp":"2026-09-13 20:43:10.52","level":"error","context":"fs.rename","info":"no-replace-failed","reason":"native-rename-error","path":"src/helpers/stabbypossum_fs.adb","line": 1,"site":"xulf-f252ee65-4292-412f-87e3-794b301a97ed","action":"rename-no-replace","source":"/tmp/stabbypossum-phase-three.kSbkJV/user-store/local-delivery-journal-v1/home/mutation-0000000000000100-000-8c4d66e644ad65a027b49fc257a1dff0927d2a8ac8a5e64fa359c9e06a56d8f2.json.tmp","target":"/tmp/stabbypossum-phase-three.kSbkJV/user-store/local-delivery-journal-v1/home/mutation-0000000000000100-000-8c4d66e644ad65a027b49fc257a1dff0927d2a8ac8a5e64fa359c9e06a56d8f2.json","errno": 17,"retry":"true"}
+#15 129.5 {"format":"XULF","version":1,"timestamp":"2026-09-13 20:43:10.57","level":"error","context":"fs.rename","info":"no-replace-failed","reason":"native-rename-error","path":"src/helpers/stabbypossum_fs.adb","line": 1,"site":"xulf-f252ee65-4292-412f-87e3-794b301a97ed","action":"rename-no-replace","source":"/tmp/stabbypossum-phase-three.kSbkJV/user-store/local-delivery-state-v1/home/keys/key-0000000000000100-000.json.tmp","target":"/tmp/stabbypossum-phase-three.kSbkJV/user-store/local-delivery-state-v1/home/keys/key-0000000000000100-000.json","errno": 17,"retry":"true"}
+#15 129.5 {"format":"XULF","version":1,"timestamp":"2026-09-13 20:43:10.58","level":"error","context":"fs.rename","info":"no-replace-failed","reason":"native-rename-error","path":"src/helpers/stabbypossum_fs.adb","line": 1,"site":"xulf-f252ee65-4292-412f-87e3-794b301a97ed","action":"rename-no-replace","source":"/tmp/stabbypossum-phase-three.kSbkJV/user-store/local-delivery-state-v1/home/objects/object-4cf9a8ade5bbd5ac4ed190191063f5b97a573dd8eeeb7bcb3eb477db0ea5719c.json.tmp","target":"/tmp/stabbypossum-phase-three.kSbkJV/user-store/local-delivery-state-v1/home/objects/object-4cf9a8ade5bbd5ac4ed190191063f5b97a573dd8eeeb7bcb3eb477db0ea5719c.json","errno": 17,"retry":"true"}
+#15 129.6 {"format":"XULF","version":1,"timestamp":"2026-09-13 20:43:10.66","level":"error","context":"fs.rename","info":"no-replace-failed","reason":"native-rename-error","path":"src/helpers/stabbypossum_fs.adb","line": 1,"site":"xulf-f252ee65-4292-412f-87e3-794b301a97ed","action":"rename-no-replace","source":"/tmp/stabbypossum-phase-three.kSbkJV/user-store/local-delivery-state-v1/home/keys/key-0000000000000100-000.json.tmp","target":"/tmp/stabbypossum-phase-three.kSbkJV/user-store/local-delivery-state-v1/home/keys/key-0000000000000100-000.json","errno": 17,"retry":"true"}
+#15 129.6 {"format":"XULF","version":1,"timestamp":"2026-09-13 20:43:10.67","level":"error","context":"fs.rename","info":"no-replace-failed","reason":"native-rename-error","path":"src/helpers/stabbypossum_fs.adb","line": 1,"site":"xulf-f252ee65-4292-412f-87e3-794b301a97ed","action":"rename-no-replace","source":"/tmp/stabbypossum-phase-three.kSbkJV/user-store/local-delivery-state-v1/home/objects/object-4cf9a8ade5bbd5ac4ed190191063f5b97a573dd8eeeb7bcb3eb477db0ea5719c.json.tmp","target":"/tmp/stabbypossum-phase-three.kSbkJV/user-store/local-delivery-state-v1/home/objects/object-4cf9a8ade5bbd5ac4ed190191063f5b97a573dd8eeeb7bcb3eb477db0ea5719c.json","errno": 17,"retry":"true"}
+#15 129.7 {"format":"XULF","version":1,"timestamp":"2026-09-13 20:43:10.70","level":"error","context":"fs.rename","info":"no-replace-failed","reason":"native-rename-error","path":"src/helpers/stabbypossum_fs.adb","line": 1,"site":"xulf-f252ee65-4292-412f-87e3-794b301a97ed","action":"rename-no-replace","source":"/tmp/stabbypossum-phase-three.kSbkJV/user-store/local-delivery-journal-v1/home/mutation-0000000000000102-000-8c4d66e644ad65a027b49fc257a1dff0927d2a8ac8a5e64fa359c9e06a56d8f2.json.tmp","target":"/tmp/stabbypossum-phase-three.kSbkJV/user-store/local-delivery-journal-v1/home/mutation-0000000000000102-000-8c4d66e644ad65a027b49fc257a1dff0927d2a8ac8a5e64fa359c9e06a56d8f2.json","errno": 17,"retry":"true"}
+#15 129.7 {"format":"XULF","version":1,"timestamp":"2026-09-13 20:43:10.71","level":"error","context":"fs.rename","info":"no-replace-failed","reason":"native-rename-error","path":"src/helpers/stabbypossum_fs.adb","line": 1,"site":"xulf-f252ee65-4292-412f-87e3-794b301a97ed","action":"rename-no-replace","source":"/tmp/stabbypossum-phase-three.kSbkJV/user-store/local-delivery-journal-v1/home/mutation-0000000000000100-000-8c4d66e644ad65a027b49fc257a1dff0927d2a8ac8a5e64fa359c9e06a56d8f2.json.tmp","target":"/tmp/stabbypossum-phase-three.kSbkJV/user-store/local-delivery-journal-v1/home/mutation-0000000000000100-000-8c4d66e644ad65a027b49fc257a1dff0927d2a8ac8a5e64fa359c9e06a56d8f2.json","errno": 17,"retry":"true"}
+#15 139.0 {"format":"XULF","version":1,"timestamp":"2026-09-13 20:43:20.06","level":"error","context":"fs.rename","info":"no-replace-failed","reason":"native-rename-error","path":"src/helpers/stabbypossum_fs.adb","line": 1,"site":"xulf-f252ee65-4292-412f-87e3-794b301a97ed","action":"rename-no-replace","source":"/tmp/stabbypossum-phase-three.kSbkJV/no-replace-store/timeline-v1/blog/pages/page-0000000000000020-000.json.tmp","target":"/tmp/stabbypossum-phase-three.kSbkJV/no-replace-store/timeline-v1/blog/pages/page-0000000000000020-000.json","errno": 17,"retry":"true"}
+#15 139.2 {"format":"XULF","version":1,"timestamp":"2026-09-13 20:43:20.28","level":"error","context":"local-delivery.journal","info":"reserve-entry-key-failed","reason":"ENTRY_KEY_RESERVATION_CORRUPT","path":"src/storage/stabbypossum_local_delivery.adb","line": 1,"site":"xulf-2b8d6e04-7a1f-4c93-b5e2-8f0d3a6c9e17","timeline":"home","owner":"reservation","entry-id":"https://remote.example/entries/reservation-high-water","object-id":"https://remote.example/objects/not-high-water","suggested-key":"0000000000000999-000","retry":"false"}
+#15 139.3 {"format":"XULF","version":1,"timestamp":"2026-09-13 20:43:20.38","level":"error","context":"local-delivery.journal","info":"reserve-entry-key-failed","reason":"ENTRY_KEY_RESERVATION_CORRUPT","path":"src/storage/stabbypossum_local_delivery.adb","line": 1,"site":"xulf-2b8d6e04-7a1f-4c93-b5e2-8f0d3a6c9e17","timeline":"home","owner":"reservation","entry-id":"https://remote.example/reservations/a","object-id":"https://remote.example/objects/not-a","suggested-key":"0000000000000300-000","retry":"false"}
+#15 139.3 local delivery phase-three self-test ok
+#15 DONE 139.5s
+
+#17 [runtime 4/6] COPY --from=build /src/bin/stabbypossum /usr/local/bin/stabbypossum
+#17 DONE 0.1s
+
+#18 [runtime 5/6] COPY --from=build /src/static ./static
+#18 DONE 0.6s
+
+#19 [runtime 6/6] RUN install -d -m 0755 /var/lib/stabbypossum  && ldconfig  && chown stabbypossum:stabbypossum /var/lib/stabbypossum
+#19 DONE 0.3s
+
+#20 exporting to image
+#20 exporting layers
+#20 exporting layers 0.7s done
+#20 writing image sha256:e05542a1376c46f59d8ab20e50f1ffbf7808e574bddb9c89c793321fbdc4a830 done
+#20 naming to docker.io/******/stabbypossum:3ee2f149a743bd3182c9654fa7f1458a558bcc56-amd64 0.0s done
+#20 naming to docker.io/******/stabbypossum:latest 0.0s done
+#20 DONE 0.7s
+#20 exporting layers 0.7s done
+#20 writing image sha256:e05542a1376c46f59d8ab20e50f1ffbf7808e574bddb9c89c793321fbdc4a830 done
+#20 naming to docker.io/******/stabbypossum:3ee2f149a743bd3182c9654fa7f1458a558bcc56-amd64 0.0s done
+#20 naming to docker.io/******/stabbypossum:latest 0.0s done
+#20 DONE 0.7s

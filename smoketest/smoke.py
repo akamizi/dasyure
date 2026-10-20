@@ -1,0 +1,2603 @@
+#!/usr/bin/env python3
+"""The smoke test: peer stub + Stabbypossum (amd64 image) + VJM + operf.
+
+Use cases are VJM sessions: a signed S2S delivery to Stabbypossum's inbox, as
+GTS/snac would send it, followed by a C2S read that proves the effect.  All
+sessions run in parallel; the stub records what Stabbypossum delivers back and
+the log is checked once at the end.  operf samples Stabbypossum for the whole
+VJM run and the per-library report lands in the artifacts.
+
+  XENO_IMAGE=stabbypossum:counters-amd64 python3 smoketest/smoke.py
+"""
+import argparse
+import base64
+import hashlib
+import html
+import http.client
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lemmy_shape  # noqa: E402
+from peer_stub import PeerStub, http_json, PUBLIC  # noqa: E402
+from testbook import ROOT, compile_book, expand_cases  # noqa: E402
+from vjm_runner import check_results, make_certificate, tls_fixture  # noqa: E402
+import urllib.parse  # noqa: E402
+
+XENO_IMAGE = os.environ.get("XENO_IMAGE", "stabbypossum:counters-amd64")
+UID = "loginuser"
+CONTAINER = "xeno-smoke"
+T0 = time.monotonic()
+
+
+def phase(label: str) -> None:
+    print(f"ok {label} +{time.monotonic() - T0:.1f}s", flush=True)
+
+
+AS_ME = ["--user", f"{os.getuid()}:{os.getgid()}"]
+
+
+def run(cmd: list[str], **kw) -> str:
+    return subprocess.run(cmd, check=True, text=True, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, **kw).stdout
+
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+class Stabbypossum:
+    """Stabbypossum from the amd64 image, plain HTTP on `port`, advertised as
+    https behind the TLS fixture on `canonical_host` (as in production)."""
+
+    def __init__(self, artifacts: Path, port: int, canonical_host: str, certificate: Path):
+        self.port = port
+        self.host = canonical_host
+        self.base = f"https://{self.host}"
+        self.data = artifacts / "stabbypossum-data"
+        self.data.mkdir(parents=True)
+        # libcurl trusts the system bundle only: hand the container the
+        # image's bundle plus the smoke certificate, mounted over it read-only.
+        # Copied out, not cat'ed: the production image has no shell and no cat.
+        image_bundle = artifacts / "image-ca-bundle.crt"
+        holder = run(["docker", "create", XENO_IMAGE]).strip()
+        try:
+            run(["docker", "cp", f"{holder}:/etc/ssl/certs/ca-certificates.crt", str(image_bundle)])
+        finally:
+            subprocess.run(["docker", "rm", holder], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.ca_bundle = artifacts / "ca-bundle.crt"
+        self.ca_bundle.write_text(image_bundle.read_text() + certificate.read_text())
+        (self.data / "server.json").write_text(json.dumps({
+            "address": "127.0.0.1", "port": self.port, "host": self.host, "prefix": "",
+            "protocol": "https", "debug": True, "queue_timeout": 5, "queue_timeout_2": 10,
+            "title": "Smoke Stabbypossum", "short_description": "Smoke nodeinfo description",
+            "admin_email": "accounts@smoke.example", "admin_account": UID,
+            "http_headers": {"x-smoke-config-header": "snac-http-headers"},
+            "vkey": "configured-vapid-key"}, indent=1))
+        self.data.chmod(0o777)
+        output = run(["docker", "run", *AS_ME, "--rm", "-v", f"{self.data}:/var/lib/stabbypossum/data",
+                      XENO_IMAGE, "adduser", "/var/lib/stabbypossum/data", UID])
+        match = re.search(r"User password is (\S+)", output)
+        if not match:
+            raise AssertionError(f"adduser printed no password: {output}")
+        self.password = match.group(1)
+        # The response-only cases in http_cases.json also expect a "stabbypossum" user.
+        run(["docker", "run", *AS_ME, "--rm", "-v", f"{self.data}:/var/lib/stabbypossum/data",
+             XENO_IMAGE, "adduser", "/var/lib/stabbypossum/data", "stabbypossum"])
+        # Edited here, not by a sed in the image: the production image has none.
+        user_json = self.data / "user" / UID / "user.json"
+        user_json.write_text(user_json.read_text().replace(
+            '"disable_follow_maturity_gate":false', '"disable_follow_maturity_gate":true'))
+        self.actor = f"{self.base}/{UID}"
+        self.inbox = f"{self.base}/inbox"
+
+    def start(self) -> None:
+        subprocess.run(["docker", "rm", "-f", CONTAINER], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # STABBYPOSSUM_SMOKE_STRACE=1 runs Stabbypossum under strace (file opens
+        # only) to see which files the process keeps touching; the image must
+        # carry strace (e.g. a derived one: FROM <image>; apt-get install strace).
+        # The trace lands in the artifacts as strace.txt.
+        tracer = ["--cap-add", "SYS_PTRACE", "--entrypoint", "/usr/bin/strace"] \
+            if os.environ.get("STABBYPOSSUM_SMOKE_STRACE") == "1" else []
+        command = (["-f", "-e", "trace=openat", "-o", "/var/lib/stabbypossum/data/strace.txt",
+                    "/usr/local/bin/stabbypossum"] if tracer else []) + ["httpd", "/var/lib/stabbypossum/data"]
+        run(["docker", "run", *AS_ME, "-d", "--name", CONTAINER, "--network", "host",
+             "-e", "STABBYPOSSUM_CONFIG=/var/lib/stabbypossum/data/server.json",
+             "-e", "STABBYPOSSUM_ALLOW_LOOPBACK_OUTBOUND=1",
+             "-v", f"{self.ca_bundle}:/etc/ssl/certs/ca-certificates.crt:ro",
+             "-v", f"{self.data}:/var/lib/stabbypossum/data", *tracer, XENO_IMAGE, *command])
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            try:
+                status, _, _ = http_json("GET", f"http://127.0.0.1:{self.port}/api/v1/instance",
+                                         {"Host": self.host, "Accept": "application/json"}, timeout=2)
+                if status == 200:
+                    return
+            except OSError:
+                pass
+            time.sleep(0.3)
+        raise AssertionError("stabbypossum did not come up")
+
+    def pid(self) -> int:
+        return int(run(["docker", "inspect", "-f", "{{.State.Pid}}", CONTAINER]).strip())
+
+    def log(self) -> str:
+        return subprocess.run(["docker", "logs", CONTAINER], text=True, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT).stdout
+
+    def stop(self) -> None:
+        subprocess.run(["docker", "rm", "-f", CONTAINER], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    # An OAuth bearer token, the way a Mastodon client (Tusky) obtains it.
+    def oauth_token(self) -> str:
+        def call(method, path, headers, body=None):
+            return http_json(method, self.base + path, {"Host": self.host, **headers}, body)
+        _, _, data = call("POST", "/api/v1/apps", {"Content-Type": "application/json", "Accept": "application/json"},
+                          json.dumps({"client_name": "smoke", "redirect_uris": "urn:ietf:wg:oauth:2.0:oob",
+                                      "scope": "read write follow"}).encode())
+        app = json.loads(data)
+        query = urllib.parse.urlencode({"client_id": app["client_id"], "redirect_uri": "urn:ietf:wg:oauth:2.0:oob",
+                                        "response_type": "code", "state": "smoke"})
+        status, headers, body = call("GET", f"/oauth/authorize?{query}", {"Accept": "text/html"})
+        if status != 200:
+            raise AssertionError(f"authorize: {status}")
+        text = body.decode("utf-8", "replace")
+        nonce = re.search(r'name="xeno_ui_nonce" value="([0-9a-f]{32})"', text)
+        guard = re.search(r"instance_gate=[0-9a-f]+", "; ".join(v for k, v in headers.items() if k.lower() == "set-cookie"))
+        if not guard:
+            raise AssertionError("authorize set no guard cookie")
+        # Basic auth on the web UI is checked against this guard as well,
+        # so a form post needs both.  The API path never did.
+        self.guard = guard.group(0)
+        form = {"login": UID, "passwd": self.password, "redir": "urn:ietf:wg:oauth:2.0:oob",
+                "cid": app["client_id"], "state": "smoke"}
+        if nonce:
+            form["xeno_ui_nonce"] = nonce.group(1)
+        status, _, body = call("POST", "/oauth/x-snac-login",
+                               {"Content-Type": "application/x-www-form-urlencoded", "Accept": "text/html",
+                                "Cookie": guard.group(0)}, urllib.parse.urlencode(form).encode())
+        if status != 200:
+            raise AssertionError(f"login: {status}")
+        code = body.decode("utf-8", "replace").split("&state=", 1)[0]
+        _, _, data = call("POST", "/oauth/token", {"Content-Type": "application/json", "Accept": "application/json"},
+                          json.dumps({"grant_type": "authorization_code", "code": code,
+                                      "redirect_uri": "urn:ietf:wg:oauth:2.0:oob", "client_id": app["client_id"],
+                                      "client_secret": app["client_secret"], "scope": "read write follow"}).encode())
+        return json.loads(data)["access_token"]
+
+    def api(self, method: str, path: str, token: str, body: str | None = None):
+        headers = {"Host": self.host, "Accept": "application/json", "Authorization": f"Bearer {token}"}
+        if body is not None:
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        status, _, data = http_json(method, self.base + path, headers, body.encode() if body else None)
+        return status, (json.loads(data) if data.strip().startswith((b"{", b"[")) else data)
+
+
+def s2s_step(xeno: Stabbypossum, stub: PeerStub, name: str, activity: dict, status: int = 202) -> dict:
+    body = json.dumps(activity)
+    headers = stub.signed_headers(name, "POST", "/inbox", xeno.host, body.encode())
+    return {"path": "/inbox", "method": "POST", "status": status, "body": body,
+            "accept": "application/activity+json", "headers": headers}
+
+
+BEARER = {"Authorization": "Bearer ${__P(token)}"}
+
+
+def home_contains(marker: str, status: int = 200) -> dict:
+    return {"path": "/api/v1/timelines/home?limit=80", "accept": "application/json", "status": status,
+            "headers": BEARER,
+            "json_check": f'[$response[] | .content] | any(contains("{marker}"))'}
+
+
+ACCOUNT = {"id": ""}  # the local user's account id, set once Stabbypossum is up
+
+
+def home_entry(uri: str, check: str) -> dict:
+    """A local status with its counters, read from the user's own (authored)
+    timeline: Home fills up with everything the parallel sessions post and a
+    40-item window soon loses the older targets."""
+    return {"path": f"/api/v1/accounts/{ACCOUNT['id']}/statuses?limit=80", "accept": "application/json", "status": 200,
+            "headers": BEARER, "json_args": {"uri": uri},
+            "json_check": f'[$response[] | select(.uri == $uri)] | length == 1 and ({check})'}
+
+
+def no_notification_from(handle_fragment: str, already: int = 0) -> dict:
+    """No new notification from that actor: `already` were there before the
+    block (e.g. the follow that made eve a follower) and may remain."""
+    return {"path": "/api/v1/notifications?limit=80", "accept": "application/json", "status": 200,
+            "headers": BEARER, "json_args": {"who": handle_fragment, "already": str(already)},
+            "json_check": '[$response[] | select((.account.acct // "") | contains($who))] | length == ($already | tonumber)'}
+
+
+def notification_count(check: str, count: int, **args: str) -> dict:
+    """How many notifications match `check` (a jq filter over one
+    notification, with `args` bound as $-variables)."""
+    return {"path": "/api/v1/notifications?limit=80", "accept": "application/json", "status": 200,
+            "headers": BEARER, "json_args": args,
+            "json_check": f'[$response[] | select({check})] | length == {count}'}
+
+
+def ui_notification_types() -> list[str]:
+    """The types the web UI asks /api/v1/notifications for: a type left
+    out of that list is filtered away by the server and never shown."""
+    source = (ROOT / "static" / "stabbypossum" / "ui.js").read_text()
+    listing = re.search(r"const notificationTypes = \[(.*?)\];", source, re.S)
+    return re.findall(r'\["([a-z_]+)",', listing.group(1)) if listing else []
+
+
+def ui_notification_count(check: str, count: int, **args: str) -> dict:
+    """notification_count, through the query the web UI sends."""
+    query = urllib.parse.urlencode([("limit", "80")] + [("types[]", t) for t in ui_notification_types()])
+    return notification_count(check, count, **args) | {"path": f"/api/v1/notifications?{query}"}
+
+
+# The smallest PNG there is: one grey pixel.
+PNG_1X1 = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQAAAAA3bvkkAAAACklEQVQI12No"
+    "AAAAggCB3UNq9AAAAABJRU5ErkJggg==")
+
+
+def profile_images(xeno: Stabbypossum) -> None:
+    """The profile settings page sends a chosen avatar and header as
+    files; the actor must then show those pictures, and they must be
+    there to fetch.  Its two file fields were sent and never read."""
+    login = base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()
+    boundary = f"smoke{time.time_ns()}"
+    parts = [("display_name", None, b"Smoke Profile"),
+             ("bio", None, b"Line one<br>line two <script>alert(1)</script>")]
+    parts += [("avatar_file", "avatar.png", PNG_1X1), ("header_file", "header.png", PNG_1X1)]
+    body = b""
+    for name, filename, value in parts:
+        disposition = f'form-data; name="{name}"' + (f'; filename="{filename}"' if filename else "")
+        body += f"--{boundary}\r\nContent-Disposition: {disposition}\r\n".encode()
+        if filename:
+            body += b"Content-Type: image/png\r\n"
+        body += b"\r\n" + value + b"\r\n"
+    body += f"--{boundary}--\r\n".encode()
+    status, _, answer = http_json(
+        "POST", f"{xeno.base}/{UID}/admin/settings/profile",
+        {"Host": xeno.host, "Authorization": f"Basic {login}", "Cookie": xeno.guard,
+         "x-instance-ui": "1", "Content-Type": f"multipart/form-data; boundary={boundary}"}, body)
+    if status not in (200, 303):
+        raise AssertionError(f"profile save: {status} {answer[:200]!r}")
+
+    status, _, data = http_json("GET", xeno.actor, {"Host": xeno.host, "Accept": "application/activity+json"})
+    if status != 200:
+        raise AssertionError(f"actor after profile save: {status}")
+    actor = json.loads(data)
+    for field in ("icon", "image"):
+        url = (actor.get(field) or {}).get("url", "")
+        if f"{xeno.base}/{UID}/s/" not in url:
+            raise AssertionError(f"the actor's {field} is not the uploaded picture: {url!r}")
+        status, _, picture = http_json("GET", url, {"Host": xeno.host, "Accept": "image/*"})
+        if status != 200 or picture != PNG_1X1:
+            raise AssertionError(f"the uploaded {field} does not serve: {status} {len(picture)} bytes")
+
+    # The bio is the owner's HTML: the public profile shows it as HTML,
+    # through the sanitizer -- a <br> breaks the line, a script is gone.
+    status, _, page = http_json("GET", xeno.actor, {"Host": xeno.host, "Accept": "text/html"})
+    text = page.decode("utf-8", "replace")
+    if status != 200 or "Line one<br" not in text:
+        raise AssertionError(f"the public profile does not render the bio as HTML: {status}")
+    if "&lt;br&gt;" in text or "<script>alert" in text:
+        raise AssertionError("the public profile shows the bio's markup as text, or keeps its script")
+
+
+def markdown_mention(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """A post written in Markdown that mentions someone: cmark-gfm's
+    autolink took "@alice@host" for an @ before an e-mail address and
+    showed the local reader a broken mailto link, the first @ left out."""
+    body = urllib.parse.urlencode({
+        "status": f"hello @alice@{stub.authority} from markdown",
+        "content_type": "text/markdown", "visibility": "public"})
+    status, posted = xeno.api("POST", "/api/v1/statuses", token, body)
+    if status != 200 or not isinstance(posted, dict):
+        raise AssertionError(f"markdown post: {status} {posted!r}")
+    status, shown = xeno.api("GET", f"/api/v1/statuses/{posted['id']}", token)
+    content = shown.get("content", "") if isinstance(shown, dict) else ""
+    if status != 200 or "mailto:" in content or f"@alice@{stub.authority}" not in content:
+        raise AssertionError(f"the mention was split into a mailto link: {content!r}")
+
+    # A Markdown post from elsewhere that carries its Mention tag: the
+    # local reader's copy is rendered from its Markdown source, and the
+    # mention must come out linked to the actor the tag names.
+    marker = f"md-mention-{time.time_ns()}"
+    name = f"@{UID}@xeno.example"
+    note = stub.note("alice", f"hi {name} {marker}", ident=marker)
+    note["source"] = {"content": f"hi {name} {marker}", "mediaType": "text/markdown"}
+    note["sourceContent"] = f"hi {name} {marker}"
+    note["tag"] = [{"type": "Mention", "href": xeno.actor, "name": name}]
+    note["to"] = [PUBLIC, xeno.actor]
+    code, _ = stub.deliver("alice", xeno.inbox,
+                           stub.activity("alice", "Create", note, ident=f"{marker}-create",
+                                         to=[PUBLIC, xeno.actor]))
+    if code not in (200, 202):
+        raise AssertionError(f"markdown note delivery: {code}")
+    deadline = time.monotonic() + 30
+    content = ""
+    while time.monotonic() < deadline and marker not in content:
+        status, home = xeno.api("GET", "/api/v1/timelines/home?limit=80", token)
+        content = next((item.get("content", "") for item in (home if status == 200 else [])
+                        if marker in item.get("content", "")), "")
+        if marker not in content:
+            time.sleep(0.5)
+    if marker not in content:
+        raise AssertionError("the Markdown note never reached Home")
+    # The sanitizer keeps the link and drops the class attributes, as it
+    # does for every other piece of content.
+    if "mailto:" in content or f'<a href="{xeno.actor}">{name}</a>' not in content:
+        raise AssertionError(f"the Markdown mention is not linked to its actor: {content!r}")
+
+def quotes(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """A post that quotes another, both ways and with no permission asked.
+    One from elsewhere names the quoted post under Mastodon's "quote": the
+    reader's Home shows it with the quoted post inside.  One written here
+    with quoted_status_id goes to the author's followers only, carries the
+    three names of the quote, a Link tag and the "RE:" line, and shows the
+    quoted post too.  A post that is not public cannot be quoted."""
+    marker = f"quote-{time.time_ns()}"
+    quoted = stub.note("alice", f"quoted {marker}", ident=f"{marker}-quoted")
+    name = f"@{UID}@xeno.example"
+    note = stub.note("alice", f"hi {name} quoting {marker}", ident=marker)
+    note["quote"] = quoted["id"]
+    note["content"] = (f'<p class="quote-inline">RE: <a href="{quoted["id"]}">{quoted["id"]}</a></p>'
+                       + note["content"])
+    note["tag"] = [{"type": "Mention", "href": xeno.actor, "name": name}]
+    note["to"] = [PUBLIC, xeno.actor]
+    code, _ = stub.deliver("alice", xeno.inbox,
+                           stub.activity("alice", "Create", note, ident=f"{marker}-create",
+                                         to=[PUBLIC, xeno.actor]))
+    if code not in (200, 202):
+        raise AssertionError(f"quoting note delivery: {code}")
+    deadline = time.monotonic() + 30
+    entry = None
+    while time.monotonic() < deadline and entry is None:
+        status, home = xeno.api("GET", "/api/v1/timelines/home?limit=80", token)
+        entry = next((item for item in (home if status == 200 else [])
+                      if f"quoting {marker}" in item.get("content", "")), None)
+        if entry is None:
+            time.sleep(0.5)
+    if entry is None:
+        raise AssertionError("the quoting note never reached Home")
+    quote = entry.get("quote") or {}
+    shown = quote.get("quoted_status") or {}
+    if quote.get("state") != "accepted" or f"quoted {marker}" not in shown.get("content", ""):
+        raise AssertionError(f"Home does not show the quoted post: {quote!r}")
+
+    status, mine = xeno.api("POST", "/api/v1/statuses", token,
+                            urllib.parse.urlencode({"status": f"original {marker}", "visibility": "public"}))
+    if status != 200:
+        raise AssertionError(f"post to be quoted: {status}")
+    status, posted = xeno.api("POST", "/api/v1/statuses", token,
+                              urllib.parse.urlencode({"status": f"my quote {marker}", "visibility": "public",
+                                                      "quoted_status_id": mine["id"]}))
+    if status != 200 or not isinstance(posted, dict):
+        raise AssertionError(f"quote post: {status} {posted!r}")
+    status, shown = xeno.api("GET", f"/api/v1/statuses/{posted['id']}", token)
+    quote = shown.get("quote") or {} if isinstance(shown, dict) else {}
+    if (status != 200 or shown.get("visibility") != "private" or quote.get("state") != "accepted"
+            or (quote.get("quoted_status") or {}).get("uri") != mine["uri"]):
+        raise AssertionError(f"the quote is not followers-only with the quoted post: {status} {shown!r}")
+    stored = json.loads((xeno.data / "object" / (hashlib.md5(posted["uri"].encode()).hexdigest()
+                                                  + ".json")).read_text())
+    links = [t for t in stored.get("tag", []) if t.get("type") == "Link" and t.get("href") == mine["uri"]]
+    if (any(stored.get(k) != mine["uri"] for k in ("quote", "quoteUri", "_misskey_quote")) or not links
+            or PUBLIC in stored.get("to", []) + stored.get("cc", [])
+            or f'RE: <a href="{mine["uri"]}">' not in stored.get("content", "")):
+        raise AssertionError(f"the quote does not federate as one: {stored!r}")
+
+    status, private = xeno.api("POST", "/api/v1/statuses", token,
+                               urllib.parse.urlencode({"status": f"secret {marker}", "visibility": "private"}))
+    if status != 200:
+        raise AssertionError(f"followers-only post: {status}")
+    status, _ = xeno.api("POST", "/api/v1/statuses", token,
+                         urllib.parse.urlencode({"status": f"leak {marker}", "quoted_status_id": private["id"]}))
+    if status != 422:
+        raise AssertionError(f"quoting a followers-only post answers {status}, not 422")
+
+
+def notification_dismiss(xeno: Stabbypossum, token: str) -> None:
+    """Mastodon's dismiss takes one notification away and leaves the rest;
+    a second dismiss of it, or of one that never was, is 404."""
+    status, items = xeno.api("GET", "/api/v1/notifications?limit=40", token)
+    if status != 200 or len(items) < 2:
+        raise AssertionError(f"notifications to dismiss from: {status} {len(items or [])}")
+    gone, kept = items[0]["id"], items[1]["id"]
+    status, body = xeno.api("POST", f"/api/v1/notifications/{gone}/dismiss", token, "")
+    if status != 200 or body != {}:
+        raise AssertionError(f"dismiss: {status} {body!r}")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        status, items = xeno.api("GET", "/api/v1/notifications?limit=40", token)
+        ids = [i["id"] for i in (items if status == 200 else [])]
+        if gone not in ids:
+            break
+        time.sleep(0.5)
+    else:
+        raise AssertionError("the dismissed notification is still listed")
+    if kept not in ids:
+        raise AssertionError("dismissing one notification took another away")
+    for missing in (gone, "1"):
+        status, _ = xeno.api("POST", f"/api/v1/notifications/{missing}/dismiss", token, "")
+        if status != 404:
+            raise AssertionError(f"dismissing {missing} that is not there answers {status}")
+
+
+def like_once(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """One account liking one post is one notification, though the like
+    came twice under two ids; its Undo takes the notification away."""
+    marker = f"likeonce-{time.time_ns()}"
+    status, mine = xeno.api("POST", "/api/v1/statuses", token,
+                            urllib.parse.urlencode({"status": f"liked {marker}", "visibility": "public"}))
+    if status != 200:
+        raise AssertionError(f"post to be liked: {status}")
+    likes = [stub.activity("alice", "Like", mine["uri"], ident=f"{marker}-like{n}") for n in (1, 2)]
+
+    def favourites() -> list:
+        status, items = xeno.api("GET", "/api/v1/notifications?limit=40&types[]=favourite", token)
+        return [i for i in (items if status == 200 else [])
+                if (i.get("status") or {}).get("uri") == mine["uri"]]
+
+    for like in likes:
+        code, _ = stub.deliver("alice", xeno.inbox, like)
+        if code not in (200, 202):
+            raise AssertionError(f"like delivery: {code}")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        status, shown = xeno.api("GET", f"/api/v1/statuses/{mine['id']}", token)
+        if favourites() and status == 200 and shown.get("favourites_count", 0) > 0:
+            break
+        time.sleep(0.5)
+    time.sleep(3)
+    if len(favourites()) != 1:
+        raise AssertionError(f"one account liking one post twice notified {len(favourites())} times")
+    code, _ = stub.deliver("alice", xeno.inbox,
+                           stub.activity("alice", "Undo", likes[1], ident=f"{marker}-undo"))
+    if code not in (200, 202):
+        raise AssertionError(f"undo delivery: {code}")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and favourites():
+        time.sleep(0.5)
+    if favourites():
+        raise AssertionError("the like was undone and its notification stays")
+
+
+def follow_again(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """A follower who sends its Follow again lost our Accept: it gets one
+    more, for the new Follow."""
+    marker = f"followagain-{time.time_ns()}"
+    stub.add_actor("again")
+    follows = [stub.activity("again", "Follow", xeno.actor, ident=f"{marker}-{n}", to=[xeno.actor], cc=[])
+               for n in (1, 2)]
+
+    def accepted(follow: dict) -> bool:
+        return any(isinstance(r["activity"].get("object"), dict)
+                   and r["activity"]["object"].get("id") == follow["id"]
+                   for r in stub.received("Accept", actor=xeno.actor))
+
+    for follow in follows:
+        code, _ = stub.deliver("again", xeno.inbox, follow)
+        if code not in (200, 202):
+            raise AssertionError(f"follow delivery: {code}")
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and not accepted(follow):
+            time.sleep(0.5)
+        if not accepted(follow):
+            raise AssertionError(f"no Accept for {follow['id']}")
+
+
+def blocked_left_out(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """Whom the user blocked is left out, for the user, of the federated
+    timeline and of a thread; who did not block them still sees them."""
+    marker = f"pippo-{time.time_ns()}"
+    stub.add_actor("pippo")
+    status, mine = xeno.api("POST", "/api/v1/statuses", token,
+                            urllib.parse.urlencode({"status": f"thread {marker}", "visibility": "public"}))
+    if status != 200:
+        raise AssertionError(f"post to be answered: {status}")
+    reply = stub.note("pippo", f"{marker}-reply", ident=f"{marker}-reply", in_reply_to=mine["uri"])
+    code, _ = stub.deliver("pippo", xeno.inbox, stub.activity("pippo", "Create", reply, ident=f"{marker}-create"))
+    if code not in (200, 202):
+        raise AssertionError(f"pippo's reply: {code}")
+
+    def anonymous(path: str):
+        status, _, data = http_json("GET", xeno.base + path, {"Host": xeno.host, "Accept": "application/json"})
+        return json.loads(data) if status == 200 else None
+
+    def seen() -> dict:
+        _, federated = xeno.api("GET", "/api/v1/timelines/public?limit=40", token)
+        _, thread = xeno.api("GET", f"/api/v1/statuses/{mine['id']}/context", token)
+        return {"federated": f"{marker}-reply" in json.dumps(federated),
+                "thread": f"{marker}-reply" in json.dumps(thread),
+                "others": f"{marker}-reply" in json.dumps(anonymous("/api/v1/timelines/public?limit=40"))}
+
+    def wait(expected: dict, what: str) -> None:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and any(seen()[k] != v for k, v in expected.items()):
+            time.sleep(0.5)
+        if any(seen()[k] != v for k, v in expected.items()):
+            raise AssertionError(f"{what}: {seen()}")
+
+    others = anonymous("/api/v1/timelines/public?limit=1") is not None
+    wait({"federated": True, "thread": True} | ({"others": True} if others else {}), "before the block")
+    status, found = xeno.api("GET", f"/api/v2/search?q=pippo@{stub.authority}&type=accounts&resolve=true", token)
+    if status != 200 or not found.get("accounts"):
+        raise AssertionError(f"cannot resolve pippo: {status} {found!r}")
+    status, _ = xeno.api("POST", f"/api/v1/accounts/{found['accounts'][0]['id']}/block", token)
+    if status != 200:
+        raise AssertionError(f"block pippo: {status}")
+    wait({"federated": False, "thread": False} | ({"others": True} if others else {}), "after the block")
+
+
+def delete_answered(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """A post that was answered, from elsewhere and from here, or liked, is
+    deleted like any other: 200, then 404 to whoever asks for it."""
+    marker = f"answered-{time.time_ns()}"
+    for who in ("remote", "local", "liked"):
+        status, mine = xeno.api("POST", "/api/v1/statuses", token,
+                                urllib.parse.urlencode({"status": f"{who} {marker}", "visibility": "public"}))
+        if status != 200:
+            raise AssertionError(f"post to be answered: {status}")
+        if who == "remote":
+            reply = stub.note("alice", f"answer {marker}", ident=f"{marker}-reply", in_reply_to=mine["uri"])
+            code, _ = stub.deliver("alice", xeno.inbox,
+                                   stub.activity("alice", "Create", reply, ident=f"{marker}-create"))
+            if code not in (200, 202):
+                raise AssertionError(f"reply delivery: {code}")
+        elif who == "local":
+            status, _ = xeno.api("POST", "/api/v1/statuses", token,
+                                 urllib.parse.urlencode({"status": f"self answer {marker}", "visibility": "public",
+                                                         "in_reply_to_id": mine["id"]}))
+            if status != 200:
+                raise AssertionError(f"local reply: {status}")
+        else:
+            code, _ = stub.deliver("alice", xeno.inbox,
+                                   stub.activity("alice", "Like", mine["uri"], ident=f"{marker}-like"))
+            if code not in (200, 202):
+                raise AssertionError(f"like delivery: {code}")
+        count = "favourites_count" if who == "liked" else "replies_count"
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            status, shown = xeno.api("GET", f"/api/v1/statuses/{mine['id']}", token)
+            if status == 200 and shown.get(count, 0) > 0:
+                break
+            time.sleep(0.5)
+        else:
+            raise AssertionError(f"the {who} post never counted its {count}: {shown!r}")
+        status, body = xeno.api("DELETE", f"/api/v1/statuses/{mine['id']}", token)
+        if status != 200:
+            raise AssertionError(f"deleting a post with a {who} answer: {status} {body!r}")
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            status, _ = xeno.api("GET", f"/api/v1/statuses/{mine['id']}", token)
+            if status == 404:
+                break
+            time.sleep(0.5)
+        else:
+            raise AssertionError(f"the deleted {who} post still reads {status}")
+
+
+def unfetched_author(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """A post shown in a timeline whose author was never fetched -- it came
+    in boosted by somebody else -- answered 404 when opened, and so did its
+    author's account.  Whatever the API shows must open."""
+    marker = f"unfetched-{time.time_ns()}"
+    carol = stub.actor_id("carol")  # not registered: her actor answers 404
+    note = stub.note("carol", f"by carol {marker}", ident=marker)
+    code, _ = stub.deliver("alice", xeno.inbox,
+                           stub.activity("alice", "Announce", note["id"], ident=f"{marker}-boost"))
+    if code not in (200, 202):
+        raise AssertionError(f"boost delivery: {code}")
+    deadline = time.monotonic() + 30
+    boosted = None
+    while time.monotonic() < deadline and boosted is None:
+        # The federated timeline is where it shows: Home drops a boost
+        # whose author cannot be fetched.
+        status, public = xeno.api("GET", "/api/v1/timelines/public?limit=80", token)
+        for item in (public if status == 200 else []):
+            inner = item.get("reblog") or item
+            if marker in (inner.get("content") or ""):
+                boosted = inner
+        if boosted is None:
+            time.sleep(0.5)
+    if boosted is None:
+        raise AssertionError("the boosted post never reached the federated timeline")
+
+    stub.add_actor("carol")  # from now on her actor can be fetched
+    asked_before = len([s for s in stub.served if s["path"].startswith("/actors/carol")])
+    status, shown = xeno.api("GET", f"/api/v1/statuses/{boosted['id']}", token)
+    if status != 200:
+        raise AssertionError(f"a post whose author was never fetched answered {status}")
+    account_id = (shown.get("account") or {}).get("id", "") if isinstance(shown, dict) else ""
+    status, account = xeno.api("GET", f"/api/v1/accounts/{account_id}", token)
+    if status != 200:
+        raise AssertionError(f"the account of an author never fetched answered {status}")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if len([s for s in stub.served if s["path"].startswith("/actors/carol")
+                and s.get("status") == 200]) > 0 and \
+           len([s for s in stub.served if s["path"].startswith("/actors/carol")]) > asked_before:
+            return
+        time.sleep(0.5)
+    raise AssertionError(f"nobody asked for the actor {carol} after it was shown")
+
+
+def unfetchable_boost(xeno: Stabbypossum, stub: PeerStub) -> None:
+    """A boost of a Bluesky post bridged by Bridgy names an object at
+    bsky.brid.gy/convert/ap/at://..., which we never fetch.  It used to be
+    retried for half an hour, two ERR lines a time; now it is let go at
+    once with one INFO line."""
+    marker = f"bridgy-{time.time_ns()}"
+    bridged = f"https://bsky.brid.gy/convert/ap/at://did:plc:{marker}/app.bsky.feed.post/{marker}"
+    code, _ = stub.deliver("alice", xeno.inbox,
+                           stub.activity("alice", "Announce", bridged, ident=f"{marker}-boost"))
+    if code not in (200, 202):
+        raise AssertionError(f"boost delivery: {code}")
+    deadline = time.monotonic() + 30
+    lines: list[str] = []
+    while time.monotonic() < deadline:
+        lines = [line for line in xeno.log().splitlines() if marker in line]
+        if any('"announce-skipped"' in line for line in lines):
+            break
+        time.sleep(0.5)
+    else:
+        raise AssertionError("a boost of an unfetchable object left no announce-skipped line")
+    time.sleep(3)
+    lines = [line for line in xeno.log().splitlines() if marker in line]
+    if any('"level":"error"' in line or '"url-rejected"' in line for line in lines):
+        raise AssertionError("a boost of an unfetchable object was fetched or logged as an error")
+
+
+def consistency_removes_broken(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """The six-hourly consistency run: an entry of the federated timeline
+    whose post is no longer stored, and was first seen broken more than
+    three days ago, is removed -- what the API shows has to open."""
+    marker = f"consistency-{time.time_ns()}"
+    note = stub.note("alice", f"soon broken {marker}", ident=marker)
+    code, _ = stub.deliver("alice", xeno.inbox,
+                           stub.activity("alice", "Create", note, ident=f"{marker}-create"))
+    if code not in (200, 202):
+        raise AssertionError(f"note delivery: {code}")
+
+    def in_federated() -> bool:
+        status, public = xeno.api("GET", "/api/v1/timelines/public?limit=80", token)
+        return any(marker in (item.get("content") or "") for item in (public if status == 200 else []))
+
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not in_federated():
+        time.sleep(0.5)
+    if not in_federated():
+        raise AssertionError("the note never reached the federated timeline")
+
+    # Broken for four days already, and a run is due.
+    obj = xeno.data / "object" / (hashlib.md5(note["id"].encode()).hexdigest() + ".json")
+    obj.unlink()
+    root = xeno.data / "consistency"
+    (root / "federated").mkdir(parents=True, exist_ok=True)
+    (root / "federated" / hashlib.md5(note["id"].encode()).hexdigest()).write_text(
+        str(int(time.time()) - 4 * 24 * 3600))
+    (root / "last-run").write_text(str(int(time.time()) - 7 * 3600))
+
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline and in_federated():
+        time.sleep(1)
+    if in_federated():
+        raise AssertionError("an entry broken for days was not removed from the federated timeline")
+    if '"broken-three-days"' not in xeno.log():
+        raise AssertionError("the removal left no line in the log")
+
+
+def groups_page(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """The Groups settings page: a followed Lemmy-style community is
+    listed with what it allows, and its Unsubscribe button leaves it."""
+    page = f"{xeno.base}/{UID}/admin/settings/groups"
+    login = base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()
+    ui = {"Host": xeno.host, "Authorization": f"Basic {login}", "Cookie": xeno.guard}
+    group = stub.add_actor("economia")
+    stub.actors["economia"]["type"] = "Group"
+    stub.actors["economia"]["postingRestrictedToMods"] = False
+
+    def follow(address: str) -> str:
+        form = f"group={urllib.parse.quote(address, safe='')}".encode()
+        status, _, answer = http_json("POST", f"{page}/follow",
+                                      {**ui, "Content-Type": "application/x-www-form-urlencoded"}, form)
+        if status != 200:
+            raise AssertionError(f"follow {address}: {status}")
+        return answer.decode("utf-8", "replace")
+
+    if "is not a group" not in follow(f"@alice@{stub.authority}"):
+        raise AssertionError("a person was followed from the Groups page")
+    if "Follow sent" not in follow(f"!economia@{stub.authority}"):
+        raise AssertionError("the group follow was not sent from the Groups page")
+
+    def html() -> str:
+        status, _, body = http_json("GET", page, {**ui, "Accept": "text/html"})
+        if status != 200:
+            raise AssertionError(f"groups page: {status}")
+        return body.decode("utf-8", "replace")
+
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and group not in html():
+        time.sleep(0.5)
+    body = html()
+    if group not in body or "Can post" not in body or "Unsubscribe" not in body:
+        raise AssertionError("the followed group is not on the page with what it allows")
+
+    form = f"actor={urllib.parse.quote(group, safe='')}".encode()
+    status, _, answer = http_json("POST", f"{page}/unfollow",
+                                  {**ui, "Content-Type": "application/x-www-form-urlencoded"}, form)
+    if status != 303:
+        raise AssertionError(f"unsubscribe: {status} {answer[:200]!r}")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and group in html():
+        time.sleep(0.5)
+    if group in html():
+        raise AssertionError("the group is still listed after Unsubscribe")
+
+
+def unanswered_follow(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """A Follow nobody answers for three days puts that account in the
+    tarpit for three days: what it sends waits in the tarpit folder."""
+    stub.add_actor("ghost")
+    stub.silent_follow.add("ghost")
+    status, found = xeno.api("GET", f"/api/v2/search?q=ghost@{stub.authority}&type=accounts&resolve=true", token)
+    if status != 200 or not found.get("accounts"):
+        raise AssertionError(f"cannot resolve ghost: {status} {found!r}")
+    status, _ = xeno.api("POST", f"/api/v1/accounts/{found['accounts'][0]['id']}/follow", token)
+    if status != 200:
+        raise AssertionError(f"follow ghost: {status}")
+    following = xeno.data / "user" / UID / "following"
+    ghost = stub.actor_id("ghost")
+
+    def follow_file():
+        for f in following.glob("*.json"):
+            if not f.name.endswith("_a.json"):
+                try:
+                    item = json.loads(f.read_text())
+                except ValueError:
+                    continue
+                if item.get("type") == "Follow" and item.get("object") == ghost:
+                    return f
+        return None
+
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and follow_file() is None:
+        time.sleep(0.5)
+    sent = follow_file()
+    if sent is None:
+        raise AssertionError("the Follow to ghost was not written")
+    old = time.time() - 4 * 24 * 3600
+    os.utime(sent, (old, old))
+    (xeno.data / "consistency").mkdir(parents=True, exist_ok=True)
+    (xeno.data / "consistency" / "last-run").write_text(str(int(time.time()) - 7 * 3600))
+
+    marker = xeno.data / "tarpit-accounts" / hashlib.md5(ghost.encode()).hexdigest()
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline and not marker.exists():
+        time.sleep(1)
+    if not marker.exists():
+        raise AssertionError("ghost, silent for three days, was not put in the tarpit")
+    if '"follow-unanswered-three-days"' not in xeno.log():
+        raise AssertionError("the tarpit left no line in the log")
+
+    tag = f"tarpit-{time.time_ns()}"
+    note = stub.note("ghost", f"held back {tag}", ident=tag)
+    code, _ = stub.deliver("ghost", xeno.inbox, stub.activity("ghost", "Create", note, ident=f"{tag}-create"))
+    if code not in (200, 202):
+        raise AssertionError(f"ghost delivery: {code}")
+    deadline = time.monotonic() + 30
+    held = []
+    while time.monotonic() < deadline and not held:
+        held = []
+        for f in (xeno.data / "spool").glob("*/tarpit/**/*.json"):
+            try:
+                raw = json.loads(f.read_text()).get("raw", {}).get("body_base64", "")
+            except ValueError:
+                continue
+            if tag in base64.b64decode(raw).decode("utf-8", "replace"):
+                held.append(f)
+        time.sleep(0.5)
+    if not held:
+        raise AssertionError("what ghost sent did not wait in the tarpit")
+    os.utime(sent, None)
+
+
+def graph_repair(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """Someone who writes to the user as to a follower, three times on two
+    days, is sent a Follow and becomes followed on the Accept, with a
+    notification; someone the user unfollowed is never followed back, and
+    a key that is not the actor's counts for nothing.  A follower silent
+    for fourteen days is sent its Accept again, once."""
+    inbox = f"{xeno.actor}/inbox"
+    stranger_dir = xeno.data / "user" / UID / "graph-repair" / "stranger"
+
+    def write_as_follower(name: str, signer: str | None = None) -> None:
+        for n in range(3):
+            tag = f"{name}-{n}-{time.time_ns()}"
+            note = stub.note(name, f"to my followers {tag}", ident=tag)
+            note["to"] = [f"{stub.base}/followers/{name}"]
+            note["cc"] = []
+            act = stub.activity(name, "Create", note, ident=f"{tag}-create",
+                                to=note["to"], cc=[])
+            code, _ = stub.deliver(signer or name, inbox, act)
+            if code != 422:
+                raise AssertionError(f"{name}'s post for its followers answered {code}, not 422")
+
+    def two_days(name: str) -> Path | None:
+        record = stranger_dir / hashlib.md5(stub.actor_id(name).encode()).hexdigest()
+        if not record.exists():
+            return None
+        yesterday = time.strftime("%Y%m%d", time.gmtime(time.time() - 86400))
+        today = time.strftime("%Y%m%d", time.gmtime())
+        record.write_text(f"{stub.actor_id(name)}\n{yesterday}\n{today}\n{today}\n")
+        return record
+
+    for name in ("lost", "left", "forged", "lurker"):
+        stub.add_actor(name)
+    lurker = stub.actor_id("lurker")
+
+    def accepts_to_lurker() -> list:
+        return [r for r in stub.received("Accept", actor=xeno.actor)
+                if isinstance(r["activity"].get("object"), dict)
+                and r["activity"]["object"].get("actor") == lurker]
+
+    code, _ = stub.deliver("lurker", inbox, stub.activity("lurker", "Follow", xeno.actor,
+                                                          ident=f"lurker-follow-{time.time_ns()}",
+                                                          to=[xeno.actor], cc=[]))
+    if code not in (200, 202):
+        raise AssertionError(f"lurker's follow: {code}")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not accepts_to_lurker():
+        time.sleep(0.5)
+    if len(accepts_to_lurker()) != 1:
+        raise AssertionError(f"lurker's follow got {len(accepts_to_lurker())} Accepts, not 1")
+    # last heard from fifteen days ago, as a run would have written it
+    heard = xeno.data / "user" / UID / "graph-repair" / "heard" / hashlib.md5(lurker.encode()).hexdigest()
+    heard.parent.mkdir(parents=True, exist_ok=True)
+    old = time.time() - 15 * 86400
+    heard.write_text(str(int(old)))
+    os.utime(heard, (old, old))
+    status, found = xeno.api("GET", f"/api/v2/search?q=left@{stub.authority}&type=accounts&resolve=true", token)
+    if status != 200 or not found.get("accounts"):
+        raise AssertionError(f"cannot resolve left: {status} {found!r}")
+    left_id = found["accounts"][0]["id"]
+    for op in ("follow", "unfollow"):
+        status, _ = xeno.api("POST", f"/api/v1/accounts/{left_id}/{op}", token)
+        if status != 200:
+            raise AssertionError(f"{op} left: {status}")
+    write_as_follower("lost")
+    write_as_follower("left")
+    write_as_follower("forged", signer="lost")
+    if two_days("lost") is None:
+        raise AssertionError("lost writing as to a follower was not counted")
+    if two_days("forged") is not None:
+        raise AssertionError("a post signed by someone else was counted for forged")
+    two_days("left")
+    (xeno.data / "consistency" / "last-run").write_text(str(int(time.time()) - 7 * 3600))
+
+    lost = stub.actor_id("lost")
+    following = xeno.data / "user" / UID / "following" / (hashlib.md5(lost.encode()).hexdigest() + ".json")
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline and not (
+            following.exists() and json.loads(following.read_text()).get("type") == "Accept"):
+        time.sleep(1)
+    if not following.exists() or json.loads(following.read_text()).get("type") != "Accept":
+        raise AssertionError("lost, who wrote as to a follower, is not followed after its Accept")
+    if '"follow-sent"' not in xeno.log() or '"wrote-as-follower"' not in xeno.log():
+        raise AssertionError("the repaired follow left no line in the log")
+    status, notes = xeno.api("GET", "/api/v1/notifications?limit=40", token)
+    if status != 200 or not any(n.get("type") == "follow_repaired" and n.get("account", {}).get("uri") == lost
+                                for n in notes):
+        raise AssertionError(f"no notification of the repaired follow: {status} {notes!r}")
+    follows_to_left = [r for r in stub.received("Follow", actor=xeno.actor)
+                       if (r.get("activity", {}).get("object")) == stub.actor_id("left")]
+    if len(follows_to_left) != 1:
+        raise AssertionError(f"left, whom the user unfollowed, got {len(follows_to_left)} Follows, not 1")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and len(accepts_to_lurker()) < 2:
+        time.sleep(0.5)
+    if len(accepts_to_lurker()) != 2 or '"accept-sent"' not in xeno.log():
+        raise AssertionError(f"lurker, silent for fifteen days, got {len(accepts_to_lurker())} Accepts, not 2")
+    if not (xeno.data / "user" / UID / "graph-repair" / "accepted" / heard.name).exists():
+        raise AssertionError("the Accept sent again to lurker is not written down, so it would go again")
+
+
+def group_post(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """A new post that mentions a community goes to it as a titled Page,
+    the title being the first line -- what Lemmy and NodeBB take."""
+    group = stub.actor_id("economia")
+    tag = f"grouppost{time.time_ns()}"
+    text = urllib.parse.quote(f"Titolo {tag}\n\n@economia@{stub.authority} il corpo del post")
+    status, _ = xeno.api("POST", "/api/v1/statuses", token, f"status={text}&visibility=public&language=it")
+    if status != 200:
+        raise AssertionError(f"group post: {status}")
+    deadline = time.monotonic() + 30
+    found = []
+    while time.monotonic() < deadline and not found:
+        found = [item for item in stub.received("Create", actor=xeno.actor)
+                 if tag in json.dumps(item.get("activity", {}))]
+        time.sleep(0.5)
+    if not found:
+        raise AssertionError("the community never received the post")
+    body = found[-1]["activity"]
+    obj = body.get("object", {}) if isinstance(body, dict) else {}
+    if obj.get("type") != "Page" or obj.get("name") != f"Titolo {tag}" or obj.get("audience") != group:
+        raise AssertionError(f"not a titled Page for the community: {obj.get('type')!r} {obj.get('name')!r} {obj.get('audience')!r}")
+    # Lemmy takes an object that carries inReplyTo at all, even null, for a
+    # comment, and refuses a post that has it with a 400.
+    if "inReplyTo" in obj:
+        raise AssertionError(f"a new post carries inReplyTo: {obj.get('inReplyTo')!r}")
+    # Lemmy reads language as {identifier, name}; the bare "it" Mastodon
+    # clients read made it refuse the whole post with a 400.
+    if "language" in obj and not isinstance(obj["language"], dict):
+        raise AssertionError(f"a community post carries a scalar language: {obj['language']!r}")
+
+
+def group_timeline(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """A community's messages have their own timeline.  The post that opens
+    a thread goes to the groups timeline and nowhere else; a comment goes to
+    no timeline, but a comment addressed to the reader notifies them, from
+    the person who wrote it; and the reader's reply reaches the community."""
+    page_url = f"{xeno.base}/{UID}/admin/settings/groups"
+    login = base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()
+    ui = {"Host": xeno.host, "Authorization": f"Basic {login}", "Cookie": xeno.guard}
+    forum = stub.add_actor("forum")
+    stub.actors["forum"]["type"] = "Group"
+    stub.actors["forum"]["postingRestrictedToMods"] = False
+    alice = stub.actor_id("alice")
+    # A thread the forum relayed before the reader joined: following it
+    # brings the threads already in its outbox to the groups timeline.
+    old_tag = f"before{time.time_ns()}"
+    # Its author is nobody the reader has met, and the URL does not say
+    # the name, as NodeBB's /uid/16 does not.
+    old_author = stub.add_actor(f"uid{time.time_ns()}")
+    stub.actors[old_author.rsplit("/", 1)[1]]["preferredUsername"] = "blackgun"
+    old_thread = {"id": f"{stub.base}/objects/{old_tag}", "type": "Page", "name": f"Old {old_tag}",
+                  "content": f"<p>older {old_tag}</p>", "attributedTo": old_author, "audience": forum,
+                  "published": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                  "to": [forum, PUBLIC], "cc": []}
+    stub.add_object(old_thread)
+    stub.outboxes["forum"] = [stub.activity(
+        "forum", "Announce",
+        {"id": f"{old_thread['id']}/create", "type": "Create", "actor": old_author,
+         "object": old_thread, "to": [PUBLIC], "cc": [forum]},
+        ident=f"{old_tag}-announce", to=[PUBLIC], cc=[f"{stub.base}/followers/forum"])]
+    form = f"group={urllib.parse.quote('!forum@' + stub.authority, safe='')}".encode()
+    status, _, answer = http_json("POST", f"{page_url}/follow",
+                                  {**ui, "Content-Type": "application/x-www-form-urlencoded"}, form)
+    if status != 200 or b"Follow sent" not in answer:
+        raise AssertionError(f"follow the forum: {status}")
+
+    def groups_page_lists_forum() -> bool:
+        status, _, body = http_json("GET", page_url, {**ui, "Accept": "text/html"})
+        return status == 200 and forum.encode() in body
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not groups_page_lists_forum():
+        time.sleep(0.5)
+    if not groups_page_lists_forum():
+        raise AssertionError("the forum never accepted the follow")
+
+    def in_groups(marker: str) -> bool:
+        status, items = xeno.api("GET", "/api/v1/stabbypossum/groups", token)
+        return status == 200 and any(marker in json.dumps(item) for item in items)
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not in_groups(old_tag):
+        time.sleep(0.5)
+    if not in_groups(old_tag):
+        raise AssertionError("a thread already in the forum's outbox did not reach the groups timeline")
+    # Read from the outbox on follow, as NodeBB's history is: it names
+    # its community too.
+    status, items = xeno.api("GET", "/api/v1/stabbypossum/groups", token)
+    old_groups = [item.get("instance_community") for item in items if old_tag in json.dumps(item)]
+    if not (len(old_groups) == 1 and isinstance(old_groups[0], list)
+            and str(old_groups[0][:1]).find(f"@forum@{stub.authority_host}") >= 0):
+        raise AssertionError(f"a thread from the forum's outbox does not name its community: {old_groups}")
+    old_authors = [item.get("account", {}).get("username") for item in items if old_tag in json.dumps(item)]
+    if old_authors != ["blackgun"]:
+        raise AssertionError(f"a thread from the forum's outbox does not name its author: {old_authors}")
+
+    tag = f"thread{time.time_ns()}"
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+    def relay(obj: dict, ident: str) -> None:
+        create = {"@context": "https://www.w3.org/ns/activitystreams",
+                  "id": f"{obj['id']}/create", "type": "Create", "actor": alice,
+                  "object": obj, "to": obj["to"], "cc": obj.get("cc", [])}
+        code, _ = stub.deliver("forum", xeno.inbox,
+                               stub.activity("forum", "Announce", create, ident=ident,
+                                             to=[PUBLIC], cc=[f"{stub.base}/followers/forum"]))
+        if code not in (200, 202):
+            raise AssertionError(f"forum relay: {code}")
+
+    thread = {"id": f"{stub.base}/objects/{tag}", "type": "Page", "name": f"Thread {tag}",
+              "content": f"<p>opening {tag}</p>", "attributedTo": alice, "audience": forum,
+              "published": now, "to": [forum, PUBLIC], "cc": []}
+    stub.add_object(thread)
+    # mallory is blocked by hand earlier: what she writes in a community
+    # is taken in and set aside, and never reaches the groups timeline.
+    mtag = f"blocked{time.time_ns()}"
+    blocked_thread = {"id": f"{stub.base}/objects/{mtag}", "type": "Page", "name": f"Blocked {mtag}",
+                      "content": f"<p>from a blocked account {mtag}</p>",
+                      "attributedTo": stub.actor_id("mallory"), "audience": forum,
+                      "published": now, "to": [forum, PUBLIC], "cc": []}
+    stub.add_object(blocked_thread)
+    create = {"@context": "https://www.w3.org/ns/activitystreams",
+              "id": f"{blocked_thread['id']}/create", "type": "Create", "actor": stub.actor_id("mallory"),
+              "object": blocked_thread, "to": blocked_thread["to"], "cc": []}
+    code, _ = stub.deliver("forum", xeno.inbox,
+                           stub.activity("forum", "Announce", create, ident=f"{mtag}-announce",
+                                         to=[PUBLIC], cc=[f"{stub.base}/followers/forum"]))
+    if code not in (200, 202):
+        raise AssertionError(f"forum relay of a blocked account: {code}")
+    relay(thread, f"{tag}-announce")
+
+    def in_timeline(path: str, marker: str) -> bool:
+        status, items = xeno.api("GET", path, token)
+        return status == 200 and any(marker in json.dumps(item) for item in items)
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not in_timeline("/api/v1/stabbypossum/groups", tag):
+        time.sleep(0.5)
+    if not in_timeline("/api/v1/stabbypossum/groups", tag):
+        raise AssertionError("the thread did not reach the groups timeline")
+    # The web UI shows "via @forum@host" beside the author.
+    status, items = xeno.api("GET", "/api/v1/stabbypossum/groups", token)
+    shown = [item for item in items if tag in json.dumps(item)]
+    groups = shown[0].get("instance_community") if len(shown) == 1 else None
+    if not (isinstance(groups, list) and len(groups) == 1
+            and str(groups[0]).startswith(f"@forum@{stub.authority_host}")):
+        raise AssertionError(f"the thread does not name its community: "
+                             f"{[item.get('instance_community') for item in shown]}")
+    if in_timeline("/api/v1/stabbypossum/groups", mtag):
+        raise AssertionError("a blocked account's thread reached the groups timeline")
+    if in_timeline("/api/v1/timelines/home?limit=40", tag):
+        raise AssertionError("a community's thread reached Home")
+    if in_timeline("/api/v1/timelines/public?limit=40", tag):
+        raise AssertionError("a community's thread reached the federated timeline")
+
+    # Lemmy relays votes and deletions too, the activity embedded with an
+    # id that is no URL to fetch: no error, and the thread stays.
+    for kind, ident in (("Delete", f"{stub.base}/objects/gone{tag}#delete"),
+                        ("Like", f"{stub.base}/likes/{tag}")):
+        code, _ = stub.deliver("forum", xeno.inbox, stub.activity(
+            "forum", "Announce",
+            {"id": ident, "type": kind, "actor": alice,
+             "object": f"{stub.base}/objects/gone{tag}" if kind == "Delete" else thread["id"],
+             "to": [PUBLIC], "cc": [forum]},
+            ident=f"{tag}-{kind.lower()}", to=[PUBLIC], cc=[f"{stub.base}/followers/forum"]))
+        if code not in (200, 202):
+            raise AssertionError(f"forum relay of a {kind}: {code}")
+
+    ctag = f"comment{time.time_ns()}"
+    comment = {"id": f"{stub.base}/objects/{ctag}", "type": "Note", "content": f"<p>to you {ctag}</p>",
+               "attributedTo": alice, "inReplyTo": thread["id"], "audience": forum,
+               "published": now, "to": [forum, PUBLIC], "cc": [xeno.actor],
+               "tag": [{"type": "Mention", "href": xeno.actor}]}
+    stub.add_object(comment)
+    relay(comment, f"{ctag}-announce")
+
+    def notification():
+        status, items = xeno.api("GET", "/api/v1/notifications?limit=40", token)
+        for item in (items if status == 200 else []):
+            if ctag in json.dumps(item.get("status") or {}):
+                return item
+        return None
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and notification() is None:
+        time.sleep(0.5)
+    found = notification()
+    if found is None:
+        raise AssertionError("a comment addressed to the reader did not notify them")
+    if "alice" not in json.dumps(found.get("account") or {}):
+        raise AssertionError(f"the notification is not from the comment's author: {found.get('account')!r}")
+    if in_timeline("/api/v1/stabbypossum/groups", ctag):
+        raise AssertionError("a comment reached the groups timeline")
+
+    # Its author's server sends the same comment straight to the reader too:
+    # still one notification.  A later mention, once notified, shows the
+    # queue went past the second copy.
+    code, _ = stub.deliver("alice", xeno.inbox, {
+        "@context": "https://www.w3.org/ns/activitystreams", "id": f"{comment['id']}/activity",
+        "type": "Create", "actor": alice, "object": comment, "to": comment["to"], "cc": comment["cc"]})
+    if code not in (200, 202):
+        raise AssertionError(f"direct copy of the comment: {code}")
+    later = stub.note("alice", f"later {ctag}", ident=f"{ctag}-later")
+    later["to"] = [PUBLIC, xeno.actor]
+    later["tag"] = [{"type": "Mention", "href": xeno.actor}]
+    code, _ = stub.deliver("alice", xeno.inbox, stub.activity("alice", "Create", later, ident=f"{ctag}-later-create",
+                                                              to=[PUBLIC, xeno.actor]))
+    if code not in (200, 202):
+        raise AssertionError(f"later mention: {code}")
+    deadline = time.monotonic() + 30
+    copies = []
+    while time.monotonic() < deadline:
+        status, items = xeno.api("GET", "/api/v1/notifications?limit=40", token)
+        texts = [json.dumps(item.get("status") or {}) for item in (items if status == 200 else [])]
+        copies = [t for t in texts if f"to you {ctag}" in t]
+        if any(f"later {ctag}" in t for t in texts):
+            break
+        time.sleep(0.5)
+    else:
+        raise AssertionError("the later mention never notified")
+    if len(copies) != 1:
+        raise AssertionError(f"a comment from its author and its community notified {len(copies)} times")
+
+    rtag = f"answer{time.time_ns()}"
+    body = urllib.parse.urlencode({"status": f"answer {rtag}", "visibility": "public",
+                                   "in_reply_to_id": found["status"]["id"]})
+    status, answer = xeno.api("POST", "/api/v1/statuses", token, body)
+    if status != 200:
+        raise AssertionError(f"reply to the comment: {status}")
+    deadline = time.monotonic() + 30
+    sent = []
+    while time.monotonic() < deadline and not sent:
+        sent = [item for item in stub.received("Create", actor=xeno.actor)
+                if rtag in json.dumps(item.get("activity", {}))]
+        time.sleep(0.5)
+    if not sent:
+        raise AssertionError("the reply never reached the community")
+    obj = sent[-1]["activity"].get("object", {})
+    if obj.get("audience") != forum or forum not in obj.get("to", []):
+        raise AssertionError(f"the reply is not addressed to the community: {obj.get('audience')!r} {obj.get('to')!r}")
+
+    # The community hands the reply to its members with an Announce, as it
+    # does every comment.  The reader's own message in a community stays in
+    # its thread like anyone else's, and the relay is not a boost.
+    create = sent[-1]["activity"]
+    code, _ = stub.deliver("forum", xeno.inbox,
+                           stub.activity("forum", "Announce", create, ident=f"{rtag}-announce",
+                                         to=[PUBLIC], cc=[f"{stub.base}/followers/forum"]))
+    if code not in (200, 202):
+        raise AssertionError(f"forum relay of the reply: {code}")
+    after = f"after{time.time_ns()}"
+    later = {**thread, "id": f"{stub.base}/objects/{after}", "name": f"Later {after}",
+             "content": f"<p>later {after}</p>"}
+    stub.add_object(later)
+    relay(later, f"{after}-announce")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not in_timeline("/api/v1/stabbypossum/groups", after):
+        time.sleep(0.5)
+    if not in_timeline("/api/v1/stabbypossum/groups", after):
+        raise AssertionError("the thread after the relayed reply did not reach the groups timeline")
+    if in_timeline("/api/v1/timelines/home?limit=40", rtag):
+        raise AssertionError("the reader's reply in a community reached Home")
+    status, mine = xeno.api("GET", f"/api/v1/statuses/{answer['id']}", token)
+    if status != 200 or mine.get("reblogs_count") != 0:
+        raise AssertionError(f"the community's relay of the reply counts as a boost: {status} {mine.get('reblogs_count')!r}")
+    status, items = xeno.api("GET", "/api/v1/notifications?limit=40", token)
+    if status == 200 and any(item.get("type") == "reblog" and rtag in json.dumps(item.get("status") or {})
+                             for item in items):
+        raise AssertionError("the community's relay of the reply notified a boost")
+
+    status, _, _ = http_json("GET", f"{xeno.base}/{UID}/blog", {"Host": xeno.host, "Accept": "text/html"})
+    if status != 410:
+        raise AssertionError(f"the retired blog answers {status}, not 410")
+
+
+def group_menu_post(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """The web UI's Group menu lists the groups the reader follows; a post
+    sent with one chosen is that group's, as a titled public Page, with no
+    address in its text, whatever visibility was asked.  A group the reader
+    does not follow is refused."""
+    forum = stub.actor_id("forum")
+    status, _, _ = http_json("GET", f"{xeno.base}/api/v1/stabbypossum/groups/followed",
+                             {"Host": xeno.host, "Accept": "application/json"})
+    if status != 401:
+        raise AssertionError(f"the followed groups answer {status} to nobody, not 401")
+    status, groups = xeno.api("GET", "/api/v1/stabbypossum/groups/followed", token)
+    if status != 200 or not any(g.get("id") == forum and g.get("acct", "").startswith(f"@forum@{stub.authority_host}")
+                                for g in groups):
+        raise AssertionError(f"the followed groups do not list the forum: {status} {groups!r}")
+    tag = f"menupost{time.time_ns()}"
+    body = urllib.parse.urlencode({"status": f"Menu {tag}\n\nthe body", "visibility": "direct",
+                                   "stabbypossum_group": forum})
+    status, _ = xeno.api("POST", "/api/v1/statuses", token, body)
+    if status != 200:
+        raise AssertionError(f"post to the group chosen in the menu: {status}")
+    deadline = time.monotonic() + 30
+    found = []
+    while time.monotonic() < deadline and not found:
+        found = [item for item in stub.received("Create", actor=xeno.actor)
+                 if tag in json.dumps(item.get("activity", {}))]
+        time.sleep(0.5)
+    if not found:
+        raise AssertionError("the group chosen in the menu never received the post")
+    obj = found[-1]["activity"].get("object", {})
+    if (obj.get("type") != "Page" or obj.get("name") != f"Menu {tag}" or obj.get("audience") != forum
+            or forum not in obj.get("to", []) or PUBLIC not in obj.get("to", [])):
+        raise AssertionError(f"not a public titled Page for the group: {obj.get('type')!r} {obj.get('name')!r} "
+                             f"{obj.get('audience')!r} {obj.get('to')!r}")
+    if "@forum" in obj.get("content", ""):
+        raise AssertionError(f"the group's address is in the text: {obj.get('content')!r}")
+    body = urllib.parse.urlencode({"status": f"Nope {tag}", "stabbypossum_group": stub.actor_id("nogroup")})
+    status, _ = xeno.api("POST", "/api/v1/statuses", token, body)
+    if status != 422:
+        raise AssertionError(f"a group the reader does not follow answers {status}, not 422")
+
+
+def stats_page(xeno: Stabbypossum) -> None:
+    """The administrator's Stats page shows its lights, and the traffic of
+    this run in its charts; an account that is not the administrator has
+    no such entry and is refused at the address."""
+    login = base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()
+    admin = {"Host": xeno.host, "Authorization": f"Basic {login}", "Cookie": xeno.guard,
+             "Accept": "text/html"}
+    status, _, page = http_json("GET", f"{xeno.base}/{UID}/admin/settings/stats", admin)
+    text = page.decode("utf-8", "replace")
+    if status != 200:
+        raise AssertionError(f"stats page: {status}")
+    for marker in ("Inbound, last hour", "Errors this hour", "Oldest waiting job",
+                   "Outbound failed, last hour", "Duplicates, last hour", "Free disk",
+                   "Homes standing still", "<svg", "Spool by state", 'http-equiv="refresh"'):
+        if marker not in text:
+            raise AssertionError(f"the stats page lacks {marker!r}")
+    if not re.search(r"accepted [1-9]", text):
+        raise AssertionError("the stats page counted no inbound activity in this run")
+    if "statistics could not be read" in text:
+        raise AssertionError("the stats page failed to render")
+
+    plain = f"statsplain{time.time_ns() % 100000}"
+    form = urllib.parse.urlencode({"action": "create", "uid": plain}).encode()
+    status, _, answer = http_json(
+        "POST", f"{xeno.base}/{UID}/admin/settings/users",
+        {**admin, "x-instance-ui": "1", "Content-Type": "application/x-www-form-urlencoded"}, form)
+    found = re.search(r"The password is (\S+) --", answer.decode("utf-8", "replace"))
+    if status != 200 or not found:
+        raise AssertionError(f"create a second account: {status}")
+    other = base64.b64encode(f"{plain}:{html.unescape(found.group(1))}".encode()).decode()
+    headers = {"Host": xeno.host, "Authorization": f"Basic {other}", "Cookie": xeno.guard,
+               "Accept": "text/html"}
+    status, _, _ = http_json("GET", f"{xeno.base}/{plain}/admin/settings/stats", headers)
+    if status == 200:
+        raise AssertionError("an account that is not the administrator opened the stats page")
+    status, _, page = http_json("GET", f"{xeno.base}/{plain}/admin/settings/profile", headers)
+    if status != 200 or b"/admin/settings/stats" in page:
+        raise AssertionError(f"the stats entry shows to an account that is not the administrator: {status}")
+
+
+def group_moderation(xeno: Stabbypossum, stub: PeerStub) -> None:
+    """What a community decides reaches the Groups page.  When it stops
+    letting members post, Lemmy sends an Update of the Group and the page
+    says so; when a moderator bans the reader, Lemmy sends a Block whose
+    target is the community, and the community is left."""
+    page_url = f"{xeno.base}/{UID}/admin/settings/groups"
+    login = base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()
+    ui = {"Host": xeno.host, "Authorization": f"Basic {login}", "Cookie": xeno.guard}
+    forum = stub.actor_id("forum")
+
+    def page() -> str:
+        status, _, body = http_json("GET", page_url, {**ui, "Accept": "text/html"})
+        return body.decode("utf-8", "replace") if status == 200 else ""
+
+    def wait(condition, what: str) -> None:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and not condition():
+            time.sleep(0.5)
+        if not condition():
+            raise AssertionError(what)
+
+    if forum not in page():
+        raise AssertionError("the forum is not followed before moderation")
+    stub.actors["forum"]["postingRestrictedToMods"] = True
+    updated = dict(stub.actors["forum"])
+    code, _ = stub.deliver("forum", xeno.inbox,
+                           stub.activity("forum", "Update", updated,
+                                         ident=f"forum-update-{time.time_ns()}"))
+    if code not in (200, 202):
+        raise AssertionError(f"forum update: {code}")
+    wait(lambda: "moderators only" in page(),
+         "the Groups page does not say the forum is now for moderators only")
+
+    ban = stub.activity("alice", "Block", xeno.actor, ident=f"forum-ban-{time.time_ns()}",
+                        to=[xeno.actor], cc=[forum])
+    ban["target"] = forum
+    code, _ = stub.deliver("alice", xeno.inbox, ban)
+    if code not in (200, 202):
+        raise AssertionError(f"forum ban: {code}")
+    wait(lambda: forum not in page(), "a ban from the forum did not leave it")
+
+
+def group_crosspost(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """A new post that mentions two communities is two posts, one in each:
+    a Lemmy post lives in the one community its audience names, and another
+    community sent the same post files it under the first."""
+    economia, forum = stub.actor_id("economia"), stub.actor_id("forum")
+    tag = f"crosspost{time.time_ns()}"
+    text = urllib.parse.quote(f"Titolo {tag}\n\n@economia@{stub.authority} @forum@{stub.authority} il corpo")
+    status, _ = xeno.api("POST", "/api/v1/statuses", token, f"status={text}&visibility=public&language=it")
+    if status != 200:
+        raise AssertionError(f"crosspost: {status}")
+    deadline = time.monotonic() + 30
+    posts = {}
+    while time.monotonic() < deadline and len(posts) < 2:
+        for item in stub.received("Create", actor=xeno.actor):
+            obj = item["activity"].get("object", {})
+            if isinstance(obj, dict) and tag in json.dumps(obj):
+                posts[obj.get("id")] = obj
+        time.sleep(0.5)
+    if len(posts) != 2:
+        raise AssertionError(f"two communities, {len(posts)} posts: {sorted(posts)}")
+    audiences = sorted(obj.get("audience") for obj in posts.values())
+    if audiences != sorted([economia, forum]):
+        raise AssertionError(f"the posts are not one per community: {audiences}")
+    for obj in posts.values():
+        other = forum if obj["audience"] == economia else economia
+        addressed = obj.get("to", []) + obj.get("cc", [])
+        if obj.get("type") != "Page" or obj.get("name") != f"Titolo {tag}":
+            raise AssertionError(f"not a titled Page: {obj.get('type')!r} {obj.get('name')!r}")
+        if obj["audience"] not in addressed or other in addressed:
+            raise AssertionError(f"the post for {obj['audience']} is addressed to {addressed}")
+
+
+def lemmy_reads(xeno: Stabbypossum, stub: PeerStub) -> None:
+    """Everything sent to a community has the shape Lemmy 0.19.11 reads.
+    Lemmy refuses a field of the wrong type with a 400 that names nothing;
+    lemmy_shape holds its structs, checked first against Lemmy's examples."""
+    lemmy_shape.self_test()
+    groups = {stub.actor_id(name) for name, actor in stub.actors.items() if actor.get("type") == "Group"}
+
+    def addressed(activity) -> bool:
+        if not isinstance(activity, dict):
+            return isinstance(activity, str) and activity in groups
+        for field in ("to", "cc", "audience", "object"):
+            value = activity.get(field)
+            for item in value if isinstance(value, list) else [value]:
+                if (item in groups if isinstance(item, str)
+                        else field == "object" and addressed(item)):
+                    return True
+        return False
+
+    with stub.lock:
+        received = list(stub.inbox)
+    sent = [item["activity"] for item in received
+            if item["activity"].get("actor") == xeno.actor and addressed(item["activity"])]
+    kinds = {activity.get("type") for activity in sent}
+    if not {"Follow", "Create"} <= kinds:
+        raise AssertionError(f"too little reached the communities to judge: {sorted(map(str, kinds))}")
+    refused = []
+    for activity in sent:
+        try:
+            lemmy_shape.check(activity)
+        except lemmy_shape.Shape as reason:
+            refused.append(f"{activity.get('type')} {activity.get('id')}: {reason}")
+    if refused:
+        raise AssertionError("Lemmy would refuse:\n  " + "\n  ".join(refused))
+
+
+def account_lists(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """The Import / export settings page: each list comes out as
+    Mastodon's CSV, and following, muted and blocked go back in -- one
+    job per line, run by the spool, counted on the page."""
+    page = f"{xeno.base}/{UID}/admin/settings/import-export"
+    login = base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()
+    ui = {"Host": xeno.host, "Authorization": f"Basic {login}", "Cookie": xeno.guard}
+
+    def get(url: str) -> tuple[int, dict, str]:
+        status, headers, body = http_json("GET", url, {**ui, "Accept": "text/html"})
+        return status, headers, body.decode("utf-8", "replace")
+
+    def upload(name: str, text: str) -> None:
+        boundary = f"smoke{time.time_ns()}"
+        body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"list_csv\"; "
+                f"filename=\"{name}.csv\"\r\nContent-Type: text/csv\r\n\r\n{text}\r\n"
+                f"--{boundary}--\r\n").encode()
+        status, _, answer = http_json(
+            "POST", f"{page}/{name}",
+            {**ui, "Content-Type": f"multipart/form-data; boundary={boundary}"}, body)
+        if status != 303:
+            raise AssertionError(f"import {name}: {status} {answer[:200]!r}")
+
+    def relationship(name: str) -> dict:
+        status, found = xeno.api("GET", f"/api/v2/search?q={name}@{stub.authority}&type=accounts&resolve=true", token)
+        if status != 200 or not found.get("accounts"):
+            raise AssertionError(f"cannot resolve {name}: {status} {found!r}")
+        status, rel = xeno.api("GET", f"/api/v1/accounts/relationships?id={found['accounts'][0]['id']}", token)
+        if status != 200 or not rel:
+            raise AssertionError(f"relationship of {name}: {status} {rel!r}")
+        return rel[0]
+
+    def until(what: str, check, timeout: float = 30) -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if check():
+                return
+            time.sleep(0.3)
+        raise AssertionError(f"account lists: {what}")
+
+    status, _, html = get(page)
+    if status != 200 or "Import / export" not in html:
+        raise AssertionError(f"import/export page: {status}")
+
+    # mallory was blocked by hand a moment ago; alice is followed.
+    exports = {}
+    for name in ("followers", "following", "muted", "blocked"):
+        status, headers, text = get(f"{page}/{name}.csv")
+        disposition = next((v for k, v in headers.items() if k.lower() == "content-disposition"), "")
+        if status != 200 or f'filename="{name}.csv"' not in disposition:
+            raise AssertionError(f"export {name}: {status} {disposition!r}")
+        exports[name] = text
+    if f"mallory@{stub.authority}" not in exports["blocked"].splitlines():
+        raise AssertionError(f"blocked export misses mallory: {exports['blocked']!r}")
+    if not exports["following"].startswith("Account address,Show boosts,"):
+        raise AssertionError(f"following export has no header: {exports['following']!r}")
+    if not any(line.startswith(f"alice@{stub.authority},") for line in exports["following"].splitlines()):
+        raise AssertionError(f"following export misses alice: {exports['following']!r}")
+    if not exports["muted"].startswith("Account address,Hide notifications"):
+        raise AssertionError(f"muted export has no header: {exports['muted']!r}")
+    status, _, _ = get(f"{page}/nobody.csv")
+    if status != 404:
+        raise AssertionError(f"an unknown list answered {status}")
+
+    upload("blocked", f"ivan@{stub.authority}\r\nnot an account\r\n")
+    upload("muted", f"Account address,Hide notifications\nkim@{stub.authority},true\n")
+    upload("following", f"Account address,Show boosts,Notify on new posts,Languages\n"
+                        f"judy@{stub.authority},false,false,\n")
+    judy = stub.actor_id("judy")
+    until("the imported follow never reached judy",
+          lambda: any(item["activity"].get("object") == judy
+                      for item in stub.received("Follow", actor=xeno.actor)))
+    until("ivan was not blocked", lambda: relationship("ivan").get("blocking"))
+    until("kim was not muted", lambda: relationship("kim").get("muting"))
+    # Each list's last import is counted on the page, and a line that is
+    # not an account is shown with its number rather than dropped.
+    until("the page did not count the imports",
+          lambda: get(page)[2].count("1 accounts &mdash; 1 done, 0 failed, 0 still running") == 3)
+    if "line 2, not an account: not an account" not in get(page)[2]:
+        raise AssertionError("the page does not show the line that was not an account")
+    # Followers cannot be brought back: nobody can be made to follow.
+    status, _, _ = http_json("POST", f"{page}/followers", {**ui, "Content-Type": "text/plain"}, b"x")
+    if status != 404:
+        raise AssertionError(f"importing followers answered {status}")
+    status, _, text = get(f"{page}/blocked.csv")
+    if f"ivan@{stub.authority}" not in text.splitlines():
+        raise AssertionError(f"an imported block is missing from the export: {text!r}")
+
+
+def blocked_actor_cases(xeno: Stabbypossum, stub: PeerStub, name: str, label: str, target_uri: str, settle: int,
+                        already: int = 0, refused: bool = False) -> dict:
+    """Nothing a blocked actor sends reaches Home or Notifications: post,
+    reply with mention, like, boost, follow.  Its target status keeps its
+    counters at zero.
+
+    Both blocks here are on an *account*, not on its instance.
+
+    `refused` is set for a hand-placed block, which does not merely hide
+    what arrives but turns it away: an activity addressed to nobody but
+    the blocking reader has no destination left, so the delivery is
+    refused and nothing of it is written down.  A public post is still
+    taken in, because another local user who has not blocked them is a
+    destination for it.  An account blocked automatically, after its
+    inbox refused our deliveries, accepts and hides instead."""
+    addressed = 422 if refused else 202
+    ts = time.time_ns()
+    pause = {"pause_ms": settle}
+    post = stub.note(name, f"blocked post {label}-post-{ts}", ident=f"{label}-post-{ts}")
+    mention = stub.note(name, f"@loginuser blocked mention {label}-mention-{ts}", ident=f"{label}-mention-{ts}",
+                        in_reply_to=target_uri)
+    mention["to"] = [PUBLIC, xeno.actor]
+    mention["tag"] = [{"type": "Mention", "href": xeno.actor, "name": "@loginuser"}]
+    return {f"blocked_{label}_is_silent": [
+        s2s_step(xeno, stub, name, stub.activity(name, "Create", post, ident=f"{label}-create-{ts}")),
+        s2s_step(xeno, stub, name, stub.activity(name, "Create", mention, ident=f"{label}-create-mention-{ts}",
+                                                 to=[PUBLIC, xeno.actor])),
+        s2s_step(xeno, stub, name, stub.activity(name, "Like", target_uri, ident=f"{label}-like-{ts}", to=[xeno.actor], cc=[]),
+                 status=addressed),
+        s2s_step(xeno, stub, name, stub.activity(name, "Announce", target_uri, ident=f"{label}-announce-{ts}")),
+        s2s_step(xeno, stub, name, stub.activity(name, "Follow", xeno.actor, ident=f"{label}-follow-{ts}", to=[xeno.actor], cc=[]),
+                 status=addressed),
+        pause,
+        home_contains(f"{label}-post-{ts}") | {"json_check": f'[$response[] | .content] | any(contains("{label}-post-{ts}")) | not'},
+        home_contains(f"{label}-mention-{ts}") | {"json_check": f'[$response[] | .content] | any(contains("{label}-mention-{ts}")) | not'},
+        home_entry(target_uri, ".[0].favourites_count == 0 and .[0].reblogs_count == 0 and .[0].replies_count == 0"),
+        no_notification_from(name, already),
+    ]}
+
+
+def build_cases(xeno: Stabbypossum, stub: PeerStub, local_uris: list, local_id: str, settle: int) -> dict:
+    """local_uris: one local status per counter case, so parallel sessions
+    never share a target."""
+    (local_uri, like_uri, boost_uri, reply_uri, undo_uri, unboost_uri,
+     react_uri, hate_uri, unhate_uri) = local_uris
+    alice = stub.actor_id("alice")
+    mallory = stub.actor_id("mallory")
+    ts = time.time_ns()
+    note = stub.note("alice", f"hello from alice smoke-create-{ts}", ident=f"note-{ts}")
+    original = stub.note("alice", f"draft smoke-original-{ts}", ident=f"original-{ts}")
+    updated = dict(original, content=f"<p>edited smoke-update-{ts}</p>", updated=original["published"])
+    reply = stub.note("alice", f"reply smoke-reply-{ts}", ident=f"reply-{ts}", in_reply_to=reply_uri)
+    gone = stub.note("alice", f"bye smoke-delete-{ts}", ident=f"gone-{ts}")
+    unsaid = stub.note("alice", f"@loginuser unsaid smoke-unsaid-{ts}", ident=f"unsaid-{ts}")
+    unsaid["to"] = [PUBLIC, xeno.actor]
+    unsaid["tag"] = [{"type": "Mention", "href": xeno.actor, "name": "@loginuser"}]
+    login = {"pause_ms": 1}  # C2S reads carry the bearer token; no per-session login
+    pause = {"pause_ms": settle}
+    cases = {
+        "s2s_create_note_reaches_home": [
+            s2s_step(xeno, stub, "alice", stub.activity("alice", "Create", note, ident=f"create-{ts}")),
+            pause, login, home_contains(f"smoke-create-{ts}")],
+        "s2s_update_note_edits_home": [
+            s2s_step(xeno, stub, "alice", stub.activity("alice", "Create", original, ident=f"create-original-{ts}")),
+            pause,
+            s2s_step(xeno, stub, "alice", stub.activity("alice", "Update", updated, ident=f"update-{ts}")),
+            {"pause_ms": settle * 2}, login, home_contains(f"smoke-update-{ts}")],
+        "s2s_delete_note_removes_from_home": [
+            s2s_step(xeno, stub, "alice", stub.activity("alice", "Create", gone, ident=f"create-gone-{ts}")),
+            pause,
+            s2s_step(xeno, stub, "alice", stub.activity("alice", "Delete",
+                     {"id": gone["id"], "type": "Tombstone"}, ident=f"delete-{ts}")),
+            {"pause_ms": settle * 2}, login, home_contains(f"smoke-delete-{ts}", status=200) | {
+                "json_check": f'[$response[] | .content] | any(contains("smoke-delete-{ts}")) | not'}],
+        # A notification is keyed by the Create that caused it, not by the
+        # status it shows; the Delete of that status must still take it
+        # away, or it stays for good pointing at a post that answers 404.
+        "s2s_delete_note_removes_its_mention": [
+            s2s_step(xeno, stub, "alice", stub.activity("alice", "Create", unsaid, ident=f"create-unsaid-{ts}",
+                                                        to=[PUBLIC, xeno.actor])),
+            pause, login,
+            notification_count('.type == "mention" and (.status.uri // "") == $uri', 1, uri=unsaid["id"]),
+            s2s_step(xeno, stub, "alice", stub.activity("alice", "Delete",
+                     {"id": unsaid["id"], "type": "Tombstone"}, ident=f"delete-unsaid-{ts}")),
+            {"pause_ms": settle * 2},
+            notification_count('(.status.uri // "") == $uri', 0, uri=unsaid["id"])],
+        # A search goes out to other servers only when it is told to
+        # resolve; without that it answers from what is already here.
+        "c2s_search_reaches_out_only_when_asked": [
+            {"path": f"/api/v2/search?q=zoe%40{stub.authority}&type=accounts&resolve=false",
+             "accept": "application/json", "status": 200, "headers": BEARER,
+             "json_check": "($response.accounts | length) == 0"},
+            {"path": f"/api/v2/search?q=zoe%40{stub.authority}&type=accounts&resolve=true",
+             "accept": "application/json", "status": 200, "headers": BEARER,
+             "json_check": "($response.accounts | length) == 1"}],
+        "s2s_like_counts_on_local_status": [
+            s2s_step(xeno, stub, "alice", stub.activity("alice", "Like", like_uri, ident=f"like-{ts}",
+                                                        to=[xeno.actor], cc=[])),
+            pause, login, home_entry(like_uri, '.[0].favourites_count >= 1 and (.[0].instance_starred_by | length >= 1)')],
+        # The hate button federates a Dislike; an inbound one moves the
+        # counter and the membership array exactly as a Like does.
+        "s2s_dislike_counts_on_local_status": [
+            s2s_step(xeno, stub, "alice", stub.activity("alice", "Dislike", hate_uri, ident=f"dislike-{ts}",
+                                                        to=[xeno.actor], cc=[])),
+            pause, login, home_entry(hate_uri, '.[0].dislikes_count >= 1 and (.[0].instance_disliked_by | length >= 1)')],
+        "s2s_undo_dislike_clears_the_counter": [
+            s2s_step(xeno, stub, "alice", stub.activity("alice", "Dislike", unhate_uri, ident=f"dislike-undo-{ts}",
+                                                       to=[xeno.actor], cc=[])),
+            pause,
+            s2s_step(xeno, stub, "alice", stub.activity("alice", "Undo",
+                     stub.activity("alice", "Dislike", unhate_uri, ident=f"dislike-undo-{ts}"),
+                     ident=f"undo-dislike-{ts}", to=[xeno.actor], cc=[])),
+            {"pause_ms": settle * 2}, login,
+            home_entry(unhate_uri, '(.[0].instance_disliked_by | length) == 0')],
+        "s2s_announce_counts_on_local_status": [
+            s2s_step(xeno, stub, "alice", stub.activity("alice", "Announce", boost_uri, ident=f"announce-{ts}")),
+            pause, login, home_entry(boost_uri, '.[0].reblogs_count >= 1')],
+        "s2s_reply_counts_on_local_status": [
+            s2s_step(xeno, stub, "alice", stub.activity("alice", "Create", reply, ident=f"create-reply-{ts}",
+                                                        to=[PUBLIC, xeno.actor])),
+            pause, login, home_entry(reply_uri, '.[0].replies_count >= 1')],
+        "s2s_undo_like_uncounts": [
+            s2s_step(xeno, stub, "alice", stub.activity("alice", "Like", undo_uri, ident=f"like-undo-{ts}", to=[xeno.actor], cc=[])),
+            pause, home_entry(undo_uri, '.[0].favourites_count == 1'),
+            notification_count('.type == "favourite" and (.status.uri // "") == $uri', 1, uri=undo_uri),
+            s2s_step(xeno, stub, "alice", stub.activity("alice", "Undo",
+                     stub.activity("alice", "Like", undo_uri, ident=f"like-undo-{ts}", to=[xeno.actor], cc=[]),
+                     ident=f"undo-like-{ts}", to=[xeno.actor], cc=[])),
+            pause, login, home_entry(undo_uri, '.[0].favourites_count == 0'),
+            # the like is taken back, and so is the notice of it
+            notification_count('.type == "favourite" and (.status.uri // "") == $uri', 0, uri=undo_uri)],
+        # A boost notice is keyed by the Announce but bound to the boosted
+        # status: taking the boost back must find it by the Announce alone.
+        "s2s_undo_announce_removes_the_notice": [
+            s2s_step(xeno, stub, "alice", stub.activity("alice", "Announce", unboost_uri, ident=f"announce-undo-{ts}")),
+            pause, login,
+            notification_count('.type == "reblog" and (.status.uri // "") == $uri', 1, uri=unboost_uri),
+            s2s_step(xeno, stub, "alice", stub.activity("alice", "Undo",
+                     stub.activity("alice", "Announce", unboost_uri, ident=f"announce-undo-{ts}"),
+                     ident=f"undo-announce-{ts}")),
+            {"pause_ms": settle * 2}, login,
+            notification_count('.type == "reblog" and (.status.uri // "") == $uri', 0, uri=unboost_uri)],
+        "s2s_emojireact_block_flag_move_are_accepted": [
+            s2s_step(xeno, stub, "alice", stub.activity("alice", "EmojiReact", react_uri, ident=f"react-{ts}",
+                                                        to=[xeno.actor], cc=[]) | {"content": "👍"}),
+            # mallory is blocked by hand by the time these run, and both
+            # are addressed to nobody but the blocking reader, so they are
+            # turned away rather than taken in and hidden.  EmojiReact and
+            # Move below come from alice and are accepted, which is what
+            # this case is really about.
+            s2s_step(xeno, stub, "mallory", stub.activity("mallory", "Block", xeno.actor, ident=f"block-{ts}",
+                                                          to=[xeno.actor], cc=[]), status=422),
+            # The Flag is still taken in: a report is addressed to the
+            # moderator, and reaches them by a route that does not run
+            # through the reader who did the blocking.  Refusing reports
+            # from blocked accounts would mean a bad actor could silence
+            # every report about themselves by being blocked first.
+            s2s_step(xeno, stub, "mallory", stub.activity("mallory", "Flag", [xeno.actor, local_uri],
+                                                          ident=f"flag-{ts}", to=[xeno.actor], cc=[]) | {"content": "spam"}),
+            s2s_step(xeno, stub, "alice", stub.activity("alice", "Move", alice, ident=f"move-{ts}",
+                                                        to=[xeno.actor], cc=[]) | {"target": mallory})],
+        # An unfollow and a block are told to the reader in the web UI,
+        # with who did it; clients that do not know the types skip them.
+        "s2s_unfollow_and_block_reach_the_web_ui": [
+            s2s_step(xeno, stub, "quinn", stub.activity("quinn", "Follow", xeno.actor, ident=f"quinn-follow-{ts}",
+                                                        to=[xeno.actor], cc=[])),
+            pause,
+            s2s_step(xeno, stub, "quinn", stub.activity("quinn", "Undo",
+                     stub.activity("quinn", "Follow", xeno.actor, ident=f"quinn-follow-{ts}", to=[xeno.actor], cc=[]),
+                     ident=f"quinn-unfollow-{ts}", to=[xeno.actor], cc=[])),
+            pause,
+            s2s_step(xeno, stub, "quinn", stub.activity("quinn", "Block", xeno.actor, ident=f"quinn-block-{ts}",
+                                                        to=[xeno.actor], cc=[])),
+            pause, login,
+            ui_notification_count('.type == "unfollow" and ((.account.acct // "") | contains("quinn"))', 1),
+            ui_notification_count('.type == "block" and ((.account.acct // "") | contains("quinn"))', 1)],
+        # From rhea, whom nobody else uses: a Reject now ends the follow it
+        # answers, and from alice it unfollowed her under the sessions that
+        # run in parallel and still expect her posts at home.
+        "s2s_reject_of_a_follow_is_accepted": [
+            s2s_step(xeno, stub, "rhea", stub.activity("rhea", "Reject",
+                     {"type": "Follow", "actor": xeno.actor, "object": stub.actor_id("rhea"),
+                      "id": f"{xeno.base}/never"},
+                     ident=f"reject-{ts}", to=[xeno.actor], cc=[]))],
+        "s2s_bad_digest_is_rejected": [
+            s2s_step(xeno, stub, "alice", stub.activity("alice", "Create", note, ident=f"create-bad-{ts}"),
+                     status=401) | {"headers": {"Digest": "SHA-256=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}],
+        "s2s_unsigned_delivery_is_rejected": [
+            {"path": "/inbox", "method": "POST", "status": 401, "accept": "application/activity+json",
+             "headers": {"Content-Type": "application/activity+json"},
+             "body": json.dumps(stub.activity("alice", "Create", note, ident=f"create-unsigned-{ts}"))}],
+        "c2s_post_status_and_read_back": [
+            login,
+            {"path": "/api/v1/statuses", "method": "POST", "status": 200,
+             "accept": "application/json",
+             "headers": {"Content-Type": "application/x-www-form-urlencoded", **BEARER},
+             "body": f"status=c2s%20smoke-post-{ts}&visibility=public",
+             "json_check": '$response | type == "object" and (.content | contains("smoke-post"))'},
+            pause, home_contains(f"smoke-post-{ts}")],
+    }
+    # The bad-digest case must keep the good signature but a wrong Digest.
+    bad = cases["s2s_bad_digest_is_rejected"][0]
+    good = s2s_step(xeno, stub, "alice", json.loads(bad["body"]))
+    bad["headers"] = dict(good["headers"], Digest="SHA-256=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+    return cases
+
+
+CORPUS = ROOT / "corpus"
+
+
+def corpus_sessions(xeno: Stabbypossum, stub: PeerStub, targets: dict, settle: int) -> dict:
+    """The recorded peer conversations replayed against Stabbypossum, one
+    parallel session per recorded activity: the peer's user becomes a stub
+    actor, every activity gets its own local target status (so counters
+    never interfere), the body shape and the peer's signature header set
+    are kept, and one settle pause precedes the C2S check.  Update and
+    Delete carry their own Create first."""
+    from record_peers import PEERS
+    sessions = {}
+    pause = {"pause_ms": settle}
+    for peer in sorted(p.name for p in CORPUS.iterdir() if (p / "s2s").is_dir()):
+        items = [json.loads(f.read_text()) for f in sorted((CORPUS / peer / "s2s").glob("*.json"))]
+        if not items or peer not in targets:
+            continue
+        spec = PEERS[peer]
+        actor_name = f"{peer}-{spec['uid']}"
+        follow = next((i for i in items if i["activity"].get("type") == "Follow"), None)
+        peer_actor = follow["activity"]["actor"] if follow else f"https://{spec['host']}/{spec['uid']}"
+        recorded_stub = re.search(r"https://localhost\.localdomain:\d+", "".join(i["raw"] for i in items))
+        recorded_stub = recorded_stub.group(0) if recorded_stub else "https://localhost.localdomain:0"
+        creates = {i["activity"]["object"]["id"]: i for i in items
+                   if i["activity"].get("type") == "Create" and isinstance(i["activity"].get("object"), dict)}
+
+        def rewritten(item, target, salt):
+            raw = item["raw"]
+            raw = re.sub(re.escape(recorded_stub) + r"/objects/[^\"\s]+", target, raw)
+            raw = raw.replace(recorded_stub + "/actors/alice", xeno.actor).replace(recorded_stub, xeno.base)
+            raw = raw.replace(peer_actor, stub.actor_id(actor_name)).replace(f"https://{spec['host']}", stub.base)
+            # every session replays into fresh identities: ids get a per-session salt
+            raw = raw.replace(stub.base + "/", f"{stub.base}/{salt}/")
+            for kept in ("actors", "followers", "following", "inbox"):  # identities stay where the stub serves them
+                raw = raw.replace(f"{stub.base}/{salt}/{kept}/", f"{stub.base}/{kept}/")
+            body = raw.strip()  # VJM trims the body it sends; sign what it sends
+            activity = json.loads(body)
+            obj = activity.get("object")
+            if isinstance(obj, dict) and isinstance(obj.get("id"), str) and obj["id"].startswith(stub.base):
+                stub.add_object(obj)
+            params = dict(re.findall(r'([a-zA-Z]+)="([^"]*)"', item["headers"].get("signature", "")))
+            shape = {"signed_names": params.get("headers", "(request-target) host date digest"),
+                     "content_type": item["headers"].get("content-type", "application/activity+json")}
+            headers = stub.signed_headers(actor_name, "POST", "/inbox", xeno.host, body.encode(), **shape)
+            return activity, {"path": "/inbox", "method": "POST", "status": 202, "body": body,
+                              "accept": "application/activity+json", "headers": headers}
+
+        for index, item in enumerate(items):
+            kind = item["activity"].get("type")
+            if kind == "Accept" or index >= len(targets[peer]):
+                continue  # the peer answering our follow; Stabbypossum's Accept is checked on the stub
+            target = targets[peer][index]
+            salt = f"replay{index}"
+            steps = []
+            obj_rec = item["activity"].get("object")
+            # Update/Delete need the post they act on: replay its Create first
+            if kind in ("Update", "Delete"):
+                ref = obj_rec if isinstance(obj_rec, str) else (obj_rec or {}).get("id", "")
+                if ref in creates:
+                    _, create_step = rewritten(creates[ref], target, salt)
+                    steps += [create_step, pause]
+            activity, step = rewritten(item, target, salt)
+            steps.append(step)
+            obj = activity.get("object")
+            content = obj.get("content", "") if isinstance(obj, dict) else ""
+            marker = re.search(r"corpus-[a-z]+-\d+", content)
+            if kind == "Create" and marker and not (isinstance(obj, dict) and obj.get("inReplyTo")):
+                steps += [pause, home_contains(marker.group(0))]
+            elif kind == "Create" and isinstance(obj, dict) and obj.get("inReplyTo"):
+                steps += [pause, home_entry(target, ".[0].replies_count >= 1")]
+            elif kind == "Like":
+                steps += [pause, home_entry(target, ".[0].favourites_count >= 1")]
+            elif kind == "Announce":
+                steps += [pause, home_entry(target, ".[0].reblogs_count >= 1")]
+            elif kind == "Undo" and isinstance(obj, dict) and obj.get("type") in ("Like", "Announce"):
+                steps += [pause, home_entry(target, ".[0].favourites_count == 0 and .[0].reblogs_count == 0")]
+            elif kind == "Update" and marker:
+                steps += [{"pause_ms": settle * 2}, home_contains(marker.group(0))]
+            elif kind == "Delete":
+                deleted = obj if isinstance(obj, str) else (obj or {}).get("id", "")
+                steps += [{"pause_ms": settle * 2}, {"path": "/api/v1/timelines/home?limit=80", "accept": "application/json",
+                                  "status": 200, "headers": BEARER, "json_args": {"uri": deleted},
+                                  "json_check": "[$response[] | select(.uri == $uri)] | length == 0"}]
+            sessions[f"corpus_{peer}_{index:02d}_{kind.lower()}"] = steps
+    return sessions
+
+
+C2S_SKIP = {"apps", "token", "login", "webfinger", "actor"}  # OAuth and S2S steps, not client calls
+
+
+def shape_check(recorded) -> dict:
+    """jq: Stabbypossum's response has at least the keys the real peer returned."""
+    if isinstance(recorded, dict):
+        keys = ",".join(sorted(recorded))
+        check = '($response | type) == "object" and (($keys | split(",")) - ($response | keys)) == []'
+    elif isinstance(recorded, list):
+        keys = ",".join(sorted(recorded[0])) if recorded and isinstance(recorded[0], dict) else ""
+        check = ('($response | type) == "array" and (($response | length) == 0 or '
+                 '(($keys | split(",")) - ($response[0] | keys)) == [])')
+    else:
+        return {}
+    return {"json_args": {"keys": keys}, "json_check": check}
+
+
+def common_keys(peers_exchanges: dict) -> dict:
+    """label -> keys returned by every Mastodon-API peer that recorded it:
+    the core a client can rely on, not one implementation's extras."""
+    result = {}
+    for exchanges in peers_exchanges.values():
+        for e in exchanges:
+            body = e["response"]
+            if isinstance(body, list):
+                body = body[0] if body and isinstance(body[0], dict) else None
+            if not isinstance(body, dict):
+                continue
+            keys = set(body)
+            result[e["label"]] = keys if e["label"] not in result else result[e["label"]] & keys
+    return result
+
+
+def c2s_corpus_sessions(xeno: Stabbypossum, stub: PeerStub, ids: dict, settle: int) -> dict:
+    """One session per recorded Mastodon-API peer: its client calls replayed
+    in order against Stabbypossum with the ids re-mapped, each answer checked
+    for the recorded status and for the keys all recording peers returned."""
+    sessions = {}
+    peers_exchanges = {p.name: json.loads((p / "c2s.json").read_text())
+                       for p in sorted(CORPUS.iterdir()) if (p / "c2s.json").exists()}
+    peers_exchanges = {k: v for k, v in peers_exchanges.items()
+                       if any(e["label"] == "post_status" for e in v)}  # Honk's API is not Mastodon's
+    keys_for = common_keys(peers_exchanges)
+    for peer, exchanges in peers_exchanges.items():
+        by_label = {e["label"]: e for e in exchanges}
+        if peer not in ids:
+            continue
+        recorded = {}  # recorded peer ids -> what they become in Stabbypossum
+        try:
+            recorded[by_label["search_account"]["response"]["accounts"][0]["id"]] = ids[peer]["actor_id"]
+            recorded[by_label["search_status"]["response"]["statuses"][0]["id"]] = ids[peer]["note_id"]
+            recorded[by_label["post_status"]["response"]["id"]] = "${posted_id}"
+            if "reply" in by_label:
+                recorded[by_label["reply"]["response"]["id"]] = "${reply_id}"
+        except (KeyError, IndexError):
+            continue
+        recorded_stub = re.search(r"localhost\.localdomain:\d+", by_label["search_account"]["path"])
+        steps = []
+        for exchange in exchanges:
+            label = exchange["label"]
+            if label in C2S_SKIP:
+                continue
+            path, body = exchange["path"], exchange.get("request_body") or None
+            for old, new in recorded.items():
+                path = path.replace(old, new)
+                body = body.replace(old, new) if body else body
+            if recorded_stub:
+                path = path.replace(recorded_stub.group(0), stub.authority)
+            path = path.replace("alice%40", ids[peer]["actor"] + "%40").replace("alice@", ids[peer]["actor"] + "@")
+            path = path.replace(urllib.parse.quote(ids[peer]["recorded_note_url"], safe=""), urllib.parse.quote(ids[peer]["note_url"], safe=""))
+            path = path.replace(ids[peer]["recorded_note_url"], ids[peer]["note_url"])
+            step = {"path": path, "method": exchange["method"], "status": exchange["status"],
+                    "accept": "application/json", "headers": dict(BEARER)}
+            if body:
+                step["body"] = body
+                step["headers"]["Content-Type"] = exchange["request_headers"].get("Content-Type", "application/x-www-form-urlencoded")
+            if label in keys_for and len([1 for v in peers_exchanges.values() if any(e["label"] == label for e in v)]) > 1:
+                sample = exchange["response"]
+                template = ({k: None for k in keys_for[label]} if isinstance(sample, dict)
+                            else [{k: None for k in keys_for[label]}])
+                step.update(shape_check(template))
+            if label == "post_status":
+                step["capture_json"] = {"posted_id": "$.id"}
+            elif label == "reply":
+                step["capture_json"] = {"reply_id": "$.id"}
+            steps.append(step)
+
+        sessions[f"c2s_{peer}"] = steps
+    return sessions
+
+
+NUCLEI_FAILING = ("low", "medium", "high", "critical")
+
+
+def dead_instances(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """The register of dead instances, end to end.  An instance is taken
+    for dead after three days without an answer -- that arithmetic is
+    stabbypossum_dead_instances_selftest's; here an administrator's word puts
+    the peer there, which is the same state.  While dead nothing goes to
+    it; a signed activity from it raises it, and so does the weekly
+    nodeinfo probe.  Run after the cases, because the stub is the one
+    peer every case talks to."""
+    login = base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()
+
+    def admin(host: str, dead: bool) -> int:
+        status, _, _ = http_json(
+            "POST", f"{xeno.base}/api/v1/stabbypossum/dead-instance",
+            {"Host": xeno.host, "Accept": "application/json", "Authorization": f"Bearer {token}",
+             "x-instance-ui": "1", "Content-Type": "application/json"},
+            json.dumps({"host": host, "dead": dead}).encode())
+        return status
+
+    def moderation() -> str:
+        status, _, page = http_json(
+            "GET", f"{xeno.base}/{UID}/admin/settings/moderation",
+            {"Host": xeno.host, "Authorization": f"Basic {login}", "Cookie": xeno.guard,
+             "Accept": "text/html"})
+        if status != 200:
+            raise AssertionError(f"moderation page: {status}")
+        return page.decode("utf-8", "replace")
+
+    def listed(host: str) -> bool:
+        return f'data-host="{host}"' in moderation()
+
+    peer = stub.authority_host
+    dead_file = xeno.data / "dead-instance" / "dead" / (hashlib.md5(peer.encode()).hexdigest() + ".json")
+
+    def post(marker: str) -> str:
+        status, posted = xeno.api("POST", "/api/v1/statuses", token,
+                                  f"status={marker}&visibility=public")
+        if status != 200:
+            raise AssertionError(f"post {marker}: {status} {posted!r}")
+        return posted["uri"]
+
+    def delivered(marker: str) -> bool:
+        return any(marker in json.dumps(item["activity"]) for item in stub.received("Create", actor=xeno.actor))
+
+    # By hand: listed on the moderation page, and raised from it.
+    if admin("gone.example", True) != 200 or not listed("gone.example"):
+        raise AssertionError("a host declared dead is not listed")
+    if admin("gone.example", False) != 200 or listed("gone.example"):
+        raise AssertionError("a host raised by hand is still listed")
+    if admin("never-dead.example", False) != 404:
+        raise AssertionError("raising a host that is not dead is not a 404")
+
+    # Dead: nothing is sent to it.
+    if admin(stub.authority, True) != 200 or not dead_file.exists():
+        raise AssertionError("the peer could not be declared dead")
+    silent = f"to-the-dead-{time.time_ns()}"
+    silent_uri = post(silent)
+    time.sleep(3)
+    if delivered(silent):
+        raise AssertionError("a post was delivered to a dead instance")
+    if '"dead-instance"' not in xeno.log():
+        raise AssertionError("holding back a dead instance left no line in the log")
+
+    # A signed activity from it: it is alive, and hears from us again.
+    like = stub.activity("alice", "Like", silent_uri, ident=f"alive-{time.time_ns()}",
+                         to=[xeno.actor], cc=[])
+    code, _ = stub.deliver("alice", xeno.inbox, like)
+    if code not in (200, 202) or dead_file.exists():
+        raise AssertionError(f"a signed activity did not raise the dead peer: {code}")
+    heard = f"back-from-the-dead-{time.time_ns()}"
+    post(heard)
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not delivered(heard):
+        time.sleep(0.5)
+    if not delivered(heard):
+        raise AssertionError("a raised instance was not delivered to")
+
+    # The weekly probe: its nodeinfo says ActivityPub, so it is raised.
+    if admin(stub.authority, True) != 200 or not dead_file.exists():
+        raise AssertionError("the peer could not be declared dead again")
+    (xeno.data / "dead-instance" / "last-probe").write_text(str(int(time.time()) - 8 * 24 * 3600))
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline and dead_file.exists():
+        time.sleep(1)
+    if dead_file.exists():
+        raise AssertionError("the weekly probe did not raise a peer that speaks ActivityPub")
+
+
+def broadcast_declined(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """A public post also goes to every shared inbox we know, where no one
+    was addressed.  Lemmy and PieFed refuse that with a 400.  If it goes,
+    it goes; if it is refused, amen: one attempt, one INFO line, no retry,
+    no quarantine, no ERR -- while a peer that was addressed is delivered
+    to as before."""
+    refuser = "broadcast-refuser"
+    url = f"{stub.base}/inbox/{refuser}"
+    stub.inbox_status[refuser] = 400
+    (xeno.data / "inbox" / hashlib.md5(url.encode()).hexdigest()).write_text(url)
+    marker = f"broadcast-{time.time_ns()}"
+    status, posted = xeno.api("POST", "/api/v1/statuses", token,
+                              f"status={marker}&visibility=public")
+    if status != 200:
+        raise AssertionError(f"post {marker}: {status} {posted!r}")
+
+    def attempts() -> list[dict]:
+        with stub.lock:
+            return [item for item in stub.inbox
+                    if item["path"] == f"/inbox/{refuser}" and marker in item["raw"]]
+
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not attempts():
+        time.sleep(0.5)
+    if not attempts():
+        raise AssertionError("a public post was not broadcast to a known shared inbox")
+    time.sleep(5)
+    if len(attempts()) != 1:
+        raise AssertionError(f"a declined broadcast was tried {len(attempts())} times")
+    if not any(marker in item["raw"] for item in stub.inbox if item["path"] == "/inbox"):
+        raise AssertionError("the peer's shared inbox did not get the post")
+    lines = [line for line in xeno.log().splitlines() if url in line]
+    if not any('"broadcast-declined"' in line for line in lines):
+        raise AssertionError("a declined broadcast left no broadcast-declined line")
+    if any('"delivery-failed"' in line for line in lines):
+        raise AssertionError("a declined broadcast was logged as a failed delivery")
+
+
+def nuclei_dast(xeno: Stabbypossum, token: str, status_id: str, artifacts: Path) -> list[str]:
+    """Fuzz the parameters a reader and a client actually send -- public
+    lookups, the OAuth door, the authenticated C2S reads -- with the DAST
+    templates of the standard nuclei set.  Anything it can make match at
+    low or above fails the smoke; so does an error line the fuzzing
+    drives into the log, since bad input has to be refused, not choked
+    on."""
+    nuclei = os.environ.get("STABBYPOSSUM_NUCLEI") or shutil.which("nuclei")
+    if not nuclei:
+        return ["nuclei not found (install it, or pass --no-nuclei)"]
+    host = urllib.parse.quote(xeno.host.split(":")[0])
+    targets = [
+        f"/.well-known/webfinger?resource=acct:{UID}@{host}",
+        f"/api/v1/accounts/lookup?acct={UID}",
+        "/oauth/authorize?response_type=code&client_id=smoke&scope=read"
+        "&redirect_uri=urn:ietf:wg:oauth:2.0:oob&state=smoke",
+        "/api/v1/timelines/home?limit=20&max_id=1&since_id=0",
+        "/api/v1/timelines/public?limit=20&local=true",
+        "/api/v1/notifications?limit=5&types[]=mention&exclude_types[]=follow",
+        "/api/v2/search?q=alice&type=accounts&resolve=false&limit=5",
+        "/api/v1/accounts/search?q=alice&limit=5",
+        f"/api/v1/statuses/{status_id}/context?limit=5",
+        f"/api/v1/accounts/{ACCOUNT['id']}/statuses?limit=5&exclude_replies=true",
+    ]
+    listing = artifacts / "nuclei-targets.txt"
+    listing.write_text("".join(xeno.base + target + "\n" for target in targets))
+    output = artifacts / "nuclei-dast.jsonl"
+    before = xeno.log().count('"level":"error"')
+    result = subprocess.run(
+        [nuclei, "-l", str(listing), "-dast", "-ni", "-duc", "-silent", "-j", "-o", str(output),
+         "-H", f"Authorization: Bearer {token}"],
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
+    (artifacts / "nuclei-dast.log").write_text(result.stdout)
+    failures = []
+    if result.returncode != 0:
+        failures.append(f"nuclei exited {result.returncode} (see nuclei-dast.log)")
+    findings = [json.loads(line) for line in output.read_text().splitlines() if line.strip()] \
+        if output.exists() else []
+    for finding in findings:
+        severity = finding.get("info", {}).get("severity", "")
+        if severity in NUCLEI_FAILING:
+            failures.append(f"nuclei dast [{severity}] {finding.get('template-id')} at {finding.get('matched-at')}")
+    driven = xeno.log().count('"level":"error"') - before
+    if driven:
+        failures.append(f"nuclei dast drove {driven} error lines into the stabbypossum log")
+    phase(f"nuclei dast: {len(targets)} targets, {len(findings)} findings")
+    return failures
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--settle-ms", type=int, default=6000, help="pause between S2S delivery and C2S check")
+    parser.add_argument("--no-operf", action="store_true")
+    parser.add_argument("--no-nuclei", action="store_true", help="skip the nuclei DAST stage")
+    args = parser.parse_args()
+    root = Path(os.environ.get("STABBYPOSSUM_SMOKE_ARTIFACTS", "/dev/shm"))
+    artifacts = Path(tempfile.mkdtemp(prefix="stabbypossum-smoke-", dir=root))
+    print(f"artifacts {artifacts}", flush=True)
+    vjm = os.environ.get("STABBYPOSSUM_VJM") or shutil.which("vjm")
+    if not vjm:
+        raise RuntimeError("vjm not found")
+    operf = None if args.no_operf else shutil.which("operf")
+
+    upstream = free_port()
+    certificate, key = make_certificate(artifacts, ("localhost", "localhost.localdomain"))
+    os.environ["SSL_CERT_FILE"] = str(certificate)
+    with PeerStub() as stub, \
+            tls_fixture(artifacts, upstream, certificate, key) as (tls_port, _), \
+            tls_fixture(artifacts, stub.port, certificate, key) as (stub_tls_port, _):
+        stub.expose("https", stub_tls_port)
+        stub.add_actor("alice")
+        stub.add_actor("mallory")
+        stub.add_actor("eve", shared_inbox=False)  # deliveries to eve hit /inbox/eve, which will answer 410
+        stub.add_actor("zoe")  # known to nobody until a search is told to resolve her
+        stub.add_actor("quinn")  # follows, unfollows and blocks; nobody else touches her
+        stub.add_actor("rhea")  # rejects a follow; nobody else touches her
+        for name in ("ivan", "judy", "kim"):  # imported: blocked, followed, muted
+            stub.add_actor(name)
+        xeno = Stabbypossum(artifacts, upstream, f"localhost:{tls_port}", certificate)
+        try:
+            xeno.start()
+            phase("stabbypossum, tls fixture and stub up")
+
+            cookie = xeno.oauth_token()
+            status, me = xeno.api("GET", "/api/v1/accounts/verify_credentials", cookie)
+            if status != 200:
+                raise AssertionError(f"verify_credentials: {status}")
+            ACCOUNT["id"] = me["id"]
+            # The local user follows alice (the stub auto-accepts) so alice's
+            # posts reach Home; alice follows back so local posts reach the stub.
+            status, found = xeno.api("GET", f"/api/v2/search?q=alice@{stub.authority}&type=accounts&resolve=true", cookie)
+            if status != 200 or not found.get("accounts"):
+                raise AssertionError(f"account search: {status} {found!r}")
+            alice_id = found["accounts"][0]["id"]
+            status, _ = xeno.api("POST", f"/api/v1/accounts/{alice_id}/follow", cookie, "")
+            if status != 200:
+                raise AssertionError(f"follow alice: {status}")
+            stub.wait_for("Follow", actor=xeno.actor, timeout=30)
+            follow = stub.activity("alice", "Follow", xeno.actor, ident=f"follow-{time.time_ns()}", to=[xeno.actor], cc=[])
+            status, data = stub.deliver("alice", xeno.inbox, follow)
+            if status != 202:
+                raise AssertionError(f"alice follow delivery: {status} {data!r}")
+            stub.wait_for("Accept", actor=xeno.actor, timeout=30)
+            local_uris = []
+            for what in ("target", "like", "boost", "reply", "undo", "unboost",
+                         "react", "hate", "unhate"):
+                status, posted = xeno.api("POST", "/api/v1/statuses", cookie,
+                                          f"status=local%20{what}%20{time.time_ns()}&visibility=public")
+                if status != 200:
+                    raise AssertionError(f"local status: {status} {posted!r}")
+                local_uris.append(posted["uri"])
+            local_uri, local_id = local_uris[0], posted["id"]
+            stub.wait_for("Create", actor=xeno.actor, timeout=30)
+
+            # The hate button, from this side.  The target has to be one of
+            # alice's notes: a Dislike is addressed to the author, so hating
+            # one's own status would deliver to nobody.
+            hated = stub.note("alice", f"hateable {time.time_ns()}", ident=f"hateable-{time.time_ns()}")
+            create = stub.activity("alice", "Create", hated, ident=f"hateable-create-{time.time_ns()}")
+            body_text = json.dumps(create)
+            code, _, _ = http_json(
+                "POST", xeno.base + "/inbox",
+                {"Host": xeno.host, "Content-Type": "application/activity+json",
+                 **stub.signed_headers("alice", "POST", "/inbox", xeno.host, body_text.encode())},
+                body_text.encode())
+            if code not in (200, 202):
+                raise AssertionError(f"delivering the hate target: {code}")
+            hated_id = ""
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and not hated_id:
+                _, home = xeno.api("GET", "/api/v1/timelines/home?limit=80", cookie)
+                for entry in home if isinstance(home, list) else []:
+                    if entry.get("uri") == hated["id"]:
+                        hated_id = entry["id"]
+                        break
+                if not hated_id:
+                    time.sleep(0.5)
+            if not hated_id:
+                raise AssertionError("the hate target never reached Home")
+            status, body = xeno.api("POST", f"/api/v1/statuses/{hated_id}/dislike", cookie, "{}")
+            if status != 200 or not body.get("disliked"):
+                raise AssertionError(f"C2S dislike: {status} {body!r}")
+            stub.wait_for("Dislike", actor=xeno.actor, timeout=30)
+            # The vote is also an opinion about the host it came from, and
+            # that is what the tarpit reads.  Per reader and not per total:
+            # the undo below has to remove the person, not just decrement a
+            # number, or breadth would count voices that have gone quiet.
+            reputation = (xeno.data / "reputation" /
+                          (hashlib.md5(stub.authority.encode()).hexdigest() + ".json"))
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline and not reputation.exists():
+                time.sleep(0.2)
+            if not reputation.exists():
+                raise AssertionError(f"dislike left no reputation at {reputation}")
+            recorded = json.loads(reputation.read_text())
+            if recorded.get("host") != stub.authority:
+                raise AssertionError(f"reputation host: {recorded!r}")
+            if list(recorded.get("dislikes", {}).values()) != [1]:
+                raise AssertionError(f"reputation after dislike: {recorded!r}")
+            voter = next(iter(recorded["dislikes"]))
+
+            status, body = xeno.api("POST", f"/api/v1/statuses/{hated_id}/undislike", cookie, "{}")
+            if status != 200 or body.get("disliked"):
+                raise AssertionError(f"C2S undislike: {status} {body!r}")
+            stub.wait_for("Undo", actor=xeno.actor, timeout=30)
+
+            # Taking it back removes the reader entirely: their last dislike
+            # was the only thing making them one of the voices that count.
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                recorded = json.loads(reputation.read_text())
+                if voter not in recorded.get("dislikes", {}):
+                    break
+                time.sleep(0.2)
+            if voter in recorded.get("dislikes", {}):
+                raise AssertionError(f"undislike left the voter behind: {recorded!r}")
+            # Saving one settings panel must write that panel and leave
+            # the other fifteen alone.  This is the failure the split
+            # introduced and hid: the page said "Settings updated" and
+            # wrote nothing, and the other branch would have switched
+            # off every checkbox belonging to a page not on screen.
+            user_json = xeno.data / "user" / UID / "user.json"
+            before = json.loads(user_json.read_text())
+            settled = f"smoke bio {time.time_ns()}"
+            code, _, _ = http_json(
+                "POST", f"{xeno.base}/{UID}/admin/settings/profile",
+                {"Host": xeno.host,
+                 "Authorization": "Basic " + base64.b64encode(
+                     f"{UID}:{xeno.password}".encode()).decode(),
+                 "Cookie": xeno.guard,
+                 "Content-Type": "application/x-www-form-urlencoded"},
+                urllib.parse.urlencode({"name": before.get("name", UID),
+                                        "bio": settled}).encode())
+            if code not in (200, 302, 303):
+                raise AssertionError(f"saving the profile panel: {code}")
+            after = json.loads(user_json.read_text())
+            if after.get("bio") != settled:
+                raise AssertionError(f"the panel did not save: {after.get('bio')!r}")
+            for kept in ("bot", "private", "approve_followers", "auto_boost",
+                         "show_unlisted", "collapse_threads"):
+                if after.get(kept) != before.get(kept):
+                    raise AssertionError(
+                        f"saving the profile changed {kept}: "
+                        f"{before.get(kept)!r} -> {after.get(kept)!r}")
+            # A post's own address must open in a browser.  Every note
+            # names it as the url a reader should follow, and the whole
+            # path below the actor used to be ActivityPub only -- so
+            # every link this instance published died on arrival.
+            status, posted = xeno.api("POST", "/api/v1/statuses", cookie,
+                                      f"status=permalink%20{time.time_ns()}&visibility=public")
+            if status != 200:
+                raise AssertionError(f"post for the permalink check: {status}")
+            code, _, page = http_json(
+                "GET", posted["url"],
+                {"Host": xeno.host, "Accept": "text/html"})
+            if code != 200:
+                raise AssertionError(
+                    f"the post's own url answers {code} to a browser: {posted['url']}")
+            if b"<html" not in page.lower():
+                raise AssertionError("the permalink did not render a page")
+            code, _, _ = http_json(
+                "GET", posted["url"],
+                {"Host": xeno.host, "Accept": "application/activity+json"})
+            if code != 200:
+                raise AssertionError(f"the same url stopped serving ActivityPub: {code}")
+            phase("a post's url opens for people and for machines")
+
+            phase("settings panels save in isolation")
+
+            phase("relationships and local target ready")
+
+            # Blocked accounts.  "mallory": followed, then blocked by hand.
+            # "eve": follower whose inbox answers 410 to everything we deliver;
+            # after three such rejections Stabbypossum blocks her automatically.
+            blocked_targets = {}
+            for name in ("mallory", "eve"):
+                status, found = xeno.api("GET", f"/api/v2/search?q={name}@{stub.authority}&type=accounts&resolve=true", cookie)
+                if status != 200 or not found.get("accounts"):
+                    raise AssertionError(f"cannot resolve {name}: {status} {found!r}")
+                account = found["accounts"][0]["id"]
+                xeno.api("POST", f"/api/v1/accounts/{account}/follow", cookie, "")
+                stub.wait_for("Follow", timeout=30, actor=xeno.actor)
+                status, posted = xeno.api("POST", "/api/v1/statuses", cookie,
+                                          f"status=target%20for%20blocked%20{name}%20{time.time_ns()}&visibility=public")
+                blocked_targets[name] = posted["uri"]
+                if name == "mallory":
+                    status, _ = xeno.api("POST", f"/api/v1/accounts/{account}/block", cookie, "")
+                    if status != 200:
+                        raise AssertionError(f"block mallory: {status}")
+                    # Blocking and muting were one operation, so "blocked"
+                    # was reported from the mute list and the two could
+                    # never be told apart.  They are separate states now:
+                    # a block must say so, and must not claim a mute.
+                    status, rel = xeno.api("GET", f"/api/v1/accounts/relationships?id={account}", cookie)
+                    if status != 200 or not rel:
+                        raise AssertionError(f"relationship after block: {status} {rel!r}")
+                    if not rel[0].get("blocking") or rel[0].get("muting"):
+                        raise AssertionError(
+                            f"block did not register as a block: {rel[0]!r}")
+                    # Blocking ends the relationship: we followed mallory a
+                    # moment ago, and a blocked account that stays in the
+                    # People list is one that still receives everything we
+                    # post.  The remote is told with an Undo of our Follow.
+                    if rel[0].get("following") or rel[0].get("followed_by"):
+                        raise AssertionError(
+                            f"block left the follow standing: {rel[0]!r}")
+                    stub.wait_for("Undo", timeout=30, actor=xeno.actor)
+                    status, following = xeno.api(
+                        "GET", "/api/v1/accounts/" + ACCOUNT["id"] + "/following?limit=80", cookie)
+                    if status != 200:
+                        raise AssertionError(f"following after block: {status}")
+                    if any(a["id"] == account for a in following):
+                        raise AssertionError(
+                            "a blocked account is still in People you follow")
+                    # A block refuses at the door.  Somebody blocks an
+                    # account precisely so as not to be made to hold what
+                    # it sends, so "accepted and hidden" is not good
+                    # enough: the delivery must be turned away and
+                    # nothing of it may reach the disk.
+                    # A block is per reader: it guarantees that *this*
+                    # user neither receives nor stores what the account
+                    # sends.  Addressed to that user's own inbox, the
+                    # delivery is refused at the door and nothing of it
+                    # reaches the disk.  (Stopping an account from
+                    # entering the server at all is the admin's nuke, a
+                    # rung further up: a shared-inbox delivery may still
+                    # be accepted for a different local user who has not
+                    # blocked them.)
+                    marker = f"blocked-must-not-land-{time.time_ns()}"
+                    refused = stub.note("mallory", marker, ident=marker)
+                    code, _ = stub.deliver(
+                        "mallory", f"{xeno.base}/{UID}/inbox",
+                        stub.activity("mallory", "Create", refused,
+                                      ident=f"{marker}-create"))
+                    if code not in (403, 410, 422):
+                        raise AssertionError(
+                            f"a blocked account's delivery answered {code}, "
+                            "want a refusal")
+                    time.sleep(args.settle_ms / 1000)
+                    landed = subprocess.run(
+                        ["grep", "-rl", marker, str(xeno.data)],
+                        stdout=subprocess.PIPE, text=True).stdout.strip()
+                    if landed:
+                        raise AssertionError(
+                            "a blocked account's post was written to disk: "
+                            + landed)
+                if name == "eve":
+                    # The other half of the same distinction, on an account
+                    # we do not block: muting must not claim a block.
+                    status, _ = xeno.api("POST", f"/api/v1/accounts/{account}/mute", cookie, "")
+                    if status != 200:
+                        raise AssertionError(f"mute eve: {status}")
+                    status, rel = xeno.api("GET", f"/api/v1/accounts/relationships?id={account}", cookie)
+                    if status != 200 or not rel:
+                        raise AssertionError(f"relationship after mute: {status} {rel!r}")
+                    if not rel[0].get("muting") or rel[0].get("blocking"):
+                        raise AssertionError(
+                            f"mute did not register as a mute: {rel[0]!r}")
+                    # Undone at once: eve is the actor of the automatic
+                    # block scenario below, and a mute placed by hand
+                    # would stand in the way of the machinery that has to
+                    # block her on its own.  Unmuting also proves the
+                    # state is reversible, which a block is not.
+                    status, _ = xeno.api("POST", f"/api/v1/accounts/{account}/unmute", cookie, "")
+                    if status != 200:
+                        raise AssertionError(f"unmute eve: {status}")
+                    status, rel = xeno.api("GET", f"/api/v1/accounts/relationships?id={account}", cookie)
+                    if status != 200 or not rel or rel[0].get("muting"):
+                        raise AssertionError(
+                            f"unmute left the mute standing: {rel!r}")
+            stub.inbox_status["eve"] = 410
+            # Stabbypossum stops delivering to an actor after its first permanent
+            # failure and retries only days later, so the third consecutive
+            # 410 cannot be produced in a smoke run: start the counter at two
+            # (the file Stabbypossum keeps per account) and let the next 410 be
+            # the third.
+            health = xeno.data / "user" / UID / "account-health"
+            health.mkdir(exist_ok=True)
+            (health / (hashlib.md5(stub.actor_id("eve").encode()).hexdigest() + ".json")).write_text(
+                json.dumps({"actor": stub.actor_id("eve"), "rejections": 2}))
+            follow = stub.activity("eve", "Follow", xeno.actor, ident=f"eve-follow-{time.time_ns()}", to=[xeno.actor], cc=[])
+            stub.deliver("eve", xeno.inbox, follow)
+            stub.wait_for("Accept", timeout=60, actor=xeno.actor)  # eve is a follower now (her inbox said 410)
+            xeno.api("POST", "/api/v1/statuses", cookie, f"status=to%20followers%20{time.time_ns()}&visibility=public")
+            auto_muted = xeno.data / "user" / UID / "auto-muted"
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline and not (auto_muted.exists() and any(auto_muted.iterdir())):
+                time.sleep(0.5)
+            if not (auto_muted.exists() and any(auto_muted.iterdir())):
+                raise AssertionError("eve was not blocked automatically after three 410s")
+            stub.inbox_status.pop("eve")
+            phase("mallory blocked by hand, eve blocked automatically")
+
+            account_lists(xeno, stub, cookie)
+            phase("account lists exported and imported")
+
+            groups_page(xeno, stub, cookie)
+            phase("a followed group is listed and left from the Groups page")
+
+            group_post(xeno, stub, cookie)
+            phase("a new post that mentions a community reaches it as a titled Page")
+
+            group_timeline(xeno, stub, cookie)
+            phase("a community's threads, old and new, go to the groups timeline only; its comments notify and answers reach it")
+            group_menu_post(xeno, stub, cookie)
+            phase("a group chosen in the menu gets the post as a public titled Page")
+            group_moderation(xeno, stub)
+            phase("a community that stops members posting says so, and a ban from it leaves it")
+            group_crosspost(xeno, stub, cookie)
+            phase("a post for two communities is two posts, one in each")
+            lemmy_reads(xeno, stub)
+            phase("everything sent to a community reads as Lemmy 0.19.11 reads it")
+
+            unanswered_follow(xeno, stub, cookie)
+            phase("a follow unanswered for three days puts the account in the tarpit")
+            graph_repair(xeno, stub, cookie)
+            phase("a follow lost on our side is asked again; an unfollow stays")
+
+            profile_images(xeno)
+            phase("profile avatar and header uploaded from the settings page")
+
+            markdown_mention(xeno, stub, cookie)
+            phase("a Markdown mention is linked, not a mailto")
+
+            quotes(xeno, stub, cookie)
+            phase("a quote shows the quoted post, and one written here goes to followers only")
+
+            like_once(xeno, stub, cookie)
+            phase("a post liked twice by one account notifies once, and the Undo removes it")
+
+            notification_dismiss(xeno, cookie)
+            phase("a notification is dismissed alone, the Mastodon way")
+
+            delete_answered(xeno, stub, cookie)
+            phase("a post that was answered is deleted like any other")
+
+            blocked_left_out(xeno, stub, cookie)
+            phase("whom the user blocked is left out of the federated timeline and of a thread, for the user only")
+
+            follow_again(xeno, stub, cookie)
+            phase("a follower who follows again gets its Accept again")
+
+            unfetched_author(xeno, stub, cookie)
+            phase("a post and an author never fetched both open")
+
+            unfetchable_boost(xeno, stub)
+            phase("a boost of an object we never fetch is let go")
+
+            consistency_removes_broken(xeno, stub, cookie)
+            phase("the consistency run removes an entry broken for days")
+
+            cases = expand_cases(build_cases(xeno, stub, local_uris, local_id, args.settle_ms))
+            status, before = xeno.api("GET", "/api/v1/notifications?limit=80", cookie)
+            for name, label in (("mallory", "manual"), ("eve", "automatic")):
+                already = sum(1 for n in (before if status == 200 else []) if name in (n.get("account") or {}).get("acct", ""))
+                cases.update(expand_cases(blocked_actor_cases(
+                    xeno, stub, name, label, blocked_targets[name], args.settle_ms,
+                    already, refused=(label == "manual"))))
+            # One local target per recorded peer, so replayed conversations never
+            # share counters; the local user follows each replaying actor so the
+            # replayed posts reach Home, as the peer's did during recording.
+            from record_peers import PEERS
+            targets = {}
+            for peer in sorted(p.name for p in CORPUS.iterdir() if (p / "s2s").is_dir()):
+                actor_name = f"{peer}-{PEERS[peer]['uid']}"
+                stub.add_actor(actor_name)
+                status, found = xeno.api("GET", f"/api/v2/search?q={actor_name}@{stub.authority}&type=accounts&resolve=true", cookie)
+                if status != 200 or not found.get("accounts"):
+                    raise AssertionError(f"cannot resolve {actor_name}: {status} {found!r}")
+                xeno.api("POST", f"/api/v1/accounts/{found['accounts'][0]['id']}/follow", cookie, "")
+                count = len(list((CORPUS / peer / "s2s").glob("*.json")))
+                targets[peer] = []
+                for index in range(count):
+                    status, posted = xeno.api("POST", "/api/v1/statuses", cookie,
+                                              f"status=target%20{index}%20for%20{peer}%20{time.time_ns()}&visibility=public")
+                    if status == 200:
+                        targets[peer].append(posted["uri"])
+            for peer in targets:
+                stub.wait_for("Accept", timeout=30, actor=xeno.actor)  # our follows were accepted
+            phase(f"following {len(targets)} replaying actors")
+            # For each recorded Mastodon-API peer: its own stub actor (so the
+            # replayed follow/unfollow/block never touch another session's
+            # relationship) and a note by it already known to Stabbypossum, the
+            # target the recorded client calls liked, boosted and replied to.
+            ids = {}
+            for peer in sorted(p.name for p in CORPUS.iterdir() if (p / "c2s.json").exists()):
+                exchanges = json.loads((CORPUS / peer / "c2s.json").read_text())
+                recorded_note = next((urllib.parse.unquote(e["path"].split("q=", 1)[1].split("&", 1)[0])
+                                      for e in exchanges if e["label"] == "search_status"), "")
+                if not recorded_note:
+                    continue
+                actor = f"c2s-{peer}"
+                stub.add_actor(actor)
+                known = stub.note(actor, f"known note {time.time_ns()}", ident=f"known-{peer}-{time.time_ns()}")
+                stub.deliver(actor, xeno.inbox, stub.activity(actor, "Create", known, ident=f"create-known-{peer}-{time.time_ns()}"))
+                status, found = xeno.api("GET", f"/api/v2/search?q={actor}@{stub.authority}&type=accounts&resolve=true", cookie)
+                if status != 200 or not found.get("accounts"):
+                    raise AssertionError(f"cannot resolve {actor}: {status} {found!r}")
+                note_id = None
+                for _ in range(30):
+                    status, hits = xeno.api("GET", f"/api/v2/search?q={urllib.parse.quote(known['id'], safe='')}&type=statuses&resolve=true", cookie)
+                    if status == 200 and hits.get("statuses"):
+                        note_id = hits["statuses"][0]["id"]
+                        break
+                    time.sleep(1)
+                if not note_id:
+                    raise AssertionError(f"stabbypossum never showed {actor}'s known note")
+                ids[peer] = {"actor": actor, "actor_id": found["accounts"][0]["id"], "note_id": note_id,
+                             "note_url": known["id"], "recorded_note_url": recorded_note}
+            cases.update(expand_cases(c2s_corpus_sessions(xeno, stub, ids, args.settle_ms)))
+            phase("c2s corpus sessions ready")
+            cases.update(expand_cases(corpus_sessions(xeno, stub, targets, args.settle_ms)))
+            # Stagger the session starts: 27 clients hitting the C2S API in the
+            # same millisecond trip Stabbypossum's rate limiter (429), which no
+            # real client population does.
+            for index, steps in enumerate(cases.values()):
+                steps.insert(0, {"pause_ms": 200 * index})  # spread the burst: dispatch latency grows with it
+            # The version the instance reports is declared in one place,
+            # and this is that place -- read, not repeated.  It used to
+            # be typed into the nodeinfo assertions as well, so renaming
+            # a release meant remembering two files and finding out
+            # about the second from a failing gate.
+            declared = (ROOT / "src/app/stabbypossum_version.ads").read_text()
+            version = "+".join(
+                re.search(rf'\b{name}\s*:\s*constant String\s*:=\s*"([^"]+)"', declared).group(1)
+                for name in ("Version", "Codename"))
+            cases.update(expand_cases(json.loads(
+                (ROOT / "smoketest/http_cases.json").read_text()
+                .replace("__XENO_VERSION__", version))))
+            book, coverage = compile_book(fragments=(), http_cases=cases)
+            book.write(artifacts / "smoke.jmx", encoding="utf-8", xml_declaration=True)
+            (artifacts / "coverage.json").write_text(json.dumps(coverage, indent=1))
+            (artifacts / "fixture.properties").write_text(
+                f"app_host=localhost\napp_scheme=https\napp_port={tls_port}\ncanonical_host={xeno.host}\n"
+                #  UTC, because the server counts its synthetic days from
+                #  its own clock: between local midnight and UTC midnight
+                #  the local date is a day ahead, and the bound this feeds
+                #  moves out from under the answer.
+                f"synthetic_days={max(0, (datetime.now(timezone.utc).date() - date(2026, 8, 25)).days)}\n"
+                f"login_password_encoded={urllib.parse.quote(xeno.password, safe='')}\ntoken={cookie}\n")
+            phase(f"book compiled: {len(cases)} sessions")
+
+            profiler = None
+            if operf:
+                (artifacts / "oprofile").mkdir()
+                # Coarser sampling than the default: the default rate throttles and loses samples.
+                profiler = subprocess.Popen([operf, "-p", str(xeno.pid()), "-d", str(artifacts / "oprofile"),
+                                             "--events=cpu_clk_unhalted:30000045", "--callgraph"],
+                                            stdout=(artifacts / "operf.log").open("w"), stderr=subprocess.STDOUT)
+                time.sleep(1)
+            with (artifacts / "vjm.log").open("w") as log:
+                result = subprocess.run([vjm, "-t", str(artifacts / "smoke.jmx"), "-p", str(artifacts / "fixture.properties"),
+                                         "-l", str(artifacts / "results.bin")],
+                                        stdout=log, stderr=subprocess.STDOUT, timeout=600)
+            if profiler:
+                profiler.send_signal(signal.SIGINT)
+                profiler.wait(timeout=60)
+            phase(f"vjm finished exit={result.returncode}")
+
+            dead_instances(xeno, stub, cookie)
+            phase("a dead instance is not contacted, and comes back by a signature or the weekly probe")
+
+            broadcast_declined(xeno, stub, cookie)
+            phase("a broadcast the peer refuses is tried once and let go")
+
+            stats_page(xeno)
+            phase("the stats page shows the run to the administrator and to nobody else")
+
+            # ---- instance policy: shut out, and the one road back ----
+            #
+            # An automatic instance block means the probes found this peer
+            # blocks or silences us.  What must then be true, and what no
+            # case above covers, is that nothing it sends is taken in --
+            # not accepted and hidden, refused.  That is what is checked
+            # here; the road back is covered below.  Run last all the
+            # same, because a block severs every follow with that host
+            # and the cases above need theirs.
+            phase("instance policy: reciprocal block")
+            policy_failures = []
+            peer_host = stub.authority_host
+            peer_digest = hashlib.md5(peer_host.encode()).hexdigest()
+            auto_block = xeno.data / "auto-block"
+            auto_block.mkdir(exist_ok=True)
+            blocked_marker = auto_block / peer_digest
+
+            # The state under test, not the ten failures that lead to it:
+            # what puts an instance here is unchanged and proved elsewhere.
+            stub.policy_stance = "silence"
+            stub.policy_subjects = [xeno.host.split(":")[0]]
+            blocked_marker.write_text(peer_host)
+
+            shut_id = f"policy-shut-{time.time_ns()}"
+            shut = stub.activity(
+                "mallory", "Create",
+                stub.note("mallory", "shut out", ident=f"{shut_id}-note"),
+                ident=shut_id)
+            status, _ = stub.deliver("mallory", xeno.inbox, shut)
+            if status != 403:
+                policy_failures.append(
+                    f"a blocked instance was not refused at the door: {status}")
+
+            # Readmission is not driven from here.  It needs the sweep
+            # running inside the server, and a probe published from
+            # another process is not noticed by a running one -- so a
+            # scenario that asked for it from outside would prove
+            # nothing.  The sweep's own halves are covered by
+            # stabbypossum_instance_sweep_selftest: the lists are read, and
+            # a host read off one becomes a probe job in the spool.
+            stub.policy_stance = "clear"
+            stub.policy_subjects = []
+            phase(f"instance policy: {len(policy_failures)} failures")
+
+            failures = list(policy_failures)
+            try:
+                check_results(artifacts / "results.jtl", cases)
+            except AssertionError as error:
+                failures.append(str(error))
+            log = xeno.log()
+            (artifacts / "stabbypossum.log").write_text(log)
+            errors = [line for line in log.splitlines() if '"level":"error"' in line]
+            if errors:
+                failures.append(f"{len(errors)} error lines in stabbypossum log (see stabbypossum.log)")
+            stub.dump(artifacts)
+            bad_signatures = [item for item in stub.inbox if item["signature"] != "ok"]
+            if bad_signatures:
+                failures.append(f"{len(bad_signatures)} deliveries from stabbypossum failed signature verification")
+            phase(f"checks done: {len(stub.inbox)} activities received by stub, {len(errors)} log errors")
+
+            if not args.no_nuclei:
+                failures.extend(nuclei_dast(xeno, cookie, local_id, artifacts))
+
+            if profiler and (artifacts / "oprofile").exists():
+                session = ["--session-dir", str(artifacts / "oprofile")]
+                report = subprocess.run(["opreport", *session, "--long-filenames"],
+                                        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
+                (artifacts / "opreport-libraries.txt").write_text(report)
+                print(report[:2000], flush=True)
+                # Symbols and callers come from the unstripped twin shipped in the image.
+                images = artifacts / "img"
+                images.mkdir(exist_ok=True)
+                subprocess.run(["docker", "cp", f"{CONTAINER}:/usr/local/lib/stabbypossum/stabbypossum", str(images / "stabbypossum")],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if (images / "stabbypossum").exists():
+                    symbols = subprocess.run(["opreport", *session, "-l", f"--image-path={images}", "/usr/local/bin/stabbypossum"],
+                                             text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
+                    (artifacts / "opreport-symbols.txt").write_text(symbols)
+                    callers = subprocess.run(["opreport", *session, "-c", f"--image-path={images}", "/usr/local/bin/stabbypossum"],
+                                             text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
+                    (artifacts / "opreport-callgraph.txt").write_text(callers)
+                    print("\n".join(symbols.splitlines()[:25]), flush=True)
+                phase("oprofile report")
+            for failure in failures:
+                print(f"FAIL: {failure}", flush=True)
+            print(("PASS" if not failures else "FAIL") + f" smoke; artifacts {artifacts}", flush=True)
+            return 0 if not failures else 1
+        finally:
+            # Keep the log even when a phase fails before the checks.
+            (artifacts / "stabbypossum.log").write_text(xeno.log())
+            stub.dump(artifacts)
+            xeno.stop()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

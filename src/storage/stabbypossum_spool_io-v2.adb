@@ -1,0 +1,3176 @@
+with Ada.Calendar;
+with Ada.Calendar.Formatting;
+with Ada.Containers.Indefinite_Ordered_Maps;
+with Ada.Containers.Indefinite_Ordered_Sets;
+with Ada.Containers.Vectors;
+with Ada.Directories;
+with Ada.Exceptions;
+with GNAT.Source_Info;
+
+with Stabbypossum_JSON;
+
+with Stabbypossum_FS;
+with Stabbypossum_Log;
+with Stabbypossum_FS_Helpers;
+with Stabbypossum_FS_Test_Hooks;
+with Stabbypossum_Sanitization_Helpers;
+with Stabbypossum_Spool_Envelope.V2;
+with Stabbypossum_Spool_Envelope_Helpers;
+with Stabbypossum_Spool_Wakeup;
+
+package body Stabbypossum_Spool_IO.V2 is
+   use Ada.Strings.Unbounded;
+   use type Ada.Calendar.Time;
+   use type Ada.Containers.Count_Type;
+   use type Stabbypossum_JSON.Value_Kind;
+   use type Stabbypossum_FS.Bounded_Read_Status;
+   use type Stabbypossum_FS.Path_Probe_Status;
+   use type Stabbypossum_Spool_Helpers.V2_Logical_Decision;
+   use type Stabbypossum_Spool_Helpers.V2_Logical_Presence;
+   use type Stabbypossum_FS_Helpers.Filesystem_Entry_Kind;
+   use type Stabbypossum_FS.Mutation_Status;
+   use type Stabbypossum_FS_Test_Hooks.Fault_Point;
+   use type Stabbypossum_Spool_Envelope.V2.Envelope_Status;
+   use type Stabbypossum_Spool_Envelope_Helpers.Envelope_Form;
+   use type Stabbypossum_Spool_Envelope_Helpers.Envelope_Source;
+   use type Stabbypossum_Spool_Envelope_Helpers.Job_Kind;
+   use type Stabbypossum_Spool_Envelope_Helpers.Queue_Scope;
+   use type Stabbypossum_Spool_Helpers.V2_Spool_State;
+   use type Stabbypossum_Spool_Helpers.V2_State_Shape;
+   use type Stabbypossum_Spool_Helpers.V2_Logical_Presence;
+
+   function Join (Left, Right : String) return String is
+   begin
+      --  State names may carry one subdirectory ("stage/pre");
+      --  Compose accepts only simple names, so join one level at a time.
+      for Index in Right'Range loop
+         if Right (Index) = '/' then
+            return Join
+              (Ada.Directories.Compose
+                 (Left, Right (Right'First .. Index - 1)),
+               Right (Index + 1 .. Right'Last));
+         end if;
+      end loop;
+      return Ada.Directories.Compose (Left, Right);
+   end Join;
+
+   function State_Name (State : V2_State) return String is
+   begin
+      return Stabbypossum_Spool_Helpers.V2_State_Directory_Name (State);
+   end State_Name;
+
+   function Partition_Matches_Envelope
+     (Partition : Partition_Handle;
+      Envelope  : Stabbypossum_Spool_Envelope.V2.Decoded_Envelope)
+      return Boolean
+   is
+      Kind : constant Stabbypossum_Spool_Helpers.V2_Partition_Kind :=
+        Stabbypossum_Spool_Helpers.Parse_V2_Partition
+          (To_String (Partition.Name));
+      Scope : constant Stabbypossum_Spool_Envelope_Helpers.Queue_Scope :=
+        Stabbypossum_Spool_Envelope.V2.Scope (Envelope);
+      Job_Kind : constant Stabbypossum_Spool_Envelope_Helpers.Job_Kind :=
+        Stabbypossum_Spool_Envelope.V2.Kind (Envelope);
+      Data : constant Stabbypossum_JSON.Value :=
+        Stabbypossum_Spool_Envelope.V2.Data (Envelope);
+
+      function Timeline_Is (Expected : String) return Boolean is
+      begin
+         return Stabbypossum_JSON.Kind (Data) = Stabbypossum_JSON.Object_Value
+           and then Stabbypossum_JSON.Has_Field (Data, "timeline")
+           and then Stabbypossum_JSON.Kind (Stabbypossum_JSON.Field (Data, "timeline")) =
+             Stabbypossum_JSON.String_Value
+           and then String'(Stabbypossum_JSON.Get (Stabbypossum_JSON.Field (Data, "timeline"))) = Expected;
+      exception
+         when Storage_Error =>
+            raise;
+         when others =>
+            return False;
+      end Timeline_Is;
+   begin
+      case Kind is
+         when Stabbypossum_Spool_Helpers.V2_Global_Work_Partition =>
+            return Scope = Stabbypossum_Spool_Envelope_Helpers.Global_Scope
+              and then Job_Kind /=
+                Stabbypossum_Spool_Envelope_Helpers.Local_Delivery_Job;
+         when Stabbypossum_Spool_Helpers.V2_User_Work_Partition =>
+            return Scope = Stabbypossum_Spool_Envelope_Helpers.User_Scope
+              and then Job_Kind /=
+                Stabbypossum_Spool_Envelope_Helpers.Local_Delivery_Job
+              and then Stabbypossum_Spool_Envelope.V2.UID (Envelope) =
+                Stabbypossum_Spool_Helpers.V2_Partition_UID
+                  (To_String (Partition.Name));
+         when Stabbypossum_Spool_Helpers.V2_Local_Federated_Partition =>
+            return Scope = Stabbypossum_Spool_Envelope_Helpers.Global_Scope
+              and then Stabbypossum_Spool_Envelope.V2.UID (Envelope) = ""
+              and then Job_Kind =
+                Stabbypossum_Spool_Envelope_Helpers.Local_Delivery_Job
+              and then Timeline_Is ("federated");
+         when Stabbypossum_Spool_Helpers.V2_Local_Home_Partition =>
+            return Scope = Stabbypossum_Spool_Envelope_Helpers.User_Scope
+              and then Stabbypossum_Spool_Envelope.V2.UID (Envelope) =
+                Stabbypossum_Spool_Helpers.V2_Partition_UID
+                  (To_String (Partition.Name))
+              and then Job_Kind =
+                Stabbypossum_Spool_Envelope_Helpers.Local_Delivery_Job
+              and then Timeline_Is ("home");
+         when Stabbypossum_Spool_Helpers.V2_Local_Notifications_Partition =>
+            return Scope = Stabbypossum_Spool_Envelope_Helpers.User_Scope
+              and then Stabbypossum_Spool_Envelope.V2.UID (Envelope) =
+                Stabbypossum_Spool_Helpers.V2_Partition_UID
+                  (To_String (Partition.Name))
+              and then Job_Kind =
+                Stabbypossum_Spool_Envelope_Helpers.Local_Delivery_Job
+              and then Timeline_Is ("notifications");
+         when Stabbypossum_Spool_Helpers.V2_Local_Groups_Partition =>
+            return Scope = Stabbypossum_Spool_Envelope_Helpers.User_Scope
+              and then Stabbypossum_Spool_Envelope.V2.UID (Envelope) =
+                Stabbypossum_Spool_Helpers.V2_Partition_UID
+                  (To_String (Partition.Name))
+              and then Job_Kind =
+                Stabbypossum_Spool_Envelope_Helpers.Local_Delivery_Job
+              and then Timeline_Is ("groups");
+         when Stabbypossum_Spool_Helpers.V2_Local_Authored_Partition =>
+            return Scope = Stabbypossum_Spool_Envelope_Helpers.User_Scope
+              and then Stabbypossum_Spool_Envelope.V2.UID (Envelope) =
+                Stabbypossum_Spool_Helpers.V2_Partition_UID
+                  (To_String (Partition.Name))
+              and then Job_Kind =
+                Stabbypossum_Spool_Envelope_Helpers.Local_Delivery_Job
+              and then Timeline_Is ("authored");
+         when Stabbypossum_Spool_Helpers.V2_Invalid_Partition =>
+            return False;
+      end case;
+   exception
+      when Storage_Error =>
+         raise;
+      when others =>
+         return False;
+   end Partition_Matches_Envelope;
+
+   function Timestamp_Image
+     (Value : Stabbypossum_Spool_Helpers.V2_Timestamp) return String
+   is
+      Epoch : constant Ada.Calendar.Time :=
+        Ada.Calendar.Formatting.Time_Of
+          (1970, 1, 1, 0.0, Time_Zone => 0);
+      Date : constant Ada.Calendar.Time :=
+        Epoch + Duration (Value / 1_000_000);
+      Image : constant String := Ada.Calendar.Formatting.Image
+        (Date, Include_Time_Fraction => False, Time_Zone => 0);
+   begin
+      return Image;
+   end Timestamp_Image;
+
+   function Minute_Bucket
+     (Value : Stabbypossum_Spool_Helpers.V2_Timestamp) return String
+   is
+      Image : constant String := Timestamp_Image (Value);
+   begin
+      return Image (Image'First .. Image'First + 3)
+        & Image (Image'First + 5 .. Image'First + 6)
+        & Image (Image'First + 8 .. Image'First + 9)
+        & "T"
+        & Image (Image'First + 11 .. Image'First + 12)
+        & Image (Image'First + 14 .. Image'First + 15)
+        & "Z";
+   end Minute_Bucket;
+
+   --  The first microsecond of a minute bucket, "YYYYMMDDTHHMMZ"; 0 for a
+   --  name that is not one.
+   function Minute_Bucket_Start
+     (Name : String) return Stabbypossum_Spool_Helpers.V2_Timestamp
+   is
+      Epoch : constant Ada.Calendar.Time :=
+        Ada.Calendar.Formatting.Time_Of (1970, 1, 1, 0.0, Time_Zone => 0);
+   begin
+      if Name'Length /= 14 then
+         return 0;
+      end if;
+      declare
+         N : constant String (1 .. 14) := Name;
+         Start : constant Ada.Calendar.Time :=
+           Ada.Calendar.Formatting.Time_Of
+             (Year      => Ada.Calendar.Year_Number'Value (N (1 .. 4)),
+              Month     => Ada.Calendar.Month_Number'Value (N (5 .. 6)),
+              Day       => Ada.Calendar.Day_Number'Value (N (7 .. 8)),
+              Hour      => Ada.Calendar.Formatting.Hour_Number'Value (N (10 .. 11)),
+              Minute    => Ada.Calendar.Formatting.Minute_Number'Value (N (12 .. 13)),
+              Second    => 0,
+              Time_Zone => 0);
+      begin
+         return Stabbypossum_Spool_Helpers.V2_Timestamp
+           (Long_Long_Integer (Start - Epoch)) * 1_000_000;
+      end;
+   exception
+      when others =>
+         return 0;
+   end Minute_Bucket_Start;
+
+   function Month_Bucket
+     (Value : Stabbypossum_Spool_Helpers.V2_Timestamp) return String
+   is
+      Image : constant String := Timestamp_Image (Value);
+   begin
+      return Image (Image'First .. Image'First + 3)
+        & Image (Image'First + 5 .. Image'First + 6);
+   end Month_Bucket;
+
+   function State_Root
+     (Partition : Partition_Handle;
+      State     : V2_State) return String
+   is
+      Root : constant String :=
+        Join (To_String (Partition.Root), State_Name (State));
+   begin
+      if Stabbypossum_Spool_Helpers.V2_State_Uses_Generation (State) then
+         return Join (Root, To_String (Partition.Generation));
+      end if;
+      return Root;
+   end State_Root;
+
+   function Bucket_Root
+     (Partition : Partition_Handle;
+      State     : V2_State;
+      Due_Us    : Stabbypossum_Spool_Helpers.V2_Timestamp) return String is
+   begin
+      if Stabbypossum_Spool_Helpers.V2_State_Uses_Minute_Bucket (State) then
+         return Join (State_Root (Partition, State), Minute_Bucket (Due_Us));
+      elsif Stabbypossum_Spool_Helpers.V2_State_Uses_Month_Bucket (State) then
+         return Join (State_Root (Partition, State), Month_Bucket (Due_Us));
+      end if;
+      return State_Root (Partition, State);
+   end Bucket_Root;
+
+   function Queue_Path
+     (Partition : Partition_Handle;
+      State     : V2_State;
+      Queue_ID  : String;
+      Due_Us    : Stabbypossum_Spool_Helpers.V2_Timestamp) return String
+   is
+      Metadata : constant Stabbypossum_Spool_Helpers.V2_Queue_ID_Metadata :=
+        Stabbypossum_Spool_Helpers.Parse_V2_Queue_ID (Queue_ID);
+      Shard : constant Character :=
+        Stabbypossum_Spool_Helpers.V2_Shard
+          (Metadata.Timestamp_Us, Metadata.Sequence);
+   begin
+      return Join
+        (Join (Bucket_Root (Partition, State, Due_Us), String'(1 => Shard)),
+         Queue_ID & ".json");
+   end Queue_Path;
+
+   function Scheduler_Key (Partition : Partition_Handle) return String is
+     (To_String (Partition.Base) & ASCII.NUL & To_String (Partition.Name));
+
+   --  A step whose outcome on the disk could not be confirmed.  Nothing
+   --  is stopped for it: the spool is its folders, and the next pass of
+   --  each folder's thread finds the control wherever it really is --
+   --  still in the source, or already in the target, where a redo only
+   --  drops the source.  The partition used to be shut until a restart.
+   procedure Invalidate_Runtime
+     (Partition : in out Partition_Handle;
+      Where     : String) is
+   begin
+      Stabbypossum_Log.Error_XULF
+        (Context => "spool-v2.io", Event => "transition-unconfirmed",
+         Reason => "spool-step-outcome-unconfirmed",
+         File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+         Site => "xulf-5d0e2b7a-91c4-4f63-b8a2-7e4c1d9f3a60",
+         Extra => Stabbypossum_Log.Field ("partition", Scheduler_Key (Partition))
+           & Stabbypossum_Log.Field ("generation", To_String (Partition.Generation))
+           & Stabbypossum_Log.Field ("where", Where)
+           & Stabbypossum_Log.Field ("retry", "true"),
+         Required_Fields => "partition,generation,where,retry");
+   end Invalidate_Runtime;
+
+
+   --  The step is over for this job; its control stays on the disk, and
+   --  the folder's next pass reads it from there.
+   procedure Drop_Claim
+     (Partition : Partition_Handle;
+      Job       : in out Physical_Job)
+   is
+      pragma Unreferenced (Partition);
+   begin
+      Job.Valid := False;
+   end Drop_Claim;
+
+   function Create_Directory (Base, Path : String) return Boolean is
+      Status : Stabbypossum_FS.Mutation_Status;
+   begin
+      Stabbypossum_FS.Durable_Create_Spool_Path_Under
+        (Base, Path, Status);
+      return Status = Stabbypossum_FS.Mutation_Succeeded;
+   end Create_Directory;
+
+   --  Wake the thread that now has something to do.  The folder the
+   --  payload landed in is the thread's name, so this is no longer a
+   --  mapping that can drift: it is the folder itself.
+   procedure Announce (Partition : Partition_Handle; Target : V2_State) is
+      pragma Unreferenced (Partition);
+   begin
+      if Target in Stabbypossum_Spool_Helpers.V2_Worker_Folder then
+         Stabbypossum_Spool_Wakeup.Signal (Target);
+      end if;
+   end Announce;
+
+   function Create_Shards (Base, Root : String) return Boolean is
+   begin
+      for Shard in Character range '0' .. '9' loop
+         if not Create_Directory (Base, Join (Root, String'(1 => Shard))) then
+            return False;
+         end if;
+      end loop;
+      for Shard in Character range 'A' .. 'F' loop
+         if not Create_Directory (Base, Join (Root, String'(1 => Shard))) then
+            return False;
+         end if;
+      end loop;
+      return True;
+   end Create_Shards;
+
+   function Ensure_State_Leaf
+     (Partition : Partition_Handle;
+      State     : V2_State;
+      Due_Us    : Stabbypossum_Spool_Helpers.V2_Timestamp) return Boolean
+   is
+      Base : constant String := To_String (Partition.Base);
+      Root : constant String := Bucket_Root (Partition, State, Due_Us);
+   begin
+      return Create_Directory (Base, Root)
+        and then Create_Shards (Base, Root);
+   end Ensure_State_Leaf;
+
+   function Initialize
+     (Base       : String;
+      Partition  : String;
+      Generation : String;
+      Handle     : out Partition_Handle) return Boolean
+   is
+      Spool_Root : constant String := Join (Base, "spool");
+      Root       : constant String := Join (Spool_Root, Partition);
+      Candidate  : constant Partition_Handle :=
+        (Base       => To_Unbounded_String (Base),
+         Root       => To_Unbounded_String (Root),
+         Name       => To_Unbounded_String (Partition),
+         Generation => To_Unbounded_String (Generation),
+         Valid      => False);
+      Result : Partition_Handle := Candidate;
+   begin
+      Handle := Candidate;
+      if not Stabbypossum_FS.Path_Allowed (Base, Base)
+        or else not Stabbypossum_Spool_Helpers.Valid_V2_Queue_ID (Generation)
+        or else
+          not Stabbypossum_Spool_Helpers.Valid_V2_Partition (Partition)
+        or else not Create_Directory (Base, Spool_Root)
+        or else not Create_Directory (Base, Root)
+      then
+         return False;
+      end if;
+
+      for State in V2_State loop
+         if not Create_Directory
+           (Base, Join (Root, State_Name (State)))
+         then
+            return False;
+         end if;
+      end loop;
+
+      --  A flat state owns its shards; a bucketed one gets them when a
+      --  bucket is first needed.
+      for State in V2_State loop
+         if Stabbypossum_Spool_Helpers.V2_State_Shape_Of (State) =
+           Stabbypossum_Spool_Helpers.V2_Flat
+           and then not Create_Shards (Base, State_Root (Candidate, State))
+         then
+            return False;
+         end if;
+      end loop;
+
+      Result.Valid := True;
+      Handle := Result;
+      return True;
+   exception
+      when others =>
+         Handle := Candidate;
+         return False;
+   end Initialize;
+
+   procedure Publish_Typed
+     (Partition : in out Partition_Handle;
+      Queue_ID  : String;
+      Due_Us    : Stabbypossum_Spool_Helpers.V2_Timestamp;
+      Target    : V2_State;
+      Reason    : V2_Reason;
+      Value     : String;
+      Job       : out Physical_Job;
+      Outcome   : out Publish_Status)
+   is
+      Status : Stabbypossum_FS.Mutation_Status;
+      Tmp_Path : constant String := Queue_Path
+        (Partition, Stabbypossum_Spool_Helpers.V2_Tmp, Queue_ID, Due_Us);
+      Target_Path : constant String := Queue_Path
+        (Partition, Target, Queue_ID, Due_Us);
+      type Publication_Step is
+        (Validate_And_Prepare, Write_Temporary, Rename_To_State,
+         Cleanup_Temporary);
+      Step : Publication_Step := Validate_And_Prepare;
+
+      procedure Log_Failure (Reason : String) is
+      begin
+         Stabbypossum_Log.Error_XULF
+           (Context => "spool-v2.io", Event => "publication-failed",
+            Reason => Reason,
+            File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+            Site => "xulf-fbca82d2-6fba-4454-8d40-3d52b4537b65",
+            Extra => Stabbypossum_Log.Field ("action", Publication_Step'Image (Step))
+              & Stabbypossum_Log.Field ("source", Tmp_Path)
+              & Stabbypossum_Log.Field ("target", Target_Path)
+              & Stabbypossum_Log.Field ("queue-id", Queue_ID)
+              & Stabbypossum_Log.Field ("retry", "true"),
+            Required_Fields => "action,source,target,queue-id,retry");
+      end Log_Failure;
+   begin
+      Job := (Queue_ID => Null_Unbounded_String,
+              State_Value => Stabbypossum_Spool_Helpers.V2_Tmp,
+              Due_Value => 0,
+              Payload_Data => Null_Unbounded_String,
+              Valid => False);
+      if not Partition.Valid
+        or else not Stabbypossum_Spool_Helpers.Valid_V2_Queue_ID (Queue_ID)
+        or else not Stabbypossum_Spool_Helpers.V2_Transition_Allowed
+          (Stabbypossum_Spool_Helpers.V2_Tmp, Target, Reason)
+        or else not Ensure_State_Leaf (Partition, Target, Due_Us)
+      then
+         Outcome := Invalid_Publication;
+         return;
+      end if;
+
+      Step := Write_Temporary;
+      Stabbypossum_FS.Write_Durable_New_Spool_File_Under
+        (To_String (Partition.Base), Tmp_Path, Value, Status);
+      if Status = Stabbypossum_FS.Ambiguous_Result then
+         --  Never an uncertain answer: the disk says whether the control
+         --  entered tmp.  There, it was published; missing, it was not.
+         Log_Failure ("ambiguous-write-settled-from-disk");
+         Status :=
+           (if Stabbypossum_FS.Probe_Path_Under
+                 (To_String (Partition.Base), Tmp_Path) = Stabbypossum_FS.Probe_Present
+            then Stabbypossum_FS.Mutation_Succeeded
+            else Stabbypossum_FS.IO_Failure);
+      end if;
+      if Status /= Stabbypossum_FS.Mutation_Succeeded then
+         Log_Failure (Stabbypossum_FS.Mutation_Status'Image (Status));
+         if Status = Stabbypossum_FS.Target_Exists then
+            Outcome := Control_Already_Exists;
+         else
+            Outcome := Publication_IO_Failure;
+         end if;
+         return;
+      end if;
+
+      --  Publication ends here.  The payload is durable under tmp, and
+      --  tmp has a thread of its own that decides where it goes: the
+      --  publisher used to make that decision and do the rename, which
+      --  made it the one folder in the spool nobody owned.
+      --
+      --  Target_Path is still composed above and still named in the
+      --  failure log, because what the producer intended is worth
+      --  reading when a publication fails -- it is simply not what
+      --  moves the file any more.
+
+      Job := (Queue_ID => To_Unbounded_String (Queue_ID),
+              State_Value => Stabbypossum_Spool_Helpers.V2_Tmp,
+              Due_Value => Due_Us,
+              Payload_Data => To_Unbounded_String (Value),
+              Valid => True);
+      Outcome := Control_Published;
+      Announce (Partition, Stabbypossum_Spool_Helpers.V2_Tmp);
+   exception
+      when Failure : others =>
+         Log_Failure (Ada.Exceptions.Exception_Name (Failure));
+         Invalidate_Runtime (Partition, GNAT.Source_Info.Source_Location);
+         Outcome := Publication_Ambiguous;
+   end Publish_Typed;
+
+   function Publish
+     (Partition : in out Partition_Handle;
+      Queue_ID  : String;
+      Due_Us    : Stabbypossum_Spool_Helpers.V2_Timestamp;
+      Target    : V2_State;
+      Reason    : V2_Reason;
+      Value     : String;
+      Job       : out Physical_Job) return Boolean
+   is
+      Outcome : Publish_Status;
+   begin
+      Publish_Typed
+        (Partition, Queue_ID, Due_Us, Target, Reason, Value, Job, Outcome);
+      return Outcome = Control_Published;
+   end Publish;
+
+   function Move
+     (Partition : in out Partition_Handle;
+      Job       : in out Physical_Job;
+      Target    : V2_State;
+      Reason    : V2_Reason;
+      Due_Us    : Stabbypossum_Spool_Helpers.V2_Timestamp) return Boolean
+   is
+      Status : Stabbypossum_FS.Mutation_Status;
+      Source_Path : constant String := Queue_Path
+        (Partition, Job.State_Value, To_String (Job.Queue_ID), Job.Due_Value);
+      Target_Path : constant String := Queue_Path
+        (Partition, Target, To_String (Job.Queue_ID), Due_Us);
+   begin
+      if not Partition.Valid or else not Job.Valid
+        or else not Stabbypossum_Spool_Helpers.V2_Transition_Allowed
+          (Job.State_Value, Target, Reason)
+        or else not Ensure_State_Leaf (Partition, Target, Due_Us)
+      then
+         return False;
+      end if;
+      Stabbypossum_FS.Durable_Move_Spool_File_Under
+        (To_String (Partition.Base), Source_Path, Target_Path,
+         To_String (Partition.Generation), "", Status);
+      if Status = Stabbypossum_FS.Mutation_Succeeded then
+         Job.State_Value := Target;
+         Job.Due_Value := Due_Us;
+         --  Wake the thread of the folder the payload just landed in,
+         --  not the one it came from.
+         Announce (Partition, Target);
+         return True;
+      end if;
+      if Status = Stabbypossum_FS.Ambiguous_Result then
+         Invalidate_Runtime (Partition, GNAT.Source_Info.Source_Location);
+         Drop_Claim (Partition, Job);
+      end if;
+      return False;
+   end Move;
+
+   function Replace
+     (Partition : in out Partition_Handle;
+      Job       : Physical_Job;
+      Value     : String) return Boolean
+   is
+      Status : Stabbypossum_FS.Mutation_Status;
+      Path : constant String := Queue_Path
+        (Partition, Job.State_Value, To_String (Job.Queue_ID), Job.Due_Value);
+   begin
+      if not Partition.Valid or else not Job.Valid
+        or else Job.State_Value not in Stabbypossum_Spool_Helpers.V2_Ingress
+                                      | Stabbypossum_Spool_Helpers.V2_Validation
+      then
+         return False;
+      end if;
+      Stabbypossum_FS.Durable_Replace_Exact_Spool_File_Under
+        (To_String (Partition.Base), Path,
+         To_String (Partition.Generation), Value, Status);
+      if Status = Stabbypossum_FS.Ambiguous_Result then
+         Invalidate_Runtime (Partition, GNAT.Source_Info.Source_Location);
+      end if;
+      return Status = Stabbypossum_FS.Mutation_Succeeded;
+   end Replace;
+
+   function Acknowledge
+     (Partition : in out Partition_Handle;
+      Job       : in out Physical_Job) return Boolean
+   is
+      Status : Stabbypossum_FS.Mutation_Status;
+      Path : constant String := Queue_Path
+        (Partition, Job.State_Value, To_String (Job.Queue_ID), Job.Due_Value);
+   begin
+      if not Partition.Valid or else not Job.Valid
+        or else Job.State_Value not in V2_Worker_Folder
+        or else not Stabbypossum_Spool_Helpers.V2_Can_Acknowledge
+          (Job.State_Value)
+      then
+         return False;
+      end if;
+      Stabbypossum_FS.Durable_Unlink_Spool_File_Under
+        (To_String (Partition.Base), Path, Status);
+      if Status = Stabbypossum_FS.Mutation_Succeeded then
+         Job.Valid := False;
+         return True;
+      end if;
+      if Status = Stabbypossum_FS.Ambiguous_Result then
+         Invalidate_Runtime (Partition, GNAT.Source_Info.Source_Location);
+         Drop_Claim (Partition, Job);
+      end if;
+      return False;
+   end Acknowledge;
+
+   procedure Open_Partition
+     (Base       : String;
+      Partition  : String;
+      Generation : String;
+      Handle     : out Partition_Handle;
+      Status     : out Open_Status)
+   is
+   begin
+      Handle :=
+        (Base         => Null_Unbounded_String,
+         Root         => Null_Unbounded_String,
+         Name         => Null_Unbounded_String,
+         Generation   => Null_Unbounded_String,
+         Valid        => False);
+      if not Stabbypossum_FS.Path_Allowed (Base, Base)
+        or else not Stabbypossum_Spool_Helpers.Valid_V2_Queue_ID (Generation)
+        or else
+          not Stabbypossum_Spool_Helpers.Valid_V2_Partition (Partition)
+      then
+         Status := Invalid_Partition;
+      elsif Initialize (Base, Partition, Generation, Handle) then
+         Status := Partition_Opened;
+      else
+         Status := Partition_IO_Failure;
+      end if;
+   exception
+      when others =>
+         Handle.Valid := False;
+         Status := Partition_IO_Failure;
+   end Open_Partition;
+
+   procedure Attach_Partition
+     (Base       : String;
+      Partition  : String;
+      Generation : String;
+      Handle     : out Partition_Handle;
+      Status     : out Open_Status)
+   is
+   begin
+      Handle :=
+        (Base       => To_Unbounded_String (Base),
+         Root       => To_Unbounded_String
+           (Join (Join (Base, "spool"), Partition)),
+         Name       => To_Unbounded_String (Partition),
+         Generation => To_Unbounded_String (Generation),
+         Valid      => False);
+      if not Stabbypossum_FS.Path_Allowed (Base, Base)
+        or else not Stabbypossum_Spool_Helpers.Valid_V2_Queue_ID (Generation)
+        or else not Stabbypossum_Spool_Helpers.Valid_V2_Partition (Partition)
+      then
+         Status := Invalid_Partition;
+         return;
+      end if;
+      Handle.Valid := True;
+      Status := Partition_Opened;
+   exception
+      when others =>
+         Handle.Valid := False;
+         Status := Partition_IO_Failure;
+   end Attach_Partition;
+
+   function Is_Open (Partition : Partition_Handle) return Boolean is
+     (Partition.Valid);
+
+   function Partition_Name (Partition : Partition_Handle) return String is
+     (To_String (Partition.Name));
+
+   function Generation (Partition : Partition_Handle) return String is
+     (To_String (Partition.Generation));
+
+   --  A logical identity is a file on the disk, logical/<id> in the
+   --  partition, holding the queue id of the control that carries it --
+   --  or, while a publication is under way, "pending <generation>".
+   --  Whether the identity is taken is what the disk says of that
+   --  control: nothing is remembered, so nothing has to be forgotten.
+   function Logical_Root (Partition : Partition_Handle) return String is
+     (Join (To_String (Partition.Root), "logical"));
+
+   --  Only asked of a non-empty identity; an empty one names no file.
+   function Marker_Path
+     (Partition : Partition_Handle; Logical_ID : String) return String is
+     (if Logical_ID = "" then Logical_Root (Partition)
+      else Join (Logical_Root (Partition), Logical_ID));
+
+   --  The folder a control is in, read off the disk.
+   procedure Locate_Control
+     (Partition : Partition_Handle;
+      Queue_ID  : String;
+      Found     : out Boolean;
+      State     : out V2_State;
+      Path      : out Unbounded_String)
+   is
+      Metadata : constant Stabbypossum_Spool_Helpers.V2_Queue_ID_Metadata :=
+        Stabbypossum_Spool_Helpers.Parse_V2_Queue_ID (Queue_ID);
+   begin
+      Found := False;
+      State := Stabbypossum_Spool_Helpers.V2_Terminal;
+      Path := Null_Unbounded_String;
+      if not Metadata.Valid then
+         return;
+      end if;
+      declare
+         Shard : constant String (1 .. 1) :=
+           (1 => Stabbypossum_Spool_Helpers.V2_Shard
+                   (Metadata.Timestamp_Us, Metadata.Sequence));
+         File : constant String := Queue_ID & ".json";
+      begin
+         for Candidate in V2_State loop
+            declare
+               Root : constant String := State_Root (Partition, Candidate);
+               Bucketed : constant Boolean :=
+                 Stabbypossum_Spool_Helpers.V2_State_Uses_Minute_Bucket (Candidate)
+                 or else Stabbypossum_Spool_Helpers.V2_State_Uses_Month_Bucket
+                   (Candidate);
+
+               procedure Look (Bucket_Path : String;
+                               Name        : String;
+                               Kind        : Stabbypossum_FS.Filesystem_Entry_Kind)
+               is
+                  pragma Unreferenced (Name);
+                  Here : constant String :=
+                    Join (Join (Bucket_Path, Shard), File);
+               begin
+                  if not Found
+                    and then Kind = Stabbypossum_FS_Helpers.Entry_Directory
+                    and then Ada.Directories.Exists (Here)
+                  then
+                     Found := True;
+                     State := Candidate;
+                     Path := To_Unbounded_String (Here);
+                  end if;
+               end Look;
+            begin
+               if Ada.Directories.Exists (Root) then
+                  if Bucketed then
+                     if Stabbypossum_FS.Scan_Immediate_Entries_Under
+                       (Root, Look'Access)
+                     then
+                        null;
+                     end if;
+                  elsif Ada.Directories.Exists
+                    (Join (Join (Root, Shard), File))
+                  then
+                     Found := True;
+                     State := Candidate;
+                     Path := To_Unbounded_String
+                       (Join (Join (Root, Shard), File));
+                  end if;
+               end if;
+            end;
+            exit when Found;
+         end loop;
+      end;
+   end Locate_Control;
+
+   --  What a control in State, carrying Envelope, says of its identity.
+   function Presence_Of
+     (State    : V2_State;
+      Envelope : Stabbypossum_Spool_Envelope.V2.Decoded_Envelope)
+      return Stabbypossum_Spool_Helpers.V2_Logical_Presence is
+   begin
+      if State = Stabbypossum_Spool_Helpers.V2_Terminal
+        and then Stabbypossum_Spool_Envelope.V2.Source (Envelope) =
+          Stabbypossum_Spool_Envelope_Helpers.Legacy_Import_Source
+      then
+         --  A terminal legacy control keeps its import identity, or every
+         --  retry would make another terminal copy of the same v1 job.
+         return Stabbypossum_Spool_Helpers.V2_Logical_Live;
+      elsif State = Stabbypossum_Spool_Helpers.V2_Terminal
+        and then Stabbypossum_Spool_Envelope.V2.Form (Envelope) =
+          Stabbypossum_Spool_Envelope_Helpers.Acquired_Form
+      then
+         return Stabbypossum_Spool_Helpers.V2_Logical_Acquired_Quarantine;
+      elsif State in V2_Worker_Folder
+        and then Stabbypossum_Spool_Helpers.V2_Is_Schedulable (State)
+      then
+         return Stabbypossum_Spool_Helpers.V2_Logical_Live;
+      end if;
+      return Stabbypossum_Spool_Helpers.V2_Logical_Absent;
+   end Presence_Of;
+
+   function Marker_Presence
+     (Partition : Partition_Handle;
+      Content   : String) return Stabbypossum_Spool_Helpers.V2_Logical_Presence
+   is
+      Pending : constant String := "pending ";
+   begin
+      if Content'Length > Pending'Length
+        and then Content (Content'First .. Content'First + Pending'Length - 1)
+          = Pending
+      then
+         --  A publication of this process still under way holds it; one
+         --  of a process that is gone holds nothing.
+         return
+           (if Content (Content'First + Pending'Length .. Content'Last)
+                 = To_String (Partition.Generation)
+            then Stabbypossum_Spool_Helpers.V2_Logical_Live
+            else Stabbypossum_Spool_Helpers.V2_Logical_Absent);
+      end if;
+      declare
+         Found : Boolean;
+         State : V2_State;
+         Path : Unbounded_String;
+         Value : Unbounded_String;
+         Read_Status : Stabbypossum_FS.Bounded_Read_Status;
+         Envelope : Stabbypossum_Spool_Envelope.V2.Decoded_Envelope;
+         Decoded : Stabbypossum_Spool_Envelope.V2.Envelope_Status;
+      begin
+         Locate_Control (Partition, Content, Found, State, Path);
+         if not Found then
+            return Stabbypossum_Spool_Helpers.V2_Logical_Absent;
+         end if;
+         Stabbypossum_FS.Read_Exact_File_Under
+           (To_String (Partition.Base), To_String (Path),
+            Stabbypossum_Sanitization_Helpers.Max_Durable_Control_Bytes,
+            Value, Read_Status);
+         if Read_Status /= Stabbypossum_FS.Read_Succeeded then
+            --  It is there; what it is cannot be read now.  Held, so that
+            --  a duplicate is refused rather than let in.
+            return Stabbypossum_Spool_Helpers.V2_Logical_Live;
+         end if;
+         Stabbypossum_Spool_Envelope.V2.Decode
+           (To_String (Value), State, Content, Envelope, Decoded);
+         if Decoded /= Stabbypossum_Spool_Envelope.V2.Envelope_OK then
+            return
+              (if State = Stabbypossum_Spool_Helpers.V2_Terminal
+               then Stabbypossum_Spool_Helpers.V2_Logical_Absent
+               else Stabbypossum_Spool_Helpers.V2_Logical_Live);
+         end if;
+         return Presence_Of (State, Envelope);
+      end;
+   end Marker_Presence;
+
+   function Read_Marker
+     (Partition : Partition_Handle;
+      Logical_ID : String;
+      Exists : out Boolean) return String
+   is
+      Value : Unbounded_String;
+      Read_Status : Stabbypossum_FS.Bounded_Read_Status;
+   begin
+      Stabbypossum_FS.Read_Exact_File_Under
+        (To_String (Partition.Base), Marker_Path (Partition, Logical_ID),
+         4_096, Value, Read_Status);
+      Exists := Read_Status /= Stabbypossum_FS.Read_Not_Found;
+      return To_String (Value);
+   end Read_Marker;
+
+   function Logical_Presence
+     (Partition  : Partition_Handle;
+      Logical_ID : String)
+      return Stabbypossum_Spool_Helpers.V2_Logical_Presence
+   is
+      Exists : Boolean;
+   begin
+      if Logical_ID = ""
+        or else not Stabbypossum_Spool_Helpers.Valid_V2_Logical_ID (Logical_ID)
+      then
+         return Stabbypossum_Spool_Helpers.V2_Logical_Absent;
+      end if;
+      declare
+         Content : constant String := Read_Marker (Partition, Logical_ID, Exists);
+      begin
+         if not Exists then
+            return Stabbypossum_Spool_Helpers.V2_Logical_Absent;
+         end if;
+         return Marker_Presence (Partition, Content);
+      end;
+   end Logical_Presence;
+
+   --  Taking an identity is one create that never overwrites: of two
+   --  publishers only one creates the file.  A marker that holds nothing
+   --  any more is first renamed away -- one rename, so only one of two
+   --  publishers moves it -- and then created again.
+   procedure Reserve_Logical_Publication
+     (Partition  : Partition_Handle;
+      Logical_ID : String;
+      Decision   : out Stabbypossum_Spool_Helpers.V2_Logical_Decision)
+   is
+      Base : constant String := To_String (Partition.Base);
+      Marker : constant String := Marker_Path (Partition, Logical_ID);
+      Pending : constant String := "pending " & To_String (Partition.Generation);
+      Mutation : Stabbypossum_FS.Mutation_Status;
+   begin
+      if not Stabbypossum_Spool_Helpers.Valid_V2_Logical_ID (Logical_ID) then
+         Decision := Stabbypossum_Spool_Helpers.V2_Invalid_Logical_Identity;
+         return;
+      elsif Logical_ID = "" then
+         Decision := Stabbypossum_Spool_Helpers.V2_No_Logical_Identity;
+         return;
+      end if;
+      Decision := Stabbypossum_Spool_Helpers.Decide_V2_Logical_Identity
+        (Logical_ID, Logical_Presence (Partition, Logical_ID));
+      if Decision /= Stabbypossum_Spool_Helpers.V2_Logical_Available then
+         return;
+      end if;
+      if not Create_Directory (Base, Logical_Root (Partition)) then
+         Decision := Stabbypossum_Spool_Helpers.V2_Invalid_Logical_Identity;
+         return;
+      end if;
+      declare
+         Exists : Boolean;
+         Old : constant String := Read_Marker (Partition, Logical_ID, Exists);
+         pragma Unreferenced (Old);
+      begin
+         if Exists then
+            Stabbypossum_FS.Durable_Rename_No_Replace_Under
+              (Base, Marker,
+               Marker & "." & To_String (Partition.Generation) & ".stale",
+               Mutation);
+            if Mutation = Stabbypossum_FS.Mutation_Succeeded then
+               Stabbypossum_FS.Durable_Unlink_Spool_File_Under
+                 (Base,
+                  Marker & "." & To_String (Partition.Generation) & ".stale",
+                  Mutation);
+            end if;
+         end if;
+      end;
+      Stabbypossum_FS.Write_Durable_New_Spool_File_Under
+        (Base, Marker, Pending, Mutation);
+      if Mutation /= Stabbypossum_FS.Mutation_Succeeded then
+         --  The disk says whose the identity is.  A marker holding this
+         --  publication's own reservation is this publication's -- an
+         --  unconfirmed write that was done; any other content is another
+         --  publisher's, which took it first.
+         declare
+            Exists : Boolean;
+            Content : constant String :=
+              Read_Marker (Partition, Logical_ID, Exists);
+         begin
+            if not (Exists and then Content = Pending) then
+               Decision := Stabbypossum_Spool_Helpers.Decide_V2_Logical_Identity
+                 (Logical_ID, Logical_Presence (Partition, Logical_ID));
+               if Decision = Stabbypossum_Spool_Helpers.V2_Logical_Available then
+                  Decision := Stabbypossum_Spool_Helpers.V2_Already_Present;
+               end if;
+            end if;
+         end;
+      end if;
+   end Reserve_Logical_Publication;
+
+   --  Live: the marker now names the control.  Absent: the marker goes,
+   --  if it is still the one this publication or this control wrote.
+   procedure Register_Logical_Publication
+     (Partition  : Partition_Handle;
+      Logical_ID : String;
+      Presence   : Stabbypossum_Spool_Helpers.V2_Logical_Presence;
+      Queue_ID   : String := "")
+   is
+      Base : constant String := To_String (Partition.Base);
+      Marker : constant String := Marker_Path (Partition, Logical_ID);
+      Exists : Boolean;
+      Mutation : Stabbypossum_FS.Mutation_Status;
+   begin
+      if Logical_ID = ""
+        or else not Stabbypossum_Spool_Helpers.Valid_V2_Logical_ID (Logical_ID)
+      then
+         return;
+      end if;
+      declare
+         Content : constant String := Read_Marker (Partition, Logical_ID, Exists);
+         Ours : constant Boolean :=
+           Content = "pending " & To_String (Partition.Generation)
+           or else (Queue_ID /= "" and then Content = Queue_ID);
+      begin
+         if Presence = Stabbypossum_Spool_Helpers.V2_Logical_Absent then
+            if Exists and then Ours then
+               Stabbypossum_FS.Durable_Unlink_Spool_File_Under
+                 (Base, Marker, Mutation);
+            end if;
+         elsif Queue_ID /= "" then
+            if not Create_Directory (Base, Logical_Root (Partition)) then
+               return;
+            end if;
+            if Exists then
+               Stabbypossum_FS.Durable_Replace_Exact_Spool_File_Under
+                 (Base, Marker, To_String (Partition.Generation), Queue_ID,
+                  Mutation);
+            else
+               Stabbypossum_FS.Write_Durable_New_Spool_File_Under
+                 (Base, Marker, Queue_ID, Mutation);
+            end if;
+         end if;
+      end;
+   exception
+      when Error : others =>
+         Stabbypossum_Log.Error_XULF
+           (Context => "spool-v2.io", Event => "logical-marker-failed",
+            Reason => Ada.Exceptions.Exception_Name (Error),
+            File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+            Site => "xulf-9a2f6c18-7d3e-4b05-8c61-e4b7d0a5f293",
+            Extra => Stabbypossum_Log.Field ("logical-id", Logical_ID)
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "logical-id,retry");
+   end Register_Logical_Publication;
+
+   --  How many files wait in the entry folders -- tmp, tarpit, ingress
+   --  and validation -- of every partition under Base, read off the disk.  It
+   --  stops counting once the limit is reached.
+   function Entry_Files (Base : String) return Natural is
+      Limit : constant Natural :=
+        Stabbypossum_Sanitization_Helpers.Max_Global_Acquired_Files;
+      Count : Natural := 0;
+
+      procedure Walk (Path : String; Depth : Natural) is
+         procedure Visit
+           (Child : String;
+            Name  : String;
+            Kind  : Stabbypossum_FS.Filesystem_Entry_Kind) is
+         begin
+            if Count >= Limit then
+               return;
+            elsif Kind = Stabbypossum_FS_Helpers.Entry_Ordinary_File then
+               if Stabbypossum_Spool_Helpers.Valid_V2_Control_File_Name (Name) then
+                  Count := Count + 1;
+               end if;
+            elsif Kind = Stabbypossum_FS_Helpers.Entry_Directory
+              and then Depth > 0
+            then
+               Walk (Child, Depth - 1);
+            end if;
+         end Visit;
+      begin
+         if Stabbypossum_FS.Scan_Immediate_Entries_Under (Path, Visit'Access) then
+            null;
+         end if;
+      end Walk;
+
+      procedure Partition
+        (Path : String;
+         Name : String;
+         Kind : Stabbypossum_FS.Filesystem_Entry_Kind)
+      is
+         pragma Unreferenced (Name);
+      begin
+         if Kind = Stabbypossum_FS_Helpers.Entry_Directory then
+            for State in Stabbypossum_Spool_Helpers.V2_Tmp
+              .. Stabbypossum_Spool_Helpers.V2_Validation
+            loop
+               declare
+                  Root : constant String := Join (Path, State_Name (State));
+               begin
+                  if Ada.Directories.Exists (Root) then
+                     --  generation, bucket, shard: at most three levels
+                     Walk (Root, 3);
+                  end if;
+               end;
+            end loop;
+         end if;
+      end Partition;
+
+      Spool_Root : constant String := Join (Base, "spool");
+   begin
+      if Ada.Directories.Exists (Spool_Root)
+        and then Stabbypossum_FS.Scan_Immediate_Entries_Under
+          (Spool_Root, Partition'Access)
+      then
+         null;
+      end if;
+      return Count;
+   exception
+      when others =>
+         return Count;
+   end Entry_Files;
+
+   procedure Publish_Control
+     (Partition : in out Partition_Handle;
+      Queue_ID  : String;
+      Due_Us    : V2_Timestamp;
+      Target    : V2_State;
+      Reason    : V2_Reason;
+      Payload   : String;
+      Status    : out Publish_Status)
+   is
+      Job : Physical_Job;
+      Envelope : Stabbypossum_Spool_Envelope.V2.Decoded_Envelope;
+      Envelope_Status : Stabbypossum_Spool_Envelope.V2.Envelope_Status;
+   begin
+      --  Which targets a publication may name is the table's answer
+      --  and was also written out by hand here, one list that could
+      --  disagree with the other.  It did: a delivery published
+      --  straight to its door was refused as invalid while the table
+      --  said it was fine, and nothing went out.
+      if not Partition.Valid
+        or else not Stabbypossum_Spool_Helpers.V2_Transition_Allowed
+          (Stabbypossum_Spool_Helpers.V2_Tmp, Target, Reason)
+      then
+         Status := Invalid_Publication;
+         return;
+      end if;
+
+      if Target = Stabbypossum_Spool_Helpers.V2_Ingress then
+         Stabbypossum_Spool_Envelope.V2.Decode
+           (Payload, Target, Queue_ID, Envelope, Envelope_Status);
+         if Envelope_Status /= Stabbypossum_Spool_Envelope.V2.Envelope_OK
+           or else not Stabbypossum_Spool_Envelope.V2.Is_Valid (Envelope)
+           or else Stabbypossum_Spool_Envelope.V2.Form (Envelope) /=
+             Stabbypossum_Spool_Envelope_Helpers.Acquired_Form
+           or else not Partition_Matches_Envelope (Partition, Envelope)
+         then
+            Status := Invalid_Publication;
+            return;
+         end if;
+         --  A limit on how many files may wait in the entry folders,
+         --  counted by reading them.  Past it no file is created, and the
+         --  sender tries again later.
+         if Entry_Files (To_String (Partition.Base))
+           >= Stabbypossum_Sanitization_Helpers.Max_Global_Acquired_Files
+         then
+            Status := Admission_Global_Full;
+            return;
+         end if;
+      end if;
+
+      Publish_Typed
+        (Partition, Queue_ID, Due_Us, Target, Reason, Payload, Job, Status);
+   exception
+      when others =>
+         Status := Publication_IO_Failure;
+   end Publish_Control;
+
+   function Empty_Job return Physical_Job is
+     ((Queue_ID     => Null_Unbounded_String,
+       State_Value  => Stabbypossum_Spool_Helpers.V2_Tmp,
+       Due_Value    => 0,
+       Payload_Data => Null_Unbounded_String,
+       Valid        => False));
+
+   procedure Abandon
+     (Partition : Partition_Handle;
+      Job       : Physical_Job) is
+   begin
+      --  Nothing to hand back: the control never left its folder, and
+      --  the folder's next pass reads it again.
+      null;
+   exception
+      when others =>
+         null;
+   end Abandon;
+
+   function Is_Claimed (Job : Physical_Job) return Boolean is (Job.Valid);
+
+   function Queue_ID (Job : Physical_Job) return String is
+     (To_String (Job.Queue_ID));
+
+   function State (Job : Physical_Job) return V2_State is
+     (Job.State_Value);
+
+   function Due_Us (Job : Physical_Job) return V2_Timestamp is
+     (Job.Due_Value);
+
+   function Payload (Job : Physical_Job) return String is
+     (To_String (Job.Payload_Data));
+
+   --  The folder is the queue.  Each folder has one thread, so what is
+   --  in it is that thread's alone: it lists the folder, oldest id first,
+   --  and takes the first control that is due.  Nothing about the spool
+   --  is kept in memory to drift away from the disk -- the operating
+   --  system already caches the directory.
+   procedure Claim
+     (Partition : in out Partition_Handle;
+      Stage     : V2_Stage;
+      Now_Us    : V2_Timestamp;
+      Status    : out Claim_Status;
+      Job       : out Physical_Job)
+   is
+      package Path_Maps is new Ada.Containers.Indefinite_Ordered_Maps
+        (Key_Type => String, Element_Type => String);
+      Controls : Path_Maps.Map;
+      Root : constant String := State_Root (Partition, Stage);
+      Base : constant String := To_String (Partition.Base);
+      Minute : constant Boolean :=
+        Stabbypossum_Spool_Helpers.V2_State_Uses_Minute_Bucket (Stage);
+      Month : constant Boolean :=
+        Stabbypossum_Spool_Helpers.V2_State_Uses_Month_Bucket (Stage);
+      Now_Bucket : constant String :=
+        (if Minute then Minute_Bucket (Now_Us)
+         elsif Month then Month_Bucket (Now_Us) else "");
+      Complete : Boolean := True;
+
+      procedure Add_Control
+        (Path : String;
+         Name : String;
+         Kind : Stabbypossum_FS.Filesystem_Entry_Kind) is
+      begin
+         if Kind = Stabbypossum_FS_Helpers.Entry_Ordinary_File
+           and then Stabbypossum_Spool_Helpers.Valid_V2_Control_File_Name (Name)
+         then
+            Controls.Include
+              (Name (Name'First .. Name'First + 19), Path);
+         end if;
+      end Add_Control;
+
+      procedure Add_Shard
+        (Path : String;
+         Name : String;
+         Kind : Stabbypossum_FS.Filesystem_Entry_Kind) is
+      begin
+         if Kind = Stabbypossum_FS_Helpers.Entry_Directory
+           and then Stabbypossum_Spool_Helpers.Valid_V2_Shard_Name (Name)
+           and then not Stabbypossum_FS.Scan_Immediate_Entries_Under
+             (Path, Add_Control'Access)
+         then
+            Complete := False;
+         end if;
+      end Add_Shard;
+
+      --  A bucket names the minute or month its controls fall due, so a
+      --  later one holds nothing that is due yet.
+      procedure Add_Bucket
+        (Path : String;
+         Name : String;
+         Kind : Stabbypossum_FS.Filesystem_Entry_Kind) is
+      begin
+         if Kind = Stabbypossum_FS_Helpers.Entry_Directory
+           and then Name'Length = Now_Bucket'Length
+           and then Name <= Now_Bucket
+           and then not Stabbypossum_FS.Scan_Immediate_Entries_Under
+             (Path, Add_Shard'Access)
+         then
+            Complete := False;
+         end if;
+      end Add_Bucket;
+
+      --  A payload no step can name -- it does not decode, or it is not
+      --  where its due date puts it -- would sit in its folder forever.
+      --  The folder's own thread, which is this one, stops it: one move
+      --  to terminal, where it is kept to be read.
+      procedure Stop (Queue_ID, Path, Decode_Status : String) is
+         Mutation : Stabbypossum_FS.Mutation_Status :=
+           Stabbypossum_FS.IO_Failure;
+      begin
+         if Stabbypossum_Spool_Helpers.V2_Transition_Allowed
+             (Stage, Stabbypossum_Spool_Helpers.V2_Terminal,
+              Stabbypossum_Spool_Helpers.V2_Invalid)
+           and then Ensure_State_Leaf
+             (Partition, Stabbypossum_Spool_Helpers.V2_Terminal, Now_Us)
+         then
+            Stabbypossum_FS.Durable_Move_Spool_File_Under
+              (Base, Path,
+               Queue_Path (Partition, Stabbypossum_Spool_Helpers.V2_Terminal,
+                           Queue_ID, Now_Us),
+               To_String (Partition.Generation), "", Mutation);
+         end if;
+         Stabbypossum_Log.Error_XULF
+           (Context => "spool-v2.io", Event => "claim-decode-failed",
+            Reason => "payload-not-nameable",
+            File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+            Site => "xulf-6e8d1b27-3f4a-4c59-a0e2-d7b9c1f38a64",
+            Extra => Stabbypossum_Log.Field ("queue-id", Queue_ID)
+              & Stabbypossum_Log.Field ("path", Path)
+              & Stabbypossum_Log.Field ("decode-status", Decode_Status)
+              & Stabbypossum_Log.Field ("to-state", "terminal")
+              & Stabbypossum_Log.Field
+                ("moved", Stabbypossum_FS.Mutation_Status'Image (Mutation))
+              & Stabbypossum_Log.Field
+                ("retry",
+                 (if Mutation = Stabbypossum_FS.Mutation_Succeeded
+                  then "false" else "true")),
+            Required_Fields => "queue-id,path,decode-status,to-state,moved,retry");
+      end Stop;
+
+      Listed : Boolean;
+   begin
+      Job := Empty_Job;
+      if not Partition.Valid then
+         Status := Claim_IO_Failure;
+         return;
+      end if;
+      if not Ada.Directories.Exists (Root) then
+         Status := No_Eligible_Control;
+         return;
+      end if;
+      Listed := Stabbypossum_FS.Scan_Immediate_Entries_Under
+        (Root, (if Minute or else Month then Add_Bucket'Access
+                else Add_Shard'Access));
+      if not Listed or else not Complete then
+         Stabbypossum_Log.Error_XULF
+           (Context => "spool-v2.io", Event => "folder-list-failed",
+            Reason => "spool-folder-not-fully-listed",
+            File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+            Site => "xulf-2c6f0a91-5e3b-4d87-b1a4-9f0e7d6c5b32",
+            Extra => Stabbypossum_Log.Field ("partition", Scheduler_Key (Partition))
+              & Stabbypossum_Log.Field ("folder", Root)
+              & Stabbypossum_Log.Field ("retry", "true"),
+            Required_Fields => "partition,folder,retry");
+      end if;
+
+      for Cursor in Controls.Iterate loop
+         declare
+            Queue_ID : constant String := Path_Maps.Key (Cursor);
+            Path : constant String := Path_Maps.Element (Cursor);
+            Read_Value : Unbounded_String;
+            Read_Status : Stabbypossum_FS.Bounded_Read_Status;
+            Envelope : Stabbypossum_Spool_Envelope.V2.Decoded_Envelope;
+            Decoded : Stabbypossum_Spool_Envelope.V2.Envelope_Status;
+            Due : V2_Timestamp := 0;
+            Readable : Boolean := True;
+         begin
+            Stabbypossum_FS.Read_Exact_File_Under
+              (Base, Path,
+               Stabbypossum_Sanitization_Helpers.Max_Durable_Control_Bytes,
+               Read_Value, Read_Status);
+            if Read_Status /= Stabbypossum_FS.Read_Succeeded then
+               Readable := False;
+               Stabbypossum_Log.Error_XULF
+                 (Context => "spool-v2.io", Event => "claim-read-failed",
+                  Reason => Stabbypossum_FS.Bounded_Read_Status'Image (Read_Status),
+                  File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+                  Site => "xulf-a83c5e14-2b7d-4e09-9f6a-c1d2e3f40b57",
+                  Extra => Stabbypossum_Log.Field ("partition", Scheduler_Key (Partition))
+                    & Stabbypossum_Log.Field ("queue-id", Queue_ID)
+                    & Stabbypossum_Log.Field ("stage", V2_Stage'Image (Stage))
+                    & Stabbypossum_Log.Field ("path", Path)
+                    & Stabbypossum_Log.Field ("retry", "true"),
+                  Required_Fields => "partition,queue-id,stage,path,retry");
+            else
+               Stabbypossum_Spool_Envelope.V2.Decode
+                 (To_String (Read_Value), Stage, Queue_ID, Envelope, Decoded);
+               if Decoded = Stabbypossum_Spool_Envelope.V2.Envelope_OK then
+                  Due := Stabbypossum_Spool_Envelope.V2.Due_Us (Envelope);
+               elsif Minute or else Month then
+                  --  Its path is its due bucket, and without the due no
+                  --  step could name it.
+                  Readable := False;
+               end if;
+               --  A minute bucket is the hour the payload waits for, and part
+               --  of its state: a step that sets a new hour moves the file to
+               --  that minute and leaves the envelope as it was.  The bucket
+               --  says when it is due, not the envelope.
+               if Readable and then Minute
+                 and then Queue_Path (Partition, Stage, Queue_ID, Due) /= Path
+               then
+                  Due := Minute_Bucket_Start
+                    (Ada.Directories.Simple_Name
+                       (Ada.Directories.Containing_Directory
+                          (Ada.Directories.Containing_Directory (Path))));
+               end if;
+               --  The control's path must be the one its due names, or no
+               --  step could find it again.
+               if Readable and then Queue_Path (Partition, Stage, Queue_ID, Due)
+                 /= Path
+               then
+                  Due := 0;
+                  Readable := Queue_Path (Partition, Stage, Queue_ID, Due) = Path;
+               end if;
+               if not Readable then
+                  Stop (Queue_ID, Path,
+                        Stabbypossum_Spool_Envelope.V2.Envelope_Status'Image
+                          (Decoded));
+               end if;
+            end if;
+            if Readable
+              and then Stabbypossum_Spool_Helpers.V2_Can_Claim
+                (Stage, Stage, Due, Now_Us)
+            then
+               Job :=
+                 (Queue_ID     => To_Unbounded_String (Queue_ID),
+                  State_Value  => Stage,
+                  Due_Value    => Due,
+                  Payload_Data => Read_Value,
+                  Valid        => True);
+               Status := Control_Claimed;
+               return;
+            end if;
+         end;
+      end loop;
+      Status := No_Eligible_Control;
+   exception
+      when Error : others =>
+         Stabbypossum_Log.Error_XULF
+           (Context => "spool-v2.io", Event => "claim-failed",
+            Reason => Ada.Exceptions.Exception_Name (Error),
+            File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+            Site => "xulf-0b4e7c92-d15a-4f36-8e2b-a9c7f5d03e18",
+            Extra => Stabbypossum_Log.Field ("partition", Scheduler_Key (Partition))
+              & Stabbypossum_Log.Field ("stage", V2_Stage'Image (Stage))
+              & Stabbypossum_Log.Field ("retry", "true"),
+            Required_Fields => "partition,stage,retry");
+         Job := Empty_Job;
+         Status := Claim_IO_Failure;
+   end Claim;
+
+   function Map_Transition
+     (Status : Stabbypossum_FS.Mutation_Status) return Transition_Status
+   is
+   begin
+      case Status is
+         when Stabbypossum_FS.Mutation_Succeeded =>
+            return Transition_Succeeded;
+         when Stabbypossum_FS.Source_Missing =>
+            return Transition_Source_Missing;
+         when Stabbypossum_FS.Target_Exists =>
+            return Transition_Target_Exists;
+         when Stabbypossum_FS.Invalid_Path =>
+            return Transition_Invalid;
+         when Stabbypossum_FS.Ambiguous_Result =>
+            return Transition_Ambiguous;
+         when others =>
+            return Transition_IO_Failure;
+      end case;
+   end Map_Transition;
+
+   procedure Replace_Claimed
+     (Partition : in out Partition_Handle;
+      Job       : in out Physical_Job;
+      Payload   : String;
+      Status    : out Transition_Status)
+   is
+      Mutation : Stabbypossum_FS.Mutation_Status;
+      Path : constant String :=
+        Queue_Path
+          (Partition, Job.State_Value, To_String (Job.Queue_ID),
+           Job.Due_Value);
+   begin
+      if not Partition.Valid
+        or else not Job.Valid
+        --  A payload may be rewritten wherever a control can be
+        --  claimed and worked, which is every state the scheduler
+        --  holds.  The list this replaces named four of them.
+        or else Job.State_Value not in V2_Worker_Folder
+        or else not Stabbypossum_Spool_Helpers.V2_Is_Schedulable
+          (Job.State_Value)
+      then
+         Status := Transition_Invalid;
+         return;
+      end if;
+      Stabbypossum_FS.Durable_Replace_Exact_Spool_File_Under
+        (To_String (Partition.Base), Path,
+         To_String (Partition.Generation), Payload, Mutation);
+      Status := Map_Transition (Mutation);
+      if Status = Transition_Succeeded then
+         Job.Payload_Data := To_Unbounded_String (Payload);
+      elsif Status = Transition_Ambiguous then
+         Invalidate_Runtime (Partition, GNAT.Source_Info.Source_Location);
+         Drop_Claim (Partition, Job);
+      end if;
+   exception
+      when others =>
+         Status := Transition_IO_Failure;
+   end Replace_Claimed;
+
+   procedure Move_Claimed
+     (Partition : in out Partition_Handle;
+      Job       : in out Physical_Job;
+      Target    : V2_State;
+      Reason    : V2_Reason;
+      Due_Us    : V2_Timestamp;
+      Status    : out Transition_Status)
+   is
+      Source : constant V2_State := Job.State_Value;
+   begin
+      if not Partition.Valid
+        or else not Job.Valid
+        or else not Stabbypossum_Spool_Helpers.V2_Transition_Allowed
+          (Job.State_Value, Target, Reason)
+      then
+         Status := Transition_Invalid;
+      elsif Move (Partition, Job, Target, Reason, Due_Us) then
+         Status := Transition_Succeeded;
+      elsif not Job.Valid then
+         Status := Transition_Ambiguous;
+      else
+         Status := Transition_IO_Failure;
+      end if;
+   exception
+      when others =>
+         Status := Transition_IO_Failure;
+   end Move_Claimed;
+
+   procedure Move_Claimed_With_Payload
+     (Partition : in out Partition_Handle;
+      Job       : in out Physical_Job;
+      Payload   : String;
+      Target    : V2_State;
+      Reason    : V2_Reason;
+      Due_Us    : V2_Timestamp;
+      Status    : out Transition_Status)
+   is
+      Base : constant String := To_String (Partition.Base);
+      Source : constant V2_State := Job.State_Value;
+      Source_Path : constant String := Queue_Path
+        (Partition, Job.State_Value, To_String (Job.Queue_ID), Job.Due_Value);
+      Target_Path : constant String := Queue_Path
+        (Partition, Target, To_String (Job.Queue_ID), Due_Us);
+      Mutation : Stabbypossum_FS.Mutation_Status;
+
+      procedure Fail is
+      begin
+         Status := Map_Transition (Mutation);
+         if Status = Transition_Ambiguous then
+            Invalidate_Runtime (Partition, GNAT.Source_Info.Source_Location);
+            Drop_Claim (Partition, Job);
+         end if;
+      end Fail;
+   begin
+      if not Partition.Valid
+        or else not Job.Valid
+        or else not Stabbypossum_Spool_Helpers.V2_Transition_Allowed
+          (Job.State_Value, Target, Reason)
+        or else not Ensure_State_Leaf (Partition, Target, Due_Us)
+      then
+         Status := Transition_Invalid;
+         return;
+      end if;
+      --  The control is in one folder at every instant: its new content
+      --  replaces the old in place, then one rename moves it.  It used to
+      --  be written into the target first and removed from the source
+      --  after, so for a while it was in two states at once.
+      Stabbypossum_FS.Durable_Move_Spool_File_Under
+        (Base, Source_Path, Target_Path, To_String (Partition.Generation),
+         Payload, Mutation);
+      if Mutation /= Stabbypossum_FS.Mutation_Succeeded then
+         Fail;
+         return;
+      end if;
+      Job.State_Value := Target;
+      Job.Due_Value := Due_Us;
+      Job.Payload_Data := To_Unbounded_String (Payload);
+      Status := Transition_Succeeded;
+      Announce (Partition, Target);
+   exception
+      when others =>
+         Invalidate_Runtime (Partition, GNAT.Source_Info.Source_Location);
+         Drop_Claim (Partition, Job);
+         Status := Transition_IO_Failure;
+   end Move_Claimed_With_Payload;
+
+   procedure Acknowledge
+     (Partition : in out Partition_Handle;
+      Job       : in out Physical_Job;
+      Status    : out Transition_Status)
+   is
+   begin
+      if not Partition.Valid
+        or else not Job.Valid
+      then
+         Status := Transition_Invalid;
+      elsif Acknowledge (Partition, Job) then
+         Status := Transition_Succeeded;
+      elsif not Job.Valid then
+         Status := Transition_Ambiguous;
+      else
+         Status := Transition_IO_Failure;
+      end if;
+   exception
+      when others =>
+         Status := Transition_IO_Failure;
+   end Acknowledge;
+
+   --  Layouts before the transactional stages parked claimed controls
+   --  under sanitizing/<generation>/<shard>/ and active/<generation>/
+   --  <shard>/.  Anything still there after an upgrade goes back where it
+   --  belongs (acquired: ingress; a sanitized input: validation; anything
+   --  else: ready or waiting by its due date) and the emptied tree is
+   --  removed.  A control a worker held is canonical and already
+   --  validated, so it goes straight back to the dispatcher.
+   --  A state directory that was renamed (sanitization -> ingress,
+   --  validation/pre -> validation) keeps its controls under the old path
+   --  after an upgrade.  Both old and new hold <shard>/<control>, so the
+   --  controls move shard by shard and the emptied old tree is removed.
+   --  This must run before the layout is scanned: "pre" is not a shard
+   --  name and would make the partition look invalid.
+   procedure Sweep_Renamed_State
+     (Partition : in out Partition_Handle;
+      Old_Path  : String;
+      Target    : V2_State)
+   is
+      Base : constant String := To_String (Partition.Base);
+      Root : constant String := Join (To_String (Partition.Root), Old_Path);
+      Target_Root : constant String := State_Root (Partition, Target);
+      Shard : Unbounded_String;
+
+      procedure Log (Failed : Boolean; Reason, Path, Target_Name : String) is
+         Extra : constant String :=
+           Stabbypossum_Log.Field ("path", Path)
+           & Stabbypossum_Log.Field ("target", Target_Name)
+           & Stabbypossum_Log.Field
+             ("retry", (if Failed then "true" else "false"));
+      begin
+         if Failed then
+            Stabbypossum_Log.Error_XULF
+              (Context => "spool-v2.recovery", Event => "renamed-state",
+               Reason => Reason,
+               File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+               Site => "xulf-3f7c9e12-84ab-4d50-9c6e-1b0d7a4f2e88",
+               Extra => Extra, Required_Fields => "path,target,retry");
+         else
+            Stabbypossum_Log.Info_XULF
+              (Context => "spool-v2.recovery", Event => "renamed-state",
+               Reason => Reason,
+               File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+               Site => "xulf-6d2b8a41-0f35-4e97-b8c3-5a9e17d40c62",
+               Extra => Extra, Required_Fields => "path,target,retry");
+         end if;
+      end Log;
+
+      procedure Sweep_File
+        (Path : String;
+         Name : String;
+         Kind : Stabbypossum_FS.Filesystem_Entry_Kind)
+      is
+         Target_Dir : constant String :=
+           Join (Target_Root, To_String (Shard));
+         Mutation : Stabbypossum_FS.Mutation_Status;
+      begin
+         if Kind /= Stabbypossum_FS_Helpers.Entry_Ordinary_File
+           or else not Stabbypossum_Spool_Helpers.Valid_V2_Control_File_Name
+             (Name)
+         then
+            return;
+         end if;
+         if not Create_Directory (Base, Target_Dir) then
+            Log (True, "target-unavailable", Path, Target_Dir);
+            return;
+         end if;
+         Stabbypossum_FS.Durable_Rename_No_Replace_Under
+           (Base, Path, Join (Target_Dir, Name), Mutation);
+         Log (Mutation /= Stabbypossum_FS.Mutation_Succeeded,
+              (if Mutation = Stabbypossum_FS.Mutation_Succeeded
+               then "recovered"
+               else Stabbypossum_FS.Mutation_Status'Image (Mutation)),
+              Path, Join (Target_Dir, Name));
+      end Sweep_File;
+
+      procedure Sweep_Shard
+        (Path : String;
+         Name : String;
+         Kind : Stabbypossum_FS.Filesystem_Entry_Kind)
+      is
+         Mutation : Stabbypossum_FS.Mutation_Status;
+      begin
+         if Kind /= Stabbypossum_FS_Helpers.Entry_Directory
+           or else not Stabbypossum_Spool_Helpers.Valid_V2_Shard_Name (Name)
+         then
+            return;
+         end if;
+         Shard := To_Unbounded_String (Name);
+         if Stabbypossum_FS.Scan_Immediate_Entries_Under
+           (Path, Sweep_File'Access)
+         then
+            Stabbypossum_FS.Durable_Delete_Empty_Spool_Path_Under
+              (Base, Path, Mutation);
+         end if;
+      end Sweep_Shard;
+
+      Mutation : Stabbypossum_FS.Mutation_Status;
+   begin
+      if not Ada.Directories.Exists (Root) then
+         return;
+      end if;
+      if Stabbypossum_FS.Scan_Immediate_Entries_Under
+        (Root, Sweep_Shard'Access)
+      then
+         Stabbypossum_FS.Durable_Delete_Empty_Spool_Path_Under
+           (Base, Root, Mutation);
+      end if;
+   exception
+      when Failure : others =>
+         Log (True, Ada.Exceptions.Exception_Name (Failure), Root, Target_Root);
+   end Sweep_Renamed_State;
+
+   --  Directories that were merged keep their controls under the old
+   --  names after an upgrade: quarantine/failed/exhausted became
+   --  terminal/, scheduled/deferred became waiting/.  All of them hold
+   --  <bucket>/<shard>/<control>, so the controls move keeping bucket and
+   --  shard; which of the merged states a control came from is already in
+   --  its envelope.
+   procedure Sweep_Merged_State
+     (Partition : in out Partition_Handle;
+      Old_Names : String;
+      Target    : V2_State)
+   is
+      Base : constant String := To_String (Partition.Base);
+      Terminal_Root : constant String := State_Root (Partition, Target);
+
+      procedure Log (Failed : Boolean; Reason, Path, Target : String) is
+         Extra : constant String :=
+           Stabbypossum_Log.Field ("path", Path)
+           & Stabbypossum_Log.Field ("target", Target)
+           & Stabbypossum_Log.Field
+             ("retry", (if Failed then "true" else "false"));
+      begin
+         if Failed then
+            Stabbypossum_Log.Error_XULF
+              (Context => "spool-v2.recovery", Event => "merged-state",
+               Reason => Reason,
+               File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+               Site => "xulf-99a37b5f-f9e1-4a7d-8040-db2af70455df",
+               Extra => Extra, Required_Fields => "path,target,retry");
+         else
+            Stabbypossum_Log.Info_XULF
+              (Context => "spool-v2.recovery", Event => "merged-state",
+               Reason => Reason,
+               File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+               Site => "xulf-8691d580-c071-4e7f-9a6c-49bb34fe4ba9",
+               Extra => Extra, Required_Fields => "path,target,retry");
+         end if;
+      end Log;
+
+      procedure Sweep_Tree (Old_Name : String) is
+         Root : constant String :=
+           Join (To_String (Partition.Root), Old_Name);
+         Bucket : Unbounded_String;
+         Shard  : Unbounded_String;
+
+         procedure Sweep_File
+           (Path : String;
+            Name : String;
+            Kind : Stabbypossum_FS.Filesystem_Entry_Kind)
+         is
+            Target_Dir : constant String :=
+              Join (Join (Terminal_Root, To_String (Bucket)),
+                    To_String (Shard));
+            Mutation : Stabbypossum_FS.Mutation_Status;
+         begin
+            if Kind /= Stabbypossum_FS_Helpers.Entry_Ordinary_File
+              or else not Stabbypossum_Spool_Helpers.Valid_V2_Control_File_Name
+                (Name)
+            then
+               return;
+            end if;
+            if not Create_Directory
+              (Base, Join (Terminal_Root, To_String (Bucket)))
+              or else not Create_Directory (Base, Target_Dir)
+            then
+               Log (True, "target-unavailable", Path, Target_Dir);
+               return;
+            end if;
+            Stabbypossum_FS.Durable_Rename_No_Replace_Under
+              (Base, Path, Join (Target_Dir, Name), Mutation);
+            Log (Mutation /= Stabbypossum_FS.Mutation_Succeeded,
+                 (if Mutation = Stabbypossum_FS.Mutation_Succeeded
+                  then "recovered"
+                  else Stabbypossum_FS.Mutation_Status'Image (Mutation)),
+                 Path, Join (Target_Dir, Name));
+         end Sweep_File;
+
+         procedure Sweep_Shard
+           (Path : String;
+            Name : String;
+            Kind : Stabbypossum_FS.Filesystem_Entry_Kind)
+         is
+            Mutation : Stabbypossum_FS.Mutation_Status;
+         begin
+            if Kind /= Stabbypossum_FS_Helpers.Entry_Directory
+              or else not Stabbypossum_Spool_Helpers.Valid_V2_Shard_Name (Name)
+            then
+               return;
+            end if;
+            Shard := To_Unbounded_String (Name);
+            if Stabbypossum_FS.Scan_Immediate_Entries_Under
+              (Path, Sweep_File'Access)
+            then
+               Stabbypossum_FS.Durable_Delete_Empty_Spool_Path_Under
+                 (Base, Path, Mutation);
+            end if;
+         end Sweep_Shard;
+
+         procedure Sweep_Bucket
+           (Path : String;
+            Name : String;
+            Kind : Stabbypossum_FS.Filesystem_Entry_Kind)
+         is
+            Mutation : Stabbypossum_FS.Mutation_Status;
+         begin
+            if Kind /= Stabbypossum_FS_Helpers.Entry_Directory
+              or else not
+                (if Stabbypossum_Spool_Helpers.V2_State_Shape_Of (Target) =
+                   Stabbypossum_Spool_Helpers.V2_Month_Bucketed
+                 then Stabbypossum_Spool_Helpers.Valid_V2_Month_Bucket (Name)
+                 else Stabbypossum_Spool_Helpers.Valid_V2_Minute_Bucket (Name))
+            then
+               return;
+            end if;
+            Bucket := To_Unbounded_String (Name);
+            if Stabbypossum_FS.Scan_Immediate_Entries_Under
+              (Path, Sweep_Shard'Access)
+            then
+               Stabbypossum_FS.Durable_Delete_Empty_Spool_Path_Under
+                 (Base, Path, Mutation);
+            end if;
+         end Sweep_Bucket;
+
+         Mutation : Stabbypossum_FS.Mutation_Status;
+      begin
+         if not Ada.Directories.Exists (Root) then
+            return;
+         end if;
+         if Stabbypossum_FS.Scan_Immediate_Entries_Under
+           (Root, Sweep_Bucket'Access)
+         then
+            Stabbypossum_FS.Durable_Delete_Empty_Spool_Path_Under
+              (Base, Root, Mutation);
+         end if;
+      end Sweep_Tree;
+      First : Positive := Old_Names'First;
+   begin
+      --  Old_Names is a comma-separated list of the directories to drain.
+      for Index in Old_Names'Range loop
+         if Old_Names (Index) = ',' then
+            Sweep_Tree (Old_Names (First .. Index - 1));
+            First := Index + 1;
+         end if;
+      end loop;
+      if First <= Old_Names'Last then
+         Sweep_Tree (Old_Names (First .. Old_Names'Last));
+      end if;
+   exception
+      when Failure : others =>
+         Log (True, Ada.Exceptions.Exception_Name (Failure), Terminal_Root, "");
+   end Sweep_Merged_State;
+
+   procedure Sweep_Owner_Tree
+     (Partition : in out Partition_Handle;
+      Old_Name  : String;
+      Now_Us    : V2_Timestamp)
+   is
+      Base : constant String := To_String (Partition.Base);
+      Root : constant String := Join (To_String (Partition.Root), Old_Name);
+
+      procedure Log (Failed : Boolean; Reason, Path, Target : String) is
+         Extra : constant String :=
+           Stabbypossum_Log.Field ("path", Path)
+           & Stabbypossum_Log.Field ("target", Target)
+           & Stabbypossum_Log.Field ("retry", (if Failed then "true" else "false"));
+      begin
+         if Failed then
+            Stabbypossum_Log.Error_XULF
+              (Context => "spool-v2.recovery", Event => "owner-tree",
+               Reason => Reason,
+               File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+               Site => "xulf-9c593d18-b1fc-45eb-8fc6-76d044d18cbe",
+               Extra => Extra, Required_Fields => "path,target,retry");
+         else
+            Stabbypossum_Log.Info_XULF
+              (Context => "spool-v2.recovery", Event => "owner-tree",
+               Reason => Reason,
+               File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+               Site => "xulf-52cb5236-ea2a-452d-baaf-2ac42cbe9ff6",
+               Extra => Extra, Required_Fields => "path,target,retry");
+         end if;
+      end Log;
+
+      procedure Sweep_File (Path : String; Name : String) is
+         Value : Unbounded_String;
+         Read_Status : Stabbypossum_FS.Bounded_Read_Status;
+         Envelope : Stabbypossum_Spool_Envelope.V2.Decoded_Envelope;
+         Envelope_Status : Stabbypossum_Spool_Envelope.V2.Envelope_Status;
+         Mutation : Stabbypossum_FS.Mutation_Status;
+      begin
+         if not Stabbypossum_Spool_Helpers.Valid_V2_Control_File_Name (Name) then
+            return;
+         end if;
+         Stabbypossum_FS.Read_Exact_File_Under
+           (Base, Path,
+            Stabbypossum_Sanitization_Helpers.Max_Durable_Control_Bytes,
+            Value, Read_Status);
+         if Read_Status /= Stabbypossum_FS.Read_Succeeded then
+            Log (True, "read-failed", Path, "");
+            return;
+         end if;
+         Stabbypossum_Spool_Envelope.V2.Decode
+           (To_String (Value), Stabbypossum_Spool_Helpers.V2_Tmp,
+            Stabbypossum_Spool_Helpers.V2_Queue_ID_From_File_Name (Name),
+            Envelope, Envelope_Status);
+         if Envelope_Status /= Stabbypossum_Spool_Envelope.V2.Envelope_OK
+           or else not Stabbypossum_Spool_Envelope.V2.Is_Valid (Envelope)
+         then
+            Log (True, "undecodable-control", Path, "");
+            return;
+         end if;
+         declare
+            Due : constant V2_Timestamp :=
+              Stabbypossum_Spool_Envelope.V2.Due_Us (Envelope);
+            --  What this control was doing decides why it is being
+            --  taken back in; where that leads is the table's to say.
+            --  It used to name the four destinations here, which made
+            --  this the only place in the spool that moved a control
+            --  into a state without asking -- and one of the four,
+            --  straight into validation, is a placement no reason in
+            --  the table allows.
+            Reason : constant V2_Reason :=
+              (if Stabbypossum_Spool_Envelope.V2.Form (Envelope) =
+                 Stabbypossum_Spool_Envelope_Helpers.Acquired_Form
+               then Stabbypossum_Spool_Helpers.V2_Recover_To_Ingress
+               elsif Old_Name = "sanitizing"
+                 and then Stabbypossum_Spool_Envelope.V2.Kind (Envelope) =
+                   Stabbypossum_Spool_Envelope_Helpers.Input_Job
+               then Stabbypossum_Spool_Helpers.V2_Recover_To_Validation
+               elsif Due <= Now_Us
+               then Stabbypossum_Spool_Helpers.V2_Recover_To_Ready
+               else Stabbypossum_Spool_Helpers.V2_Recover_To_Scheduling);
+            Target : constant V2_State :=
+              Stabbypossum_Spool_Helpers.V2_Next_State (Reason);
+            Target_Path : constant String := Queue_Path
+              (Partition, Target,
+               Stabbypossum_Spool_Helpers.V2_Queue_ID_From_File_Name (Name),
+               Due);
+         begin
+            --  Asked, not assumed: a recovery that would put a control
+            --  somewhere the machine does not allow stops here rather
+            --  than leaving it in a directory nothing will look at.
+            if not Stabbypossum_Spool_Helpers.V2_Transition_Allowed
+              (Stabbypossum_Spool_Helpers.V2_Tmp, Target, Reason)
+            then
+               Log (True, "recovery-not-permitted", Path, Target_Path);
+               return;
+            end if;
+            if not Ensure_State_Leaf (Partition, Target, Due) then
+               Log (True, "target-unavailable", Path, Target_Path);
+               return;
+            end if;
+            Stabbypossum_FS.Durable_Rename_No_Replace_Under
+              (Base, Path, Target_Path, Mutation);
+            Log (Mutation /= Stabbypossum_FS.Mutation_Succeeded,
+                 (if Mutation = Stabbypossum_FS.Mutation_Succeeded
+                  then "recovered"
+                  else Stabbypossum_FS.Mutation_Status'Image (Mutation)),
+                 Path, Target_Path);
+         end;
+      end Sweep_File;
+
+      procedure Sweep_Entry
+        (Path : String;
+         Name : String;
+         Kind : Stabbypossum_FS.Filesystem_Entry_Kind);
+
+      procedure Sweep_Entry
+        (Path : String;
+         Name : String;
+         Kind : Stabbypossum_FS.Filesystem_Entry_Kind)
+      is
+         Scanned : Boolean;
+         Mutation : Stabbypossum_FS.Mutation_Status;
+      begin
+         if Kind = Stabbypossum_FS_Helpers.Entry_Directory then
+            Scanned := Stabbypossum_FS.Scan_Immediate_Entries_Under
+              (Path, Sweep_Entry'Access);
+            if Scanned then
+               Stabbypossum_FS.Durable_Delete_Empty_Spool_Path_Under
+                 (Base, Path, Mutation);
+            end if;
+         elsif Kind = Stabbypossum_FS_Helpers.Entry_Ordinary_File then
+            Sweep_File (Path, Name);
+         end if;
+      end Sweep_Entry;
+   begin
+      if not Ada.Directories.Exists (Root) then
+         return;
+      end if;
+      Sweep_Entry (Root, Old_Name, Stabbypossum_FS_Helpers.Entry_Directory);
+   exception
+      when Failure : others =>
+         Log (True, Ada.Exceptions.Exception_Name (Failure), Root, "");
+   end Sweep_Owner_Tree;
+
+   --  At startup, before any folder has a thread, put back what a process
+   --  that stopped half way through a write left behind.  While threads
+   --  run a staging file is a write in progress; before they start it can
+   --  only be a dead one, so this is the one moment the two are told apart.
+   --
+   --    <id>.json.new.tmp       a write that never finished.  It never
+   --                            had a payload's name, so it is no payload:
+   --                            deleted.
+   --    <id>.json.<g>.replace.tmp
+   --                            the new content of a rewrite.  With the
+   --                            payload still there the rewrite did not
+   --                            happen: deleted.  Without it, kept and
+   --                            reported -- it may be the only copy.
+   --    a payload that does not decode, or is not where its due date
+   --    puts it, goes to terminal -- in terminal it stays, and is reported.
+   --    a bucket the last run emptied is removed.
+   --
+   --  Nothing is remembered: the next start reads the disk again.
+   procedure Repair_Partition
+     (Partition : Partition_Handle;
+      Now_Us    : V2_Timestamp)
+   is
+      type Repair_Entry is record
+         Path        : Unbounded_String;
+         Queue_ID    : Unbounded_String;
+         Container   : Unbounded_String;
+         Entry_State : V2_State := Stabbypossum_Spool_Helpers.V2_Tmp;
+         Temporary   : Boolean := False;
+         Replacement : Boolean := False;
+      end record;
+      package Entry_Vectors is new Ada.Containers.Vectors
+        (Index_Type => Natural, Element_Type => Repair_Entry);
+      type Repair_Container is record
+         Path : Unbounded_String;
+      end record;
+      package Container_Vectors is new Ada.Containers.Vectors
+        (Index_Type => Natural, Element_Type => Repair_Container);
+
+      Entries : Entry_Vectors.Vector;
+      Containers : Container_Vectors.Vector;
+      Scan_Valid : Boolean := True;
+      Retained_Item : exception;
+      Current_Path : Unbounded_String;
+
+      procedure Log_Residual (Path, Operation, Result : String) is
+      begin
+         Stabbypossum_Log.Warn_XULF
+           (Context => "spool-v2.repair", Event => "item-retained",
+            Reason => "repair-item-unavailable",
+            File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+            Site => "xulf-044b50e7-0a95-4c5a-b612-a2f985aaeb7b",
+            Extra => Stabbypossum_Log.Field ("action", "retain-item")
+              & Stabbypossum_Log.Field ("source", Path)
+              & Stabbypossum_Log.Field ("operation", Operation)
+              & Stabbypossum_Log.Field ("status", Result)
+              & Stabbypossum_Log.Field ("partition", To_String (Partition.Name))
+              & Stabbypossum_Log.Field ("retry", "next-startup"),
+            Required_Fields => "action,source,operation,status,partition,retry");
+      end Log_Residual;
+
+      procedure Retain (Operation, Result : String) is
+      begin
+         Log_Residual (To_String (Current_Path), Operation, Result);
+         raise Retained_Item;
+      end Retain;
+
+      Control_Length : constant Natural :=
+        Stabbypossum_Spool_Helpers.V2_Queue_File_Length;
+
+      function Is_New_Temporary (Name : String) return Boolean is
+        (Name'Length = Control_Length + 8
+         and then Stabbypossum_Spool_Helpers.Valid_V2_Control_File_Name
+           (Name (Name'First .. Name'First + Control_Length - 1))
+         and then Name (Name'Last - 7 .. Name'Last) = ".new.tmp");
+
+      function Is_Replacement_Temporary (Name : String) return Boolean is
+        (Name'Length = Control_Length + 1
+           + Stabbypossum_Spool_Helpers.V2_Queue_ID_Length + 12
+         and then Stabbypossum_Spool_Helpers.Valid_V2_Control_File_Name
+           (Name (Name'First .. Name'First + Control_Length - 1))
+         and then Name (Name'First + Control_Length) = '.'
+         and then Name (Name'Last - 11 .. Name'Last) = ".replace.tmp");
+
+      function Scan_Shards
+        (Root        : String;
+         Entry_State : V2_State;
+         Container   : String) return Boolean
+      is
+         Complete : Boolean := True;
+
+         procedure Scan_Shard (Path, Name : String) is
+            Shard : constant Character := Name (Name'First);
+
+            procedure Add_File
+              (File_Path : String;
+               File_Name : String;
+               Kind      : Stabbypossum_FS.Filesystem_Entry_Kind)
+            is
+               Is_Control : constant Boolean :=
+                 Stabbypossum_Spool_Helpers.Valid_V2_Control_File_Name
+                   (File_Name);
+               Is_Tmp : constant Boolean := Is_New_Temporary (File_Name);
+               Is_Replacement : constant Boolean :=
+                 Is_Replacement_Temporary (File_Name);
+            begin
+               if Kind /= Stabbypossum_FS_Helpers.Entry_Ordinary_File
+                 or else not (Is_Control or else Is_Tmp or else Is_Replacement)
+               then
+                  Log_Residual (File_Path, "inspect-control", "invalid-file-kind-or-name");
+                  return;
+               end if;
+               declare
+                  ID : constant String :=
+                    File_Name (File_Name'First .. File_Name'First + 19);
+                  Metadata : constant
+                    Stabbypossum_Spool_Helpers.V2_Queue_ID_Metadata :=
+                      Stabbypossum_Spool_Helpers.Parse_V2_Queue_ID (ID);
+               begin
+                  if not Metadata.Valid
+                    or else Stabbypossum_Spool_Helpers.V2_Shard
+                      (Metadata.Timestamp_Us, Metadata.Sequence) /= Shard
+                  then
+                     Log_Residual (File_Path, "inspect-control", "invalid-queue-id-or-shard");
+                     return;
+                  end if;
+                  Entries.Append
+                    (Repair_Entry'
+                       (Path        => To_Unbounded_String (File_Path),
+                        Queue_ID    => To_Unbounded_String (ID),
+                        Container   => To_Unbounded_String (Container),
+                        Entry_State => Entry_State,
+                        Temporary   => Is_Tmp,
+                        Replacement => Is_Replacement));
+               end;
+            end Add_File;
+         begin
+            if not Stabbypossum_FS.Scan_Immediate_Entries_Under
+              (Path, Add_File'Access)
+            then
+               Complete := False;
+            end if;
+         end Scan_Shard;
+
+         procedure Add_Shard
+           (Path : String;
+            Name : String;
+            Kind : Stabbypossum_FS.Filesystem_Entry_Kind)
+         is
+         begin
+            if Kind /= Stabbypossum_FS_Helpers.Entry_Directory
+              or else not Stabbypossum_Spool_Helpers.Valid_V2_Shard_Name (Name)
+            then
+               Log_Residual (Path, "scan-shards", "unexpected-entry-skipped");
+            else
+               Scan_Shard (Path, Name);
+            end if;
+         end Add_Shard;
+      begin
+         return Stabbypossum_FS.Scan_Immediate_Entries_Under
+           (Root, Add_Shard'Access)
+           and then Complete;
+      end Scan_Shards;
+
+      function Scan_State (Entry_State : V2_State) return Boolean is
+         Root : constant String := State_Root (Partition, Entry_State);
+
+         procedure Add_Container
+           (Path : String;
+            Name : String;
+            Kind : Stabbypossum_FS.Filesystem_Entry_Kind)
+         is
+            Valid_Name : Boolean := False;
+         begin
+            if Kind /= Stabbypossum_FS_Helpers.Entry_Directory then
+               Log_Residual
+                 (Path, "scan-state-" & State_Name (Entry_State),
+                  "unexpected-file-skipped");
+               return;
+            end if;
+            case Stabbypossum_Spool_Helpers.V2_State_Shape_Of (Entry_State) is
+               when Stabbypossum_Spool_Helpers.V2_Flat =>
+                  Valid_Name := False;
+               when Stabbypossum_Spool_Helpers.V2_Minute_Bucketed =>
+                  Valid_Name :=
+                    Stabbypossum_Spool_Helpers.Valid_V2_Minute_Bucket (Name);
+               when Stabbypossum_Spool_Helpers.V2_Month_Bucketed =>
+                  Valid_Name :=
+                    Stabbypossum_Spool_Helpers.Valid_V2_Month_Bucket (Name);
+            end case;
+            if not Valid_Name then
+               Log_Residual
+                 (Path, "scan-state-" & State_Name (Entry_State),
+                  "unexpected-container-skipped");
+            elsif not Scan_Shards (Path, Entry_State, Name) then
+               Scan_Valid := False;
+            else
+               Containers.Append
+                 (Repair_Container'(Path => To_Unbounded_String (Path)));
+            end if;
+         end Add_Container;
+      begin
+         if not Ada.Directories.Exists (Root) then
+            return True;
+         elsif Stabbypossum_Spool_Helpers.V2_State_Shape_Of (Entry_State) =
+           Stabbypossum_Spool_Helpers.V2_Flat
+         then
+            return Scan_Shards (Root, Entry_State, "");
+         end if;
+         return Stabbypossum_FS.Scan_Immediate_Entries_Under
+           (Root, Add_Container'Access);
+      end Scan_State;
+
+      procedure Move_To_Terminal (Item : Repair_Entry) is
+         Mutation : Stabbypossum_FS.Mutation_Status;
+      begin
+         if not Stabbypossum_Spool_Helpers.V2_Transition_Allowed
+           (Item.Entry_State, Stabbypossum_Spool_Helpers.V2_Terminal,
+            Stabbypossum_Spool_Helpers.V2_Startup_Invalid)
+           or else not Ensure_State_Leaf
+             (Partition, Stabbypossum_Spool_Helpers.V2_Terminal, Now_Us)
+         then
+            Retain ("prepare-terminal", "transition-or-target-unavailable");
+         end if;
+         Stabbypossum_FS.Durable_Rename_No_Replace_Under
+           (To_String (Partition.Base), To_String (Item.Path),
+            Queue_Path
+              (Partition, Stabbypossum_Spool_Helpers.V2_Terminal,
+               To_String (Item.Queue_ID), Now_Us),
+            Mutation);
+         if Mutation /= Stabbypossum_FS.Mutation_Succeeded then
+            Retain ("rename-to-terminal", Mutation'Image);
+         end if;
+      end Move_To_Terminal;
+
+      procedure Delete_Remnant (Path : String) is
+         Mutation : Stabbypossum_FS.Mutation_Status;
+      begin
+         Stabbypossum_FS.Durable_Unlink_Spool_File_Under
+           (To_String (Partition.Base), Path, Mutation);
+         if Mutation not in Stabbypossum_FS.Mutation_Succeeded
+           | Stabbypossum_FS.Source_Missing
+         then
+            Retain ("unlink-remnant", Mutation'Image);
+         end if;
+      end Delete_Remnant;
+
+      --  A bucket is removed only when every one of its shards is empty.
+      procedure Remove_Empty_Container (Root : String) is
+         Mutation : Stabbypossum_FS.Mutation_Status;
+
+         procedure Remove_Path (Path : String) is
+         begin
+            Stabbypossum_FS.Durable_Delete_Empty_Spool_Path_Under
+              (To_String (Partition.Base), Path, Mutation);
+            if Mutation not in Stabbypossum_FS.Mutation_Succeeded
+              | Stabbypossum_FS.Source_Missing
+              | Stabbypossum_FS.Directory_Not_Empty
+            then
+               Log_Residual (Path, "remove-empty-container", Mutation'Image);
+            end if;
+         end Remove_Path;
+      begin
+         for Shard in Character range '0' .. '9' loop
+            Remove_Path (Join (Root, String'(1 => Shard)));
+         end loop;
+         for Shard in Character range 'A' .. 'F' loop
+            Remove_Path (Join (Root, String'(1 => Shard)));
+         end loop;
+         Remove_Path (Root);
+      end Remove_Empty_Container;
+
+      procedure Repair (Item : Repair_Entry) is
+      begin
+         Current_Path := Item.Path;
+         if Item.Temporary then
+            Delete_Remnant (To_String (Item.Path));
+         elsif Item.Replacement then
+            case Stabbypossum_FS.Probe_Path_Under
+              (To_String (Partition.Base),
+               Ada.Directories.Compose
+                 (Ada.Directories.Containing_Directory (To_String (Item.Path)),
+                  To_String (Item.Queue_ID) & ".json"))
+            is
+               when Stabbypossum_FS.Probe_Present =>
+                  Delete_Remnant (To_String (Item.Path));
+               when Stabbypossum_FS.Probe_Missing =>
+                  Retain ("probe-replacement-owner", "source-missing");
+               when Stabbypossum_FS.Probe_Indeterminate =>
+                  Retain ("probe-replacement-owner", "probe-indeterminate");
+            end case;
+         else
+            declare
+               Value : Unbounded_String;
+               Read_Status : Stabbypossum_FS.Bounded_Read_Status;
+               Envelope : Stabbypossum_Spool_Envelope.V2.Decoded_Envelope;
+               Decoded : Stabbypossum_Spool_Envelope.V2.Envelope_Status;
+               In_Place : Boolean;
+            begin
+               Stabbypossum_FS.Read_Exact_File_Under
+                 (To_String (Partition.Base), To_String (Item.Path),
+                  Stabbypossum_Sanitization_Helpers.Max_Durable_Control_Bytes,
+                  Value, Read_Status);
+               if Read_Status /= Stabbypossum_FS.Read_Succeeded then
+                  Retain ("read-control", Read_Status'Image);
+               end if;
+               Stabbypossum_Spool_Envelope.V2.Decode
+                 (To_String (Value), Item.Entry_State,
+                  To_String (Item.Queue_ID), Envelope, Decoded);
+               In_Place :=
+                 Decoded = Stabbypossum_Spool_Envelope.V2.Envelope_OK
+                 and then Stabbypossum_Spool_Envelope.V2.Is_Valid (Envelope)
+                 --  Its minute bucket is not compared with the envelope's
+                 --  due: a step that sets a new hour moves the file and
+                 --  leaves the envelope, and the bucket is the truth.
+                 and then Partition_Matches_Envelope (Partition, Envelope);
+               if In_Place then
+                  null;
+               elsif Item.Entry_State = Stabbypossum_Spool_Helpers.V2_Terminal then
+                  Retain ("validate-terminal-control", "invalid-envelope-or-path");
+               else
+                  Move_To_Terminal (Item);
+               end if;
+            end;
+         end if;
+      exception
+         when Retained_Item =>
+            null;
+         when Error : others =>
+            Log_Residual (To_String (Item.Path), "repair-control",
+                          Ada.Exceptions.Exception_Name (Error));
+      end Repair;
+   begin
+      --  First every folder is listed whole.  Nothing is changed while a
+      --  partial NFS view could still be mistaken for the whole tree.
+      for Entry_State in V2_State loop
+         if not Scan_State (Entry_State) then
+            Scan_Valid := False;
+         end if;
+      end loop;
+      if not Scan_Valid then
+         Stabbypossum_Log.Error_XULF
+           (Context => "spool-v2.repair", Event => "partition-unreadable",
+            Reason => "spool-folder-not-fully-listed",
+            File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+            Site => "xulf-c0f86a18-b6a0-4cbb-a0ed-fad2d3e00fda",
+            Extra => Stabbypossum_Log.Field ("partition", To_String (Partition.Name))
+              & Stabbypossum_Log.Field ("retry", "next-startup"),
+            Required_Fields => "partition,retry");
+         return;
+      end if;
+      for Item of Entries loop
+         Repair (Item);
+      end loop;
+      for Item of Containers loop
+         Remove_Empty_Container (To_String (Item.Path));
+      end loop;
+   exception
+      when Error : others =>
+         Log_Residual (To_String (Partition.Root), "repair-partition",
+                       Ada.Exceptions.Exception_Name (Error));
+   end Repair_Partition;
+
+   procedure Normalize_Layout
+     (Base       : String;
+      Generation : String;
+      Now_Us     : V2_Timestamp)
+   is
+      Root : constant String := Join (Base, "spool");
+
+      procedure Normalize_One
+        (Path : String;
+         Name : String;
+         Kind : Stabbypossum_FS.Filesystem_Entry_Kind)
+      is
+         pragma Unreferenced (Path);
+         Handle : Partition_Handle;
+      begin
+         if Kind /= Stabbypossum_FS_Helpers.Entry_Directory
+           or else not Stabbypossum_Spool_Helpers.Valid_V2_Partition (Name)
+         then
+            return;
+         end if;
+         --  Initialize is the mkdir -p: it creates every directory and
+         --  shard this release expects and touches nothing else.
+         if not Initialize (Base, Name, Generation, Handle) then
+            Stabbypossum_Log.Error_XULF
+              (Context => "spool-v2.layout", Event => "normalize-failed",
+               Reason => "partition-layout-not-creatable",
+               File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+               Site => "xulf-dad950af-72d6-478f-9235-519e5745455e",
+               Extra => Stabbypossum_Log.Field ("partition", Name)
+                 & Stabbypossum_Log.Field ("retry", "next-startup"),
+               Required_Fields => "partition,retry");
+            return;
+         end if;
+         Sweep_Renamed_State
+           (Handle, "sanitization", Stabbypossum_Spool_Helpers.V2_Ingress);
+         Sweep_Renamed_State
+           (Handle, "validation/pre", Stabbypossum_Spool_Helpers.V2_Validation);
+         Sweep_Owner_Tree (Handle, "sanitizing", Now_Us);
+         Sweep_Owner_Tree (Handle, "active", Now_Us);
+         Sweep_Merged_State
+           (Handle, "quarantine,failed,exhausted",
+            Stabbypossum_Spool_Helpers.V2_Terminal);
+         --  "deferred" used to be listed here, from when scheduled and
+         --  deferred were merged into one waiting room.  It is a live
+         --  folder now -- the room for peers that did not answer -- and
+         --  draining it on every start emptied it into the scheduler's
+         --  folder at every deploy.  Only the names no live state uses
+         --  belong in this list.
+         Sweep_Merged_State
+           (Handle, "scheduled",
+            Stabbypossum_Spool_Helpers.V2_Scheduling);
+         --  waiting -> scheduling: same shape, same meaning, new name.
+         --  Without this an upgraded instance would stop seeing every
+         --  payload whose hour had not yet come.
+         Sweep_Merged_State
+           (Handle, "waiting",
+            Stabbypossum_Spool_Helpers.V2_Scheduling);
+         --  Last, once every old folder has been drained into its new one.
+         Repair_Partition (Handle, Now_Us);
+      exception
+         when Failure : others =>
+            Stabbypossum_Log.Error_XULF
+              (Context => "spool-v2.layout", Event => "normalize-failed",
+               Reason => Ada.Exceptions.Exception_Name (Failure),
+               File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+               Site => "xulf-dad950af-72d6-478f-9235-519e5745455e",
+               Extra => Stabbypossum_Log.Field ("partition", Name)
+                 & Stabbypossum_Log.Field ("retry", "next-startup"),
+               Required_Fields => "partition,retry");
+      end Normalize_One;
+
+      Scanned : Boolean;
+   begin
+      if not Ada.Directories.Exists (Root) then
+         return;
+      end if;
+      Scanned := Stabbypossum_FS.Scan_Immediate_Entries_Under
+        (Root, Normalize_One'Access);
+      if not Scanned then
+         Stabbypossum_Log.Error_XULF
+           (Context => "spool-v2.layout", Event => "normalize-incomplete",
+            Reason => "spool-root-unreadable",
+            File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+            Site => "xulf-e8b2f7d2-e76a-4d94-8b39-9d5bc41059e4",
+            Extra => Stabbypossum_Log.Field ("path", Root)
+              & Stabbypossum_Log.Field ("retry", "next-startup"),
+            Required_Fields => "path,retry");
+      end if;
+   exception
+      when others =>
+         null;
+   end Normalize_Layout;
+
+   function Lifecycle_Test (Base : String) return Boolean is
+      Generation : constant String := "1788361234567800-000";
+      User_Partition : constant String :=
+        Stabbypossum_Spool_Helpers.V2_User_Partition ("phase-two");
+      Partition : Partition_Handle;
+      Job : Physical_Job;
+      Due : constant Stabbypossum_Spool_Helpers.V2_Timestamp :=
+        1_788_361_234_567_890;
+
+      --  A publication lands in tmp; the tmp thread's one move takes it
+      --  to the state the producer named.  Both, as the server does them.
+      function Enter
+        (Queue_ID : String;
+         Due_Us   : Stabbypossum_Spool_Helpers.V2_Timestamp;
+         Target   : V2_State;
+         Reason   : V2_Reason;
+         Value    : String;
+         Job      : out Physical_Job) return Boolean is
+      begin
+         return Publish (Partition, Queue_ID, Due_Us, Target, Reason, Value, Job)
+           and then Move (Partition, Job, Target, Reason, Due_Us);
+      end Enter;
+   begin
+      if not Initialize (Base, User_Partition, Generation, Partition)
+        or else not Enter
+          ("1788361234567890-02F", Due,
+           Stabbypossum_Spool_Helpers.V2_Ingress,
+           Stabbypossum_Spool_Helpers.V2_Publish_Untrusted,
+           "{""form"":""acquired""}", Job)
+        or else not Replace
+          (Partition, Job, "{""form"":""canonical""}")
+        or else not Move
+          (Partition, Job, Stabbypossum_Spool_Helpers.V2_Validation,
+           Stabbypossum_Spool_Helpers.V2_Sanitize_Validation, Due)
+        or else not Move
+          (Partition, Job, Stabbypossum_Spool_Helpers.V2_Ready,
+           Stabbypossum_Spool_Helpers.V2_Validate_Passed, Due)
+      then
+         return False;
+      end if;
+
+      --  Written here, so canonical: validation first, then the wait.
+      if not Enter
+        ("1788361234567891-030", Due,
+         Stabbypossum_Spool_Helpers.V2_Validation,
+         Stabbypossum_Spool_Helpers.V2_Publish_Trusted_Scheduled,
+         "{""job"":""scheduled""}", Job)
+        or else not Move
+          (Partition, Job, Stabbypossum_Spool_Helpers.V2_Scheduling,
+           Stabbypossum_Spool_Helpers.V2_Validate_Scheduled, Due)
+        or else not Move
+          (Partition, Job, Stabbypossum_Spool_Helpers.V2_Scheduling,
+           Stabbypossum_Spool_Helpers.V2_Work_Transient, Due + 60_000_000)
+        or else not Move
+          (Partition, Job, Stabbypossum_Spool_Helpers.V2_Terminal,
+           Stabbypossum_Spool_Helpers.V2_Work_Permanent, Due)
+      then
+         return False;
+      end if;
+
+      if not Enter
+        ("1788361234567892-031", Due,
+         Stabbypossum_Spool_Helpers.V2_Validation,
+         Stabbypossum_Spool_Helpers.V2_Publish_Trusted_Ready,
+         "{""job"":""exhausted""}", Job)
+        or else not Move
+          (Partition, Job, Stabbypossum_Spool_Helpers.V2_Ready,
+           Stabbypossum_Spool_Helpers.V2_Validate_Passed, Due)
+        or else not Move
+          (Partition, Job, Stabbypossum_Spool_Helpers.V2_Terminal,
+           Stabbypossum_Spool_Helpers.V2_Work_Exhausted, Due)
+      then
+         return False;
+      end if;
+
+      return Enter
+        ("1788361234567893-032", Due,
+         Stabbypossum_Spool_Helpers.V2_Ingress,
+         Stabbypossum_Spool_Helpers.V2_Publish_Untrusted,
+         "{""job"":""invalid""}", Job)
+        and then Move
+          (Partition, Job, Stabbypossum_Spool_Helpers.V2_Validation,
+           Stabbypossum_Spool_Helpers.V2_Sanitize_Validation, Due);
+   exception
+      when others =>
+         return False;
+   end Lifecycle_Test;
+
+   function Fault_Matrix_Test (Base : String) return Boolean is
+      Generation : constant String := "1788361234567801-000";
+      Partition_Name : constant String :=
+        Stabbypossum_Spool_Helpers.V2_User_Partition ("phase-two-faults");
+      Partition : Partition_Handle;
+      Due : constant Stabbypossum_Spool_Helpers.V2_Timestamp :=
+        1_788_361_234_568_000;
+      type Fault_Case is record
+         Point      : Stabbypossum_FS_Test_Hooks.Fault_Point;
+         Occurrence : Positive;
+      end record;
+      type Fault_Case_Array is array (Positive range <>) of Fault_Case;
+      Write_Cases : constant Fault_Case_Array :=
+        [(Stabbypossum_FS_Test_Hooks.Before_Create, 1),
+         (Stabbypossum_FS_Test_Hooks.After_Create, 1),
+         (Stabbypossum_FS_Test_Hooks.Before_Write, 1),
+         (Stabbypossum_FS_Test_Hooks.After_Write, 1),
+         (Stabbypossum_FS_Test_Hooks.Before_File_Sync, 1),
+         (Stabbypossum_FS_Test_Hooks.After_File_Sync, 1),
+         (Stabbypossum_FS_Test_Hooks.Before_File_Sync, 2),
+         (Stabbypossum_FS_Test_Hooks.After_File_Sync, 2),
+         (Stabbypossum_FS_Test_Hooks.Before_Rename, 1),
+         (Stabbypossum_FS_Test_Hooks.After_Rename, 1),
+         (Stabbypossum_FS_Test_Hooks.Before_Directory_Sync, 1),
+         (Stabbypossum_FS_Test_Hooks.After_Directory_Sync, 1)];
+      Rename_Cases : constant Fault_Case_Array :=
+        [(Stabbypossum_FS_Test_Hooks.Before_Rename, 1),
+         (Stabbypossum_FS_Test_Hooks.After_Rename, 1),
+         (Stabbypossum_FS_Test_Hooks.Before_File_Sync, 1),
+         (Stabbypossum_FS_Test_Hooks.After_File_Sync, 1),
+         (Stabbypossum_FS_Test_Hooks.Before_Directory_Sync, 1),
+         (Stabbypossum_FS_Test_Hooks.After_Directory_Sync, 1),
+         (Stabbypossum_FS_Test_Hooks.Before_Directory_Sync, 2),
+         (Stabbypossum_FS_Test_Hooks.After_Directory_Sync, 2)];
+      Unlink_Cases : constant Fault_Case_Array :=
+        [(Stabbypossum_FS_Test_Hooks.Before_Unlink, 1),
+         (Stabbypossum_FS_Test_Hooks.After_Unlink, 1),
+         (Stabbypossum_FS_Test_Hooks.Before_Directory_Sync, 1),
+         (Stabbypossum_FS_Test_Hooks.After_Directory_Sync, 1)];
+      Status : Stabbypossum_FS.Mutation_Status;
+
+      function Namespace_Changed (Item : Fault_Case) return Boolean is
+      begin
+         return Item.Point in Stabbypossum_FS_Test_Hooks.After_Rename
+           | Stabbypossum_FS_Test_Hooks.Before_Directory_Sync
+           | Stabbypossum_FS_Test_Hooks.After_Directory_Sync
+           or else
+             (Item.Point in Stabbypossum_FS_Test_Hooks.Before_File_Sync
+                | Stabbypossum_FS_Test_Hooks.After_File_Sync
+              and then Item.Occurrence = 2);
+      end Namespace_Changed;
+
+      function Clean_File (Path : String) return Boolean is
+      begin
+         case Stabbypossum_FS.Probe_Path_Under (Base, Path) is
+            when Stabbypossum_FS.Probe_Missing =>
+               return True;
+            when Stabbypossum_FS.Probe_Indeterminate =>
+               return False;
+            when Stabbypossum_FS.Probe_Present =>
+               null;
+         end case;
+         Stabbypossum_FS.Durable_Unlink_Spool_File_Under
+           (Base, Path, Status);
+         return Status = Stabbypossum_FS.Mutation_Succeeded;
+      end Clean_File;
+
+      function Is_Present (Path : String) return Boolean is
+        (Stabbypossum_FS.Probe_Path_Under (Base, Path) =
+           Stabbypossum_FS.Probe_Present);
+
+      function Is_Missing (Path : String) return Boolean is
+        (Stabbypossum_FS.Probe_Path_Under (Base, Path) =
+           Stabbypossum_FS.Probe_Missing);
+   begin
+      if not Initialize (Base, Partition_Name, Generation, Partition) then
+         return False;
+      end if;
+
+      --  A publication write has two file-sync boundaries: one before the
+      --  namespace mutation and one after it.  The second is deliberately
+      --  injected separately because its failure is NFS-ambiguous.
+      for Index in Write_Cases'Range loop
+         declare
+            Queue_ID : constant String :=
+              Stabbypossum_Spool_Helpers.V2_Queue_ID
+                (Stabbypossum_Spool_Helpers.V2_Timestamp
+                   (Due + Long_Long_Integer (Index)),
+                 0);
+            Path : constant String := Queue_Path
+              (Partition, Stabbypossum_Spool_Helpers.V2_Tmp, Queue_ID, Due);
+            Tmp : constant String := Path & ".new.tmp";
+         begin
+            Stabbypossum_FS_Test_Hooks.Arm
+              (Write_Cases (Index).Point, Write_Cases (Index).Occurrence);
+            Stabbypossum_FS.Write_Durable_New_Spool_File_Under
+              (Base, Path, "fault-matrix", Status);
+            Stabbypossum_FS_Test_Hooks.Reset;
+            if
+              (Namespace_Changed (Write_Cases (Index))
+               and then
+                 (Status /= Stabbypossum_FS.Ambiguous_Result
+                  or else not Is_Present (Path)))
+              or else
+                (not Namespace_Changed (Write_Cases (Index))
+                 and then Status /= Stabbypossum_FS.IO_Failure)
+            then
+               return False;
+            end if;
+            if not Clean_File (Path) or else not Clean_File (Tmp) then
+               return False;
+            end if;
+         end;
+      end loop;
+
+      --  Exact replacement has the same before/after matrix and must preserve
+      --  either the complete old file or the complete new file.
+      for Index in Write_Cases'Range loop
+         declare
+            Queue_ID : constant String :=
+              Stabbypossum_Spool_Helpers.V2_Queue_ID
+                (Stabbypossum_Spool_Helpers.V2_Timestamp
+                   (Due + 100 + Long_Long_Integer (Index)),
+                 0);
+            Path : constant String := Queue_Path
+              (Partition, Stabbypossum_Spool_Helpers.V2_Tmp, Queue_ID, Due);
+            Tmp : constant String :=
+              Path & "." & Generation & ".replace.tmp";
+         begin
+            Stabbypossum_FS.Write_Durable_New_Spool_File_Under
+              (Base, Path, "old", Status);
+            if Status /= Stabbypossum_FS.Mutation_Succeeded then
+               return False;
+            end if;
+            Stabbypossum_FS_Test_Hooks.Arm
+              (Write_Cases (Index).Point, Write_Cases (Index).Occurrence);
+            Stabbypossum_FS.Durable_Replace_Exact_Spool_File_Under
+              (Base, Path, Generation, "new", Status);
+            Stabbypossum_FS_Test_Hooks.Reset;
+            if
+              (Namespace_Changed (Write_Cases (Index))
+               and then
+                 (Status /= Stabbypossum_FS.Ambiguous_Result
+                  or else Stabbypossum_FS.Read_Text_File_Under (Base, Path) /=
+                    "new"))
+              or else
+                (not Namespace_Changed (Write_Cases (Index))
+                 and then
+                   (Status /= Stabbypossum_FS.IO_Failure
+                    or else Stabbypossum_FS.Read_Text_File_Under (Base, Path) /=
+                      "old"))
+              or else not Clean_File (Path)
+              or else not Clean_File (Tmp)
+            then
+               return False;
+            end if;
+         end;
+      end loop;
+
+      --  Cross-directory state moves synchronize both parent directories.
+      for Index in Rename_Cases'Range loop
+         declare
+            Source_ID : constant String :=
+              Stabbypossum_Spool_Helpers.V2_Queue_ID
+                (Stabbypossum_Spool_Helpers.V2_Timestamp
+                   (Due + 200 + Long_Long_Integer (Index)),
+                 0);
+            Source : constant String := Queue_Path
+              (Partition, Stabbypossum_Spool_Helpers.V2_Tmp, Source_ID, Due);
+            Target : constant String := Queue_Path
+              (Partition, Stabbypossum_Spool_Helpers.V2_Ready, Source_ID, Due);
+         begin
+            Stabbypossum_FS.Write_Durable_New_Spool_File_Under
+              (Base, Source, "rename", Status);
+            if Status /= Stabbypossum_FS.Mutation_Succeeded then
+               return False;
+            end if;
+            Stabbypossum_FS_Test_Hooks.Arm
+              (Rename_Cases (Index).Point, Rename_Cases (Index).Occurrence);
+            Stabbypossum_FS.Durable_Rename_No_Replace_Under
+              (Base, Source, Target, Status);
+            Stabbypossum_FS_Test_Hooks.Reset;
+            if
+              (Rename_Cases (Index).Point =
+                 Stabbypossum_FS_Test_Hooks.Before_Rename
+               and then
+                 (Status /= Stabbypossum_FS.IO_Failure
+                  or else not Is_Present (Source)
+                  or else not Is_Missing (Target)))
+              or else
+                (Rename_Cases (Index).Point /=
+                   Stabbypossum_FS_Test_Hooks.Before_Rename
+                 and then
+                   (Status /= Stabbypossum_FS.Ambiguous_Result
+                    or else not Is_Missing (Source)
+                    or else not Is_Present (Target)))
+              or else not Clean_File (Source)
+              or else not Clean_File (Target)
+            then
+               return False;
+            end if;
+         end;
+      end loop;
+
+      --  Unlink failures before removal retain the authoritative file;
+      --  failures at or after removal are explicit ambiguous outcomes.
+      for Index in Unlink_Cases'Range loop
+         declare
+            Queue_ID : constant String :=
+              Stabbypossum_Spool_Helpers.V2_Queue_ID
+                (Stabbypossum_Spool_Helpers.V2_Timestamp
+                   (Due + 300 + Long_Long_Integer (Index)),
+                 0);
+            Path : constant String := Queue_Path
+              (Partition, Stabbypossum_Spool_Helpers.V2_Tmp, Queue_ID, Due);
+         begin
+            Stabbypossum_FS.Write_Durable_New_Spool_File_Under
+              (Base, Path, "unlink", Status);
+            if Status /= Stabbypossum_FS.Mutation_Succeeded then
+               return False;
+            end if;
+            Stabbypossum_FS_Test_Hooks.Arm
+              (Unlink_Cases (Index).Point, Unlink_Cases (Index).Occurrence);
+            Stabbypossum_FS.Durable_Unlink_Spool_File_Under
+              (Base, Path, Status);
+            Stabbypossum_FS_Test_Hooks.Reset;
+            if
+              (Unlink_Cases (Index).Point =
+                 Stabbypossum_FS_Test_Hooks.Before_Unlink
+               and then
+                 (Status /= Stabbypossum_FS.IO_Failure
+                  or else not Is_Present (Path)))
+              or else
+                (Unlink_Cases (Index).Point /=
+                   Stabbypossum_FS_Test_Hooks.Before_Unlink
+                 and then
+                   (Status /= Stabbypossum_FS.Ambiguous_Result
+                    or else not Is_Missing (Path)))
+              or else not Clean_File (Path)
+            then
+               return False;
+            end if;
+         end;
+      end loop;
+
+      --  Directory creation is separately injected; these are valid empty
+      --  scheduled buckets and remain useful for mode inspection.
+      declare
+         Scheduled : constant String :=
+           State_Root (Partition, Stabbypossum_Spool_Helpers.V2_Scheduling);
+         Buckets : constant array (Positive range <>) of String (1 .. 14) :=
+           ["20990101T0001Z", "20990101T0002Z",
+            "20990101T0003Z", "20990101T0004Z"];
+         Directory_Cases : constant Fault_Case_Array :=
+           [(Stabbypossum_FS_Test_Hooks.Before_Create, 1),
+            (Stabbypossum_FS_Test_Hooks.After_Create, 1),
+            (Stabbypossum_FS_Test_Hooks.Before_Directory_Sync, 1),
+            (Stabbypossum_FS_Test_Hooks.After_Directory_Sync, 1)];
+      begin
+         for Index in Directory_Cases'Range loop
+            declare
+               Path : constant String := Join (Scheduled, Buckets (Index));
+            begin
+               Stabbypossum_FS_Test_Hooks.Arm
+                 (Directory_Cases (Index).Point,
+                  Directory_Cases (Index).Occurrence);
+               Stabbypossum_FS.Durable_Create_Spool_Path_Under
+                 (Base, Path, Status);
+               Stabbypossum_FS_Test_Hooks.Reset;
+               if
+                 (Directory_Cases (Index).Point =
+                    Stabbypossum_FS_Test_Hooks.Before_Create
+                  and then
+                    (Status /= Stabbypossum_FS.IO_Failure
+                     or else not Is_Missing (Path)))
+                 or else
+                   (Directory_Cases (Index).Point /=
+                      Stabbypossum_FS_Test_Hooks.Before_Create
+                    and then
+                      (Status /= Stabbypossum_FS.Ambiguous_Result
+                       or else not Is_Present (Path)))
+               then
+                  return False;
+               end if;
+            end;
+         end loop;
+      end;
+
+      --  Closed status classification and no-overwrite behavior.
+      declare
+         Source_ID : constant String := "1788361234569800-000";
+         Target_ID : constant String := "1788361234569801-000";
+         Missing_ID : constant String := "1788361234569802-000";
+         Source : constant String := Queue_Path
+           (Partition, Stabbypossum_Spool_Helpers.V2_Tmp, Source_ID, Due);
+         Target : constant String := Queue_Path
+           (Partition, Stabbypossum_Spool_Helpers.V2_Tmp, Target_ID, Due);
+         Missing : constant String := Queue_Path
+           (Partition, Stabbypossum_Spool_Helpers.V2_Tmp, Missing_ID, Due);
+      begin
+         Stabbypossum_FS.Write_Durable_New_Spool_File_Under
+           (Base, Source, "rename", Status);
+         if Status /= Stabbypossum_FS.Mutation_Succeeded then
+            return False;
+         end if;
+         Stabbypossum_FS.Write_Durable_New_Spool_File_Under
+           (Base, Target, "target", Status);
+         if Status /= Stabbypossum_FS.Mutation_Succeeded then
+            return False;
+         end if;
+         Stabbypossum_FS.Durable_Rename_No_Replace_Under
+           (Base, Source, Target, Status);
+         if Status /= Stabbypossum_FS.Target_Exists
+           or else Stabbypossum_FS.Read_Text_File_Under (Base, Source) /= "rename"
+           or else Stabbypossum_FS.Read_Text_File_Under (Base, Target) /= "target"
+         then
+            return False;
+         end if;
+
+         Stabbypossum_FS.Write_Durable_New_Spool_File_Under
+           (Base, Target, "overwrite", Status);
+         if Status /= Stabbypossum_FS.Target_Exists
+           or else Stabbypossum_FS.Read_Text_File_Under (Base, Target) /= "target"
+         then
+            return False;
+         end if;
+         Stabbypossum_FS.Durable_Replace_Exact_Spool_File_Under
+           (Base, Missing, Generation, "replacement", Status);
+         if Status /= Stabbypossum_FS.Source_Missing then
+            return False;
+         end if;
+         Stabbypossum_FS.Durable_Unlink_Spool_File_Under
+           (Base, Missing, Status);
+         if Status /= Stabbypossum_FS.Source_Missing then
+            return False;
+         end if;
+         Stabbypossum_FS.Write_Durable_New_Spool_File_Under
+           (Base, Join (Base, "outside-v2"), "invalid", Status);
+         if Status /= Stabbypossum_FS.Invalid_Path
+           or else not Clean_File (Source)
+           or else not Clean_File (Target)
+         then
+            return False;
+         end if;
+      end;
+      return True;
+   exception
+      when others =>
+         Stabbypossum_FS_Test_Hooks.Reset;
+         return False;
+   end Fault_Matrix_Test;
+
+   function Shared_Disk_Test (Base : String) return Boolean is
+      Generation : constant String := "1788361234567802-000";
+      Name : constant String :=
+        Stabbypossum_Spool_Helpers.V2_User_Partition ("phase-two-registry");
+      Due : constant V2_Timestamp := 1_788_361_234_569_000;
+      First_ID : constant String := "1788361234569000-001";
+      Fault_ID : constant String := "1788361234569001-001";
+      Logical_ID : constant String (1 .. 64) := (others => 'a');
+      First, Sibling : Partition_Handle;
+      Open_Result : Open_Status;
+      Publish_Result : Publish_Status;
+      Claim_Result : Claim_Status;
+      Transition_Result : Transition_Status;
+      Job : Physical_Job;
+   begin
+      --  Two handles on one partition share nothing but the disk: what
+      --  the first writes, the second reads there.
+      Open_Partition (Base, Name, Generation, First, Open_Result);
+      if Open_Result /= Partition_Opened then
+         return False;
+      end if;
+      if not Publish
+          (First, First_ID, Due, Stabbypossum_Spool_Helpers.V2_Validation,
+           Stabbypossum_Spool_Helpers.V2_Publish_Trusted_Ready,
+           "{""registry"":""ready""}", Job)
+        or else not Move
+          (First, Job, Stabbypossum_Spool_Helpers.V2_Validation,
+           Stabbypossum_Spool_Helpers.V2_Publish_Trusted_Ready, Due)
+        or else not Move
+          (First, Job, Stabbypossum_Spool_Helpers.V2_Ready,
+           Stabbypossum_Spool_Helpers.V2_Validate_Passed, Due)
+      then
+         return False;
+      end if;
+      Register_Logical_Publication
+        (First, Logical_ID, Stabbypossum_Spool_Helpers.V2_Logical_Live,
+         First_ID);
+
+      --  The second handle is a thread's: attached, nothing created.
+      Attach_Partition (Base, Name, Generation, Sibling, Open_Result);
+      if Open_Result /= Partition_Opened
+        or else Logical_Presence (Sibling, Logical_ID) /=
+          Stabbypossum_Spool_Helpers.V2_Logical_Live
+      then
+         return False;
+      end if;
+      Claim (Sibling, Stabbypossum_Spool_Helpers.V2_Ready, Due,
+             Claim_Result, Job);
+      if Claim_Result /= Control_Claimed
+        or else Queue_ID (Job) /= First_ID
+      then
+         return False;
+      end if;
+      Move_Claimed
+        (Sibling, Job, Stabbypossum_Spool_Helpers.V2_Delivered,
+         Stabbypossum_Spool_Helpers.V2_Delivery_Delivered, Due,
+         Transition_Result);
+      if Transition_Result /= Transition_Succeeded then
+         return False;
+      end if;
+      Register_Logical_Publication
+        (Sibling, Logical_ID, Stabbypossum_Spool_Helpers.V2_Logical_Absent,
+         First_ID);
+
+      --  A rename whose outcome the filesystem did not confirm is never
+      --  an uncertain answer: the disk says the control entered tmp, so
+      --  it was published, and both handles keep working.
+      Stabbypossum_FS_Test_Hooks.Arm
+        (Stabbypossum_FS_Test_Hooks.After_Rename, 2);
+      Publish_Control
+        (First, Fault_ID, Due + 1, Stabbypossum_Spool_Helpers.V2_Validation,
+         Stabbypossum_Spool_Helpers.V2_Publish_Trusted_Ready,
+         "{""registry"":""unconfirmed""}", Publish_Result);
+      Stabbypossum_FS_Test_Hooks.Reset;
+      return Publish_Result = Control_Published
+        and then Stabbypossum_FS.Exists
+          (Queue_Path (First, Stabbypossum_Spool_Helpers.V2_Tmp, Fault_ID, Due + 1))
+        and then Is_Open (First)
+        and then Is_Open (Sibling);
+   exception
+      when others =>
+         Stabbypossum_FS_Test_Hooks.Reset;
+         return False;
+   end Shared_Disk_Test;
+
+   --  What a stopped process leaves is put back at the next start: a
+   --  staging file is deleted, a payload that does not decode stops in
+   --  terminal, and a well formed one stays where it is.
+   function Startup_Repair_Test (Base : String) return Boolean is
+      Generation : constant String := "1788361234567803-000";
+      Name : constant String :=
+        Stabbypossum_Spool_Helpers.V2_User_Partition ("phase-two-repair");
+      Due : constant V2_Timestamp := 1_788_361_234_570_000;
+      Broken_ID : constant String := "1788361234570000-001";
+      Handle : Partition_Handle;
+      Open_Result : Open_Status;
+      Status : Stabbypossum_FS.Mutation_Status;
+      Broken : Unbounded_String;
+      Remnant : Unbounded_String;
+   begin
+      Open_Partition (Base, Name, Generation, Handle, Open_Result);
+      if Open_Result /= Partition_Opened
+        or else not Ensure_State_Leaf
+          (Handle, Stabbypossum_Spool_Helpers.V2_Scheduling, Due)
+      then
+         return False;
+      end if;
+      Broken := To_Unbounded_String
+        (Queue_Path (Handle, Stabbypossum_Spool_Helpers.V2_Scheduling,
+                     Broken_ID, Due));
+      Remnant := To_Unbounded_String
+        (Queue_Path (Handle, Stabbypossum_Spool_Helpers.V2_Tmp,
+                     "1788361234570001-001", Due) & ".new.tmp");
+      Stabbypossum_FS.Write_Durable_New_Spool_File_Under
+        (Base, To_String (Broken), "not a payload", Status);
+      if Status /= Stabbypossum_FS.Mutation_Succeeded
+        or else not Stabbypossum_FS.Write_Durable_Exact_Text_File_Under
+          (Base, To_String (Remnant), "half", Overwrite => False)
+      then
+         return False;
+      end if;
+
+      Normalize_Layout (Base, Generation, Due);
+
+      return not Stabbypossum_FS.Exists (To_String (Remnant))
+        and then not Stabbypossum_FS.Exists (To_String (Broken))
+        and then Stabbypossum_FS.Exists
+          (Queue_Path (Handle, Stabbypossum_Spool_Helpers.V2_Terminal,
+                       Broken_ID, Due));
+   exception
+      when others =>
+         return False;
+   end Startup_Repair_Test;
+
+   --  Without a lock of its own the spool is safe because no two writes
+   --  ever name one file: four tasks publish and move a hundred controls
+   --  in one partition at once, and race to create the same bucket.
+   --  Every control ends in ready, once, and no staging file is left.
+   function Concurrent_Test (Base : String) return Boolean is
+      Generation : constant String := "1788361234567804-000";
+      Name : constant String :=
+        Stabbypossum_Spool_Helpers.V2_User_Partition ("phase-two-concurrent");
+      Due : constant V2_Timestamp := 1_788_361_234_580_000;
+      Tasks : constant := 4;
+      Per_Task : constant := 25;
+      type Outcome_Array is array (1 .. Tasks) of Boolean;
+      Outcomes : Outcome_Array := [others => False];
+      Opened : Partition_Handle;
+      Open_Result : Open_Status;
+
+      task type Worker is
+         entry Start (Index : Positive);
+      end Worker;
+
+      task body Worker is
+         Me : Positive;
+         Handle : Partition_Handle;
+         Status : Open_Status;
+         Job : Physical_Job;
+         OK : Boolean := True;
+      begin
+         accept Start (Index : Positive) do
+            Me := Index;
+         end Start;
+         Attach_Partition (Base, Name, Generation, Handle, Status);
+         OK := Status = Partition_Opened;
+         for N in 1 .. Per_Task loop
+            exit when not OK;
+            declare
+               Sequence : constant Natural := (Me - 1) * Per_Task + N;
+               Hex : constant String := "0123456789ABCDEF";
+               ID : constant String :=
+                 "1788361234580000-"
+                 & Hex (Sequence / 256 mod 16 + 1)
+                 & Hex (Sequence / 16 mod 16 + 1)
+                 & Hex (Sequence mod 16 + 1);
+            begin
+               OK := Ensure_State_Leaf
+                   (Handle, Stabbypossum_Spool_Helpers.V2_Scheduling, Due)
+                 and then Publish
+                   (Handle, ID, Due, Stabbypossum_Spool_Helpers.V2_Validation,
+                    Stabbypossum_Spool_Helpers.V2_Publish_Trusted_Ready,
+                    "{""concurrent"":true}", Job)
+                 and then Move
+                   (Handle, Job, Stabbypossum_Spool_Helpers.V2_Validation,
+                    Stabbypossum_Spool_Helpers.V2_Publish_Trusted_Ready, Due)
+                 and then Move
+                   (Handle, Job, Stabbypossum_Spool_Helpers.V2_Ready,
+                    Stabbypossum_Spool_Helpers.V2_Validate_Passed, Due);
+            end;
+         end loop;
+         Outcomes (Me) := OK;
+      exception
+         when others =>
+            Outcomes (Me) := False;
+      end Worker;
+
+      Ready_Files : Natural := 0;
+      Staging_Files : Natural := 0;
+
+      procedure Count (Root : String) is
+         procedure Visit
+           (Path : String;
+            Entry_Name : String;
+            Kind : Stabbypossum_FS.Filesystem_Entry_Kind) is
+         begin
+            if Kind = Stabbypossum_FS_Helpers.Entry_Directory then
+               Count (Path);
+            elsif Entry_Name'Length > 4
+              and then Entry_Name (Entry_Name'Last - 3 .. Entry_Name'Last)
+                = ".tmp"
+            then
+               Staging_Files := Staging_Files + 1;
+            elsif Ada.Strings.Unbounded.Index
+              (To_Unbounded_String (Path), "/ready/") /= 0
+            then
+               Ready_Files := Ready_Files + 1;
+            end if;
+         end Visit;
+      begin
+         if not Stabbypossum_FS.Scan_Immediate_Entries_Under
+           (Root, Visit'Access)
+         then
+            Staging_Files := Staging_Files + 1;
+         end if;
+      end Count;
+   begin
+      Open_Partition (Base, Name, Generation, Opened, Open_Result);
+      if Open_Result /= Partition_Opened then
+         return False;
+      end if;
+      declare
+         Workers : array (1 .. Tasks) of Worker;
+      begin
+         for Index in Workers'Range loop
+            Workers (Index).Start (Index);
+         end loop;
+      end;
+      Count (To_String (Opened.Root));
+      return (for all OK of Outcomes => OK)
+        and then Ready_Files = Tasks * Per_Task
+        and then Staging_Files = 0;
+   exception
+      when others =>
+         return False;
+   end Concurrent_Test;
+
+   --  A step that gives a payload a new hour moves it to that minute's
+   --  bucket and leaves the envelope as it was: the tarpit holds a
+   --  payload due now until an hour later.  When that hour comes the
+   --  folder's thread takes it -- it is not stopped for its envelope
+   --  naming another minute.
+   function Bucket_Due_Test (Base : String) return Boolean is
+      Generation : constant String := "1788361234567805-000";
+      Name : constant String := "p-g";
+      Due : constant V2_Timestamp := 1_788_361_234_590_000;
+      Held : constant V2_Timestamp := Due + 3_600 * 1_000_000;
+      ID : constant String := "1788361234590000-001";
+      Handle : Partition_Handle;
+      Open_Result : Open_Status;
+      Payload : Unbounded_String;
+      Encoded : Stabbypossum_Spool_Envelope.V2.Envelope_Status;
+      Job : Physical_Job;
+      Claim_Result : Claim_Status;
+   begin
+      Open_Partition (Base, Name, Generation, Handle, Open_Result);
+      if Open_Result /= Partition_Opened then
+         return False;
+      end if;
+      Stabbypossum_Spool_Envelope.V2.Encode_Canonical
+        (State                 => Stabbypossum_Spool_Helpers.V2_Tmp,
+         Queue_ID              => ID,
+         Logical_ID            => "",
+         Scope                 => Stabbypossum_Spool_Envelope_Helpers.Global_Scope,
+         Kind                  =>
+           Stabbypossum_Spool_Envelope_Helpers.RSS_Hashtag_Poll_Job,
+         UID                   => "",
+         Source                => Stabbypossum_Spool_Envelope_Helpers.Internal_Source,
+         Verified_Key_ID       => "",
+         Created_Us            => Due,
+         Due_Us                => Due,
+         Retry_Count           => 0,
+         Sanitization_Attempts => 0,
+         Last_Result           => Stabbypossum_Sanitization_Helpers.Result_None,
+         Data                  => Stabbypossum_JSON.Create_Object,
+         Payload               => Payload,
+         Status                => Encoded);
+      if Encoded /= Stabbypossum_Spool_Envelope.V2.Envelope_OK
+        or else not Publish
+          (Handle, ID, Due, Stabbypossum_Spool_Helpers.V2_Tarpit,
+           Stabbypossum_Spool_Helpers.V2_Route_Tarpit, To_String (Payload), Job)
+        or else not Move
+          (Handle, Job, Stabbypossum_Spool_Helpers.V2_Tarpit,
+           Stabbypossum_Spool_Helpers.V2_Route_Tarpit, Held)
+      then
+         return False;
+      end if;
+
+      Claim (Handle, Stabbypossum_Spool_Helpers.V2_Tarpit, Held + 1_000_000,
+             Claim_Result, Job);
+      return Claim_Result = Control_Claimed
+        and then Queue_ID (Job) = ID
+        and then Stabbypossum_FS.Exists
+          (Queue_Path (Handle, Stabbypossum_Spool_Helpers.V2_Tarpit, ID, Held));
+   exception
+      when others =>
+         return False;
+   end Bucket_Due_Test;
+
+   function Run_Phase_Two_Selftest (Base : String) return Boolean is
+   begin
+      return Lifecycle_Test (Base)
+        and then Fault_Matrix_Test (Base)
+        and then Shared_Disk_Test (Base)
+        and then Startup_Repair_Test (Base)
+        and then Concurrent_Test (Base)
+        and then Bucket_Due_Test (Base);
+   exception
+      when others =>
+         Stabbypossum_FS_Test_Hooks.Reset;
+         return False;
+   end Run_Phase_Two_Selftest;
+end Stabbypossum_Spool_IO.V2;

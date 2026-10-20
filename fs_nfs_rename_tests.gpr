@@ -1,0 +1,5 @@
+project FS_NFS_Rename_Tests extends "fs_probe_tests.gpr" is
+   for Object_Dir use "obj/fs-nfs-rename";
+   for Exec_Dir use "bin";
+   for Main use ("stabbypossum_fs_nfs_rename_selftest.adb");
+end FS_NFS_Rename_Tests;

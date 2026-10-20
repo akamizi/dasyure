@@ -1,0 +1,39 @@
+with "keystoreada.gpr";
+with "json.gpr";
+-- Full application build without AWS or GNATCOLL projects.
+project Application_Cutover is
+   for Languages use ("Ada", "C");
+   for Source_Dirs use
+     (".", "../app", "../http", "../activitypub", "../storage", "../ui",
+      "../security", "../helpers", "../feeds", "../../spark");
+   for Excluded_Source_Files use
+     ("native_json.ads", "native_json.adb", "native_json_values.ads",
+      "native_json_values.adb", "json_limits.ads", "json_limits.adb",
+      "jansson_bridge.c");
+   for Object_Dir use "../../obj/native-application-cutover";
+   for Exec_Dir use "../../bin/native-application-cutover";
+   for Main use ("stabbypossum.adb");
+   package Naming is
+      for Body ("Stabbypossum_Queue.Process_Input_Message") use "stabbypossum_queue_inbound.adb";
+      for Body ("Stabbypossum_Queue.Process_Queue_Item") use "stabbypossum_queue_worker.adb";
+      for Body ("Stabbypossum_Queue.Msg_Note") use "stabbypossum_queue_rendering.adb";
+      for Body ("Stabbypossum_Queue.Timeline_Request_Canonical") use "stabbypossum_queue_timeline.adb";
+      for Body ("Stabbypossum_Queue.Federated_Object") use "stabbypossum_queue_projection.adb";
+      for Body ("Stabbypossum_Queue.Process_User_Message") use "stabbypossum_queue_messages.adb";
+      for Body ("Stabbypossum_Queue.Post_Message_To_Actor") use "stabbypossum_queue_delivery.adb";
+      for Body ("Stabbypossum_Queue.Migrate_Account") use "stabbypossum_queue_social_graph.adb";
+   end Naming;
+   package Compiler is
+      for Default_Switches ("Ada") use ("-gnat2022", "-gnata", "-g");
+      for Default_Switches ("C") use
+        ("-std=c11", "-Wall", "-Wextra", "-Werror",
+         "-I" & external ("MHD_INCLUDE", "/usr/include"));
+   end Compiler;
+   package Linker is
+      for Default_Switches ("Ada") use
+        ("-no-pie", "-L" & external ("MHD_LIB", "/usr/lib/x86_64-linux-gnu"), "-lmicrohttpd",
+         "-lcrypto", "-lssl", "-lz", "-lcurl", "-l:libjansson.so.4", "-lpthread",
+         external ("MAGICK_WAND_LINK", "-l:libMagickWand-6.Q16.so.6"),
+         external ("MAGICK_CORE_LINK", "-l:libMagickCore-6.Q16.so.6"));
+   end Linker;
+end Application_Cutover;

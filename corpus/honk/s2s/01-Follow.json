@@ -1,0 +1,25 @@
+{
+ "t": 1789474220.5898151,
+ "path": "/inbox/alice",
+ "headers": {
+  "host": "localhost.localdomain:36135",
+  "user-agent": "honksnonk/5.0; honk.localhost.localdomain",
+  "content-length": "375",
+  "content-type": "application/ld+json; profile=\"https://www.w3.org/ns/activitystreams\"",
+  "date": "Tue, 15 Sep 2026 12:10:20 GMT",
+  "digest": "SHA-256=K0s932SPaD/WtGDNHPT/uWKWy8FUI3up9hZFTpipRn8=",
+  "signature": "keyId=\"https://honk.localhost.localdomain/u/carol#key\",algorithm=\"rsa-sha256\",headers=\"(request-target) date host content-type digest\",signature=\"JUDOhSRRxID3tHxCz/8IZBtMrGBACI/MTIdNykfGRf0Mj7uQqtC+hk7nRdrz/PZ/BCAfhCsjH7RB2ThTFruasszdPmYfIM1BSxkCB1wUc9VrFRxoZCDdp7lnwbFMv3px0Y0fnHgp7gv19IhN0NNyqHYseqrx4kS+nnYAfsDOz6B3GFLTbUDtqjEhUyHZO8pl/mv84Hvvk8yETfvCR12ZFllJyHTU3v7QZQvFWmFBds06v26KlOXX2CutdViGPQr9sREYhXw0LQANMg2xKuYxJlI7gkkZSVrc50grrYHPCfhwquC8y05AMB6Q3hjCnMBgxAM5NB94nSx3o5PgK+0qLg==\"",
+  "accept-encoding": "gzip"
+ },
+ "activity": {
+  "@context": "https://www.w3.org/ns/activitystreams",
+  "actor": "https://honk.localhost.localdomain/u/carol",
+  "id": "https://honk.localhost.localdomain/u/carol/sub/225m8y9kXW2lKMw9bL",
+  "object": "https://localhost.localdomain:36135/actors/alice",
+  "published": "2026-09-15T12:10:20Z",
+  "to": "https://localhost.localdomain:36135/actors/alice",
+  "type": "Follow"
+ },
+ "signature": "ok-host-without-port",
+ "raw": "{\n  \"@context\": \"https://www.w3.org/ns/activitystreams\",\n  \"actor\": \"https://honk.localhost.localdomain/u/carol\",\n  \"id\": \"https://honk.localhost.localdomain/u/carol/sub/225m8y9kXW2lKMw9bL\",\n  \"object\": \"https://localhost.localdomain:36135/actors/alice\",\n  \"published\": \"2026-09-15T12:10:20Z\",\n  \"to\": \"https://localhost.localdomain:36135/actors/alice\",\n  \"type\": \"Follow\"\n}\n"
+}

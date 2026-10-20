@@ -1,0 +1,80 @@
+version: "3.8"
+
+services:
+  stabbypossum:
+    image: loweel/stabbypossum:latest
+    environment:
+      STABBYPOSSUM_BASEDIR: /var/lib/stabbypossum/data
+      STABBYPOSSUM_CONFIG: /etc/stabbypossum/server.json
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+    volumes:
+      - type: volume
+        source: stabbypossum-data
+        target: /var/lib/stabbypossum
+      - type: volume
+        source: stabbypossum-config
+        target: /etc/stabbypossum
+        read_only: true
+    networks:
+      - stabbypossum
+      - traefik_public
+    user: "10001:10001"
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    healthcheck:
+      test:
+        - CMD
+        - stabbypossum
+        - state
+        - /var/lib/stabbypossum/data
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      replicas: 1
+      labels:
+        - "traefik.enable=true"
+        - "traefik.docker.network=traefik_public"
+        - "traefik.http.routers.stabbypossum.rule=Host(`social.example.com`)"
+        - "traefik.http.routers.stabbypossum.entrypoints=web"
+        - "traefik.http.routers.stabbypossum.service=stabbypossum-svc"
+        - "traefik.http.services.stabbypossum-svc.loadbalancer.server.port=8001"
+      placement:
+        constraints:
+          - node.labels.stabbypossum == true
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 5
+        window: 60s
+      update_config:
+        parallelism: 1
+        order: stop-first
+        failure_action: rollback
+
+networks:
+  stabbypossum:
+    driver: overlay
+  traefik_public:
+    external: true
+
+volumes:
+  stabbypossum-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /srv/stabbypossum/data
+  stabbypossum-config:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /srv/stabbypossum/config

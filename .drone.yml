@@ -1,0 +1,273 @@
+# SPDX-FileCopyrightText: Uriel Fanelli <uriel@keinpfusch.net>
+# SPDX-License-Identifier: EUPL-1.2
+
+kind: pipeline
+type: docker
+name: amd64
+
+platform:
+  os: linux
+  arch: amd64
+
+node:
+  builder: amd64-native
+
+trigger:
+  event:
+    - push
+    - custom
+    - tag
+  ref:
+    - refs/heads/master
+    - refs/tags/**
+
+steps:
+  # The builder holds every third-party download; it is built once per
+  # tag, so a host that is down only blocks the day a new tag is made.
+  - name: bootstrap-builder-amd64
+    image: docker:27-cli
+    environment:
+      DOCKER_USERNAME:
+        from_secret: DOCKER_USERNAME
+      DOCKER_TOKEN:
+        from_secret: DOCKER_TOKEN
+    volumes:
+      - name: docker-sock
+        path: /var/run/docker.sock
+    commands:
+      - echo "$DOCKER_TOKEN" | docker login -u "$DOCKER_USERNAME" --password-stdin
+      - |
+        if docker pull loweel/stabbypossum-builder:app-v2-amd64; then
+          echo "AMD64 builder already available"
+        else
+          docker build -f Dockerfile.builder.amd64 -t loweel/stabbypossum-builder:app-v2-amd64 .
+          docker push loweel/stabbypossum-builder:app-v2-amd64
+        fi
+      - |
+        if docker pull loweel/stabbypossum-builder:spark-v1-amd64; then
+          echo "SPARK builder already available"
+        else
+          docker build -f Dockerfile.builder.spark -t loweel/stabbypossum-builder:spark-v1-amd64 .
+          docker push loweel/stabbypossum-builder:spark-v1-amd64
+        fi
+
+  - name: spark-and-build-amd64
+    image: docker:27-cli
+    volumes:
+      - name: docker-sock
+        path: /var/run/docker.sock
+    commands:
+      - docker build -f Dockerfile.spark -t stabbypossum:spark-check-amd64 .
+      - docker build --build-arg STABBYPOSSUM_BUILD="$DRONE_COMMIT_SHA" -f Dockerfile.amd64 -t "loweel/stabbypossum:${DRONE_COMMIT_SHA}-amd64" -t loweel/stabbypossum:latest .
+
+  - name: push-dockerhub
+    image: docker:27-cli
+    environment:
+      DOCKER_USERNAME:
+        from_secret: DOCKER_USERNAME
+      DOCKER_TOKEN:
+        from_secret: DOCKER_TOKEN
+    volumes:
+      - name: docker-sock
+        path: /var/run/docker.sock
+    commands:
+      - echo "$DOCKER_TOKEN" | docker login -u "$DOCKER_USERNAME" --password-stdin
+      - docker push "loweel/stabbypossum:${DRONE_COMMIT_SHA}-amd64"
+      - docker push loweel/stabbypossum:latest
+
+  - name: restart-swarm
+    image: docker:27-cli
+    volumes:
+      - name: docker-sock
+        path: /var/run/docker.sock
+    commands:
+      # Take the service down, put the new image in, bring it back up.
+      # "service update --force" alone waits for the running tasks to
+      # converge, so when nothing is running it has nothing to converge on
+      # and the deploy fails exactly when it is most needed.  Detached
+      # steps do the work; the loop below is what reports the outcome.
+      - docker service update --detach=true --replicas 0 stabbypossum_stabbypossum || echo "not replicated, skipping scale down"
+      - docker service update --detach=true --update-failure-action continue --image loweel/stabbypossum:latest stabbypossum_stabbypossum
+      - docker service update --detach=true --replicas 1 stabbypossum_stabbypossum || docker service update --detach=true --force stabbypossum_stabbypossum
+      - |
+        state=""
+        for i in $(seq 1 60); do
+          state="$(docker service ps --format '{{.CurrentState}}' --filter desired-state=running stabbypossum_stabbypossum | head -1)"
+          case "$state" in Running*) echo "service is up: $state"; exit 0 ;; esac
+          sleep 2
+        done
+        echo "service did not reach Running within 120s; last state: $state"
+        docker service ps --no-trunc stabbypossum_stabbypossum | head -5
+        exit 1
+
+  - name: notify-email
+    image: drillster/drone-email
+    failure: ignore
+    when:
+      status:
+        - success
+        - failure
+    settings:
+      host:
+        from_secret: SMTP_HOST
+      port:
+        from_secret: SMTP_PORT
+      username:
+        from_secret: SMTP_USERNAME
+      password:
+        from_secret: SMTP_PASSWORD
+      from:
+        from_secret: SMTP_FROM
+      recipients:
+        from_secret: SMTP_TO
+      recipients_only: true
+      subject: >
+        [{{ build.status }}] stabbypossum AMD64 #{{ build.number }}
+      body: >
+        Result: {{ build.status }}
+
+        Commit: {{ build.commit }}
+
+        Branch: {{ build.branch }}
+
+        Build log: {{ build.link }}
+
+volumes:
+  - name: docker-sock
+    host:
+      path: /var/run/docker.sock
+
+---
+kind: pipeline
+type: docker
+name: arm64-daily
+
+platform:
+  os: linux
+  arch: arm64
+
+node:
+  builder: arm64-native
+
+trigger:
+  event:
+    - cron
+  cron:
+    - arm64-daily
+  ref:
+    - refs/heads/master
+
+steps:
+  - name: bootstrap-builder-arm64
+    image: docker:27-cli
+    environment:
+      DOCKER_USERNAME:
+        from_secret: DOCKER_USERNAME
+      DOCKER_TOKEN:
+        from_secret: DOCKER_TOKEN
+    volumes:
+      - name: docker-sock
+        path: /var/run/docker.sock
+    commands:
+      - echo "$DOCKER_TOKEN" | docker login -u "$DOCKER_USERNAME" --password-stdin
+      - |
+        if docker pull loweel/stabbypossum-builder:app-v2-arm64; then
+          echo "ARM64 builder already available"
+        else
+          docker build -f Dockerfile.builder.arm64 -t loweel/stabbypossum-builder:app-v2-arm64 .
+          docker push loweel/stabbypossum-builder:app-v2-arm64
+        fi
+
+  - name: build-and-test-arm64
+    image: docker:27-cli
+    volumes:
+      - name: docker-sock
+        path: /var/run/docker.sock
+    commands:
+      - docker build --build-arg STABBYPOSSUM_BUILD="$DRONE_COMMIT_SHA" -f Dockerfile.arm64 -t "loweel/stabbypossum:${DRONE_COMMIT_SHA}-arm64" .
+      - docker run --rm "loweel/stabbypossum:${DRONE_COMMIT_SHA}-arm64" --version
+
+  - name: push-arm64-and-manifest
+    image: docker:27-cli
+    environment:
+      DOCKER_USERNAME:
+        from_secret: DOCKER_USERNAME
+      DOCKER_TOKEN:
+        from_secret: DOCKER_TOKEN
+    volumes:
+      - name: docker-sock
+        path: /var/run/docker.sock
+    commands:
+      - echo "$DOCKER_TOKEN" | docker login -u "$DOCKER_USERNAME" --password-stdin
+      - docker manifest inspect "loweel/stabbypossum:${DRONE_COMMIT_SHA}-amd64" >/dev/null
+      - docker push "loweel/stabbypossum:${DRONE_COMMIT_SHA}-arm64"
+      - docker manifest create "loweel/stabbypossum:${DRONE_COMMIT_SHA}" "loweel/stabbypossum:${DRONE_COMMIT_SHA}-amd64" "loweel/stabbypossum:${DRONE_COMMIT_SHA}-arm64"
+      - docker manifest push --purge "loweel/stabbypossum:${DRONE_COMMIT_SHA}"
+      - docker manifest create loweel/stabbypossum:latest "loweel/stabbypossum:${DRONE_COMMIT_SHA}-amd64" "loweel/stabbypossum:${DRONE_COMMIT_SHA}-arm64"
+      - docker manifest push --purge loweel/stabbypossum:latest
+      - |
+        manifest="$(docker manifest inspect loweel/stabbypossum:latest)"
+        echo "$manifest" | grep -q '"architecture": "amd64"'
+        echo "$manifest" | grep -q '"architecture": "arm64"'
+
+  - name: restart-swarm
+    image: docker:27-cli
+    volumes:
+      - name: docker-sock
+        path: /var/run/docker.sock
+    commands:
+      # Take the service down, put the new image in, bring it back up.
+      # "service update --force" alone waits for the running tasks to
+      # converge, so when nothing is running it has nothing to converge on
+      # and the deploy fails exactly when it is most needed.  Detached
+      # steps do the work; the loop below is what reports the outcome.
+      - docker service update --detach=true --replicas 0 stabbypossum_stabbypossum || echo "not replicated, skipping scale down"
+      - docker service update --detach=true --update-failure-action continue --image loweel/stabbypossum:latest stabbypossum_stabbypossum
+      - docker service update --detach=true --replicas 1 stabbypossum_stabbypossum || docker service update --detach=true --force stabbypossum_stabbypossum
+      - |
+        state=""
+        for i in $(seq 1 60); do
+          state="$(docker service ps --format '{{.CurrentState}}' --filter desired-state=running stabbypossum_stabbypossum | head -1)"
+          case "$state" in Running*) echo "service is up: $state"; exit 0 ;; esac
+          sleep 2
+        done
+        echo "service did not reach Running within 120s; last state: $state"
+        docker service ps --no-trunc stabbypossum_stabbypossum | head -5
+        exit 1
+
+  - name: notify-email
+    image: drillster/drone-email
+    failure: ignore
+    when:
+      status:
+        - success
+        - failure
+    settings:
+      host:
+        from_secret: SMTP_HOST
+      port:
+        from_secret: SMTP_PORT
+      username:
+        from_secret: SMTP_USERNAME
+      password:
+        from_secret: SMTP_PASSWORD
+      from:
+        from_secret: SMTP_FROM
+      recipients:
+        from_secret: SMTP_TO
+      recipients_only: true
+      subject: >
+        [{{ build.status }}] stabbypossum ARM64 #{{ build.number }}
+      body: >
+        Result: {{ build.status }}
+
+        Commit: {{ build.commit }}
+
+        Branch: {{ build.branch }}
+
+        Build log: {{ build.link }}
+
+volumes:
+  - name: docker-sock
+    host:
+      path: /var/run/docker.sock

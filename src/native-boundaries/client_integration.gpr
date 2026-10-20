@@ -1,0 +1,22 @@
+project Client_Integration extends "server.gpr" is
+   for Source_Dirs use (".", "../helpers", "../app", "../feeds", "../../spark");
+   for Source_Files use Server'Source_Files &
+     ("client_fixture.adb", "client_fixture_handler.ads", "client_fixture_handler.adb",
+      "native_http_client.ads", "native_http_client.adb", "curl_bridge.c",
+      "http_limits.ads", "http_limits.adb",
+      "native_http_fetch.ads", "native_http_fetch.adb",
+      "native_http_xml.ads", "native_http_xml.adb",
+      "stabbypossum_feed_parser.ads", "stabbypossum_feed_parser.adb",
+      "stabbypossum_feed_helpers.ads", "stabbypossum_feed_helpers.adb",
+      "stabbypossum_escaping_helpers.ads", "stabbypossum_escaping_helpers.adb",
+      "stabbypossum_http_out_helpers.ads", "stabbypossum_http_out_helpers.adb",
+      "stabbypossum_ip_safety_helpers.ads", "stabbypossum_ip_safety_helpers.adb");
+   for Object_Dir use "../../obj/native-client-integration";
+   for Exec_Dir use "../../bin";
+   for Main use ("client_fixture.adb");
+   package Linker is
+      for Default_Switches ("Ada") use
+        ("-L" & external ("MHD_LIB", "/usr/lib/x86_64-linux-gnu"),
+         "-lmicrohttpd", "-lcurl", "-lpthread");
+   end Linker;
+end Client_Integration;

@@ -1,0 +1,22 @@
+name = "stabbypossum"
+description = "Tiny and safe ActivityPub server inspired by snac2, written in Ada"
+version = "1.0.0"
+
+authors = ["Uriel Fanelli"]
+maintainers = ["Uriel Fanelli <uriel@keinpfusch.net>"]
+maintainers-logins = ["github-username"]
+
+executables = ["stabbypossum"]
+
+[environment]
+[environment.SOCKET]
+set = "openssl"
+
+[environment.SSL_DYNAMIC]
+set = "false"
+
+[[depends-on]]
+keystoreada = "^1.3.3"
+
+[[depends-on]]
+utilada = "=2.5.0"

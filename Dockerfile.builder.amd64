@@ -1,0 +1,125 @@
+# syntax=docker/dockerfile:1
+
+# Everything the application build would otherwise fetch from the
+# internet: the toolchain, the Debian packages, the C libraries built
+# static for the minima (each tarball checked against its sha256), and
+# the Alire crates of alire.lock.  An application build then needs
+# Docker Hub and nothing else; a third-party host that is down only
+# matters on the day the builder itself is rebuilt.  Bump the tag
+# (app-vN) whenever this file or alire.lock changes.
+
+FROM debian:12
+
+ARG ALIRE_VERSION=2.1.1
+ENV DEBIAN_FRONTEND=noninteractive \
+    SOCKET=openssl \
+    SSL_DYNAMIC=false \
+    TARGET=x86_64-linux-gnu \
+    PREFIX=/opt/static \
+    PKG_CONFIG_PATH=/opt/static/lib/pkgconfig \
+    GIT_CONFIG_COUNT=1 \
+    GIT_CONFIG_KEY_0=http.version \
+    GIT_CONFIG_VALUE_0=HTTP/1.1
+
+RUN test "$(uname -m)" = "x86_64"
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates curl gcc gnat gprbuild make unzip xz-utils git file \
+      build-essential cmake pkg-config \
+      libmagickwand-6.q16-6 libmagickwand-6.q16-dev \
+      libjansson-dev libmicrohttpd-dev libcurl4-openssl-dev libxml2-dev \
+      libcmark-gfm-dev libcmark-gfm-extensions-dev \
+      libssl-dev zlib1g-dev libpng-dev libjpeg62-turbo-dev libwebp-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 \
+      "https://github.com/alire-project/alire/releases/download/v${ALIRE_VERSION}/alr-${ALIRE_VERSION}-bin-x86_64-linux.zip" \
+      -o /tmp/alire.zip \
+ && unzip -q /tmp/alire.zip -d /tmp/alire \
+ && install -m 0755 /tmp/alire/bin/alr /usr/local/bin/alr \
+ && rm -rf /tmp/alire /tmp/alire.zip
+
+RUN alr -n --force toolchain --select gnat_external gprbuild --disable-assistant \
+ && alr --version \
+ && alr toolchain
+
+WORKDIR /tmp/deps
+
+# What the distribution ships only as shared libraries is built static,
+# cut to what Stabbypossum uses.  curl: HTTP and HTTPS over OpenSSL, the CA
+# bundle where the minima keeps it.
+RUN curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o curl.tar.xz \
+      https://curl.se/download/curl-8.10.1.tar.xz \
+ && echo "73a4b0e99596a09fa5924a4fb7e4b995a85fda0d18a2c02ab9cf134bebce04ee  curl.tar.xz" | sha256sum -c - \
+ && tar xJf curl.tar.xz \
+ && cd curl-8.10.1 \
+ && CFLAGS="-O2 -fPIC" ./configure --prefix=$PREFIX --disable-shared --enable-static \
+      --with-openssl --with-ca-bundle=/etc/ssl/certs/ca-certificates.crt \
+      --disable-ldap --disable-ldaps --disable-rtsp --disable-dict --disable-telnet \
+      --disable-tftp --disable-pop3 --disable-imap --disable-smtp --disable-gopher \
+      --disable-mqtt --disable-manual --disable-docs \
+      --without-libpsl --without-libidn2 --without-nghttp2 --without-brotli \
+      --without-zstd --without-libssh2 --without-librtmp --without-gssapi \
+ && make -j"$(nproc)" install
+
+# libmicrohttpd: plain HTTP, TLS ends at the proxy.
+RUN curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o mhd.tar.gz \
+      https://ftp.gnu.org/gnu/libmicrohttpd/libmicrohttpd-1.0.1.tar.gz \
+ && echo "a89e09fc9b4de34dde19f4fcb4faaa1ce10299b9908db1132bbfa1de47882b94  mhd.tar.gz" | sha256sum -c - \
+ && tar xzf mhd.tar.gz \
+ && cd libmicrohttpd-1.0.1 \
+ && CFLAGS="-O2 -fPIC" ./configure --prefix=$PREFIX --disable-shared --enable-static \
+      --disable-https --disable-doc --disable-examples --disable-tools \
+ && make -j"$(nproc)" install
+
+# libxml2: no ICU, no LZMA.
+RUN curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o libxml2.tar.xz \
+      https://download.gnome.org/sources/libxml2/2.9/libxml2-2.9.14.tar.xz \
+ && echo "60d74a257d1ccec0475e749cba2f21559e48139efba6ff28224357c7c798dfee  libxml2.tar.xz" | sha256sum -c - \
+ && tar xJf libxml2.tar.xz \
+ && cd libxml2-2.9.14 \
+ && CFLAGS="-O2 -fPIC" ./configure --prefix=$PREFIX --disable-shared --enable-static \
+      --without-python --without-icu --without-lzma --with-zlib \
+ && make -j"$(nproc)" install
+
+# cmark-gfm and its extensions.  The installed extensions header includes
+# the build's config.h, which upstream forgets to install.
+RUN curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o cmark.tar.gz \
+      https://github.com/github/cmark-gfm/archive/refs/tags/0.29.0.gfm.6.tar.gz \
+ && echo "b17d86164c0822b5db3818780b44cb130ff30e9c6ec6a64f199b6d142684dba0  cmark.tar.gz" | sha256sum -c - \
+ && tar xzf cmark.tar.gz \
+ && cmake -S cmark-gfm-0.29.0.gfm.6 -B cmark-build -DCMAKE_INSTALL_PREFIX=$PREFIX \
+      -DCMAKE_BUILD_TYPE=Release -DCMARK_SHARED=OFF -DCMARK_STATIC=ON -DCMARK_TESTS=OFF \
+      -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+ && cmake --build cmark-build -j"$(nproc)" --target install \
+ && cp cmark-build/src/config.h $PREFIX/include/config.h
+
+# ImageMagick 6 only pings an image for its format and size: no modules,
+# no X, no OpenMP, and no coders beyond PNG, JPEG and WebP (GIF is built in).
+RUN curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o imagemagick.tar.gz \
+      https://github.com/ImageMagick/ImageMagick6/archive/refs/tags/6.9.13-17.tar.gz \
+ && echo "e47682c10a730304fd78d3497314581c0bdc9bffe6d103201beca7b2e1d5d086  imagemagick.tar.gz" | sha256sum -c - \
+ && tar xzf imagemagick.tar.gz \
+ && cd ImageMagick6-6.9.13-17 \
+ && CFLAGS="-O2 -fPIC" ./configure --prefix=$PREFIX --disable-shared --enable-static \
+      --without-modules --with-quantum-depth=16 --disable-hdri --disable-openmp \
+      --disable-opencl --without-x --without-magick-plus-plus --without-perl \
+      --without-bzlib --without-lzma --without-zstd --without-xml --without-fontconfig \
+      --without-freetype --without-lcms --without-lqr --without-fftw --without-tiff \
+      --without-openexr --without-djvu --without-gvc --without-heic --without-jbig \
+      --without-openjp2 --without-raw --without-wmf --without-pango --without-rsvg \
+      --without-gslib --without-dps --without-fpx --without-raqm --without-jxl \
+      --without-zip --without-ltdl --with-png --with-jpeg --with-webp --with-zlib \
+ && make -j"$(nproc)" install
+
+WORKDIR /src
+COPY . .
+
+# Warm all Alire dependencies, then discard application sources and objects.
+# The consumer image inherits only the compiled dependency tree under alire/.
+RUN GIT_CONFIG_COUNT=1 \
+    GIT_CONFIG_KEY_0=http.version \
+    GIT_CONFIG_VALUE_0=HTTP/1.1 \
+    alr -n build --release -- -j"$(nproc)" \
+ && find /src -mindepth 1 -maxdepth 1 ! -name alire -exec rm -rf {} +

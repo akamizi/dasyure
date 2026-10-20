@@ -1,0 +1,34 @@
+{
+ "t": 1789474345.4497428,
+ "path": "/inbox",
+ "headers": {
+  "host": "localhost.localdomain:57077",
+  "accept": "*/*",
+  "content-type": "application/activity+json",
+  "date": "Tue, 15 Sep 2026 12:12:25 GMT",
+  "signature": "keyId=\"https://snac.localhost.localdomain/alice#main-key\",algorithm=\"rsa-sha256\",headers=\"(request-target) host digest date\",signature=\"WekpaLCUwvqApiGhztBWp8/aCWOvUkJ7QrP5aWD7uk1XNOBuVvhh0c0rDhoyfLQ4cJJqa68AAUYPvdFaa+ejiTdUg+aSM9mRdH8187RzIubOLOlsuoKGrDKfIPVFA0mPUZ9ov3jdXnIZ4DY5G1xWTL+Z+3kT6/4az56jR86r9A6Ta2MqbshSODkr414GYbXfEBA3hYYMm2GvqCVx7kvQO5OzB3Xq+V8lFl+vAaaxQytwkuGpIxiSYUsTkYGl84nWZYETOcJ86qXVQoSYsrb0kbXAL1nYK0JWpQZr89XRLfk3chxPceLmuXCExDWcs1fjYOMie2hgit2mmVR3kBK1uA==\"",
+  "digest": "SHA-256=Qd86abRbixadrUZGB6sQpmSrY9yqOFgWprRhjRRNmgc=",
+  "user-agent": "snac/2.94; +https://snac.localhost.localdomain/",
+  "content-length": "721"
+ },
+ "activity": {
+  "@context": "https://www.w3.org/ns/activitystreams",
+  "type": "Accept",
+  "id": "https://snac.localhost.localdomain/alice/d/1789474345.379029/Accept",
+  "actor": "https://snac.localhost.localdomain/alice",
+  "object": {
+   "@context": "https://www.w3.org/ns/activitystreams",
+   "id": "https://localhost.localdomain:57077/activities/follow-1789474342952330279",
+   "type": "Follow",
+   "actor": "https://localhost.localdomain:57077/actors/alice",
+   "object": "https://snac.localhost.localdomain/alice",
+   "to": [
+    "https://snac.localhost.localdomain/alice"
+   ],
+   "cc": []
+  },
+  "to": "https://localhost.localdomain:57077/actors/alice"
+ },
+ "signature": "ok",
+ "raw": "{\n    \"@context\": \"https://www.w3.org/ns/activitystreams\",\n    \"type\": \"Accept\",\n    \"id\": \"https://snac.localhost.localdomain/alice/d/1789474345.379029/Accept\",\n    \"actor\": \"https://snac.localhost.localdomain/alice\",\n    \"object\": {\n        \"@context\": \"https://www.w3.org/ns/activitystreams\",\n        \"id\": \"https://localhost.localdomain:57077/activities/follow-1789474342952330279\",\n        \"type\": \"Follow\",\n        \"actor\": \"https://localhost.localdomain:57077/actors/alice\",\n        \"object\": \"https://snac.localhost.localdomain/alice\",\n        \"to\": [\n            \"https://snac.localhost.localdomain/alice\"\n        ],\n        \"cc\": [\n        ]\n    },\n    \"to\": \"https://localhost.localdomain:57077/actors/alice\"\n}"
+}

@@ -1,0 +1,8 @@
+dependency:keystoreada=1.3.3=790f4d83155fea924ffada49942ef7560d1fcb37cd9800e9332eccdbf3d491e6
+dependency:utilada=2.5.0=b9e4b201dd9ac26bfcf732290ae0f57883c3a3c14e1ba94f514f18a09aa63fe9
+environment:SOCKET=openssl
+environment:SSL_DYNAMIC=false
+external:LIBRARY_TYPE=default
+external:STABBYPOSSUM_LIBRARY_TYPE=default
+profile:stabbypossum=DEVELOPMENT
+switches:stabbypossum=-Og,-fdata-sections,-ffunction-sections,-g,-gnatVa,-gnatW8,-gnatw.X,-gnatwa,-gnaty-d,-gnaty3,-gnatyA,-gnatyB,-gnatyI,-gnatyO,-gnatyS,-gnatya,-gnatyb,-gnatyc,-gnatye,-gnatyf,-gnatyh,-gnatyi,-gnatyk,-gnatyl,-gnatym,-gnatyn,-gnatyp,-gnatyr,-gnatyt,-gnatyu,-gnatyx

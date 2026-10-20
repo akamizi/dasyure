@@ -1,0 +1,74 @@
+{
+ "t": 1789474322.3691819,
+ "path": "/inbox",
+ "headers": {
+  "host": "localhost.localdomain:40817",
+  "user-agent": "gotosocial/0.22.1+git-fdff42b (+https://gts.localhost.localdomain)",
+  "content-length": "1847",
+  "accept-charset": "utf-8",
+  "accept-encoding": "zstd,gzip",
+  "content-type": "application/ld+json; profile=\"https://www.w3.org/ns/activitystreams\"",
+  "date": "Tue, 15 Sep 2026 12:12:02 GMT",
+  "digest": "SHA-256=D/lD3Ey8S+I0RSeekcgp6Jtv4pHfQv9YiAL0urmlSS0=",
+  "signature": "keyId=\"https://gts.localhost.localdomain/users/alice/main-key\",algorithm=\"hs2019\",headers=\"(request-target) host date digest\",signature=\"CERUydn+kAiJwUphjhbFmCMQEDzlnsIeDh3EMy2GAUCds7QpBY+CQuhfVNSN1RVO44HGxzTOfAmHQqt97WrGjW4e6wqzd2Ey8q+cVOSfzVzO4nC256QvCnfd4Yxj35TKpselz5ffJyj9ymAGiLSi4nYZN9wQyu0rgiHPp/XeBaPd/Ah/SKuBU9hPMHy/iOhGCil57lr/y6/pSSNzMajUlQS9XcQuW6hO7yg9rvI9AD4EgbIQbSMcH8OdNf/goMrsdGd1dO6D/ls/3rf5DB2oWz38xsGvyLH52SFFRRwS7N6r4iDBrh/9+vN23Ho4NlZAkBg9yiaM6Rm3ZS5jkcU28Q==\""
+ },
+ "activity": {
+  "@context": [
+   "https://gotosocial.org/ns",
+   "https://www.w3.org/ns/activitystreams"
+  ],
+  "actor": "https://gts.localhost.localdomain/users/alice",
+  "cc": "https://gts.localhost.localdomain/users/alice/followers",
+  "id": "https://gts.localhost.localdomain/users/alice/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR/activity#Create",
+  "object": {
+   "attributedTo": "https://gts.localhost.localdomain/users/alice",
+   "cc": "https://gts.localhost.localdomain/users/alice/followers",
+   "content": "<p>hello corpus-gts-1789474322330038553</p>",
+   "contentMap": {
+    "en": "<p>hello corpus-gts-1789474322330038553</p>"
+   },
+   "id": "https://gts.localhost.localdomain/users/alice/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR",
+   "interactionPolicy": {
+    "canAnnounce": {
+     "automaticApproval": [
+      "https://www.w3.org/ns/activitystreams#Public"
+     ]
+    },
+    "canLike": {
+     "automaticApproval": [
+      "https://www.w3.org/ns/activitystreams#Public"
+     ]
+    },
+    "canQuote": {
+     "automaticApproval": [
+      "https://gts.localhost.localdomain/users/alice"
+     ]
+    },
+    "canReply": {
+     "automaticApproval": [
+      "https://www.w3.org/ns/activitystreams#Public"
+     ]
+    }
+   },
+   "published": "2026-09-15T12:12:02Z",
+   "replies": {
+    "first": {
+     "id": "https://gts.localhost.localdomain/users/alice/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR/replies?page=true",
+     "next": "https://gts.localhost.localdomain/users/alice/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR/replies?page=true&only_other_accounts=false",
+     "partOf": "https://gts.localhost.localdomain/users/alice/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR/replies",
+     "type": "CollectionPage"
+    },
+    "id": "https://gts.localhost.localdomain/users/alice/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR/replies",
+    "type": "Collection"
+   },
+   "to": "https://www.w3.org/ns/activitystreams#Public",
+   "type": "Note",
+   "url": "https://gts.localhost.localdomain/@alice/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR"
+  },
+  "published": "2026-09-15T12:12:02Z",
+  "to": "https://www.w3.org/ns/activitystreams#Public",
+  "type": "Create"
+ },
+ "signature": "ok",
+ "raw": "{\"@context\":[\"https://gotosocial.org/ns\",\"https://www.w3.org/ns/activitystreams\"],\"actor\":\"https://gts.localhost.localdomain/users/alice\",\"cc\":\"https://gts.localhost.localdomain/users/alice/followers\",\"id\":\"https://gts.localhost.localdomain/users/alice/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR/activity#Create\",\"object\":{\"attributedTo\":\"https://gts.localhost.localdomain/users/alice\",\"cc\":\"https://gts.localhost.localdomain/users/alice/followers\",\"content\":\"\\u003cp\\u003ehello corpus-gts-1789474322330038553\\u003c/p\\u003e\",\"contentMap\":{\"en\":\"\\u003cp\\u003ehello corpus-gts-1789474322330038553\\u003c/p\\u003e\"},\"id\":\"https://gts.localhost.localdomain/users/alice/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR\",\"interactionPolicy\":{\"canAnnounce\":{\"automaticApproval\":[\"https://www.w3.org/ns/activitystreams#Public\"]},\"canLike\":{\"automaticApproval\":[\"https://www.w3.org/ns/activitystreams#Public\"]},\"canQuote\":{\"automaticApproval\":[\"https://gts.localhost.localdomain/users/alice\"]},\"canReply\":{\"automaticApproval\":[\"https://www.w3.org/ns/activitystreams#Public\"]}},\"published\":\"2026-09-15T12:12:02Z\",\"replies\":{\"first\":{\"id\":\"https://gts.localhost.localdomain/users/alice/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR/replies?page=true\",\"next\":\"https://gts.localhost.localdomain/users/alice/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR/replies?page=true\\u0026only_other_accounts=false\",\"partOf\":\"https://gts.localhost.localdomain/users/alice/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR/replies\",\"type\":\"CollectionPage\"},\"id\":\"https://gts.localhost.localdomain/users/alice/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR/replies\",\"type\":\"Collection\"},\"to\":\"https://www.w3.org/ns/activitystreams#Public\",\"type\":\"Note\",\"url\":\"https://gts.localhost.localdomain/@alice/statuses/01M2JFPDX6S0RHCMH6MQ28XVTR\"},\"published\":\"2026-09-15T12:12:02Z\",\"to\":\"https://www.w3.org/ns/activitystreams#Public\",\"type\":\"Create\"}"
+}

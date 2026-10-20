@@ -1,0 +1,57 @@
+{
+ "t": 1789474366.6908822,
+ "path": "/inbox",
+ "headers": {
+  "host": "localhost.localdomain:57077",
+  "accept": "*/*",
+  "content-type": "application/activity+json",
+  "date": "Tue, 15 Sep 2026 12:12:46 GMT",
+  "signature": "keyId=\"https://snac.localhost.localdomain/alice#main-key\",algorithm=\"rsa-sha256\",headers=\"(request-target) host digest date\",signature=\"lD7g4Hs5B8JXcRsBSTmsptzV0Qe79ykcUqhwAtkUblCELkMzEvOF3m6jJNpdDIifVCMwDTi8p7OdcH16GoiFRKw11DzfiGv6MDcWETkSKF0707rZdF6bxXoCBuAp8mZz8dfcr1zBLrbPSbo/tHaCEhw6AJsYA4p8Bpv56bpaAeJkPdT7X9TVEoKuyyyYsxGsP73ya5sIM7po5nDJrfaJ4gcnCFEH+u8fmP/Kamipmw7lHX3pv3y1F3ovTFs+tIXRtZWBSZvKmUpbN4k9XZ0Vb6MtxzO6pKGY7YZqMYrNJs92ZsHobRLAN8pWN1PcdUhmBmNYXshIT2ZU7TDmrqjeig==\"",
+  "digest": "SHA-256=SxRyuuFvdyffgycm/5uWRAJdsM9OvmwJlDxfx2Ucito=",
+  "user-agent": "snac/2.94; +https://snac.localhost.localdomain/",
+  "content-length": "1690"
+ },
+ "activity": {
+  "@context": "https://www.w3.org/ns/activitystreams",
+  "type": "Update",
+  "id": "https://snac.localhost.localdomain/alice/p/1789474345.987951/Update_1789474363.701681",
+  "actor": "https://snac.localhost.localdomain/alice",
+  "published": "2026-09-15T12:12:43Z",
+  "object": {
+   "@context": "https://www.w3.org/ns/activitystreams",
+   "type": "Note",
+   "id": "https://snac.localhost.localdomain/alice/p/1789474345.987951",
+   "published": "2026-09-15T12:12:25Z",
+   "attributedTo": "https://snac.localhost.localdomain/alice",
+   "summary": "",
+   "content": "edited corpus-snac-1789474345968717528<br>",
+   "context": "https://snac.localhost.localdomain/alice/p/1789474345.987951#ctxt",
+   "url": "https://snac.localhost.localdomain/alice/p/1789474345.987951",
+   "to": [
+    "https://www.w3.org/ns/activitystreams#Public"
+   ],
+   "cc": [],
+   "inReplyTo": null,
+   "tag": [],
+   "sourceContent": "edited corpus-snac-1789474345968717528",
+   "replies": {
+    "id": "https://snac.localhost.localdomain/alice/r/1789474345.987951",
+    "type": "Collection",
+    "first": {
+     "type": "CollectionPage",
+     "partOf": "https://snac.localhost.localdomain/alice/r/1789474345.987951",
+     "next": "https://snac.localhost.localdomain/alice/r/1789474345.987951?page=true",
+     "items": []
+    }
+   },
+   "updated": "2026-09-15T12:12:43Z",
+   "sensitive": false
+  },
+  "to": [
+   "https://www.w3.org/ns/activitystreams#Public"
+  ],
+  "cc": []
+ },
+ "signature": "ok",
+ "raw": "{\n    \"@context\": \"https://www.w3.org/ns/activitystreams\",\n    \"type\": \"Update\",\n    \"id\": \"https://snac.localhost.localdomain/alice/p/1789474345.987951/Update_1789474363.701681\",\n    \"actor\": \"https://snac.localhost.localdomain/alice\",\n    \"published\": \"2026-09-15T12:12:43Z\",\n    \"object\": {\n        \"@context\": \"https://www.w3.org/ns/activitystreams\",\n        \"type\": \"Note\",\n        \"id\": \"https://snac.localhost.localdomain/alice/p/1789474345.987951\",\n        \"published\": \"2026-09-15T12:12:25Z\",\n        \"attributedTo\": \"https://snac.localhost.localdomain/alice\",\n        \"summary\": \"\",\n        \"content\": \"edited corpus-snac-1789474345968717528<br>\",\n        \"context\": \"https://snac.localhost.localdomain/alice/p/1789474345.987951#ctxt\",\n        \"url\": \"https://snac.localhost.localdomain/alice/p/1789474345.987951\",\n        \"to\": [\n            \"https://www.w3.org/ns/activitystreams#Public\"\n        ],\n        \"cc\": [\n        ],\n        \"inReplyTo\": null,\n        \"tag\": [\n        ],\n        \"sourceContent\": \"edited corpus-snac-1789474345968717528\",\n        \"replies\": {\n            \"id\": \"https://snac.localhost.localdomain/alice/r/1789474345.987951\",\n            \"type\": \"Collection\",\n            \"first\": {\n                \"type\": \"CollectionPage\",\n                \"partOf\": \"https://snac.localhost.localdomain/alice/r/1789474345.987951\",\n                \"next\": \"https://snac.localhost.localdomain/alice/r/1789474345.987951?page=true\",\n                \"items\": [\n                ]\n            }\n        },\n        \"updated\": \"2026-09-15T12:12:43Z\",\n        \"sensitive\": false\n    },\n    \"to\": [\n        \"https://www.w3.org/ns/activitystreams#Public\"\n    ],\n    \"cc\": [\n    ]\n}"
+}

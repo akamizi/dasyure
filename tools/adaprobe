@@ -1,0 +1,88 @@
+#!/bin/sh
+set -eu
+
+repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+probe_docker_config=$(mktemp -d)
+smoke_lib_dir=
+
+cleanup() {
+  rm -rf "$probe_docker_config"
+  if [ -n "$smoke_lib_dir" ]; then
+    rm -rf "$smoke_lib_dir"
+  fi
+}
+
+trap cleanup EXIT HUP INT TERM
+DOCKER_CONFIG=$probe_docker_config
+export DOCKER_CONFIG
+
+mode=all
+if [ "$#" -gt 0 ]; then
+  mode=$1
+fi
+
+case "$mode" in
+  prove)
+    test "$(uname -m)" = "x86_64"
+    docker build --file "$repo_dir/Dockerfile.spark" --tag stabbypossum:spark-check-amd64 "$repo_dir"
+    ;;
+  amd64)
+    test "$(uname -m)" = "x86_64"
+    docker build --file "$repo_dir/Dockerfile.amd64" --tag stabbypossum:compile-check-amd64 "$repo_dir"
+    ;;
+  build)
+    "$0" amd64
+    ;;
+  smoke)
+    test "$(uname -m)" = "x86_64"
+    "$0" amd64
+    smoke_container=$(docker create stabbypossum:compile-check-amd64)
+    install -d "$repo_dir/bin"
+    docker cp "$smoke_container:/usr/local/bin/stabbypossum" "$repo_dir/bin/stabbypossum"
+    smoke_lib_dir=$(mktemp -d)
+    docker cp \
+      "$smoke_container:/usr/lib/x86_64-linux-gnu/libMagickWand-6.Q16.so.6.0.0" \
+      "$smoke_lib_dir/"
+    docker cp \
+      "$smoke_container:/usr/lib/x86_64-linux-gnu/libMagickCore-6.Q16.so.6.0.0" \
+      "$smoke_lib_dir/"
+    smoke_jansson_real=$(docker run --rm --entrypoint sh \
+      stabbypossum:compile-check-amd64 -c \
+      'readlink -f /usr/lib/x86_64-linux-gnu/libjansson.so.4')
+    test -n "$smoke_jansson_real"
+    docker cp "$smoke_container:$smoke_jansson_real" "$smoke_lib_dir/"
+    smoke_mhd_real=$(docker run --rm --entrypoint sh \
+      stabbypossum:compile-check-amd64 -c \
+      'readlink -f /usr/lib/x86_64-linux-gnu/libmicrohttpd.so.12')
+    test -n "$smoke_mhd_real"
+    docker cp "$smoke_container:$smoke_mhd_real" "$smoke_lib_dir/"
+    smoke_coder_path=$(docker run --rm --entrypoint sh \
+      stabbypossum:compile-check-amd64 -c \
+      'find /usr/lib/x86_64-linux-gnu -type d -path "*/modules-Q16/coders" -print -quit')
+    test -n "$smoke_coder_path"
+    docker cp \
+      "$smoke_container:$smoke_coder_path" \
+      "$smoke_lib_dir/coders"
+    docker rm "$smoke_container"
+    ln -s libMagickWand-6.Q16.so.6.0.0 \
+      "$smoke_lib_dir/libMagickWand-6.Q16.so.6"
+    ln -s libMagickCore-6.Q16.so.6.0.0 \
+      "$smoke_lib_dir/libMagickCore-6.Q16.so.6"
+    ln -s "$(basename "$smoke_jansson_real")" \
+      "$smoke_lib_dir/libjansson.so.4"
+    ln -s "$(basename "$smoke_mhd_real")" \
+      "$smoke_lib_dir/libmicrohttpd.so.12"
+    LD_LIBRARY_PATH="$smoke_lib_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+      MAGICK_CODER_MODULE_PATH="$smoke_lib_dir/coders" \
+      STABBYPOSSUM_SMOKE_SKIP_TOOLCHAIN=1 \
+      python3 "$repo_dir/smoketest/run.py"
+    ;;
+  all)
+    "$0" prove
+    "$0" amd64
+    ;;
+  *)
+    echo "usage: tools/adaprobe [prove|build|amd64|smoke|all]" >&2
+    exit 2
+    ;;
+esac

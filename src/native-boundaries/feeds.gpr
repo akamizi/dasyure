@@ -1,0 +1,22 @@
+with "json.gpr";
+project Feeds is
+   for Languages use ("Ada", "C");
+   for Source_Dirs use (".", "../feeds", "../helpers", "../../spark");
+   for Excluded_Source_Files use
+     ("native_json.ads", "native_json.adb", "native_json_values.ads",
+      "native_json_values.adb", "json_limits.ads", "json_limits.adb",
+      "jansson_bridge.c", "mhd_bridge.c");
+   for Object_Dir use "../../obj/native-feeds";
+   for Exec_Dir use "../../bin";
+   for Main use ("feed_selftest.adb");
+   package Compiler is
+      for Default_Switches ("Ada") use ("-gnat2022", "-gnata", "-gnatwa");
+      for Default_Switches ("C") use
+        ("-std=c11", "-Wall", "-Wextra",
+         "-I" & external ("XML2_INCLUDE", "/usr/include/libxml2"));
+   end Compiler;
+   package Linker is
+      for Default_Switches ("Ada") use
+        ("-l:libjansson.so.4", "-lpthread", "-lxml2", "-lcurl");
+   end Linker;
+end Feeds;

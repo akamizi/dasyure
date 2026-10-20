@@ -1,0 +1,4471 @@
+with Ada.Calendar;
+with Ada.Calendar.Formatting;
+with Ada.Command_Line;
+with Ada.Directories;
+with Ada.Environment_Variables;
+with Ada.Exceptions;
+with Ada.Strings;
+with Ada.Strings.Fixed;
+with Ada.Strings.Unbounded;
+with Ada.Text_IO;
+
+with Stabbypossum_HTTP_Service;
+with Stabbypossum_HTTP_In_Helpers;
+
+with GNAT.MD5;
+with GNAT.OS_Lib;
+with Stabbypossum_JSON;
+
+with Stabbypossum_Account_Import_Helpers;
+with Stabbypossum_Account_Lists;
+with Stabbypossum_Content_Type_Helpers;
+with Stabbypossum_CLI_Spool_Boundary;
+with Stabbypossum_Dead_Instance_Probe;
+with Stabbypossum_Dead_Instances;
+with Stabbypossum_Stats;
+with Stabbypossum_Durable_Spool.V2;
+with Stabbypossum_Emoji_Content;
+with Stabbypossum_FS;
+with Stabbypossum_HTTP;
+with Stabbypossum_Log;
+with Stabbypossum_Misc_Format_Helpers;
+with Stabbypossum_Number_Format_Helpers;
+with Stabbypossum_Instance_Auto_Block;
+with Stabbypossum_Sweep_Schedule;
+with Stabbypossum_Account_Tarpit;
+with Stabbypossum_Graph_Repair;
+with Stabbypossum_Blog_Retirement;
+with Stabbypossum_Group_Refresh;
+with Stabbypossum_Timeline_Consistency;
+with Stabbypossum_Queue;
+with Stabbypossum_Queue_Worker_Helpers;
+with Stabbypossum_S2S_HTTP;
+with Stabbypossum_Sanitizer_Session;
+with Stabbypossum_Server_Config;
+with Stabbypossum_Spool_Envelope_Helpers;
+with Stabbypossum_Spool_Selftest;
+with Stabbypossum_Spool_Sanitizer;
+with Stabbypossum_Spool_Validator;
+with Stabbypossum_Spool_V2_Activation;
+with Stabbypossum_Spool_Wakeup;
+with Stabbypossum_Spool_V2_Runtime;
+with Stabbypossum_Spool_Retention;
+with Stabbypossum_Spool_Helpers;
+with Stabbypossum_Instance_Reputation;
+with Stabbypossum_Storage;
+with Stabbypossum_URL_Helpers;
+with Stabbypossum_Version;
+
+
+procedure Stabbypossum is
+   use type Ada.Calendar.Time;
+   use type Stabbypossum_JSON.Value_Kind;
+   use type Stabbypossum_S2S_HTTP.Signature_Verification_Result;
+
+   Server : Stabbypossum_HTTP_Service.Service;
+
+   function Port_Argument return Natural is
+   begin
+      if Ada.Command_Line.Argument_Count >= 2 then
+         return Natural'Value (Ada.Command_Line.Argument (2));
+      end if;
+
+      return 8008;
+   exception
+      when Constraint_Error =>
+         Ada.Text_IO.Put_Line ("stabbypossum: invalid port");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return 0;
+   end Port_Argument;
+
+   function Basedir_Argument return String is
+   begin
+      if Ada.Command_Line.Argument_Count >= 3 then
+         return Ada.Command_Line.Argument (3);
+      elsif Ada.Environment_Variables.Exists ("STABBYPOSSUM_BASEDIR") then
+         return Ada.Environment_Variables.Value ("STABBYPOSSUM_BASEDIR");
+      elsif Ada.Environment_Variables.Exists ("SNAC_BASEDIR") then
+         return Ada.Environment_Variables.Value ("SNAC_BASEDIR");
+      else
+         return ".";
+      end if;
+   end Basedir_Argument;
+
+   function Uses_SNAC_Basedir return Boolean is
+   begin
+      return Ada.Environment_Variables.Exists ("SNAC_BASEDIR");
+   end Uses_SNAC_Basedir;
+
+   function Command_Basedir return String is
+   begin
+      if Uses_SNAC_Basedir then
+         return Ada.Environment_Variables.Value ("SNAC_BASEDIR");
+      elsif Ada.Command_Line.Argument_Count >= 2 then
+         return Ada.Command_Line.Argument (2);
+      else
+         return "";
+      end if;
+   end Command_Basedir;
+
+   function Command_Arg_Count return Natural is
+      Count : constant Natural := Ada.Command_Line.Argument_Count;
+   begin
+      if Uses_SNAC_Basedir then
+         if Count <= 1 then
+            return 0;
+         end if;
+
+         return Count - 1;
+      else
+         if Count <= 2 then
+            return 0;
+         end if;
+
+         return Count - 2;
+      end if;
+   end Command_Arg_Count;
+
+   function Command_Arg (Index : Positive) return String is
+      Position : constant Positive :=
+        (if Uses_SNAC_Basedir then Index + 1 else Index + 2);
+   begin
+      return Ada.Command_Line.Argument (Position);
+   end Command_Arg;
+
+   function Image (Value : Natural) return String is
+   begin
+      return Ada.Strings.Fixed.Trim
+        (Natural'Image (Value), Ada.Strings.Left);
+   end Image;
+
+   function Read_File (Path : String) return String is
+      Root : constant String := Ada.Directories.Containing_Directory (Path);
+   begin
+      return Stabbypossum_FS.Read_Text_File_Under (Root, Path);
+   end Read_File;
+
+   function Write_Text_File (Path, Value : String) return Boolean is
+      Root : constant String := Ada.Directories.Containing_Directory (Path);
+   begin
+      return Stabbypossum_FS.Write_Exact_Text_File_Under
+        (Root, Path, Value, Overwrite => True);
+   end Write_Text_File;
+
+   function Read_Text_Lines
+     (Path : String) return Ada.Strings.Unbounded.Unbounded_String
+   is
+      Result : Ada.Strings.Unbounded.Unbounded_String;
+      Text   : constant String := Read_File (Path);
+      First  : Natural := Text'First;
+   begin
+      while Text /= "" and then First <= Text'Last loop
+         declare
+            Stop : constant Natural :=
+              Ada.Strings.Fixed.Index
+                (Source  => Text,
+                 Pattern => String'(1 => ASCII.LF),
+                 From    => First);
+            Last : constant Natural :=
+              (if Stop = 0 then Text'Last else Stop - 1);
+         begin
+            if Last >= First then
+               Ada.Strings.Unbounded.Append
+                 (Result,
+                  Ada.Strings.Fixed.Trim
+                    (Text (First .. Last), Ada.Strings.Both));
+            end if;
+            Ada.Strings.Unbounded.Append (Result, ASCII.LF);
+
+            exit when Stop = 0;
+            First := Stop + 1;
+         end;
+      end loop;
+
+      return Result;
+   exception
+      when others =>
+         return Ada.Strings.Unbounded.Null_Unbounded_String;
+   end Read_Text_Lines;
+
+   function Unix_Now return Natural is
+      Epoch : constant Ada.Calendar.Time :=
+        Ada.Calendar.Time_Of (1970, 1, 1, 0.0);
+      Elapsed : constant Duration := Ada.Calendar.Clock - Epoch;
+      Whole : constant Long_Long_Integer := Long_Long_Integer (Elapsed);
+   begin
+      if Whole < 0 then
+         return 0;
+      end if;
+
+      return Natural (Whole);
+   end Unix_Now;
+
+   function Uptime_Image (Seconds : Natural) return String is
+   begin
+      return Stabbypossum_Number_Format_Helpers.Uptime_Image (Seconds);
+   end Uptime_Image;
+
+   function ISO_UTC_At (Date : Ada.Calendar.Time) return String is
+      Image : constant String :=
+        Ada.Calendar.Formatting.Image
+          (Date                  => Date,
+           Include_Time_Fraction => False,
+           Time_Zone             => 0);
+   begin
+      return Image (Image'First .. Image'First + 9)
+        & "T"
+        & Image (Image'First + 11 .. Image'Last)
+        & "Z";
+   end ISO_UTC_At;
+
+   function Scheduled_Date (Value : String) return String is
+      Year   : Ada.Calendar.Year_Number;
+      Month  : Ada.Calendar.Month_Number;
+      Day    : Ada.Calendar.Day_Number;
+      Hour   : Natural;
+      Minute : Natural;
+      Second : Natural;
+   begin
+      if Value'Length /= 14 then
+         return "";
+      end if;
+
+      Year := Ada.Calendar.Year_Number'Value
+        (Value (Value'First .. Value'First + 3));
+      Month := Ada.Calendar.Month_Number'Value
+        (Value (Value'First + 4 .. Value'First + 5));
+      Day := Ada.Calendar.Day_Number'Value
+        (Value (Value'First + 6 .. Value'First + 7));
+      Hour := Natural'Value
+        (Value (Value'First + 8 .. Value'First + 9));
+      Minute := Natural'Value
+        (Value (Value'First + 10 .. Value'First + 11));
+      Second := Natural'Value
+        (Value (Value'First + 12 .. Value'First + 13));
+
+      if Hour > 23 or else Minute > 59 or else Second > 59 then
+         return "";
+      end if;
+
+      return ISO_UTC_At
+        (Ada.Calendar.Time_Of
+           (Year,
+            Month,
+            Day,
+            Ada.Calendar.Day_Duration (Hour) * 3600.0
+            + Ada.Calendar.Day_Duration (Minute) * 60.0
+            + Ada.Calendar.Day_Duration (Second)));
+   exception
+      when others =>
+         return "";
+   end Scheduled_Date;
+
+   function Read_Stdin return String is
+      Data : Ada.Strings.Unbounded.Unbounded_String;
+   begin
+      while not Ada.Text_IO.End_Of_File loop
+         Ada.Strings.Unbounded.Append (Data, Ada.Text_IO.Get_Line);
+         Ada.Strings.Unbounded.Append (Data, ASCII.LF);
+      end loop;
+
+      return Ada.Strings.Unbounded.To_String (Data);
+   end Read_Stdin;
+
+   function Read_Prompt
+     (Prompt  : String;
+      Default : String := "") return String
+   is
+      Line : Ada.Strings.Unbounded.Unbounded_String;
+   begin
+      Ada.Text_IO.Put (Prompt);
+
+      if Default /= "" then
+         Ada.Text_IO.Put (" [" & Default & "]");
+      end if;
+
+      Ada.Text_IO.Put (": ");
+      Ada.Text_IO.Flush;
+
+      Line := Ada.Strings.Unbounded.To_Unbounded_String
+        (Ada.Strings.Fixed.Trim
+           (Ada.Text_IO.Get_Line, Ada.Strings.Both));
+
+      if Ada.Strings.Unbounded.To_String (Line) = "" then
+         return Default;
+      end if;
+
+      return Ada.Strings.Unbounded.To_String (Line);
+   exception
+      when Ada.Text_IO.End_Error =>
+         return Default;
+   end Read_Prompt;
+
+   function Parse_Natural_Default
+     (Value   : String;
+      Default : Natural) return Natural
+   is
+   begin
+      if Value = "" then
+         return Default;
+      end if;
+
+      return Natural'Value (Value);
+   exception
+      when others =>
+         return 0;
+   end Parse_Natural_Default;
+
+   procedure Bootstrap_Admin
+     (Config : Stabbypossum_Server_Config.Server_Config)
+   is
+      Has_UID : constant Boolean :=
+        Ada.Environment_Variables.Exists ("ADMIN_USER");
+      Has_Password : constant Boolean :=
+        Ada.Environment_Variables.Exists ("ADMIN_PASSWORD");
+   begin
+      if not Has_UID and then not Has_Password then
+         return;
+      end if;
+
+      --  A misconfigured admin bootstrap must not stop the server: say so
+      --  and carry on without creating the account.
+      if not Has_UID or else not Has_Password then
+         Stabbypossum_Log.Error_XULF
+              (Context => "app.bootstrap",
+               Event   => "admin-not-created",
+               Reason  => "admin-user-and-password-must-be-set-together",
+               File    => "src/app/stabbypossum.adb",
+               Line    => 1,
+               Site    => "xulf-d4073038-05e7-455a-bf47-15192fd13594",
+               Extra   =>
+                 Stabbypossum_Log.Field ("action", "bootstrap-admin")
+                 & Stabbypossum_Log.Field ("retry", "fix-configuration"),
+               Required_Fields => "action,retry");
+            return;
+      end if;
+
+      declare
+         UID      : constant String :=
+           Ada.Environment_Variables.Value ("ADMIN_USER");
+         Password : constant String :=
+           Ada.Environment_Variables.Value ("ADMIN_PASSWORD");
+         Existing : Stabbypossum_Storage.User;
+      begin
+         if UID = "" or else Password = "" then
+            Stabbypossum_Log.Error_XULF
+              (Context => "app.bootstrap",
+               Event   => "admin-not-created",
+               Reason  => "admin-user-and-password-must-not-be-empty",
+               File    => "src/app/stabbypossum.adb",
+               Line    => 1,
+               Site    => "xulf-d4073038-05e7-455a-bf47-15192fd13594",
+               Extra   =>
+                 Stabbypossum_Log.Field ("action", "bootstrap-admin")
+                 & Stabbypossum_Log.Field ("retry", "fix-configuration"),
+               Required_Fields => "action,retry");
+            return;
+         end if;
+
+         if Stabbypossum_Storage.Open_User (Config, UID, Existing) then
+            Stabbypossum_Log.Info_XULF
+              (Context => "app.bootstrap",
+               Event   => "admin-exists",
+               Reason  => "admin-user-already-present",
+               File    => "src/app/stabbypossum.adb",
+               Line    => 328,
+               Extra   =>
+                 Stabbypossum_Log.Field ("uid", UID)
+                 & Stabbypossum_Log.Field ("action", "bootstrap-admin")
+                 & Stabbypossum_Log.Field ("retry", "false"));
+            return;
+         end if;
+
+         if not Stabbypossum_Storage.Create_User_With_Password
+           (Config, UID, Password)
+         then
+            Stabbypossum_Log.Error_XULF
+              (Context => "app.bootstrap",
+               Event   => "admin-not-created",
+               Reason  => "admin-user-not-creatable",
+               File    => "src/app/stabbypossum.adb",
+               Line    => 1,
+               Site    => "xulf-d4073038-05e7-455a-bf47-15192fd13594",
+               Extra   =>
+                 Stabbypossum_Log.Field ("uid", UID)
+                 & Stabbypossum_Log.Field ("action", "bootstrap-admin")
+                 & Stabbypossum_Log.Field ("retry", "fix-configuration"),
+               Required_Fields => "action,retry");
+            return;
+         end if;
+
+         Stabbypossum_Log.Info_XULF
+           (Context => "app.bootstrap",
+            Event   => "admin-created",
+            Reason  => "admin-user-created",
+            File    => "src/app/stabbypossum.adb",
+            Line    => 345,
+            Extra   =>
+              Stabbypossum_Log.Field ("uid", UID)
+              & Stabbypossum_Log.Field ("action", "bootstrap-admin")
+              & Stabbypossum_Log.Field ("retry", "false"));
+      end;
+   end Bootstrap_Admin;
+
+   procedure Run_Queue_Loop
+     (Config : Stabbypossum_Server_Config.Server_Config)
+   is
+      Next_Purge : Ada.Calendar.Time :=
+        Ada.Calendar.Clock + 10.0 * 60.0;
+      Next_RSS : Ada.Calendar.Time :=
+        --  A restart must not postpone feed imports for fifteen minutes.
+        --  The first ordinary scheduler pass happens shortly after startup;
+        --  subsequent passes retain the configured multi-hour cadence.
+        Ada.Calendar.Clock + 5.0;
+      RSS_Hours : constant Natural :=
+        Natural'Max (Config.RSS_Hashtag_Poll_Hours, 1);
+      Cycle : Natural := 0;
+
+      --  One thread, one folder; one folder, one thread.  These three
+      --  read the folders where work happens, each its own, across the
+      --  global partition and every user's.  They replace one thread
+      --  that read all six and a second that read the same six again.
+      task Ready_Worker is
+         entry Start;
+      end Ready_Worker;
+
+      task Egress_Worker is
+         entry Start;
+      end Egress_Worker;
+
+      task Local_Worker is
+         entry Start;
+      end Local_Worker;
+
+      procedure Run_Work_Folder
+        (Folder  : Stabbypossum_Spool_Helpers.V2_Worker_Folder;
+         Context : String)
+      is
+         Cycle : Natural := 0;
+      begin
+         Stabbypossum_Log.Info_XULF
+           (Context => Context,
+            Event   => "started",
+            Reason  => "folder-worker-enabled",
+            File    => "src/app/stabbypossum.adb",
+            Line    => 1,
+            Site    => "xulf-6b9d3f21-47ae-4c08-95d1-3e70a2c84f56",
+            Extra   =>
+              Stabbypossum_Log.Field
+                ("basedir", Ada.Strings.Unbounded.To_String (Config.Basedir))
+              & Stabbypossum_Log.Field
+                ("folder",
+                 Stabbypossum_Spool_Helpers.V2_State_Directory_Name (Folder))
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "basedir,folder,retry");
+
+         loop
+            --  The handler is inside the cycle.  A folder whose thread
+            --  has ended is never read again, and a payload in it never
+            --  reaches a final state.
+            begin
+               declare
+                  Count : constant Natural :=
+                    Stabbypossum_Queue.Process_Global (Config, Folder)
+                    + Stabbypossum_Queue.Process_Users (Config, Folder);
+                  Decision : constant
+                    Stabbypossum_Queue_Worker_Helpers.Worker_Cycle_Decision :=
+                      Stabbypossum_Queue_Worker_Helpers.Decide_Cycle (Count);
+               begin
+                  Cycle := Cycle + 1;
+                  Stabbypossum_Log.Debug_XULF
+                    (Context => Context,
+                     Event   => "cycle",
+                     Reason  =>
+                       (if Stabbypossum_Queue_Worker_Helpers.Should_Sleep
+                              (Decision)
+                        then "idle"
+                        else "work-processed"),
+                     File    => "src/app/stabbypossum.adb",
+                     Line    => 1,
+                     Site    => "xulf-0f4a8d52-7c31-4e69-b2a0-95d16e3c7018",
+                     Extra   =>
+                       Stabbypossum_Log.Field
+                         ("action",
+                          Stabbypossum_Spool_Helpers.V2_State_Directory_Name
+                            (Folder))
+                       & Stabbypossum_Log.Field
+                         ("basedir",
+                          Ada.Strings.Unbounded.To_String (Config.Basedir))
+                       & Stabbypossum_Log.Field ("cycle", Integer (Cycle))
+                       & Stabbypossum_Log.Field
+                         ("processed-count", Integer (Count))
+                       & Stabbypossum_Log.Field
+                         ("sleep-seconds", Integer (Decision.Sleep_Seconds))
+                       & Stabbypossum_Log.Field ("retry", "false"),
+                     Required_Fields =>
+                       "action,basedir,cycle,processed-count,"
+                       & "sleep-seconds,retry");
+
+                  if Stabbypossum_Queue_Worker_Helpers.Should_Sleep (Decision)
+                  then
+                     Stabbypossum_Spool_Wakeup.Wait
+                       (Folder, Duration (Decision.Sleep_Seconds));
+                  end if;
+               end;
+            exception
+               when Error : others =>
+                  Stabbypossum_Log.Error_XULF
+                    (Context => Context,
+                     Event   => "cycle-failed",
+                     Reason  => "exception",
+                     File    => "src/app/stabbypossum.adb",
+                     Line    => 1,
+                     Site    => "xulf-8c25b7e3-19df-4a06-83b5-21e74f0d9a6c",
+                     Extra   =>
+                       Stabbypossum_Log.Field
+                         ("action",
+                          Stabbypossum_Spool_Helpers.V2_State_Directory_Name
+                            (Folder))
+                       & Stabbypossum_Log.Field
+                         ("exception",
+                          Ada.Exceptions.Exception_Name (Error))
+                       & Stabbypossum_Log.Field ("retry", "true"),
+                     Required_Fields => "action,exception,retry");
+                  delay 1.0;
+            end;
+         end loop;
+      end Run_Work_Folder;
+
+      task body Ready_Worker is
+      begin
+         accept Start;
+         Run_Work_Folder (Stabbypossum_Spool_Helpers.V2_Ready, "spool.ready");
+      end Ready_Worker;
+
+      task body Egress_Worker is
+      begin
+         accept Start;
+         Run_Work_Folder (Stabbypossum_Spool_Helpers.V2_Egress, "spool.egress");
+      end Egress_Worker;
+
+      task body Local_Worker is
+      begin
+         accept Start;
+         Run_Work_Folder (Stabbypossum_Spool_Helpers.V2_Local, "spool.local");
+      end Local_Worker;
+
+
+   begin
+      Stabbypossum_Log.Initialize (Config.Debug);
+      Stabbypossum_Log.Info_XULF
+        (Context => "app.queue-loop",
+         Event   => "started",
+         Reason  => "queue-loop-enabled",
+         File    => "src/app/stabbypossum.adb",
+         Line    => 427,
+         Extra   =>
+           Stabbypossum_Log.Field
+             ("basedir", Ada.Strings.Unbounded.To_String (Config.Basedir))
+           & Stabbypossum_Log.Field ("retry", "false"));
+
+      if not Stabbypossum_Storage.Enqueue_Fsck (Config) then
+         Stabbypossum_Log.Error_XULF
+           (Context => "app.queue-loop",
+            Event   => "enqueue-failed",
+            Reason  => "fsck-enqueue-failed",
+            File    => "src/app/stabbypossum.adb",
+            Line    => 439,
+            Extra   =>
+              Stabbypossum_Log.Field ("action", "enqueue-fsck")
+              & Stabbypossum_Log.Field
+                ("basedir", Ada.Strings.Unbounded.To_String (Config.Basedir))
+              & Stabbypossum_Log.Field ("retry", "true"));
+      end if;
+
+      Ready_Worker.Start;
+      Egress_Worker.Start;
+      Local_Worker.Start;
+
+      loop
+         begin
+            declare
+               Swept_Blocks : Natural := 0;
+               Swept_Opaque : Natural := 0;
+               --  Folder work belongs to the folder threads now.  What
+               --  is left here is maintenance that is not a folder: the
+               --  nightly sweeps and the feed poll.
+               Count : constant Natural := 0;
+               Decision : constant
+                 Stabbypossum_Queue_Worker_Helpers.Worker_Cycle_Decision :=
+                   Stabbypossum_Queue_Worker_Helpers.Decide_Cycle (Count);
+            begin
+               Cycle := Cycle + 1;
+
+               --  Asked of the disk, not of a counter that a restart
+               --  would reset: a server redeployed every few minutes
+               --  would otherwise never reach a daily sweep, and never
+               --  readmit anybody.
+               if Stabbypossum_Sweep_Schedule.Is_Due
+                 (Stabbypossum_Storage.Seconds_Since_Instance_Sweep
+                    (Ada.Strings.Unbounded.To_String (Config.Basedir),
+                     Stabbypossum_Instance_Auto_Block.Blocked_Automatically),
+                  Stabbypossum_Sweep_Schedule.Daily)
+               then
+                  Swept_Blocks :=
+                    Stabbypossum_Queue.Reconcile_Automatic_Blocks (Config);
+               end if;
+
+               if Stabbypossum_Sweep_Schedule.Is_Due
+                 (Stabbypossum_Storage.Seconds_Since_Instance_Sweep
+                    (Ada.Strings.Unbounded.To_String (Config.Basedir),
+                     Stabbypossum_Instance_Auto_Block.Opaque_Instance),
+                  Stabbypossum_Sweep_Schedule.Weekly)
+               then
+                  Swept_Opaque :=
+                    Stabbypossum_Queue.Reconcile_Opaque_Instances (Config);
+               end if;
+
+               --  What the timelines show has to open: every six hours
+               --  what is missing is asked for again, and what stays
+               --  broken is removed.  The marker goes first, so a run
+               --  that dies half way is not retried in a loop.
+               if Stabbypossum_Sweep_Schedule.Is_Due
+                 (Stabbypossum_Timeline_Consistency.Seconds_Since_Run
+                    (Ada.Strings.Unbounded.To_String (Config.Basedir)),
+                  Stabbypossum_Timeline_Consistency.Every)
+               then
+                  Stabbypossum_Timeline_Consistency.Note_Run
+                    (Ada.Strings.Unbounded.To_String (Config.Basedir));
+                  Stabbypossum_Timeline_Consistency.Run (Config);
+                  --  An account that left a follow of ours unanswered for
+                  --  three days is held back for three days.
+                  Stabbypossum_Account_Tarpit.Run (Config);
+            Stabbypossum_Graph_Repair.Run (Config);
+               end if;
+
+               --  Said from the loop as well as from the sweep, because
+               --  this is the only exit an automatic block has: if it
+               --  ever stops running, nobody is ever readmitted, and
+               --  that has to be visible from where the cycle is
+               --  watched rather than only from inside the sweep.
+               if Swept_Blocks > 0 or else Swept_Opaque > 0 then
+                  Stabbypossum_Log.Debug_XULF
+                    (Context => "app.queue-loop",
+                     Event   => "instance-policy-sweep",
+                     Reason  => "probes-enqueued",
+                     File    => "src/app/stabbypossum.adb",
+                     Line    => 1,
+                     Site    => "xulf-3c9d7b21-8e64-4a05-b1f7-2d6a9e04c8b5",
+                     Extra   =>
+                       Stabbypossum_Log.Field ("automatic", Swept_Blocks)
+                       & Stabbypossum_Log.Field ("opaque", Swept_Opaque),
+                     Required_Fields => "automatic,opaque");
+               end if;
+
+               if Ada.Calendar.Clock > Next_Purge then
+                  Next_Purge := Ada.Calendar.Clock + 24.0 * 60.0 * 60.0;
+                  if not Stabbypossum_Storage.Enqueue_Purge (Config) then
+                     Stabbypossum_Log.Error_XULF
+                       (Context => "app.queue-loop",
+                        Event   => "enqueue-failed",
+                        Reason  => "purge-enqueue-failed",
+                        File    => "src/app/stabbypossum.adb",
+                        Line    => 463,
+                        Extra   =>
+                          Stabbypossum_Log.Field ("action", "enqueue-purge")
+                          & Stabbypossum_Log.Field ("cycle", Integer (Cycle))
+                          & Stabbypossum_Log.Field ("retry", "true"));
+                  end if;
+               end if;
+
+               if Ada.Calendar.Clock > Next_RSS then
+                  Next_RSS :=
+                    Ada.Calendar.Clock + Duration (RSS_Hours * 60 * 60);
+                  if not Stabbypossum_Storage.Enqueue_RSS_Hashtag_Poll (Config)
+                  then
+                     Stabbypossum_Log.Error_XULF
+                       (Context => "app.queue-loop",
+                        Event   => "enqueue-failed",
+                        Reason  => "rss-hashtag-poll-enqueue-failed",
+                        File    => "src/app/stabbypossum.adb",
+                        Line    => 480,
+                        Extra   =>
+                          Stabbypossum_Log.Field
+                            ("action", "enqueue-rss-hashtag-poll")
+                          & Stabbypossum_Log.Field ("cycle", Integer (Cycle))
+                          & Stabbypossum_Log.Field ("retry", "true"));
+                  end if;
+               end if;
+
+               if Stabbypossum_Queue_Worker_Helpers.Should_Sleep (Decision) then
+                  Stabbypossum_Log.Debug_XULF
+                    (Context => "app.queue-loop",
+                     Event   => "cycle",
+                     Reason  => "idle",
+                     File    => "src/app/stabbypossum.adb",
+                     Line    => 497,
+                     Site    => "xulf-5b77997f-7f70-4806-aee5-a718448f0df6",
+                     Extra   =>
+                       Stabbypossum_Log.Field ("action", "process-users")
+                       & Stabbypossum_Log.Field
+                         ("basedir",
+                          Ada.Strings.Unbounded.To_String (Config.Basedir))
+                       & Stabbypossum_Log.Field ("cycle", Integer (Cycle))
+                       & Stabbypossum_Log.Field
+                         ("processed-count", Integer (Count))
+                       & Stabbypossum_Log.Field
+                         ("sleep-seconds", Integer (Decision.Sleep_Seconds))
+                       & Stabbypossum_Log.Field ("retry", "false"),
+                     Required_Fields =>
+                       "action,basedir,cycle,processed-count,"
+                       & "sleep-seconds,retry");
+                  --  Maintenance has no folder to be woken for.
+                  delay Duration (Decision.Sleep_Seconds);
+               else
+                  Stabbypossum_Log.Debug_XULF
+                    (Context => "app.queue-loop",
+                     Event   => "cycle",
+                     Reason  => "work-processed",
+                     File    => "src/app/stabbypossum.adb",
+                     Line    => 518,
+                     Site    => "xulf-714175de-e206-4bd5-b9c0-496fa4f0c050",
+                     Extra   =>
+                       Stabbypossum_Log.Field ("action", "process-users")
+                       & Stabbypossum_Log.Field
+                         ("basedir",
+                          Ada.Strings.Unbounded.To_String (Config.Basedir))
+                       & Stabbypossum_Log.Field ("cycle", Integer (Cycle))
+                       & Stabbypossum_Log.Field
+                         ("processed-count", Integer (Count))
+                       & Stabbypossum_Log.Field
+                         ("sleep-seconds", Integer (Decision.Sleep_Seconds))
+                       & Stabbypossum_Log.Field ("retry", "false"),
+                     Required_Fields =>
+                       "action,basedir,cycle,processed-count,"
+                       & "sleep-seconds,retry");
+               end if;
+            end;
+         exception
+            when Error : others =>
+               Stabbypossum_Log.Error_XULF
+                 (Context => "app.queue-loop",
+                  Event   => "cycle-failed",
+                  Reason  => "exception",
+                  File    => "src/app/stabbypossum.adb",
+                  Line    => 541,
+                  Extra   =>
+                    Stabbypossum_Log.Field
+                      ("basedir",
+                       Ada.Strings.Unbounded.To_String (Config.Basedir))
+                    & Stabbypossum_Log.Field ("cycle", Integer (Cycle))
+                    & Stabbypossum_Log.Field
+                      ("exception", Ada.Exceptions.Exception_Name (Error))
+                    & Stabbypossum_Log.Field ("retry", "true"));
+               delay Duration
+                 (Stabbypossum_Queue_Worker_Helpers.Worker_Idle_Sleep_Seconds);
+         end;
+      end loop;
+   end Run_Queue_Loop;
+
+   --  Every thread reads every partition on the disk, at every pass: a
+   --  partition born after startup is read at the next one.
+   procedure Open_Session
+     (Config  : Stabbypossum_Server_Config.Server_Config;
+      Session : in out Stabbypossum_Sanitizer_Session.Session) is
+   begin
+      Stabbypossum_Sanitizer_Session.Open
+        (Session,
+         Ada.Strings.Unbounded.To_String (Config.Basedir),
+         Stabbypossum_Spool_V2_Runtime.Generation);
+   end Open_Session;
+
+   procedure Serve (Port : Natural; Basedir : String) is
+      Config : constant Stabbypossum_Server_Config.Server_Config :=
+        Stabbypossum_Server_Config.Load (Basedir);
+      Background_Queue : constant Boolean :=
+        not (Ada.Environment_Variables.Exists
+               ("STABBYPOSSUM_NO_BACKGROUND_QUEUE")
+             and then Ada.Environment_Variables.Value
+               ("STABBYPOSSUM_NO_BACKGROUND_QUEUE") = "1");
+   begin
+      if Port = 0 then
+         return;
+      end if;
+
+      Stabbypossum_Log.Initialize (Config.Debug);
+      Stabbypossum_Dead_Instances.Configure
+        (Ada.Strings.Unbounded.To_String (Config.Basedir),
+         Config.Dead_Instance_Days);
+      Stabbypossum_Stats.Configure
+        (Ada.Strings.Unbounded.To_String (Config.Basedir));
+      Stabbypossum_Emoji_Content.Start_Bundled_Emoji_Catalog_Load;
+      Stabbypossum_Log.Debug_XULF
+        (Context => "app.config",
+         Event   => "loaded",
+         Reason  => "server-startup",
+         File    => "src/app/stabbypossum.adb",
+         Line    => 364,
+         Site    => "xulf-b24f5f4f-9968-49b4-8200-20b308fafa7f",
+         Extra   =>
+           Stabbypossum_Log.Field
+             ("basedir", Ada.Strings.Unbounded.To_String (Config.Basedir))
+           & Stabbypossum_Log.Field
+             ("host", Ada.Strings.Unbounded.To_String (Config.Host))
+           & Stabbypossum_Log.Field
+             ("prefix", Ada.Strings.Unbounded.To_String (Config.Prefix))
+           & Stabbypossum_Log.Field
+             ("address", Ada.Strings.Unbounded.To_String (Config.Address))
+           & Stabbypossum_Log.Field ("port", Integer (Config.Port))
+           & Stabbypossum_Log.Field
+             ("protocol", Ada.Strings.Unbounded.To_String (Config.Protocol))
+           & Stabbypossum_Log.Field
+             ("baseurl", Ada.Strings.Unbounded.To_String (Config.Baseurl))
+           & Stabbypossum_Log.Field
+             ("title", Ada.Strings.Unbounded.To_String (Config.Title))
+           & Stabbypossum_Log.Field
+             ("short-description-bytes",
+              Integer
+                (Ada.Strings.Unbounded.Length (Config.Short_Description)))
+           & Stabbypossum_Log.Field
+             ("favicon-url", Ada.Strings.Unbounded.To_String
+                (Config.Favicon_URL))
+           & Stabbypossum_Log.Field
+             ("admin-email", Ada.Strings.Unbounded.To_String
+                (Config.Admin_Email))
+           & Stabbypossum_Log.Field
+             ("admin-account", Ada.Strings.Unbounded.To_String
+                (Config.Admin_Account))
+           & Stabbypossum_Log.Field
+             ("vkey-present",
+              Boolean'Image
+                (Ada.Strings.Unbounded.Length (Config.VKey) > 0))
+           & Stabbypossum_Log.Field
+             ("vkey-mask",
+              Stabbypossum_Log.Masked
+                (Ada.Strings.Unbounded.To_String (Config.VKey)))
+           & Stabbypossum_Log.Field ("debug", Boolean'Image (Config.Debug))
+           & Stabbypossum_Log.Field
+             ("background-queue", Boolean'Image (Background_Queue))
+           & Stabbypossum_Log.Field
+             ("queue-retry-minutes", Integer (Config.Queue_Retry_Minutes))
+           & Stabbypossum_Log.Field
+             ("queue-retry-max", Integer (Config.Queue_Retry_Max))
+           & Stabbypossum_Log.Field
+             ("queue-timeout", Integer (Config.Queue_Timeout))
+           & Stabbypossum_Log.Field
+             ("queue-timeout-2", Integer (Config.Queue_Timeout_2))
+           & Stabbypossum_Log.Field
+             ("dead-instance-days", Integer (Config.Dead_Instance_Days))
+           & Stabbypossum_Log.Field
+             ("rss-hashtag-poll-hours",
+              Integer (Config.RSS_Hashtag_Poll_Hours))
+           & Stabbypossum_Log.Field
+             ("max-public-entries", Integer (Config.Max_Public_Entries))
+           & Stabbypossum_Log.Field
+             ("max-poll-options", Integer (Config.Max_Poll_Options))
+           & Stabbypossum_Log.Field
+             ("max-poll-option-length",
+              Integer (Config.Max_Poll_Option_Length))
+           & Stabbypossum_Log.Field
+             ("timeline-purge-days", Integer (Config.Timeline_Purge_Days))
+           & Stabbypossum_Log.Field
+             ("local-purge-days", Integer (Config.Local_Purge_Days))
+           & Stabbypossum_Log.Field
+             ("spool-terminal-retention-days",
+              Integer (Config.Spool_Terminal_Retention_Days))
+           & Stabbypossum_Log.Field
+             ("min-account-age", Integer (Config.Min_Account_Age))
+           & Stabbypossum_Log.Field
+             ("propagate-local-purge",
+              Boolean'Image (Config.Propagate_Local_Purge))
+           & Stabbypossum_Log.Field
+             ("keep-replied-posts", Boolean'Image (Config.Keep_Replied_Posts))
+           & Stabbypossum_Log.Field
+             ("keep-replied-me", Boolean'Image (Config.Keep_Replied_Me))
+           & Stabbypossum_Log.Field
+             ("shared-inboxes", Boolean'Image (Config.Shared_Inboxes))
+           & Stabbypossum_Log.Field
+             ("purge-static", Boolean'Image (Config.Purge_Static))
+           & Stabbypossum_Log.Field
+             ("disable-inbox-collection",
+              Boolean'Image (Config.Disable_Inbox_Collection))
+           & Stabbypossum_Log.Field
+             ("disable-emojireact",
+              Boolean'Image (Config.Disable_EmojiReact))
+           & Stabbypossum_Log.Field
+             ("disable-block-notifications",
+              Boolean'Image (Config.Disable_Block_Notifications))
+           & Stabbypossum_Log.Field
+             ("disable-notify-webhook",
+              Boolean'Image (Config.Disable_Notify_Webhook))
+           & Stabbypossum_Log.Field
+             ("disable-email-notifications",
+              Boolean'Image (Config.Disable_Email_Notifications))
+           & Stabbypossum_Log.Field
+             ("smtp-url", Ada.Strings.Unbounded.To_String (Config.SMTP_URL))
+           & Stabbypossum_Log.Field
+             ("smtp-username", Ada.Strings.Unbounded.To_String
+                (Config.SMTP_Username))
+           & Stabbypossum_Log.Field
+             ("smtp-password-present",
+              Boolean'Image
+                (Ada.Strings.Unbounded.Length (Config.SMTP_Password) > 0))
+           & Stabbypossum_Log.Field
+             ("smtp-password-mask",
+              Stabbypossum_Log.Masked
+                (Ada.Strings.Unbounded.To_String (Config.SMTP_Password))),
+         Required_Fields =>
+           "basedir,host,prefix,address,port,protocol,baseurl,title,"
+           & "short-description-bytes,favicon-url,admin-email,"
+           & "admin-account,vkey-present,vkey-mask,debug,"
+           & "background-queue,queue-retry-minutes,queue-retry-max,"
+           & "queue-timeout,queue-timeout-2,max-failing-days,"
+           & "rss-hashtag-poll-hours,max-public-entries,"
+           & "max-poll-options,max-poll-option-length,"
+           & "timeline-purge-days,local-purge-days,"
+           & "spool-terminal-retention-days,min-account-age,"
+           & "propagate-local-purge,keep-replied-posts,keep-replied-me,"
+           & "shared-inboxes,purge-static,disable-inbox-collection,"
+           & "disable-emojireact,disable-block-notifications,"
+           & "disable-notify-webhook,disable-email-notifications,"
+           & "smtp-url,smtp-username,smtp-password-present,"
+           & "smtp-password-mask");
+      Bootstrap_Admin (Config);
+      --  Before the spool is activated, so the retired blog partitions are
+      --  gone when it scans its folders.
+      Stabbypossum_Blog_Retirement.Run (Config);
+      declare
+         use type Stabbypossum_Spool_V2_Activation.Activation_Status;
+         Activation : Stabbypossum_Spool_V2_Activation.Activation_Status;
+      begin
+         --  Every partition builds and repairs its own layout when it is
+         --  opened, so a partition that is not ready now can well be ready
+         --  at its first use.  Refusing to start the whole server for it
+         --  is what turned one bad partition into an outage: report it
+         --  loudly, once per attempt, and serve.
+         for Attempt in 1 .. 3 loop
+            Stabbypossum_Spool_V2_Activation.Prepare (Config, Activation);
+            exit when
+              Activation = Stabbypossum_Spool_V2_Activation.Activation_Ready;
+            Stabbypossum_Log.Error_XULF
+              (Context => "spool-v2.activation",
+               Event   => "startup-barrier-failed",
+               Reason  => "authoritative-spool-unavailable",
+               File    => "src/app/stabbypossum.adb",
+               Line    => 1,
+               Site    => "xulf-12ce4b89-8fac-4816-82a5-c99842ca1a2a",
+               Extra   =>
+                 Stabbypossum_Log.Field ("action", "prepare-spool-v2")
+                 & Stabbypossum_Log.Field
+                   ("status",
+                    Stabbypossum_Spool_V2_Activation.Activation_Status'Image
+                      (Activation))
+                 & Stabbypossum_Log.Field ("attempt", Attempt)
+                 & Stabbypossum_Log.Field ("retry", "true"),
+               Required_Fields => "action,status,attempt,retry");
+            exit when Attempt = 3;
+            delay 2.0;
+         end loop;
+         if Activation /= Stabbypossum_Spool_V2_Activation.Activation_Ready then
+            Stabbypossum_Log.Error_XULF
+              (Context => "spool-v2.activation",
+               Event   => "starting-degraded",
+               Reason  => "spool-not-ready-serving-anyway",
+               File    => "src/app/stabbypossum.adb",
+               Line    => 1,
+               Site    => "xulf-e8b2f7d2-e76a-4d94-8b39-9d5bc41059e4",
+               Extra   =>
+                 Stabbypossum_Log.Field ("action", "prepare-spool-v2")
+                 & Stabbypossum_Log.Field
+                   ("status",
+                    Stabbypossum_Spool_V2_Activation.Activation_Status'Image
+                      (Activation))
+                 & Stabbypossum_Log.Field ("retry", "per-partition-on-use"),
+               Required_Fields => "action,status,retry");
+         end if;
+      end;
+      Stabbypossum_HTTP.Initialize (Config);
+      Stabbypossum_Log.Info_XULF
+        (Context => "app.server",
+         Event   => "start-begin",
+         Reason  => "server-bind-start",
+         File    => "src/app/stabbypossum.adb",
+         Line    => 653,
+         Site    => "xulf-2a88ef6e-55cd-4cd6-9dc9-2d2d60f77643",
+         Extra   =>
+           Stabbypossum_Log.Field ("action", "bind")
+           & Stabbypossum_Log.Field
+             ("address", Ada.Strings.Unbounded.To_String (Config.Address))
+           & Stabbypossum_Log.Field ("port", Integer (Port))
+           & Stabbypossum_Log.Field ("retry", "false"),
+         Required_Fields => "action,address,port,retry");
+
+      declare
+         Base : constant String :=
+           Ada.Strings.Unbounded.To_String (Config.Basedir);
+         PID_Path : constant String :=
+           Ada.Directories.Compose (Base, "server.pid");
+         State_Path : constant String :=
+           Ada.Directories.Compose (Base, "server.state.json");
+         PID : constant Integer :=
+           GNAT.OS_Lib.Pid_To_Integer (GNAT.OS_Lib.Current_Process_Id);
+         Started : constant Natural := Unix_Now;
+      begin
+         if not Write_Text_File
+           (PID_Path, Image (Natural (PID)) & ASCII.LF)
+         then
+            Stabbypossum_Log.Error_XULF
+              (Context => "app.server",
+               Event   => "write-failed",
+               Reason  => "server-pid-write-failed",
+               File    => "src/app/stabbypossum.adb",
+               Line    => 524,
+               Extra   =>
+                 Stabbypossum_Log.Field ("action", "write-server-pid")
+                 & Stabbypossum_Log.Field ("path", PID_Path)
+                 & Stabbypossum_Log.Field ("retry", "false"));
+         end if;
+
+         if not Write_Text_File
+           (State_Path, "{""started"":" & Image (Started) & ","
+            & """threads"":4,"
+            & """job_fifo_size"":0,"
+            & """peak_job_fifo_size"":0}"
+            & ASCII.LF)
+         then
+            Stabbypossum_Log.Error_XULF
+              (Context => "app.server",
+               Event   => "write-failed",
+               Reason  => "server-state-write-failed",
+               File    => "src/app/stabbypossum.adb",
+               Line    => 539,
+               Extra   =>
+                 Stabbypossum_Log.Field ("action", "write-server-state")
+                 & Stabbypossum_Log.Field ("path", State_Path)
+                 & Stabbypossum_Log.Field ("retry", "false"));
+         end if;
+      end;
+
+      declare
+         task Ingress_Worker is
+            entry Start;
+            entry Ready (Success : out Boolean);
+         end Ingress_Worker;
+
+         task Validation_Worker is
+            entry Start;
+            entry Ready (Success : out Boolean);
+         end Validation_Worker;
+
+         --  One folder, one thread.  terminal had none: the sweep was
+         --  written, reachable only from the command line, and called by
+         --  nothing.
+         task Sent_Worker;
+         task Delivered_Worker;
+         task Terminal_Worker;
+
+         task body Ingress_Worker is
+            use type Stabbypossum_Sanitizer_Session.Cycle_Status;
+
+            State : Stabbypossum_Sanitizer_Session.Session;
+            Cycle_Status : Stabbypossum_Sanitizer_Session.Cycle_Status;
+            Result : Stabbypossum_Spool_Sanitizer.Sanitizer_Result;
+            --  An empty spool is polled less and less often (0.1 s doubling
+            --  up to 1 s); the first job after a quiet spell waits at most a
+            --  second, and an idle instance stops opening directories ten
+            --  times a second.
+            Idle_Sleep : Duration := 0.1;
+         begin
+            accept Start;
+            Open_Session (Config, State);
+            accept Ready (Success : out Boolean) do
+               Success := True;
+            end Ready;
+            loop
+               begin
+                  Stabbypossum_Sanitizer_Session.Process_One
+                    (State,
+                     Stabbypossum_Durable_Spool.V2.Current_Unix_Microseconds,
+                     Cycle_Status,
+                     Result);
+                  if Cycle_Status =
+                    Stabbypossum_Sanitizer_Session.Sanitizer_Partition_Invalid
+                  then
+                     Stabbypossum_Log.Error_XULF
+                       (Context => "spool-v2.sanitizer",
+                        Event   => "pass-failed",
+                        Reason  => "partition-unreadable",
+                        File    => "src/app/stabbypossum.adb",
+                        Line    => 1,
+                        Site    => "xulf-961cf3bd-cdd8-4123-a045-5b2768dad74a",
+                        Extra   =>
+                          Stabbypossum_Log.Field ("action", "retry-pass")
+                          & Stabbypossum_Log.Field
+                            ("result",
+                             Stabbypossum_Spool_Sanitizer.Sanitizer_Result'Image
+                               (Result))
+                          & Stabbypossum_Log.Field ("retry", "true"),
+                        Required_Fields => "action,result,retry");
+                     delay 1.0;
+                  elsif Cycle_Status =
+                    Stabbypossum_Sanitizer_Session.Sanitizer_Idle
+                  then
+                     Stabbypossum_Spool_Wakeup.Wait (Stabbypossum_Spool_Helpers.V2_Ingress, Idle_Sleep);
+                     Idle_Sleep := Duration'Min (1.0, Idle_Sleep * 2);
+                  else
+                     Idle_Sleep := 0.1;
+                  end if;
+
+               --  The handler is inside the cycle: a folder whose thread
+               --  has ended is never served again.
+               exception
+                  when Error : others =>
+                     Stabbypossum_Log.Error_XULF
+                       (Context => "spool-v2.sanitizer",
+                        Event   => "cycle-failed",
+                        Reason  => "exception",
+                        File    => "src/app/stabbypossum.adb",
+                        Line    => 1,
+                        Site    => "xulf-5e2a9c47-1d8b-4f60-93a7-c4b0e8d21f65",
+                        Extra   =>
+                          Stabbypossum_Log.Field
+                            ("exception",
+                             Ada.Exceptions.Exception_Name (Error))
+                          & Stabbypossum_Log.Field ("retry", "true"),
+                        Required_Fields => "exception,retry");
+                     delay 1.0;
+               end;
+            end loop;
+         exception
+            when Error : others =>
+               Stabbypossum_Log.Error_XULF
+                 (Context => "spool-v2.sanitizer",
+                  Event   => "worker-failed",
+                  Reason  => "exception",
+                  File    => "src/app/stabbypossum.adb",
+                  Line    => 1,
+                  Site    => "xulf-b303bc36-9d6e-47a3-9f8c-101037c7a4f4",
+                  Extra   =>
+                    Stabbypossum_Log.Field ("action", "sanitize-loop")
+                    & Stabbypossum_Log.Field
+                      ("exception", Ada.Exceptions.Exception_Name (Error))
+                    & Stabbypossum_Log.Field ("retry", "false"),
+                  Required_Fields => "action,exception,retry");
+         end Ingress_Worker;
+
+         task body Validation_Worker is
+            use type Stabbypossum_Sanitizer_Session.Cycle_Status;
+
+            State : Stabbypossum_Sanitizer_Session.Session;
+            Cycle_Status : Stabbypossum_Sanitizer_Session.Cycle_Status;
+            Result : Stabbypossum_Spool_Validator.Validator_Result;
+            --  An empty spool is polled less and less often (0.1 s doubling
+            --  up to 1 s); the first job after a quiet spell waits at most a
+            --  second, and an idle instance stops opening directories ten
+            --  times a second.
+            Idle_Sleep : Duration := 0.1;
+         begin
+            accept Start;
+            Open_Session (Config, State);
+            accept Ready (Success : out Boolean) do
+               Success := True;
+            end Ready;
+            loop
+               begin
+                  Stabbypossum_Sanitizer_Session.Validate_One
+                    (State, Config,
+                     Stabbypossum_Durable_Spool.V2.Current_Unix_Microseconds,
+                     Cycle_Status,
+                     Result);
+                  if Cycle_Status =
+                    Stabbypossum_Sanitizer_Session.Sanitizer_Partition_Invalid
+                  then
+                     Stabbypossum_Log.Error_XULF
+                       (Context => "spool-v2.validator",
+                        Event   => "pass-failed",
+                        Reason  => "partition-unreadable",
+                        File    => "src/app/stabbypossum.adb",
+                        Line    => 1,
+                        Site    => "xulf-961cf3bd-cdd8-4123-a045-5b2768dad74a",
+                        Extra   =>
+                          Stabbypossum_Log.Field ("action", "retry-pass")
+                          & Stabbypossum_Log.Field
+                            ("result",
+                             Stabbypossum_Spool_Validator.Validator_Result'Image
+                               (Result))
+                          & Stabbypossum_Log.Field ("retry", "true"),
+                        Required_Fields => "action,result,retry");
+                     delay 1.0;
+                  elsif Cycle_Status =
+                    Stabbypossum_Sanitizer_Session.Sanitizer_Idle
+                  then
+                     Stabbypossum_Spool_Wakeup.Wait (Stabbypossum_Spool_Helpers.V2_Validation, Idle_Sleep);
+                     Idle_Sleep := Duration'Min (1.0, Idle_Sleep * 2);
+                  else
+                     Idle_Sleep := 0.1;
+                  end if;
+
+               --  The handler is inside the cycle: a folder whose thread
+               --  has ended is never served again.
+               exception
+                  when Error : others =>
+                     Stabbypossum_Log.Error_XULF
+                       (Context => "spool-v2.validator",
+                        Event   => "cycle-failed",
+                        Reason  => "exception",
+                        File    => "src/app/stabbypossum.adb",
+                        Line    => 1,
+                        Site    => "xulf-8c71f3d2-6a4e-4b19-a5d0-2f9e7c3b8a16",
+                        Extra   =>
+                          Stabbypossum_Log.Field
+                            ("exception",
+                             Ada.Exceptions.Exception_Name (Error))
+                          & Stabbypossum_Log.Field ("retry", "true"),
+                        Required_Fields => "exception,retry");
+                     delay 1.0;
+               end;
+            end loop;
+         exception
+            when Error : others =>
+               Stabbypossum_Log.Error_XULF
+                 (Context => "spool-v2.validator",
+                  Event   => "worker-failed",
+                  Reason  => "exception",
+                  File    => "src/app/stabbypossum.adb",
+                  Line    => 1,
+                  Site    => "xulf-b303bc36-9d6e-47a3-9f8c-101037c7a4f4",
+                  Extra   =>
+                    Stabbypossum_Log.Field ("action", "sanitize-loop")
+                    & Stabbypossum_Log.Field
+                      ("exception", Ada.Exceptions.Exception_Name (Error))
+                    & Stabbypossum_Log.Field ("retry", "false"),
+                  Required_Fields => "action,exception,retry");
+         end Validation_Worker;
+
+         --  One folder, one thread.  Four folders hold a payload until
+         --  an hour written in it arrives, and their whole job is to
+         --  move it on when that hour comes.
+         --  tmp -> Tmp_Worker.  Everything from outside lands here and
+         --  this is the only thread that reads it.
+         task Tmp_Worker;
+         task Tarpit_Worker;
+         task Scheduling_Worker;
+         task Deferred_Worker;
+         task Stalled_Worker;
+
+         --  terminal -> Terminal_Worker -> (none).  The payload has
+         --  stopped; the only decision left is whether it is old enough
+         --  to delete, taken per file by the sweep this calls.
+         --
+         --  It comes round on the hour rather than once every seven
+         --  days: the age is read off each payload, so a short cycle
+         --  costs a directory walk and a server redeployed every few
+         --  minutes still sweeps, which a seven-day timer would not.
+         --  The four timed folders differ only in which folder they
+         --  read and which they move to, so they are one body with
+         --  four sets of arguments rather than four bodies.
+         procedure Run_Timed_Folder
+           (Folder  : Stabbypossum_Spool_Helpers.V2_Spool_State;
+            Target  : Stabbypossum_Spool_Helpers.V2_Spool_State;
+            Reason  : Stabbypossum_Spool_Helpers.V2_Transition_Reason;
+            Context : String)
+         is
+            use type Stabbypossum_Sanitizer_Session.Cycle_Status;
+            State : Stabbypossum_Sanitizer_Session.Session;
+            Cycle_Status : Stabbypossum_Sanitizer_Session.Cycle_Status;
+            Idle_Sleep : Duration := 0.1;
+         begin
+            Open_Session (Config, State);
+            loop
+               --  The handler is inside the cycle.  A folder whose
+               --  thread has ended is never served again, and a
+               --  payload in it never reaches a final state.
+               begin
+                  Stabbypossum_Sanitizer_Session.Promote_One
+                    (State, Folder, Target, Reason,
+                     Stabbypossum_Durable_Spool.V2.Current_Unix_Microseconds,
+                     Cycle_Status);
+                  if Cycle_Status =
+                    Stabbypossum_Sanitizer_Session.Sanitizer_Partition_Invalid
+                  then
+                     delay 1.0;
+                  elsif Cycle_Status =
+                    Stabbypossum_Sanitizer_Session.Sanitizer_Idle
+                  then
+                     Stabbypossum_Spool_Wakeup.Wait (Folder, Idle_Sleep);
+                     Idle_Sleep := Duration'Min (1.0, Idle_Sleep * 2);
+                  else
+                     Idle_Sleep := 0.1;
+                  end if;
+               exception
+                  when Error : others =>
+                     Stabbypossum_Log.Error_XULF
+                       (Context => Context,
+                        Event   => "cycle-failed",
+                        Reason  => "exception",
+                        File    => "src/app/stabbypossum.adb",
+                        Line    => 1,
+                        Site    => "xulf-4d8e0c76-1b52-49af-a3e0-8f6172c95bd4",
+                        Extra   =>
+                          Stabbypossum_Log.Field ("action", "promote")
+                          & Stabbypossum_Log.Field
+                            ("exception",
+                             Ada.Exceptions.Exception_Name (Error))
+                          & Stabbypossum_Log.Field ("retry", "true"),
+                        Required_Fields => "action,exception,retry");
+                     delay 1.0;
+               end;
+            end loop;
+         end Run_Timed_Folder;
+
+         task body Tmp_Worker is
+            use type Stabbypossum_Sanitizer_Session.Cycle_Status;
+            State : Stabbypossum_Sanitizer_Session.Session;
+            Cycle_Status : Stabbypossum_Sanitizer_Session.Cycle_Status;
+            Idle_Sleep : Duration := 0.1;
+         begin
+            Open_Session (Config, State);
+            loop
+               begin
+                  Stabbypossum_Sanitizer_Session.Route_One
+                    (State, Config,
+                     Stabbypossum_Durable_Spool.V2.Current_Unix_Microseconds,
+                     Cycle_Status);
+                  if Cycle_Status =
+                    Stabbypossum_Sanitizer_Session.Sanitizer_Partition_Invalid
+                  then
+                     delay 1.0;
+                  elsif Cycle_Status =
+                    Stabbypossum_Sanitizer_Session.Sanitizer_Idle
+                  then
+                     Stabbypossum_Spool_Wakeup.Wait
+                       (Stabbypossum_Spool_Helpers.V2_Tmp, Idle_Sleep);
+                     Idle_Sleep := Duration'Min (1.0, Idle_Sleep * 2);
+                  else
+                     Idle_Sleep := 0.1;
+                  end if;
+               exception
+                  when Error : others =>
+                     Stabbypossum_Log.Error_XULF
+                       (Context => "spool.tmp",
+                        Event   => "cycle-failed",
+                        Reason  => "exception",
+                        File    => "src/app/stabbypossum.adb",
+                        Line    => 1,
+                        Site    => "xulf-9a03e5c1-4b7d-4268-81f0-53e9c2a71bd4",
+                        Extra   =>
+                          Stabbypossum_Log.Field ("action", "route-tmp")
+                          & Stabbypossum_Log.Field
+                            ("exception",
+                             Ada.Exceptions.Exception_Name (Error))
+                          & Stabbypossum_Log.Field ("retry", "true"),
+                        Required_Fields => "action,exception,retry");
+                     delay 1.0;
+               end;
+            end loop;
+         end Tmp_Worker;
+
+         task body Tarpit_Worker is
+         begin
+            Run_Timed_Folder
+              (Stabbypossum_Spool_Helpers.V2_Tarpit,
+               Stabbypossum_Spool_Helpers.V2_Ingress,
+               Stabbypossum_Spool_Helpers.V2_Tarpit_Elapsed,
+               "spool.tarpit");
+         end Tarpit_Worker;
+
+         task body Scheduling_Worker is
+         begin
+            Run_Timed_Folder
+              (Stabbypossum_Spool_Helpers.V2_Scheduling,
+               Stabbypossum_Spool_Helpers.V2_Ready,
+               Stabbypossum_Spool_Helpers.V2_Schedule_Due,
+               "spool.scheduling");
+         end Scheduling_Worker;
+
+         task body Deferred_Worker is
+         begin
+            Run_Timed_Folder
+              (Stabbypossum_Spool_Helpers.V2_Deferred,
+               Stabbypossum_Spool_Helpers.V2_Egress,
+               Stabbypossum_Spool_Helpers.V2_Deferred_Due,
+               "spool.deferred");
+         end Deferred_Worker;
+
+         task body Stalled_Worker is
+         begin
+            Run_Timed_Folder
+              (Stabbypossum_Spool_Helpers.V2_Stalled,
+               Stabbypossum_Spool_Helpers.V2_Local,
+               Stabbypossum_Spool_Helpers.V2_Stalled_Due,
+               "spool.stalled");
+         end Stalled_Worker;
+
+         --  The three final folders.  A payload here does not move
+         --  again; the only decision left is whether to delete it, and
+         --  that is one question per file.
+         --
+         --    sent       delete now       it has been sent
+         --    delivered  delete now       it has been delivered
+         --    terminal   delete after N   it stopped, kept to be read
+         procedure Run_Final_Folder
+           (Folder   : Stabbypossum_Spool_Helpers.V2_Final_State;
+            Max_Age  : Natural;
+            Interval : Duration;
+            Context  : String)
+         is
+            --  Let recovery finish before walking the tree it is
+            --  rebuilding its index from.
+            First_Delay : constant Duration := 60.0;
+         begin
+            delay First_Delay;
+            loop
+               --  The handler is inside the cycle, not around it.  A
+               --  handler that wraps the loop logs once and lets the
+               --  task end, and a folder whose thread has ended is
+               --  never served again for the life of the process --
+               --  which is the one way this machine can strand a
+               --  payload without deleting it.  Every worker must come
+               --  back round.
+               begin
+                  if not Stabbypossum_Spool_Retention.Purge_Folder
+                    (Config, Folder, Max_Age)
+                  then
+                     Stabbypossum_Log.Error_XULF
+                       (Context => Context,
+                        Event   => "sweep-failed",
+                        Reason  => "sweep-incomplete",
+                        File    => "src/app/stabbypossum.adb",
+                        Line    => 1,
+                        Site    => "xulf-7e1a4d29-05cb-4f83-9a76-3b8c2e5d1f04",
+                        Extra   =>
+                          Stabbypossum_Log.Field ("action", "sweep-terminal")
+                          & Stabbypossum_Log.Field ("retry", "true"),
+                        Required_Fields => "action,retry");
+                  end if;
+               exception
+                  when Error : others =>
+                     Stabbypossum_Log.Error_XULF
+                       (Context => Context,
+                        Event   => "cycle-failed",
+                        Reason  => "exception",
+                        File    => "src/app/stabbypossum.adb",
+                        Line    => 1,
+                        Site    => "xulf-2a6f8b13-9d4e-47c0-85a1-6e3d9f07b2c5",
+                        Extra   =>
+                          Stabbypossum_Log.Field ("action", "sweep-terminal")
+                          & Stabbypossum_Log.Field
+                            ("exception",
+                             Ada.Exceptions.Exception_Name (Error))
+                          & Stabbypossum_Log.Field ("retry", "true"),
+                        Required_Fields => "action,exception,retry");
+               end;
+               delay Interval;
+            end loop;
+         end Run_Final_Folder;
+
+         task body Sent_Worker is
+         begin
+            Run_Final_Folder
+              (Stabbypossum_Spool_Helpers.V2_Sent, 0, 5.0, "spool.sent");
+         end Sent_Worker;
+
+         task body Delivered_Worker is
+         begin
+            Run_Final_Folder
+              (Stabbypossum_Spool_Helpers.V2_Delivered, 0, 5.0,
+               "spool.delivered");
+         end Delivered_Worker;
+
+         task body Terminal_Worker is
+         begin
+            Run_Final_Folder
+              (Stabbypossum_Spool_Helpers.V2_Terminal,
+               Config.Spool_Terminal_Retention_Days, 3600.0,
+               "spool.terminal");
+         end Terminal_Worker;
+
+         --  Once a day, the groups every account follows are read again:
+         --  what each allows, and whether it is still there.  The first
+         --  pass waits ten minutes, so a restart does not refetch them
+         --  all while the server is starting.
+         task Group_Refresh_Worker;
+
+         task body Group_Refresh_Worker is
+         begin
+            delay 600.0;
+            loop
+               begin
+                  Stabbypossum_Group_Refresh.Run_Once (Config);
+               exception
+                  when Error : others =>
+                     Stabbypossum_Log.Error_XULF
+                       (Context => "group.refresh",
+                        Event   => "cycle-failed",
+                        Reason  => "exception",
+                        File    => "src/app/stabbypossum.adb",
+                        Line    => 1,
+                        Site    => "xulf-3f8a1c62-7e4d-49b5-a0c9-5d2e8b6f1a73",
+                        Extra   =>
+                          Stabbypossum_Log.Field
+                            ("exception",
+                             Ada.Exceptions.Exception_Name (Error))
+                          & Stabbypossum_Log.Field ("retry", "next-day"),
+                        Required_Fields => "exception,retry");
+               end;
+               delay 86_400.0;
+            end loop;
+         end Group_Refresh_Worker;
+
+         --  Once a week every dead instance is asked whether it is back.
+         --  The time of the last round is on disk, so a server restarted
+         --  every few minutes still probes weekly; checking it is one
+         --  read a minute.
+         task Dead_Instance_Prober;
+
+         task body Dead_Instance_Prober is
+         begin
+            delay 60.0;
+            loop
+               begin
+                  if Stabbypossum_Sweep_Schedule.Is_Due
+                    (Stabbypossum_Dead_Instances.Seconds_Since_Probe,
+                     Stabbypossum_Sweep_Schedule.Weekly)
+                  then
+                     --  The marker goes first: a round that dies half way
+                     --  is not retried in a loop.
+                     Stabbypossum_Dead_Instances.Note_Probe;
+                     Stabbypossum_Dead_Instance_Probe.Run;
+                  end if;
+               exception
+                  when Error : others =>
+                     Stabbypossum_Log.Error_XULF
+                       (Context => "instance.dead",
+                        Event   => "probe-failed",
+                        Reason  => "exception",
+                        File    => "src/app/stabbypossum.adb",
+                        Line    => 1,
+                        Site    => "xulf-8b5d3a90-2e7c-4f14-a6d1-9c0e4b7f3a52",
+                        Extra   =>
+                          Stabbypossum_Log.Field
+                            ("exception",
+                             Ada.Exceptions.Exception_Name (Error))
+                          & Stabbypossum_Log.Field ("retry", "next-minute"),
+                        Required_Fields => "exception,retry");
+               end;
+               delay 60.0;
+            end loop;
+         end Dead_Instance_Prober;
+
+         --  The Stats page's counts go to disk every five minutes, so a
+         --  restart loses at most that much.
+         task Stats_Flusher;
+
+         task body Stats_Flusher is
+         begin
+            loop
+               delay Stabbypossum_Stats.Flush_Seconds;
+               begin
+                  if not Stabbypossum_Stats.Flush then
+                     Stabbypossum_Log.Error_XULF
+                       (Context => "stats",
+                        Event   => "flush-failed",
+                        Reason  => "write-failed",
+                        File    => "src/app/stabbypossum.adb",
+                        Line    => 1,
+                        Site    => "xulf-e5163060-7ec8-4147-84bf-b6de3926afc2",
+                        Extra   =>
+                          Stabbypossum_Log.Field ("retry", "next-flush"),
+                        Required_Fields => "retry");
+                  end if;
+               exception
+                  when Error : others =>
+                     Stabbypossum_Log.Error_XULF
+                       (Context => "stats",
+                        Event   => "flush-failed",
+                        Reason  => "exception",
+                        File    => "src/app/stabbypossum.adb",
+                        Line    => 1,
+                        Site    => "xulf-28f268cc-c40d-4c6b-9ddc-0e845efd4f08",
+                        Extra   =>
+                          Stabbypossum_Log.Field
+                            ("exception",
+                             Ada.Exceptions.Exception_Name (Error))
+                          & Stabbypossum_Log.Field ("retry", "next-flush"),
+                        Required_Fields => "exception,retry");
+               end;
+            end loop;
+         end Stats_Flusher;
+
+         task Queue_Worker is
+            entry Start;
+         end Queue_Worker;
+
+         task body Queue_Worker is
+         begin
+            accept Start;
+            if Background_Queue then
+               Run_Queue_Loop (Config);
+            else
+               Stabbypossum_Log.Info_XULF
+                 (Context => "app.queue-worker",
+                  Event   => "disabled",
+                  Reason  => "environment",
+                  File    => "src/app/stabbypossum.adb",
+                  Line    => 728,
+                  Extra   =>
+                    Stabbypossum_Log.Field
+                      ("env", "STABBYPOSSUM_NO_BACKGROUND_QUEUE")
+                    & Stabbypossum_Log.Field ("value", "1")
+                    & Stabbypossum_Log.Field ("retry", "false"));
+            end if;
+         exception
+            when Error : others =>
+               --  A task that dies takes its work with it and says
+               --  nothing; name what happened and let the rest serve.
+               Stabbypossum_Log.Error_XULF
+                 (Context => "app.queue-worker",
+                  Event   => "worker-stopped",
+                  Reason  => Ada.Exceptions.Exception_Name (Error),
+                  File    => "src/app/stabbypossum.adb",
+                  Line    => 1,
+                  Site    => "xulf-0f508ae1-b709-4046-8f47-4bddd1109c92",
+                  Extra   =>
+                    Stabbypossum_Log.Field
+                      ("message", Ada.Exceptions.Exception_Message (Error))
+                    & Stabbypossum_Log.Field ("retry", "restart-required"),
+                  Required_Fields => "message,retry");
+         end Queue_Worker;
+      begin
+         declare
+            Server_Ready : Boolean := False;
+            Upload_Dir : constant String := Ada.Directories.Compose
+              (Ada.Strings.Unbounded.To_String (Config.Basedir), "tmp");
+            Sanitizer_Ready : Boolean := False;
+         begin
+            if not Stabbypossum_FS.Create_Path_Under
+              (Ada.Strings.Unbounded.To_String (Config.Basedir), Upload_Dir)
+            then
+               Stabbypossum_Log.Error ("http.upload directory unavailable path=" & Upload_Dir);
+            end if;
+
+            --  A stage that cannot register a partition now will retry it
+            --  on its own cycles, and the partition repairs its layout
+            --  every time it is opened.  Refusing to serve HTTP because of
+            --  it takes the whole instance down for one bad partition, and
+            --  leaves the operator with no running service to deploy over.
+            Ingress_Worker.Start;
+            Ingress_Worker.Ready (Sanitizer_Ready);
+            if not Sanitizer_Ready then
+               Stabbypossum_Log.Error_XULF
+                 (Context => "spool-v2.sanitizer",
+                  Event   => "starting-degraded",
+                  Reason  => "sanitizer-not-ready-serving-anyway",
+                  File    => "src/app/stabbypossum.adb",
+                  Line    => 1,
+                  Site    => "xulf-cc4db9b6-49ee-487e-bea2-e347689bd43c",
+                  Extra   =>
+                    Stabbypossum_Log.Field ("action", "start-sanitizer")
+                    & Stabbypossum_Log.Field ("retry", "per-cycle"),
+                  Required_Fields => "action,retry");
+            end if;
+            Validation_Worker.Start;
+            Validation_Worker.Ready (Sanitizer_Ready);
+            if not Sanitizer_Ready then
+               Stabbypossum_Log.Error_XULF
+                 (Context => "spool-v2.validator",
+                  Event   => "starting-degraded",
+                  Reason  => "validator-not-ready-serving-anyway",
+                  File    => "src/app/stabbypossum.adb",
+                  Line    => 1,
+                  Site    => "xulf-a3b5a122-e2d0-428b-bb4c-e424bb6a0214",
+                  Extra   =>
+                    Stabbypossum_Log.Field ("action", "start-validator")
+                    & Stabbypossum_Log.Field ("retry", "per-cycle"),
+                  Required_Fields => "action,retry");
+            end if;
+            Queue_Worker.Start;
+
+            begin
+               Stabbypossum_HTTP_Service.Start
+                 (Server, Stabbypossum_HTTP.Callback'Access,
+                  Address => Ada.Strings.Unbounded.To_String (Config.Address),
+                  Port => Port, Upload_Root => Upload_Dir,
+                  Max_Body_Bytes => Stabbypossum_HTTP_In_Helpers.Max_Multipart_Length,
+                  Success => Server_Ready);
+               if not Server_Ready then
+                  Stabbypossum_Log.Error_XULF
+                    (Context => "app.server",
+                     Event   => "start-failed",
+                     Reason  => "native-http-bind-failed",
+                     File    => "src/app/stabbypossum.adb",
+                     Line    => 1,
+                     Site    => "xulf-0f508ae1-b709-4046-8f47-4bddd1109c92",
+                     Extra   =>
+                       Stabbypossum_Log.Field ("action", "bind")
+                       & Stabbypossum_Log.Field ("port", Integer (Port))
+                       & Stabbypossum_Log.Field ("retry", "true"),
+                     Required_Fields => "action,port,retry");
+                  Ada.Command_Line.Set_Exit_Status
+                    (Ada.Command_Line.Failure);
+               end if;
+            exception
+               when Error : others =>
+                  Stabbypossum_Log.Error_XULF
+                    (Context => "app.server",
+                     Event   => "start-failed",
+                     Reason  => "server-bind-failed",
+                     File    => "src/app/stabbypossum.adb",
+                     Line    => 753,
+                     Site    => "xulf-1fe0c8a1-5b88-4660-9472-0526d949c4e7",
+                     Extra   =>
+                       Stabbypossum_Log.Field ("action", "bind")
+                       & Stabbypossum_Log.Field
+                         ("address",
+                          Ada.Strings.Unbounded.To_String (Config.Address))
+                       & Stabbypossum_Log.Field ("port", Integer (Port))
+                       & Stabbypossum_Log.Field ("reuse-address", "true")
+                       & Stabbypossum_Log.Field
+                         ("exception",
+                          Ada.Exceptions.Exception_Name (Error))
+                       & Stabbypossum_Log.Field ("retry", "false"),
+                     Required_Fields =>
+                       "action,address,port,reuse-address,exception,retry");
+                  abort Ingress_Worker;
+                  abort Validation_Worker;
+                  abort Tmp_Worker;
+         abort Tarpit_Worker;
+                  abort Scheduling_Worker;
+                  abort Deferred_Worker;
+                  abort Stalled_Worker;
+                  abort Sent_Worker;
+         abort Delivered_Worker;
+         abort Terminal_Worker;
+                  abort Queue_Worker;
+                  raise;
+            end;
+            Stabbypossum_Log.Info_XULF
+              (Context => "app.server",
+               Event   => "started",
+               Reason  => "startup",
+               File    => "src/app/stabbypossum.adb",
+               Line    => 799,
+               Site    => "xulf-6c65bc0d-8a1b-4eb5-ae12-18dd38053db0",
+               Extra   =>
+                 Stabbypossum_Log.Field ("action", "bind")
+                 & Stabbypossum_Log.Field
+                   ("product-token", Stabbypossum_Version.Runtime_Product_Token)
+                 & Stabbypossum_Log.Field ("build", Stabbypossum_Version.Build)
+                 & Stabbypossum_Log.Field
+                   ("address",
+                    Ada.Strings.Unbounded.To_String (Config.Address))
+                 & Stabbypossum_Log.Field ("port", Integer (Port))
+                 & Stabbypossum_Log.Field ("reuse-address", "true")
+                 & Stabbypossum_Log.Field ("retry", "false"),
+               Required_Fields =>
+                 "action,product-token,build,address,port,reuse-address,retry");
+         end;
+
+         Stabbypossum_HTTP_Service.Wait (Server);
+         Stabbypossum_HTTP_Service.Stop (Server);
+         --  Every worker, or the process waits for the ones nobody
+         --  named.  Validation_Worker was missing from both lists.
+         abort Ingress_Worker;
+         abort Validation_Worker;
+         abort Tmp_Worker;
+         abort Tarpit_Worker;
+         abort Scheduling_Worker;
+         abort Deferred_Worker;
+         abort Stalled_Worker;
+         abort Sent_Worker;
+         abort Delivered_Worker;
+         abort Terminal_Worker;
+         abort Queue_Worker;
+      exception
+         when others =>
+            abort Ingress_Worker;
+            abort Validation_Worker;
+            abort Tmp_Worker;
+         abort Tarpit_Worker;
+            abort Scheduling_Worker;
+            abort Deferred_Worker;
+            abort Stalled_Worker;
+            abort Sent_Worker;
+         abort Delivered_Worker;
+         abort Terminal_Worker;
+            abort Queue_Worker;
+            raise;
+      end;
+   end Serve;
+
+   function JSON_String_Field
+     (Object : Stabbypossum_JSON.Value;
+      Name   : String) return String
+   is
+   begin
+      if Stabbypossum_JSON.Kind (Object) = Stabbypossum_JSON.Object_Value
+        and then Stabbypossum_JSON.Has_Field (Object, Name)
+        and then Stabbypossum_JSON.Kind (Stabbypossum_JSON.Get (Object, Name))
+          = Stabbypossum_JSON.String_Value
+      then
+         return String'(Stabbypossum_JSON.Get (Stabbypossum_JSON.Get (Object, Name)));
+      end if;
+
+      return "";
+   exception
+      when others =>
+         return "";
+   end JSON_String_Field;
+
+   function JSON_Natural_Field
+     (Object  : Stabbypossum_JSON.Value;
+      Name    : String;
+      Default : Natural := 0) return Natural
+   is
+      use Stabbypossum_JSON;
+   begin
+      if Stabbypossum_JSON.Kind (Object) = Stabbypossum_JSON.Object_Value
+        and then Stabbypossum_JSON.Has_Field (Object, Name)
+        and then Stabbypossum_JSON.Kind (Stabbypossum_JSON.Get (Object, Name))
+          = Stabbypossum_JSON.Integer_Value
+      then
+         return Natural (Integer'(Stabbypossum_JSON.Get (Object, Name)));
+      end if;
+
+      return Default;
+   exception
+      when others =>
+         return Default;
+   end JSON_Natural_Field;
+
+   function File_Extension (Path : String) return String is
+      Name : constant String := Ada.Directories.Simple_Name (Path);
+   begin
+      return Stabbypossum_Content_Type_Helpers.Extension_From_Last_Dot (Name);
+   end File_Extension;
+
+   function Static_Attachment_Name (Path : String) return String is
+      Seed : constant String :=
+        Ada.Calendar.Formatting.Image
+          (Date                  => Ada.Calendar.Clock,
+           Include_Time_Fraction => True,
+           Time_Zone             => 0)
+        & Path;
+   begin
+      return "post-" & GNAT.MD5.Digest (Seed) & File_Extension (Path);
+   end Static_Attachment_Name;
+
+   function Shell_Quote (Value : String) return String is
+   begin
+      return Stabbypossum_Misc_Format_Helpers.Shell_Quote (Value);
+   end Shell_Quote;
+
+   function Editor_Content return String is
+      use GNAT.OS_Lib;
+      Path : constant String :=
+        "/tmp/stabbypossum-"
+        & GNAT.MD5.Digest
+          (Ada.Calendar.Formatting.Image
+             (Date                  => Ada.Calendar.Clock,
+             Include_Time_Fraction => True,
+             Time_Zone             => 0))
+        & ".txt";
+      Args : constant Argument_List :=
+        [1 => new String'("-c"),
+         2 => new String'("$EDITOR " & Shell_Quote (Path))];
+      Status : Integer;
+   begin
+      if not Write_Text_File (Path, "") then
+         return "";
+      end if;
+
+      Status := Spawn ("/bin/sh", Args);
+      if Status /= 0 then
+         Stabbypossum_FS.Delete_File (Path);
+         return "";
+      end if;
+
+      declare
+         Content : constant String := Read_File (Path);
+      begin
+         Stabbypossum_FS.Delete_File (Path);
+         return Content;
+      end;
+   exception
+      when others =>
+         if Stabbypossum_FS.Exists (Path) then
+            Stabbypossum_FS.Delete_File (Path);
+         end if;
+         return "";
+   end Editor_Content;
+begin
+   if Ada.Command_Line.Argument_Count = 0 then
+      Ada.Text_IO.Put_Line ("stabbypossum: Ada port scaffold");
+      Ada.Text_IO.Put_Line
+        ("usage: stabbypossum --serve [port] [basedir]"
+         & " | init [basedir]"
+         & " | upgrade <basedir>"
+         & " | adduser <basedir> <uid>"
+         & " | deluser <basedir> <uid>"
+         & " | resetpwd <basedir> <uid>"
+         & " | httpd <basedir>"
+         & " | state <basedir>"
+         & " | queue <basedir> [uid|--all]"
+         & " | purge <basedir>"
+         & " | poll_hashtag_rss <basedir>"
+         & " | update <basedir> <uid>"
+         & " | migrate <basedir> <uid>"
+         & " | alias <basedir> <uid> <account>"
+         & " | ping <basedir> <uid> <actor>"
+         & " | follow <basedir> <uid> <actor>"
+         & " | unfollow <basedir> <uid> <actor>"
+         & " | block|unblock <basedir> <instance_url>"
+         & " | limit|unlimit|unmute <basedir> <uid> <actor>"
+         & " | muted <basedir> <uid>"
+         & " | refresh <basedir> <uid>"
+         & " | repair_following <basedir> <uid>"
+         & " | lists|list_create|list_remove|list_members"
+         & " <basedir> <uid> <name>"
+         & " | list_add|list_del <basedir> <uid> <name> <actor>"
+         & " | pin|unpin|bookmark|unbookmark <basedir> <uid> <url>"
+         & " | like|unlike <basedir> <uid> <url>"
+         & " | emoji-react|emoji-unreact <basedir> <uid> <url> <emoji>"
+         & " | boost|announce <basedir> <uid> <url>"
+         & " | assist <basedir> <uid> <url>"
+         & " | unboost <basedir> <uid> <url>"
+         & " | question <basedir> <uid> <option;option;...>"
+         & " | note <basedir> <uid> <content|- > [-r url] [-d YYYYmmddHHMMSS]"
+         & " | request <basedir> <uid> <url>"
+         & " | webfinger <basedir> <account>"
+         & " | webfinger_s <basedir> <uid> <account>"
+         & " | insert <basedir> <uid> <url>"
+         & " | request2 <basedir> <uid> <url>"
+         & " | actor <basedir> [uid] <url>"
+         & " | collect_replies <basedir> <uid> <url>"
+         & " | collect_outbox <basedir> <uid> <actor>"
+         & " | import_csv <basedir> <uid>"
+         & " | import_list <basedir> <uid> <file>"
+         & " | import_block_list <basedir> <uid> <file>"
+         & " | verify_links <basedir> <uid>"
+         & " | timeline <basedir> <uid>"
+         & " | top_ten <basedir> <uid> [N]"
+         & " | export_posts <basedir> <uid>"
+         & " | export_csv <basedir> <uid>"
+         & " | s2s-headers <basedir> <uid> <method> <url> [body]"
+         & " | s2s-headers-rfc9421 <basedir> <uid> <method> <url> [body]"
+         & " | s2s-check-signature <basedir> <uid> <req-json-file>"
+         & " | --version");
+      return;
+   end if;
+
+   --  All one-shot commands which can touch the durable spool cross one
+   --  shared barrier before command dispatch.  In particular, multi-publish
+   --  commands such as note and question cannot leave their first child
+   --  durable and then fail their second child merely because ACTIVE had not
+   --  yet been established in this process.
+   if Command_Basedir /= ""
+     and then Stabbypossum_CLI_Spool_Boundary.Requires_Activation
+       (Ada.Command_Line.Argument (1))
+   then
+      declare
+         use type Stabbypossum_CLI_Spool_Boundary.Boundary_Status;
+         Boundary : Stabbypossum_CLI_Spool_Boundary.Boundary_Status;
+      begin
+         Stabbypossum_Log.Initialize (False);
+         Stabbypossum_CLI_Spool_Boundary.Prepare
+           (Command => Ada.Command_Line.Argument (1),
+            Base    => Command_Basedir,
+            Status  => Boundary);
+         if Boundary /= Stabbypossum_CLI_Spool_Boundary.Activation_Ready then
+            Ada.Text_IO.Put_Line
+              ("stabbypossum: spool-v2 activation failed before command '"
+               & Ada.Command_Line.Argument (1) & "'");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+      end;
+   end if;
+
+   if Ada.Command_Line.Argument (1) = "--version" then
+      Ada.Text_IO.Put_Line (Stabbypossum_Version.Runtime_Product_Token);
+   elsif Ada.Command_Line.Argument (1) = "init" then
+      declare
+         Basedir : constant String :=
+           (if Ada.Command_Line.Argument_Count >= 2
+            then Ada.Command_Line.Argument (2)
+            else Read_Prompt ("Base directory"));
+         Address : constant String :=
+           Read_Prompt
+             ("Network address or full path to unix socket", "127.0.0.1");
+         Is_Unix_Socket : constant Boolean :=
+           Address /= "" and then Address (Address'First) = '/';
+         Port : constant Natural :=
+           (if Is_Unix_Socket
+            then 0
+            else Parse_Natural_Default
+              (Read_Prompt ("Network port", "8001"), 8001));
+         Host : constant String := Read_Prompt ("Host name");
+         Prefix : constant String := Read_Prompt ("URL prefix");
+         Admin_Email : constant String :=
+           Read_Prompt ("Admin email address (optional)");
+      begin
+         if Basedir = "" or else Host = "" then
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if Stabbypossum_FS.Exists (Basedir) then
+            Ada.Text_IO.Put_Line
+              ("ERROR: directory '" & Basedir & "' must not exist.");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if Stabbypossum_Storage.Initialize_Server
+           (Basedir, Address, Port, Host, Prefix, Admin_Email)
+         then
+            Ada.Text_IO.Put_Line ("Done.");
+            Ada.Text_IO.New_Line;
+            Ada.Text_IO.Put_Line
+              ("Wanted web UI language files (.po) must be copied manually to "
+               & Ada.Directories.Compose (Basedir, "lang"));
+         else
+            Ada.Text_IO.Put_Line
+              ("ERROR: cannot create directory '" & Basedir & "'");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "adduser" then
+      if Command_Basedir = "" or else Command_Arg_Count < 1 then
+         Ada.Text_IO.Put_Line ("usage: stabbypossum adduser <basedir> <uid>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         Password : Stabbypossum_Storage.Text;
+      begin
+         Stabbypossum_Log.Initialize (Config.Debug);
+
+         if Stabbypossum_Storage.Create_User
+           (Config, Command_Arg (1), Password)
+         then
+            Ada.Text_IO.Put_Line
+              ("User password is "
+               & Ada.Strings.Unbounded.To_String (Password));
+         else
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot create user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "upgrade" then
+      if Command_Basedir = "" then
+         Ada.Text_IO.Put_Line ("usage: stabbypossum upgrade <basedir>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Error : Stabbypossum_Storage.Text;
+      begin
+         if Stabbypossum_Storage.Upgrade_Server
+           (Command_Basedir, Error)
+         then
+            Ada.Text_IO.Put_Line ("OK");
+         else
+            Ada.Text_IO.Put_Line (Ada.Strings.Unbounded.To_String (Error));
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "deluser" then
+      if Command_Basedir = "" or else Command_Arg_Count < 1 then
+         Ada.Text_IO.Put_Line ("usage: stabbypossum deluser <basedir> <uid>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         UID    : constant String := Command_Arg (1);
+      begin
+         Stabbypossum_Log.Initialize (False);
+         --  One way to remove an account, shared with the panel that
+         --  offers the same button.  Two copies of this would be two
+         --  answers to what deletion means.
+         if not Stabbypossum_Queue.Delete_Local_User (Config, UID) then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot delete '" & UID & "'");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "resetpwd" then
+      if Command_Basedir = "" or else Command_Arg_Count < 1 then
+         Ada.Text_IO.Put_Line ("usage: stabbypossum resetpwd <basedir> <uid>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         UID      : constant String := Command_Arg (1);
+         User     : Stabbypossum_Storage.User;
+         Password : Stabbypossum_Storage.Text;
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User (Config, UID, User) then
+            Ada.Text_IO.Put_Line ("invalid user '" & UID & "'");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if Stabbypossum_Storage.Reset_Password (User, Password) then
+            Ada.Text_IO.Put_Line
+              ("New password for user "
+               & UID
+               & " is "
+               & Ada.Strings.Unbounded.To_String (Password));
+         else
+            Ada.Text_IO.Put_Line
+              ("ERROR: cannot write to "
+               & Ada.Directories.Compose
+                 (Ada.Strings.Unbounded.To_String (User.Basedir),
+                  "user.json"));
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "queue" then
+      if Command_Basedir = "" then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum queue <basedir> [uid|--all]");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         Count : Natural;
+      begin
+         Stabbypossum_Log.Initialize (Config.Debug);
+
+         if Command_Arg_Count >= 1
+           and then Command_Arg (1) = "--all"
+         then
+            Count := Stabbypossum_Queue.Process_All (Config);
+         elsif Command_Arg_Count >= 1 then
+            Count := Stabbypossum_Queue.Process_User
+              (Config, Command_Arg (1));
+         else
+            Count := Stabbypossum_Queue.Process_Global (Config);
+         end if;
+
+         Ada.Text_IO.Put_Line ("processed " & Image (Count));
+      end;
+   elsif Ada.Command_Line.Argument (1) = "purge" then
+      if Command_Basedir = "" then
+         Ada.Text_IO.Put_Line ("usage: stabbypossum purge <basedir>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Spool_Retention.Purge_Folder
+           (Config, Stabbypossum_Spool_Helpers.V2_Terminal,
+            Config.Spool_Terminal_Retention_Days)
+         then
+            Ada.Text_IO.Put_Line
+              ("stabbypossum: cannot purge terminal spool jobs");
+         end if;
+         if not Stabbypossum_Storage.Purge_All (Config) then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot purge storage");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "poll_hashtag_rss" then
+      if Command_Basedir = "" then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum poll_hashtag_rss <basedir>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+      begin
+         Stabbypossum_Log.Initialize (False);
+         Stabbypossum_Queue.RSS_Poll_Hashtags (Config);
+      end;
+   elsif Ada.Command_Line.Argument (1) = "update" then
+      if Command_Basedir = "" or else Command_Arg_Count < 1 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum update <basedir> <uid>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+      begin
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if not Stabbypossum_Queue.Enqueue_Actor_Update (Config, User) then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot enqueue actor update");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "migrate" then
+      if Command_Basedir = "" or else Command_Arg_Count < 1 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum migrate <basedir> <uid>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+      begin
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if not Stabbypossum_Queue.Migrate_Account (Config, User) then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot migrate account");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "alias" then
+      if Command_Basedir = "" or else Command_Arg_Count < 2 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum alias <basedir> <uid> <account>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+         Updated_User : Stabbypossum_Storage.User;
+         Raw : constant String := Command_Arg (2);
+         Actor : Stabbypossum_Storage.Text;
+         UID : Stabbypossum_Storage.Text;
+         Status : Integer := 200;
+      begin
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if Raw = "" then
+            Actor := Ada.Strings.Unbounded.Null_Unbounded_String;
+         else
+            Status := Stabbypossum_S2S_HTTP.Webfinger_Request
+              (Config, Raw, Actor, UID);
+         end if;
+
+         if Status < 200 or else Status > 299 then
+            Ada.Text_IO.Put_Line
+              ("Webfinger error for " & Raw & " "
+               & Ada.Strings.Fixed.Trim
+                 (Integer'Image (Status), Ada.Strings.Left));
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if Ada.Strings.Unbounded.To_String (Actor)
+           = Ada.Strings.Unbounded.To_String (User.Actor)
+         then
+            Ada.Text_IO.Put_Line ("You can't be your own alias");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if not Stabbypossum_Storage.Set_User_Alias
+           (User, Ada.Strings.Unbounded.To_String (Actor), Raw)
+           or else not Stabbypossum_Storage.Open_User
+             (Config, Command_Arg (1), Updated_User)
+           or else not Stabbypossum_Queue.Enqueue_Actor_Update
+             (Config, Updated_User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot set alias");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "ping" then
+      if Command_Basedir = "" or else Command_Arg_Count < 2 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum ping <basedir> <uid> <actor>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if not Stabbypossum_Queue.Ping_Actor
+           (Config, User, Command_Arg (2))
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot ping actor");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "follow" then
+      if Command_Basedir = "" or else Command_Arg_Count < 2 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum follow <basedir> <uid> <actor>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if not Stabbypossum_Queue.Follow_Actor
+           (Config, User, Command_Arg (2))
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot follow actor");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "unfollow" then
+      if Command_Basedir = "" or else Command_Arg_Count < 2 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum unfollow <basedir> <uid> <actor>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if not Stabbypossum_Queue.Unfollow_Actor
+           (Config, User, Command_Arg (2))
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot unfollow actor");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "block"
+     or else Ada.Command_Line.Argument (1) = "unblock"
+   then
+      if Command_Basedir = "" or else Command_Arg_Count < 1 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum block|unblock <basedir> <instance_url>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         Instance : constant String := Command_Arg (1);
+         Ret : Integer;
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if Ada.Command_Line.Argument (1) = "block" then
+            Ret := Stabbypossum_Storage.Instance_Block (Config, Instance);
+            if Ret >= 0 then
+               --  Total, like the nuke it is: nothing from there is
+               --  taken in any more, and nothing here still claims a
+               --  relationship with it.
+               Stabbypossum_Queue.Sever_Instance_Follows
+                 (Config,
+                  Stabbypossum_URL_Helpers.Normalize_Host
+                    (Stabbypossum_URL_Helpers.Hostname_From_URL (Instance)));
+            end if;
+            if Ret < 0 then
+               Ada.Text_IO.Put_Line
+                 ("Error blocking instance " & Instance & ": "
+                  & Integer'Image (Ret));
+               Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            end if;
+         else
+            Ret := Stabbypossum_Storage.Instance_Unblock (Config, Instance);
+            if Ret < 0 then
+               Ada.Text_IO.Put_Line
+                 ("Error unblocking instance " & Instance & ": "
+                  & Integer'Image (Ret));
+               Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            end if;
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "limit"
+     or else Ada.Command_Line.Argument (1) = "unlimit"
+   then
+      if Command_Basedir = "" or else Command_Arg_Count < 2 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum limit|unlimit <basedir> <uid> <actor>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+         Actor : constant String := Command_Arg (2);
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if not Stabbypossum_Storage.Is_Following (User, Actor) then
+            Ada.Text_IO.Put_Line ("actor " & Actor & " is not being followed");
+         elsif Ada.Command_Line.Argument (1) = "limit" then
+            if not Stabbypossum_Storage.Limit_Actor (User, Actor) then
+               Ada.Text_IO.Put_Line ("stabbypossum: cannot limit actor");
+               Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            end if;
+         elsif not Stabbypossum_Storage.Unlimit_Actor (User, Actor) then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot unlimit actor");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "unmute" then
+      if Command_Basedir = "" or else Command_Arg_Count < 2 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum unmute <basedir> <uid> <actor>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+         Actor : constant String := Command_Arg (2);
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if Stabbypossum_Storage.Is_Muted (User, Actor) then
+            if Stabbypossum_Storage.Unmute_Actor (User, Actor) then
+               Ada.Text_IO.Put_Line (Actor & " unmuted");
+            else
+               Ada.Text_IO.Put_Line ("stabbypossum: cannot unmute actor");
+               Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            end if;
+         else
+            Ada.Text_IO.Put_Line (Actor & " actor is not muted");
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "muted" then
+      if Command_Basedir = "" or else Command_Arg_Count < 1 then
+         Ada.Text_IO.Put_Line ("usage: stabbypossum muted <basedir> <uid>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         use Stabbypossum_JSON;
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+      begin
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         declare
+            List : constant Stabbypossum_JSON.Value := Stabbypossum_Storage.Muted_List (User);
+         begin
+            for Index in 1 .. Length (List) loop
+               declare
+                  Item : constant Stabbypossum_JSON.Value := Get (List, Index);
+               begin
+                  if Stabbypossum_JSON.Kind (Item) = Stabbypossum_JSON.String_Value then
+                     Ada.Text_IO.Put_Line (String'(Stabbypossum_JSON.Get (Item)));
+                  end if;
+               end;
+            end loop;
+         end;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "refresh" then
+      if Command_Basedir = "" or else Command_Arg_Count < 1 then
+         Ada.Text_IO.Put_Line ("usage: stabbypossum refresh <basedir> <uid>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         use Stabbypossum_JSON;
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+
+         procedure Refresh_Cache (Cache_Name : String) is
+            Items : constant Stabbypossum_JSON.Value :=
+              Stabbypossum_Storage.Contact_List (User, Cache_Name);
+         begin
+            for Index in 1 .. Length (Items) loop
+               declare
+                  Item : constant Stabbypossum_JSON.Value := Get (Items, Index);
+               begin
+                  if Stabbypossum_JSON.Kind (Item) = Stabbypossum_JSON.String_Value
+                    and then not Stabbypossum_Storage.Enqueue_Actor_Refresh
+                      (User, String'(Stabbypossum_JSON.Get (Item)), 0)
+                  then
+                     Ada.Command_Line.Set_Exit_Status
+                       (Ada.Command_Line.Failure);
+                  end if;
+               end;
+            end loop;
+         end Refresh_Cache;
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         Refresh_Cache ("followers");
+         Refresh_Cache ("following");
+      end;
+   elsif Ada.Command_Line.Argument (1) = "repair_following" then
+      if Command_Basedir = "" or else Command_Arg_Count < 1 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum repair_following <basedir> <uid>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if not Stabbypossum_Queue.Repair_Following (Config, User) then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot repair following");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "lists"
+     or else Ada.Command_Line.Argument (1) = "list_create"
+     or else Ada.Command_Line.Argument (1) = "list_remove"
+     or else Ada.Command_Line.Argument (1) = "list_members"
+     or else Ada.Command_Line.Argument (1) = "list_add"
+     or else Ada.Command_Line.Argument (1) = "list_del"
+   then
+      if Command_Basedir = "" or else Command_Arg_Count < 1
+        or else (Ada.Command_Line.Argument (1) /= "lists"
+                 and then Command_Arg_Count < 2)
+        or else ((Ada.Command_Line.Argument (1) = "list_add"
+                  or else Ada.Command_Line.Argument (1) = "list_del")
+                 and then Command_Arg_Count < 3)
+      then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum lists <basedir> <uid> | "
+            & "list_create|list_remove|list_members <basedir> <uid> <name> | "
+            & "list_add|list_del <basedir> <uid> <name> <actor>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         use Stabbypossum_JSON;
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+         Command : constant String := Ada.Command_Line.Argument (1);
+      begin
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if Command = "lists" then
+            declare
+               Items : constant Stabbypossum_JSON.Value := Stabbypossum_Storage.Lists (User);
+            begin
+               for Index in 1 .. Length (Items) loop
+                  declare
+                     Item : constant Stabbypossum_JSON.Value := Get (Items, Index);
+                  begin
+                     Ada.Text_IO.Put_Line
+                       (JSON_String_Field (Item, "name") & " ("
+                        & JSON_String_Field (Item, "id") & ")");
+                  end;
+               end loop;
+            end;
+         else
+            declare
+               Name : constant String := Command_Arg (2);
+               List_ID : constant String :=
+                 Stabbypossum_Storage.List_Find (User, Name);
+            begin
+               if Command = "list_create" then
+                  if List_ID = "" then
+                     declare
+                        New_ID : constant String :=
+                          Stabbypossum_Storage.List_Create (User, Name);
+                     begin
+                        Ada.Text_IO.Put_Line
+                          ("New list named '" & Name & "' created ("
+                           & New_ID & ")");
+                     end;
+                  else
+                     Ada.Text_IO.Put_Line
+                       ("A list named '" & Name & "' already exist");
+                  end if;
+               elsif List_ID = "" then
+                  Ada.Text_IO.Put_Line
+                    ("Cannot find a list named '" & Name & "'");
+               elsif Command = "list_remove" then
+                  if Stabbypossum_Storage.List_Remove (User, List_ID) then
+                     Ada.Text_IO.Put_Line
+                       ("List '" & Name & "' (" & List_ID & ") deleted");
+                  else
+                     Ada.Command_Line.Set_Exit_Status
+                       (Ada.Command_Line.Failure);
+                  end if;
+               elsif Command = "list_members" then
+                  declare
+                     Members : constant Stabbypossum_JSON.Value :=
+                       Stabbypossum_Storage.List_Members (User, List_ID);
+                  begin
+                     for Index in 1 .. Length (Members) loop
+                        declare
+                           MD5 : constant Stabbypossum_JSON.Value := Get (Members, Index);
+                           Actor : Stabbypossum_JSON.Value;
+                        begin
+                           if Stabbypossum_JSON.Kind (MD5) = Stabbypossum_JSON.String_Value
+                             and then Stabbypossum_Storage.Get_Object_By_MD5
+                               (Config, String'(Stabbypossum_JSON.Get (MD5)), Actor)
+                           then
+                              Ada.Text_IO.Put_Line
+                                (JSON_String_Field (Actor, "id") & " ("
+                                 & JSON_String_Field
+                                   (Actor, "preferredUsername") & ")");
+                           end if;
+                        end;
+                     end loop;
+                  end;
+               elsif Command = "list_add" then
+                  declare
+                     Account : constant String := Command_Arg (3);
+                     Actor : Stabbypossum_Storage.Text;
+                     UID : Stabbypossum_Storage.Text;
+                     Status : constant Integer :=
+                       Stabbypossum_S2S_HTTP.Webfinger_Request
+                         (Config, Account, Actor, UID);
+                  begin
+                     if Status >= 200
+                       and then Status <= 299
+                       and then Ada.Strings.Unbounded.To_String (Actor) /= ""
+                       and then Stabbypossum_Storage.List_Add_Member
+                         (User, List_ID,
+                          Ada.Strings.Unbounded.To_String (Actor))
+                     then
+                        Ada.Text_IO.Put_Line
+                          ("Actor "
+                           & Ada.Strings.Unbounded.To_String (Actor)
+                           & " (" & Ada.Strings.Unbounded.To_String (UID)
+                           & ") added to list '" & Name & "' ("
+                           & List_ID & ")");
+                     else
+                        Ada.Text_IO.Put_Line
+                          ("Cannot resolve account '" & Account & "'");
+                     end if;
+                  end;
+               elsif Command = "list_del" then
+                  declare
+                     Actor : constant String := Command_Arg (3);
+                  begin
+                     if Stabbypossum_Storage.List_Delete_Member
+                       (User, List_ID, Actor)
+                     then
+                        Ada.Text_IO.Put_Line
+                          ("Actor " & Actor & " deleted from list '"
+                           & Name & "' (" & List_ID & ")");
+                     else
+                        Ada.Command_Line.Set_Exit_Status
+                          (Ada.Command_Line.Failure);
+                     end if;
+                  end;
+               end if;
+            end;
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "pin"
+     or else Ada.Command_Line.Argument (1) = "unpin"
+     or else Ada.Command_Line.Argument (1) = "bookmark"
+     or else Ada.Command_Line.Argument (1) = "unbookmark"
+   then
+      if Command_Basedir = "" or else Command_Arg_Count < 2 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum pin|unpin|bookmark|unbookmark"
+            & " <basedir> <uid> <url>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+         ID : constant String := Command_Arg (2);
+         OK : Boolean := False;
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if Ada.Command_Line.Argument (1) = "pin" then
+            OK := Stabbypossum_Storage.Pin_Object (Config, User, ID);
+         elsif Ada.Command_Line.Argument (1) = "unpin" then
+            OK := Stabbypossum_Storage.Unpin_Object (User, ID);
+         elsif Ada.Command_Line.Argument (1) = "bookmark" then
+            OK := Stabbypossum_Storage.Bookmark_Object (Config, User, ID);
+         else
+            OK := Stabbypossum_Storage.Unbookmark_Object (User, ID);
+         end if;
+
+         if not OK then
+            declare
+               Command : constant String := Ada.Command_Line.Argument (1);
+               Action : constant String :=
+                 (if Command = "pin" then "pinning"
+                  elsif Command = "unpin" then "unpinning"
+                  elsif Command = "bookmark" then "bookmarking"
+                  else "unbookmarking");
+            begin
+               Ada.Text_IO.Put_Line ("error " & Action & " " & ID & " -1");
+            end;
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "like"
+     or else Ada.Command_Line.Argument (1) = "unlike"
+   then
+      if Command_Basedir = "" or else Command_Arg_Count < 2 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum like|unlike <basedir> <uid> <url>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if Ada.Command_Line.Argument (1) = "like" then
+            if not Stabbypossum_Queue.Like_Object
+              (Config, User, Command_Arg (2))
+            then
+               Ada.Text_IO.Put_Line ("stabbypossum: cannot like object");
+               Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            end if;
+         elsif not Stabbypossum_Queue.Unlike_Object
+           (Config, User, Command_Arg (2))
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot unlike object");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "emoji-react"
+     or else Ada.Command_Line.Argument (1) = "emoji-unreact"
+   then
+      if Command_Basedir = "" or else Command_Arg_Count < 3 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum emoji-react|emoji-unreact"
+            & " <basedir> <uid> <url> <emoji>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if Ada.Command_Line.Argument (1) = "emoji-react" then
+            if not Stabbypossum_Queue.Emoji_React_Object
+              (Config, User, Command_Arg (2), Command_Arg (3))
+            then
+               Ada.Text_IO.Put_Line ("stabbypossum: cannot emoji-react object");
+               Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            end if;
+         elsif not Stabbypossum_Queue.Emoji_Unreact_Object
+           (Config, User, Command_Arg (2), Command_Arg (3))
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot emoji-unreact object");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "boost"
+     or else Ada.Command_Line.Argument (1) = "announce"
+   then
+      if Command_Basedir = "" or else Command_Arg_Count < 2 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum boost|announce <basedir> <uid> <url>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if not Stabbypossum_Queue.Boost_Object
+           (Config, User, Command_Arg (2))
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot boost object");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "assist" then
+      if Command_Basedir = "" or else Command_Arg_Count < 2 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum assist <basedir> <uid> <url>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if not Stabbypossum_Queue.Assist_Object
+           (Config, User, Command_Arg (2))
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot assist object");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "unboost" then
+      if Command_Basedir = "" or else Command_Arg_Count < 2 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum unboost <basedir> <uid> <url>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if not Stabbypossum_Queue.Unboost_Object
+           (Config, User, Command_Arg (2))
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot unboost object");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "question" then
+      if Command_Basedir = "" or else Command_Arg_Count < 2 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum question <basedir> <uid> <option;option;...>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if not Stabbypossum_Queue.Question_Command
+           (Config, User, Command_Arg (2))
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot enqueue question");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "note"
+     or else Ada.Command_Line.Argument (1) = "note_unlisted"
+     or else Ada.Command_Line.Argument (1) = "note_mention"
+     or else Ada.Command_Line.Argument (1) = "note_followers"
+   then
+      if Command_Basedir = "" or else Command_Arg_Count < 2 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum note <basedir> <uid> <content|- >"
+            & " [-r url] [-d YYYYmmddHHMMSS]");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+         Content : constant String :=
+           (if Command_Arg (2) = "-"
+            then Read_Stdin
+            elsif Command_Arg (2) = "-e"
+            then Editor_Content
+            else Command_Arg (2));
+         In_Reply_To : Ada.Strings.Unbounded.Unbounded_String;
+         Published : Ada.Strings.Unbounded.Unbounded_String;
+         Attachments : Ada.Strings.Unbounded.Unbounded_String;
+         Arg : Natural := 3;
+         Scope : constant String :=
+           (if Ada.Command_Line.Argument (1) = "note_unlisted"
+            then "unlisted"
+            elsif Ada.Command_Line.Argument (1) = "note_mention"
+            then "mentioned"
+            elsif Ada.Command_Line.Argument (1) = "note_followers"
+            then "followers"
+            else "public");
+         Lang : constant String :=
+           (if Ada.Environment_Variables.Exists ("LANG")
+            then Ada.Environment_Variables.Value ("LANG")
+            else "");
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         while Arg <= Command_Arg_Count loop
+            if Command_Arg (Arg) = "-r"
+              and then Arg < Command_Arg_Count
+            then
+               Arg := Arg + 1;
+               In_Reply_To :=
+                 Ada.Strings.Unbounded.To_Unbounded_String
+                   (Command_Arg (Arg));
+            elsif Command_Arg (Arg) = "-d"
+              and then Arg < Command_Arg_Count
+            then
+               Arg := Arg + 1;
+               declare
+                  ISO : constant String :=
+                    Scheduled_Date (Command_Arg (Arg));
+               begin
+                  if ISO = "" then
+                     Ada.Text_IO.Put_Line
+                       ("Invalid scheduled date format"
+                        & " (must be YYYYmmddHHMMSS)");
+                     Ada.Command_Line.Set_Exit_Status
+                       (Ada.Command_Line.Failure);
+                     return;
+                  end if;
+
+                  Published :=
+                    Ada.Strings.Unbounded.To_Unbounded_String (ISO);
+               end;
+            else
+               declare
+                  Source_Path : constant String := Command_Arg (Arg);
+               begin
+                  if Stabbypossum_FS.Exists (Source_Path) then
+                     declare
+                        Name : constant String :=
+                          Static_Attachment_Name (Source_Path);
+                     begin
+                        if Stabbypossum_Storage.Store_Static_File
+                          (User, Source_Path, Name)
+                        then
+                           Ada.Strings.Unbounded.Append
+                             (Attachments,
+                              Ada.Strings.Unbounded.To_String (User.Actor)
+                              & "/s/" & Name & ASCII.LF);
+                        else
+                           Ada.Text_IO.Put_Line
+                             ("Error opening '" & Source_Path
+                              & "' as attachment");
+                        end if;
+                     end;
+                  else
+                     Ada.Text_IO.Put_Line
+                       ("Error opening '" & Source_Path & "' as attachment");
+                  end if;
+               end;
+            end if;
+
+            Arg := Arg + 1;
+         end loop;
+
+         if Content = "" then
+            Ada.Text_IO.Put_Line ("Nothing to send");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if not Stabbypossum_Queue.Note_Command
+           (Config,
+            User,
+            Content,
+            Scope,
+            Ada.Strings.Unbounded.To_String (In_Reply_To),
+            Ada.Strings.Unbounded.To_String (Published),
+            Lang,
+            Ada.Strings.Unbounded.To_String (Attachments))
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot enqueue note");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "request" then
+      if Command_Basedir = "" or else Command_Arg_Count < 2 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum request <basedir> <uid> <url>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+         Data : Stabbypossum_JSON.Value;
+         Status : Integer;
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         Status := Stabbypossum_S2S_HTTP.ActivityPub_Request
+           (Config, User, Command_Arg (2), Data);
+
+         Ada.Text_IO.Put_Line
+           ("status: "
+            & Ada.Strings.Fixed.Trim
+              (Integer'Image (Status), Ada.Strings.Left));
+
+         if Stabbypossum_JSON.Kind (Data) /= Stabbypossum_JSON.Null_Value then
+            Ada.Text_IO.Put_Line
+              (Stabbypossum_JSON.Write (Data));
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "webfinger" then
+      if Command_Basedir = "" or else Command_Arg_Count < 1 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum webfinger <basedir> <account>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         Actor : Stabbypossum_Storage.Text;
+         UID : Stabbypossum_Storage.Text;
+         Status : Integer;
+      begin
+         Status := Stabbypossum_S2S_HTTP.Webfinger_Request
+           (Config, Command_Arg (1), Actor, UID);
+
+         Ada.Text_IO.Put_Line
+           ("status: "
+            & Ada.Strings.Fixed.Trim
+              (Integer'Image (Status), Ada.Strings.Left));
+
+         if Ada.Strings.Unbounded.To_String (Actor) /= "" then
+            Ada.Text_IO.Put_Line
+              ("actor: " & Ada.Strings.Unbounded.To_String (Actor));
+         end if;
+
+         if Ada.Strings.Unbounded.To_String (UID) /= "" then
+            Ada.Text_IO.Put_Line
+              ("uid: " & Ada.Strings.Unbounded.To_String (UID));
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "webfinger_s" then
+      if Command_Basedir = "" or else Command_Arg_Count < 2 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum webfinger_s <basedir> <uid> <account>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+         Actor : Stabbypossum_Storage.Text;
+         UID : Stabbypossum_Storage.Text;
+         Status : Integer;
+      begin
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         Status := Stabbypossum_S2S_HTTP.Webfinger_Request_Signed
+           (Config, User, Command_Arg (2), Actor, UID);
+
+         Ada.Text_IO.Put_Line ("status:" & Integer'Image (Status));
+         if Ada.Strings.Unbounded.To_String (Actor) /= "" then
+            Ada.Text_IO.Put_Line
+              ("actor: " & Ada.Strings.Unbounded.To_String (Actor));
+         end if;
+         if Ada.Strings.Unbounded.To_String (UID) /= "" then
+            Ada.Text_IO.Put_Line
+              ("uid: " & Ada.Strings.Unbounded.To_String (UID));
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "insert" then
+      if Command_Basedir = "" or else Command_Arg_Count < 2 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum insert <basedir> <uid> <url>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+         Data : Stabbypossum_JSON.Value;
+         Status : Integer;
+         URL : constant String := Command_Arg (2);
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         Status := Stabbypossum_S2S_HTTP.ActivityPub_Request
+           (Config, User, URL, Data);
+
+         Ada.Text_IO.Put_Line
+           ("status: "
+            & Ada.Strings.Fixed.Trim
+              (Integer'Image (Status), Ada.Strings.Left));
+
+         if Stabbypossum_JSON.Kind (Data) /= Stabbypossum_JSON.Null_Value then
+            Ada.Text_IO.Put_Line
+              (Stabbypossum_JSON.Write (Data));
+
+            declare
+               Atto : constant String :=
+                 (if Stabbypossum_JSON.Kind (Data) = Stabbypossum_JSON.Object_Value
+                    and then Stabbypossum_JSON.Has_Field (Data, "attributedTo")
+                    and then Stabbypossum_JSON.Kind (Stabbypossum_JSON.Field (Data, "attributedTo")) =
+                      Stabbypossum_JSON.String_Value
+                  then String'(Stabbypossum_JSON.Get (Data, "attributedTo"))
+                  else "");
+            begin
+               if Atto /= "" then
+                  if not Stabbypossum_Storage.Enqueue_Actor_Refresh
+                    (User, Atto)
+                  then
+                     Ada.Text_IO.Put_Line
+                       ("stabbypossum: cannot enqueue actor refresh");
+                     Ada.Command_Line.Set_Exit_Status
+                       (Ada.Command_Line.Failure);
+                  end if;
+               end if;
+            end;
+
+            if Stabbypossum_Storage.Timeline_Object_Exists (User, URL) then
+               Ada.Text_IO.Put_Line ("Post " & URL & " already here");
+            elsif not Stabbypossum_Storage.Add_Timeline_Object
+              (Config, User, URL, Data)
+            then
+               Ada.Text_IO.Put_Line ("stabbypossum: cannot insert object");
+               Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            elsif not Stabbypossum_Storage.Enqueue_Object_Request
+              (User, URL, Deliver_Home => True)
+            then
+               Ada.Text_IO.Put_Line
+                 ("stabbypossum: cannot enqueue inserted object delivery");
+               Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            end if;
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "request2" then
+      if Command_Basedir = "" or else Command_Arg_Count < 2 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum request2 <basedir> <uid> <url>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if not Stabbypossum_Storage.Enqueue_Object_Request
+           (User, Command_Arg (2), 2)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot enqueue object request");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "actor" then
+      if Command_Basedir = "" or else Command_Arg_Count < 1 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum actor <basedir> [uid] <url>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         Data : Stabbypossum_JSON.Value;
+         Status : Integer;
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if Command_Arg_Count = 1 then
+            Status := Stabbypossum_S2S_HTTP.Actor_Request_Unsigned
+              (Config, Command_Arg (1), Data);
+         else
+            declare
+               User : Stabbypossum_Storage.User;
+            begin
+               if not Stabbypossum_Storage.Open_User
+                 (Config, Command_Arg (1), User)
+               then
+                  Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+                  Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+                  return;
+               end if;
+
+               Status := Stabbypossum_S2S_HTTP.Actor_Request
+                 (Config, User, Command_Arg (2), Data);
+            end;
+         end if;
+
+         Ada.Text_IO.Put_Line
+           ("status: "
+            & Ada.Strings.Fixed.Trim
+              (Integer'Image (Status), Ada.Strings.Left));
+
+         if Status >= 200 and then Status <= 299 then
+            Ada.Text_IO.Put_Line
+              (Stabbypossum_JSON.Write (Data));
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "collect_replies" then
+      if Command_Basedir = "" or else Command_Arg_Count < 2 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum collect_replies <basedir> <uid> <url>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if not Stabbypossum_Storage.Enqueue_Collect_Replies
+           (User, Command_Arg (2))
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot enqueue collect_replies");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "collect_outbox" then
+      if Command_Basedir = "" or else Command_Arg_Count < 2 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum collect_outbox <basedir> <uid> <actor>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if not Stabbypossum_Storage.Enqueue_Collect_Outbox
+           (User, Command_Arg (2))
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot enqueue collect_outbox");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "import_csv" then
+      if Command_Basedir = "" or else Command_Arg_Count < 1 then
+         Ada.Text_IO.Put_Line ("usage: stabbypossum import_csv <basedir> <uid>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+
+         function Import_Path (Name : String) return String is
+         begin
+            return Ada.Directories.Compose
+              (Ada.Directories.Compose
+                 (Ada.Strings.Unbounded.To_String (User.Basedir), "import"),
+               Name);
+         end Import_Path;
+
+         function CSV_Field (Line : String; Number : Positive) return String is
+           (if Line'Last < Positive'Last
+            then Stabbypossum_Account_Import_Helpers.Field (Line, Number)
+            else "");
+
+         function Resolve_Account
+           (Account : String;
+            Actor   : out Stabbypossum_Storage.Text) return Boolean
+         is
+            UID : Stabbypossum_Storage.Text;
+            Status : constant Integer :=
+              Stabbypossum_S2S_HTTP.Webfinger_Request
+                (Config, Account, Actor, UID);
+         begin
+            return Status >= 200
+              and then Status <= 299
+              and then Ada.Strings.Unbounded.To_String (Actor) /= "";
+         end Resolve_Account;
+
+         --  The account lists go through the same jobs as an upload from
+         --  the settings page: queued here, run by the server.
+         procedure Import_Account_List
+           (Kind      : Stabbypossum_Account_Lists.List_Kind;
+            File_Name : String)
+         is
+            use type Stabbypossum_Account_Lists.Start_Status;
+            Path : constant String := Import_Path (File_Name);
+         begin
+            if not Stabbypossum_FS.Exists (Path) then
+               return;
+            end if;
+            if Stabbypossum_Account_Lists.Start_Import (User, Kind, Path)
+              /= Stabbypossum_Account_Lists.Started
+            then
+               Ada.Text_IO.Put_Line ("stabbypossum: cannot import " & File_Name);
+               Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            end if;
+         end Import_Account_List;
+
+         procedure Import_Lists is
+            Path : constant String := Import_Path ("lists.csv");
+            Lines : constant String :=
+              Ada.Strings.Unbounded.To_String (Read_Text_Lines (Path));
+            First : Natural := Lines'First;
+         begin
+            if not Stabbypossum_FS.Exists (Path) then
+               Stabbypossum_Log.Debug_XULF
+                 (Context => "app.import",
+                  Event   => "file-missing",
+                  Reason  => "lists",
+                  File    => Path,
+                  Line    => 2554,
+                  Site    => "xulf-1955050d-33f7-443c-a275-7a882a403f36",
+                  Extra   => Stabbypossum_Log.Field ("path", Path),
+                  Required_Fields => "path");
+               return;
+            end if;
+
+            while Lines /= "" and then First <= Lines'Last loop
+               declare
+                  Stop : constant Natural :=
+                    Ada.Strings.Fixed.Index
+                      (Source  => Lines,
+                       Pattern => String'(1 => ASCII.LF),
+                       From    => First);
+                  Last : constant Natural :=
+                    (if Stop = 0 then Lines'Last else Stop - 1);
+                  Line : constant String :=
+                    (if Last >= First then Lines (First .. Last) else "");
+                  List_Name : constant String := CSV_Field (Line, 1);
+                  Account   : constant String := CSV_Field (Line, 2);
+               begin
+                  if List_Name /= "" and then Account /= "" then
+                     declare
+                        List_ID : constant String :=
+                          Stabbypossum_Storage.List_Create (User, List_Name);
+                        Actor : Stabbypossum_Storage.Text;
+                     begin
+                        if List_ID /= ""
+                          and then Resolve_Account (Account, Actor)
+                        then
+                           declare
+                              Actor_URL : constant String :=
+                                Ada.Strings.Unbounded.To_String (Actor);
+                           begin
+
+                              if not Stabbypossum_Storage.List_Add_Member
+                                (User, List_ID, Actor_URL)
+                              then
+                                 Ada.Command_Line.Set_Exit_Status
+                                   (Ada.Command_Line.Failure);
+                              elsif not Stabbypossum_Storage.Is_Following
+                                (User, Actor_URL)
+                                and then not Stabbypossum_Queue.Follow_Actor
+                                  (Config, User, Actor_URL)
+                              then
+                                 Ada.Command_Line.Set_Exit_Status
+                                   (Ada.Command_Line.Failure);
+                              end if;
+                           end;
+                        end if;
+                     end;
+                  end if;
+
+                  exit when Stop = 0;
+                  First := Stop + 1;
+               end;
+            end loop;
+         exception
+            when others =>
+               Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end Import_Lists;
+
+         procedure Import_Bookmarks is
+            Path : constant String := Import_Path ("bookmarks.csv");
+            Lines : constant String :=
+              Ada.Strings.Unbounded.To_String (Read_Text_Lines (Path));
+            First : Natural := Lines'First;
+         begin
+            if not Stabbypossum_FS.Exists (Path) then
+               Stabbypossum_Log.Debug_XULF
+                 (Context => "app.import",
+                  Event   => "file-missing",
+                  Reason  => "bookmarks",
+                  File    => Path,
+                  Line    => 2627,
+                  Site    => "xulf-10c1c048-3215-4e45-ac0b-62f1dfc0c8f7",
+                  Extra   => Stabbypossum_Log.Field ("path", Path),
+                  Required_Fields => "path");
+               return;
+            end if;
+
+            while Lines /= "" and then First <= Lines'Last loop
+               declare
+                  Stop : constant Natural :=
+                    Ada.Strings.Fixed.Index
+                      (Source  => Lines,
+                       Pattern => String'(1 => ASCII.LF),
+                       From    => First);
+                  Last : constant Natural :=
+                    (if Stop = 0 then Lines'Last else Stop - 1);
+                  URL : constant String :=
+                    (if Last >= First then Lines (First .. Last) else "");
+                  Object : Stabbypossum_JSON.Value;
+                  Status : Integer := 200;
+               begin
+                  if URL /= "" then
+                     if not Stabbypossum_Storage.Get_Object
+                       (Config, URL, Object)
+                     then
+                        Status := Stabbypossum_S2S_HTTP.ActivityPub_Request
+                          (Config, User, URL, Object);
+                     end if;
+
+                     if Status >= 200
+                       and then Status <= 299
+                       and then Stabbypossum_JSON.Kind (Object) =
+                         Stabbypossum_JSON.Object_Value
+                     then
+                        declare
+                           Atto : constant String :=
+                             (if JSON_String_Field
+                                   (Object, "attributedTo") /= ""
+                              then JSON_String_Field (Object, "attributedTo")
+                              else JSON_String_Field (Object, "actor"));
+                        begin
+                           if Atto /= "" then
+                              declare
+                                 Ignored : constant Boolean :=
+                                   Stabbypossum_Storage.Enqueue_Actor_Refresh
+                                     (User, Atto);
+                              begin
+                                 null;
+                              end;
+                           end if;
+                        end;
+
+                        if Stabbypossum_Storage.Timeline_Object_Exists
+                             (User, URL)
+                          or else Stabbypossum_Storage.Add_Timeline_Object
+                            (Config, User, URL, Object)
+                        then
+                           if not Stabbypossum_Storage.Bookmark_Object
+                             (Config, User, URL)
+                             or else not Stabbypossum_Storage.Enqueue_Object_Request
+                               (User, URL, Deliver_Home => True)
+                           then
+                              Stabbypossum_Log.Error_XULF
+                                (Context => "app.import",
+                                 Event => "bookmark-incomplete",
+                                 Reason => "bookmark-or-delivery-publication-failed",
+                                 File => "src/app/stabbypossum.adb",
+                                 Line => 1,
+                                 Site => "xulf-1b024aa2-c897-42bb-b941-a1222dd4d806",
+                                 Extra =>
+                                   Stabbypossum_Log.Field
+                                     ("uid", Ada.Strings.Unbounded.To_String (User.UID))
+                                   & Stabbypossum_Log.Field ("object-id", URL)
+                                   & Stabbypossum_Log.Field ("retry", "false"));
+                              Ada.Command_Line.Set_Exit_Status
+                                (Ada.Command_Line.Failure);
+                           end if;
+                        end if;
+                     end if;
+                  end if;
+
+                  exit when Stop = 0;
+                  First := Stop + 1;
+               end;
+            end loop;
+         exception
+            when others =>
+               Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end Import_Bookmarks;
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         Import_Account_List
+           (Stabbypossum_Account_Lists.Blocked, "blocked_accounts.csv");
+         Import_Account_List
+           (Stabbypossum_Account_Lists.Muted, "muted_accounts.csv");
+         Import_Account_List
+           (Stabbypossum_Account_Lists.Following, "following_accounts.csv");
+         Import_Lists;
+         Import_Bookmarks;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "import_list" then
+      if Command_Basedir = "" or else Command_Arg_Count < 2 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum import_list <basedir> <uid> <file>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+         Name : constant String :=
+           Ada.Directories.Simple_Name (Command_Arg (2));
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         declare
+            Import_Path : constant String :=
+              Ada.Directories.Compose
+                (Ada.Directories.Compose
+                   (Ada.Strings.Unbounded.To_String (User.Basedir), "import"),
+                 Name);
+            Lines : constant String :=
+              Ada.Strings.Unbounded.To_String (Read_Text_Lines (Import_Path));
+            First : Natural := Lines'First;
+         begin
+            if not Stabbypossum_FS.Exists (Import_Path) then
+               Ada.Text_IO.Put_Line ("Cannot open file " & Import_Path);
+               return;
+            end if;
+
+            while Lines /= "" and then First <= Lines'Last loop
+               declare
+                  Stop : constant Natural :=
+                    Ada.Strings.Fixed.Index
+                      (Source  => Lines,
+                       Pattern => String'(1 => ASCII.LF),
+                       From    => First);
+                  Last : constant Natural :=
+                    (if Stop = 0 then Lines'Last else Stop - 1);
+                  Line : constant String :=
+                    (if Last >= First then Lines (First .. Last) else "");
+                  Comma : constant Natural :=
+                    Ada.Strings.Fixed.Index (Line, ",");
+               begin
+                  if Line /= "" and then Comma /= 0 then
+                     declare
+                        List_Name : constant String :=
+                          Line (Line'First .. Comma - 1);
+                        Account : constant String :=
+                          Line (Comma + 1 .. Line'Last);
+                     begin
+                        if List_Name /= "" and then Account /= "" then
+                           declare
+                              List_ID : constant String :=
+                                Stabbypossum_Storage.List_Create
+                                  (User, List_Name);
+                              Actor : Stabbypossum_Storage.Text;
+                              UID : Stabbypossum_Storage.Text;
+                              Status : constant Integer :=
+                                Stabbypossum_S2S_HTTP.Webfinger_Request
+                                  (Config, Account, Actor, UID);
+                              Actor_URL : constant String :=
+                                Ada.Strings.Unbounded.To_String (Actor);
+                           begin
+                              if Status >= 200
+                                and then Status <= 299
+                                and then List_ID /= ""
+                                and then Actor_URL /= ""
+                              then
+                                 if not Stabbypossum_Storage.List_Add_Member
+                                   (User, List_ID, Actor_URL)
+                                 then
+                                    Ada.Command_Line.Set_Exit_Status
+                                      (Ada.Command_Line.Failure);
+                                 elsif not Stabbypossum_Storage.Is_Following
+                                   (User, Actor_URL)
+                                   and then not Stabbypossum_Queue.Follow_Actor
+                                     (Config, User, Actor_URL)
+                                 then
+                                    Ada.Command_Line.Set_Exit_Status
+                                      (Ada.Command_Line.Failure);
+                                 end if;
+                              end if;
+                           end;
+                        end if;
+                     end;
+                  end if;
+
+                  exit when Stop = 0;
+                  First := Stop + 1;
+               end;
+            end loop;
+         exception
+            when others =>
+               Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "import_block_list" then
+      if Command_Basedir = "" or else Command_Arg_Count < 2 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum import_block_list <basedir> <uid> <file>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+         Name : constant String :=
+           Ada.Directories.Simple_Name (Command_Arg (2));
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         declare
+            Import_Path : constant String :=
+              Ada.Directories.Compose
+                (Ada.Directories.Compose
+                   (Ada.Strings.Unbounded.To_String (User.Basedir), "import"),
+                 Name);
+            Lines : constant String :=
+              Ada.Strings.Unbounded.To_String (Read_Text_Lines (Import_Path));
+            First : Natural := Lines'First;
+         begin
+            if not Stabbypossum_FS.Exists (Import_Path) then
+               Ada.Text_IO.Put_Line ("Cannot open file " & Import_Path);
+               return;
+            end if;
+
+            while Lines /= "" and then First <= Lines'Last loop
+               declare
+                  Stop : constant Natural :=
+                    Ada.Strings.Fixed.Index
+                      (Source  => Lines,
+                       Pattern => String'(1 => ASCII.LF),
+                       From    => First);
+                  Last : constant Natural :=
+                    (if Stop = 0 then Lines'Last else Stop - 1);
+                  Line : constant String :=
+                    (if Last >= First then Lines (First .. Last) else "");
+               begin
+                  if Line /= ""
+                    and then Ada.Strings.Fixed.Index (Line, "@") /= 0
+                  then
+                     declare
+                        Actor : Stabbypossum_Storage.Text;
+                        UID : Stabbypossum_Storage.Text;
+                        Status : constant Integer :=
+                          Stabbypossum_S2S_HTTP.Webfinger_Request
+                            (Config, Line, Actor, UID);
+                     begin
+                        if Status >= 200
+                          and then Status <= 299
+                          and then Ada.Strings.Unbounded.To_String
+                            (Actor) /= ""
+                          and then not Stabbypossum_Storage.Is_Silenced
+                            (User,
+                             Ada.Strings.Unbounded.To_String (Actor))
+                        then
+                           if not Stabbypossum_Storage.Mute_Actor
+                             (User, Ada.Strings.Unbounded.To_String (Actor))
+                           then
+                              Ada.Command_Line.Set_Exit_Status
+                                (Ada.Command_Line.Failure);
+                           end if;
+                        end if;
+                     end;
+                  end if;
+
+                  exit when Stop = 0;
+                  First := Stop + 1;
+               end;
+            end loop;
+         exception
+            when others =>
+               Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "verify_links" then
+      if Command_Basedir = "" or else Command_Arg_Count < 1 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum verify_links <basedir> <uid>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if not Stabbypossum_Queue.Verify_Links (User) then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot verify links");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "timeline" then
+      if Command_Basedir = "" or else Command_Arg_Count < 1 then
+         Ada.Text_IO.Put_Line ("usage: stabbypossum timeline <basedir> <uid>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+      begin
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         Ada.Text_IO.Put_Line
+           (Stabbypossum_JSON.Write
+              (Stabbypossum_Storage.Timeline_Top_Level (Config, User, 256)));
+      end;
+   elsif Ada.Command_Line.Argument (1) = "search" then
+      if Command_Basedir = "" or else Command_Arg_Count < 2 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum search <basedir> <uid> <regex>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+      begin
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         declare
+            Results : constant Stabbypossum_JSON.Value :=
+              Stabbypossum_Storage.Content_Search
+                (Config, User, Command_Arg (2), 0);
+         begin
+            for Index in 1 .. Stabbypossum_JSON.Length (Results) loop
+               declare
+                  Item : constant Stabbypossum_JSON.Value :=
+                    Stabbypossum_JSON.Get (Results, Index);
+               begin
+                  if Stabbypossum_JSON.Kind (Item) = Stabbypossum_JSON.String_Value then
+                     Ada.Text_IO.Put_Line
+                       (Ada.Strings.Unbounded.To_String (User.Actor)
+                        & "/admin/p/" & String'(Stabbypossum_JSON.Get (Item)));
+                  end if;
+               end;
+            end loop;
+         end;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "top_ten" then
+      if Command_Basedir = "" or else Command_Arg_Count < 1 then
+         Ada.Text_IO.Put_Line ("usage: stabbypossum top_ten <basedir> <uid> [N]");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+         Count : Natural := 10;
+
+         function Int_Item
+           (Row   : Stabbypossum_JSON.Value;
+            Index : Positive) return Integer
+         is
+            Item : constant Stabbypossum_JSON.Value :=
+              Stabbypossum_JSON.Get (Row, Index);
+         begin
+            if Stabbypossum_JSON.Kind (Item) = Stabbypossum_JSON.Integer_Value then
+               return Integer'(Stabbypossum_JSON.Get (Item));
+            end if;
+
+            return 0;
+         end Int_Item;
+
+         Star_UTF8 : constant String :=
+           Character'Val (16#E2#)
+           & Character'Val (16#98#)
+           & Character'Val (16#85#);
+         Cycle_UTF8 : constant String :=
+           Character'Val (16#E2#)
+           & Character'Val (16#86#)
+           & Character'Val (16#BA#);
+         Smile_UTF8 : constant String :=
+           Character'Val (16#E2#)
+           & Character'Val (16#98#)
+           & Character'Val (16#BA#);
+
+         procedure Put_UTF8_Line (Value : String) is
+            Line : aliased constant String := Value & ASCII.LF;
+            Written : constant Integer :=
+              GNAT.OS_Lib.Write
+                (GNAT.OS_Lib.Standout, Line'Address, Line'Length);
+            pragma Unreferenced (Written);
+         begin
+            null;
+         end Put_UTF8_Line;
+      begin
+         if Command_Arg_Count >= 2 then
+            Count := Natural'Value (Command_Arg (2));
+         end if;
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         declare
+            Results : constant Stabbypossum_JSON.Value :=
+              Stabbypossum_Storage.Top_Ten (Config, User, Count);
+         begin
+            for Index in 1 .. Stabbypossum_JSON.Length (Results) loop
+               declare
+                  Row_Value : constant Stabbypossum_JSON.Value :=
+                    Stabbypossum_JSON.Get (Results, Index);
+               begin
+                  if Stabbypossum_JSON.Kind (Row_Value) = Stabbypossum_JSON.Array_Value then
+                     declare
+                        Row : constant Stabbypossum_JSON.Value :=
+                          Stabbypossum_JSON.Get (Row_Value);
+                        ID_Item : constant Stabbypossum_JSON.Value :=
+                          Stabbypossum_JSON.Get (Row, 1);
+                     begin
+                        if Stabbypossum_JSON.Kind (ID_Item) = Stabbypossum_JSON.String_Value then
+                           Put_UTF8_Line
+                             (String'(Stabbypossum_JSON.Get (ID_Item))
+                              & " "
+                              & Image (Natural (Int_Item (Row, 2)))
+                              & Star_UTF8 & " "
+                              & Image (Natural (Int_Item (Row, 3)))
+                              & Cycle_UTF8 & " "
+                              & Image (Natural (Int_Item (Row, 4)))
+                              & Smile_UTF8);
+                        end if;
+                     end;
+                  end if;
+               end;
+            end loop;
+         end;
+      exception
+         when Constraint_Error =>
+            Ada.Text_IO.Put_Line ("stabbypossum: invalid count");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+      end;
+   elsif Ada.Command_Line.Argument (1) = "export_posts" then
+      if Command_Basedir = "" or else Command_Arg_Count < 1 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum export_posts <basedir> <uid>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+      begin
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if not Stabbypossum_Storage.Export_Posts (Config, User) then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot export posts");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "export_csv" then
+      if Command_Basedir = "" or else Command_Arg_Count < 1 then
+         Ada.Text_IO.Put_Line ("usage: stabbypossum export_csv <basedir> <uid>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User : Stabbypossum_Storage.User;
+      begin
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         if not Stabbypossum_Storage.Export_CSV (Config, User) then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot export csv");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+
+         --  The account lists as the settings page gives them, under
+         --  the names Mastodon's own export uses.
+         declare
+            Dir : constant String :=
+              Ada.Directories.Compose
+                (Ada.Strings.Unbounded.To_String (User.Basedir), "export");
+
+            procedure Write_List
+              (Kind      : Stabbypossum_Account_Lists.List_Kind;
+               File_Name : String) is
+            begin
+               if not Stabbypossum_FS.Write_Exact_Text_File_Under
+                 (Dir, Ada.Directories.Compose (Dir, File_Name),
+                  Stabbypossum_Account_Lists.Export (Config, User, Kind))
+               then
+                  Ada.Text_IO.Put_Line ("stabbypossum: cannot write " & File_Name);
+                  Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+               end if;
+            end Write_List;
+         begin
+            Stabbypossum_FS.Create_Path (Dir);
+            Write_List (Stabbypossum_Account_Lists.Following,
+                        "following_accounts.csv");
+            Write_List (Stabbypossum_Account_Lists.Muted, "muted_accounts.csv");
+            Write_List (Stabbypossum_Account_Lists.Blocked,
+                        "blocked_accounts.csv");
+            Write_List (Stabbypossum_Account_Lists.Followers, "followers.csv");
+         end;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "s2s-headers"
+     or else Ada.Command_Line.Argument (1) = "s2s-headers-rfc9421"
+   then
+      if Command_Basedir = "" or else Command_Arg_Count < 3 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum s2s-headers <basedir> <uid> "
+            & "<method> <url> [body]");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User   : Stabbypossum_Storage.User;
+         Payload : constant String :=
+           (if Command_Arg_Count >= 4
+            then Command_Arg (4)
+            else "");
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         Ada.Text_IO.Put_Line
+           (Stabbypossum_JSON.Write
+              ((if Ada.Command_Line.Argument (1) = "s2s-headers-rfc9421"
+                then Stabbypossum_S2S_HTTP.Sign_Payload_RFC9421
+                  (Config, User, Command_Arg (2), Command_Arg (3), Payload)
+                else Stabbypossum_S2S_HTTP.Sign_Payload
+                  (Config, User, Command_Arg (2), Command_Arg (3), Payload))));
+      end;
+   elsif Ada.Command_Line.Argument (1) = "s2s-check-signature" then
+      if Command_Basedir = "" or else Command_Arg_Count < 2 then
+         Ada.Text_IO.Put_Line
+           ("usage: stabbypossum s2s-check-signature "
+            & "<basedir> <uid> <req-json-file>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         User   : Stabbypossum_Storage.User;
+         Req    : constant Stabbypossum_JSON.Value :=
+           Stabbypossum_JSON.Read
+             (Read_File (Command_Arg (2)));
+         Key_ID : Stabbypossum_Storage.Text;
+         Error  : Stabbypossum_Storage.Text;
+      begin
+         Stabbypossum_Log.Initialize (False);
+
+         if not Stabbypossum_Storage.Open_User
+           (Config, Command_Arg (1), User)
+         then
+            Ada.Text_IO.Put_Line ("stabbypossum: cannot open user");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         declare
+            Result : constant
+              Stabbypossum_S2S_HTTP.Signature_Verification_Result :=
+                Stabbypossum_S2S_HTTP.Verify_Signature
+                  (Config,
+                   Req,
+                   Key_ID,
+                   Error,
+                   Fetch_UID => Ada.Strings.Unbounded.To_String (User.UID));
+         begin
+            if Result = Stabbypossum_S2S_HTTP.Signature_Verified then
+               Ada.Text_IO.Put_Line
+                 ("ok " & Ada.Strings.Unbounded.To_String (Key_ID));
+            elsif Result = Stabbypossum_S2S_HTTP.Signature_Transient then
+               Ada.Text_IO.Put_Line
+                 ("retry " & Ada.Strings.Unbounded.To_String (Error));
+               Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            else
+               Ada.Text_IO.Put_Line
+                 ("bad " & Ada.Strings.Unbounded.To_String (Error));
+               Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            end if;
+         end;
+      end;
+   elsif Ada.Command_Line.Argument (1) = "spool-selftest" then
+      if not Ada.Environment_Variables.Exists
+        ("STABBYPOSSUM_ALLOW_SPOOL_SELFTEST")
+        or else Ada.Environment_Variables.Value
+          ("STABBYPOSSUM_ALLOW_SPOOL_SELFTEST") /= "1"
+        or else Command_Basedir = ""
+      then
+         Ada.Text_IO.Put_Line
+           ("stabbypossum: spool self-test is disabled");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      Stabbypossum_Log.Initialize (False);
+      if Stabbypossum_Spool_Selftest.Run (Command_Basedir) then
+         Ada.Text_IO.Put_Line ("spool self-test ok");
+      else
+         Ada.Text_IO.Put_Line ("stabbypossum: spool self-test failed");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+      end if;
+   elsif Ada.Command_Line.Argument (1) = "httpd" then
+      if Command_Basedir = "" then
+         Ada.Text_IO.Put_Line ("usage: stabbypossum httpd <basedir>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         Error  : Stabbypossum_Storage.Text;
+      begin
+         -- Idempotent and safe to repeat on every restart, so an
+         -- unattended deploy (Drone/Swarm rolling update, no operator
+         -- ever runs `stabbypossum upgrade` by hand) still self-migrates:
+         -- master key bootstrap and per-user signing-key keystore
+         -- migration run here before the server starts accepting
+         -- connections. Deliberately NOT the full Upgrade_Server: that
+         -- also carries disk-layout migrations which hard-fail on an
+         -- old/missing layout version, and refusing to ever start the
+         -- server on unattended data would be worse than the plaintext
+         -- key.json this keystore work is replacing. Layout migrations
+         -- stay an explicit `stabbypossum upgrade` action.
+         if not Stabbypossum_Storage.Bootstrap_Signing_Keystore
+           (Command_Basedir, Error)
+         then
+            Ada.Text_IO.Put_Line
+              ("stabbypossum: startup keystore bootstrap failed: "
+               & Ada.Strings.Unbounded.To_String (Error));
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         Stabbypossum_Log.Initialize (Config.Debug);
+
+         --  Reputation is a view of the user caches rather than a
+         --  layout, and a missing directory means it has never been
+         --  built.  Rebuilding recomputes it from those caches, so it
+         --  cannot fail the server and cannot lose anything -- which
+         --  is why it sits here and not with the layout migrations the
+         --  comment above deliberately keeps out of startup.
+         if Stabbypossum_Instance_Reputation.Rebuild_Needed (Config) then
+            declare
+               Hosts : constant Natural :=
+                 Stabbypossum_Instance_Reputation.Rebuild (Config);
+            begin
+               Stabbypossum_Log.Info_XULF
+                 (Context => "instance.reputation",
+                  Event   => "rebuilt",
+                  Reason  => "no-rebuild-marker",
+                  File    => "src/app/stabbypossum.adb",
+                  Line    => 4151,
+                  Site    => "xulf-5d84c1b2-7a93-4e6f-8c05-2b71f9ad3e44",
+                  Extra   =>
+                    Stabbypossum_Log.Field ("action", "rebuild-reputation")
+                    & Stabbypossum_Log.Field ("hosts", Hosts)
+                    & Stabbypossum_Log.Field ("retry", "false"),
+                  Required_Fields => "action,hosts,retry");
+            end;
+         end if;
+
+         --  Serve performs the single coordinated v1 -> v2 activation before
+         --  binding HTTP.  Once ACTIVE exists startup must not inspect or
+         --  mutate any legacy queue or timeline index.
+         Serve (Config.Port, Command_Basedir);
+      end;
+   elsif Ada.Command_Line.Argument (1) = "state" then
+      if Command_Basedir = "" then
+         Ada.Text_IO.Put_Line ("usage: stabbypossum state <basedir>");
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         return;
+      end if;
+
+      declare
+         Config : constant Stabbypossum_Server_Config.Server_Config :=
+           Stabbypossum_Server_Config.Load (Command_Basedir);
+         State_Path : constant String :=
+           Ada.Directories.Compose
+             (Ada.Strings.Unbounded.To_String (Config.Basedir),
+              "server.state.json");
+      begin
+         if not Stabbypossum_FS.Exists (State_Path) then
+            Ada.Text_IO.Put_Line
+              ("error: shm object error (No such file or directory) "
+               & "server not running?");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+
+         declare
+            State : constant Stabbypossum_JSON.Value :=
+              Stabbypossum_JSON.Read (Read_File (State_Path));
+            Started : constant Natural :=
+              JSON_Natural_Field (State, "started", Unix_Now);
+            Threads : constant Natural :=
+              Natural'Max (JSON_Natural_Field (State, "threads", 4), 1);
+            Uptime : constant Natural :=
+              (if Unix_Now > Started then Unix_Now - Started else 0);
+         begin
+            Ada.Text_IO.Put_Line
+              ("server: "
+               & Ada.Strings.Unbounded.To_String (Config.Host)
+               & " (stabbypossum)");
+            Ada.Text_IO.Put_Line ("uptime: " & Uptime_Image (Uptime));
+            Ada.Text_IO.Put_Line
+              ("job fifo size (cur): "
+               & Image (JSON_Natural_Field (State, "job_fifo_size")));
+            Ada.Text_IO.Put_Line
+              ("job fifo size (peak): "
+               & Image (JSON_Natural_Field (State, "peak_job_fifo_size")));
+
+            for Index in 0 .. Threads - 1 loop
+               Ada.Text_IO.Put_Line
+                 ("thread #" & Image (Index) & " state: waiting");
+            end loop;
+         end;
+      exception
+         when others =>
+            Ada.Text_IO.Put_Line
+              ("error: shm object error (No such file or directory) "
+               & "server not running?");
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+      end;
+   elsif Ada.Command_Line.Argument (1) = "--serve" then
+      Serve (Port_Argument, Basedir_Argument);
+   else
+      Ada.Text_IO.Put_Line ("stabbypossum: unknown argument");
+      Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+   end if;
+exception
+   when Error : others =>
+      Stabbypossum_Log.Error_XULF
+        (Context => "app.main",
+         Event   => "unhandled-exception",
+         Reason  => Ada.Exceptions.Exception_Name (Error),
+         File    => "src/app/stabbypossum.adb",
+         Line    => 1,
+         Site    => "xulf-a3b5a122-e2d0-428b-bb4c-e424bb6a0214",
+         Extra   =>
+           Stabbypossum_Log.Field
+             ("message", Ada.Exceptions.Exception_Message (Error))
+           & Stabbypossum_Log.Field ("retry", "true"),
+         Required_Fields => "message,retry");
+      Ada.Text_IO.Put_Line
+        (Ada.Text_IO.Standard_Error,
+         "stabbypossum: " & Ada.Exceptions.Exception_Name (Error) & ": "
+         & Ada.Exceptions.Exception_Message (Error));
+      Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+end Stabbypossum;

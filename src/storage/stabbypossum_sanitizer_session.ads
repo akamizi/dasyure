@@ -1,0 +1,94 @@
+with Stabbypossum_Server_Config;
+with Stabbypossum_Spool_Validator;
+with Ada.Strings.Unbounded;
+
+with Stabbypossum_Spool_IO.V2;
+with Stabbypossum_Spool_Sanitizer;
+
+package Stabbypossum_Sanitizer_Session is
+   type Session is limited private;
+
+   type Cycle_Status is
+     (Sanitizer_Idle,
+      Sanitizer_Processed,
+      Sanitizer_Partition_Invalid);
+
+   --  A thread's session: the spool it reads and the generation its
+   --  moves carry.  Which partitions there are is not kept here: every
+   --  pass lists spool/ and works whatever is there, so a partition born
+   --  after startup is seen at the next pass.  delta must be total: a
+   --  thread that asked a list which partitions were its own had a delta
+   --  whose domain was that list, and twenty-seven payloads once sat in
+   --  tmp, in a partition the list did not have.
+   procedure Open
+     (State      : in out Session;
+      Base       : String;
+      Generation : String);
+
+   --  Visit the partitions in strict round-robin order, starting after the
+   --  one the last pass worked.  Exactly one control is sanitized per call,
+   --  so a busy authority cannot starve the others.
+   procedure Process_One
+     (State  : in out Session;
+      Now_Us : Stabbypossum_Spool_IO.V2.V2_Timestamp;
+      Status : out Cycle_Status;
+      Result : out Stabbypossum_Spool_Sanitizer.Sanitizer_Result);
+
+   --  Same round-robin, for validation.
+   procedure Validate_One
+     (State  : in out Session;
+      Config : Stabbypossum_Server_Config.Server_Config;
+      Now_Us : Stabbypossum_Spool_IO.V2.V2_Timestamp;
+      Status : out Cycle_Status;
+      Result : out Stabbypossum_Spool_Validator.Validator_Result);
+
+   --  The whole of what a timed folder's worker does: take one payload
+   --  from Folder whose hour has come, and move it to Target.  No
+   --  judgement about the payload is made here -- the folder is a clock
+   --  and nothing else.
+   --
+   --  Four folders use this, one line of the table each:
+   --    tarpit     -> ingress   the delay is over
+   --    scheduling -> ready     its hour has come
+   --    deferred   -> egress    its hour has come, try again
+   --    stalled    -> local     its hour has come, try again
+   procedure Promote_One
+     (State  : in out Session;
+      Folder : Stabbypossum_Spool_IO.V2.V2_Stage;
+      Target : Stabbypossum_Spool_IO.V2.V2_State;
+      Reason : Stabbypossum_Spool_IO.V2.V2_Reason;
+      Now_Us : Stabbypossum_Spool_IO.V2.V2_Timestamp;
+      Status : out Cycle_Status);
+
+   --  tmp -> Tmp_Worker.  Everything that arrives from outside is
+   --  written here and nowhere else; this reads the payload and moves
+   --  it to the folder it belongs in.  Five lines of the table:
+   --
+   --    terminal     it does not decode
+   --    tarpit       from another instance, and that instance is opaque
+   --                 or the Bayesian gives it a bad reputation
+   --    ingress      from another instance, hour passed, well formed
+   --    scheduling   written here, hour in the future
+   --    ready        written here, hour passed
+   --
+   --  The tarpit rule is a question about the sender's instance, not a
+   --  timestamp.  It was written as "due in the future" once, which is
+   --  what the hold used to be encoded as, and that made the rule
+   --  unreadable: a lookup hidden inside a clock.
+   procedure Route_One
+     (State  : in out Session;
+      Config : Stabbypossum_Server_Config.Server_Config;
+      Now_Us : Stabbypossum_Spool_IO.V2.V2_Timestamp;
+      Status : out Cycle_Status);
+
+private
+   subtype Text is Ada.Strings.Unbounded.Unbounded_String;
+
+   --  Last is where the round-robin stands, not a copy of the disk: the
+   --  next pass starts after it, whatever partitions there are by then.
+   type Session is limited record
+      Base       : Text;
+      Generation : Text;
+      Last       : Text;
+   end record;
+end Stabbypossum_Sanitizer_Session;

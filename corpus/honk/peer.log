@@ -1,0 +1,58 @@
+===== rec-honk
+2026/09/15 12:10:19 INFO starting web server listen=127.0.0.5:31337
+2026/09/15 12:10:19 INFO backend server running
+2026/09/15 12:10:20 DEBUG login: successful login name=carol
+2026/09/15 12:10:20 DEBUG hitting the webs for missing pubkey keyname=https://localhost.localdomain:36135/actors/alice#main-key
+2026/09/15 12:10:20 DEBUG fetch url=https://localhost.localdomain:36135/actors/alice#main-key
+2026/09/15 12:10:20 DEBUG ingesting a needed pubkey keyname=https://localhost.localdomain:36135/actors/alice#main-key
+2026/09/15 12:10:20 DEBUG ingesting boxes ident=https://localhost.localdomain:36135/actors/alice
+2026/09/15 12:10:20 INFO updating honker follow who=https://localhost.localdomain:36135/actors/alice folxid=https://localhost.localdomain:36135/activities/follow-1789474220229649882
+2026/09/15 12:10:20 DEBUG posting url=https://localhost.localdomain:36135/inbox/alice
+2026/09/15 12:10:20 INFO successful post url=https://localhost.localdomain:36135/inbox/alice code=202
+2026/09/15 12:10:20 DEBUG api request action=savehonker username=carol
+2026/09/15 12:10:20 DEBUG fetch url=https://localhost.localdomain:36135/actors/alice
+2026/09/15 12:10:20 INFO subscribing url=https://localhost.localdomain:36135/actors/alice
+2026/09/15 12:10:20 DEBUG posting url=https://localhost.localdomain:36135/inbox/alice
+2026/09/15 12:10:20 INFO successful post url=https://localhost.localdomain:36135/inbox/alice code=202
+2026/09/15 12:10:20 INFO updating honker accept who=https://localhost.localdomain:36135/actors/alice
+2026/09/15 12:10:20 DEBUG api request action=honk username=carol
+2026/09/15 12:10:20 DEBUG posting url=https://localhost.localdomain:36135/inbox
+2026/09/15 12:10:20 INFO saving xonk xid=https://localhost.localdomain:36135/objects/note-1789474220820266324
+2026/09/15 12:10:20 INFO successful post url=https://localhost.localdomain:36135/inbox code=202
+2026/09/15 12:10:22 DEBUG api request action=honk username=carol
+2026/09/15 12:10:22 DEBUG need to get boxes ident=https://localhost.localdomain:36135/followers/alice
+2026/09/15 12:10:22 DEBUG fetch url=https://localhost.localdomain:36135/followers/alice
+2026/09/15 12:10:22 DEBUG ingesting boxes ident=https://localhost.localdomain:36135/followers/alice
+2026/09/15 12:10:22 DEBUG need to get boxes ident=https://localhost.localdomain:36135/followers/alice
+2026/09/15 12:10:22 DEBUG fetch url=https://localhost.localdomain:36135/followers/alice
+2026/09/15 12:10:22 DEBUG posting url=https://localhost.localdomain:36135/inbox
+2026/09/15 12:10:22 DEBUG ingesting boxes ident=https://localhost.localdomain:36135/followers/alice
+2026/09/15 12:10:22 DEBUG failed getting inbox rcpt=https://localhost.localdomain:36135/followers/alice
+2026/09/15 12:10:22 INFO successful post url=https://localhost.localdomain:36135/inbox code=202
+2026/09/15 12:10:23 DEBUG api request action=zonkit username=carol
+2026/09/15 12:10:23 DEBUG bonking xid=https://localhost.localdomain:36135/objects/note-1789474220820266324
+2026/09/15 12:10:23 DEBUG posting url=https://localhost.localdomain:36135/inbox
+2026/09/15 12:10:23 INFO successful post url=https://localhost.localdomain:36135/inbox code=202
+2026/09/15 12:10:23 DEBUG api request action=zonkit username=carol
+2026/09/15 12:10:23 INFO zonking wherefore=zonk what=https://honk.localhost.localdomain/u/carol/h/P3Lp13XNwd6R6M628Q
+2026/09/15 12:10:23 DEBUG announcing honk what=zonk xid=https://honk.localhost.localdomain/u/carol/h/P3Lp13XNwd6R6M628Q
+2026/09/15 12:10:23 DEBUG posting url=https://localhost.localdomain:36135/inbox
+2026/09/15 12:10:23 INFO successful post url=https://localhost.localdomain:36135/inbox code=202
+2026/09/15 12:10:23 DEBUG api request action=gethonks username=carol
+===== rec-honk-http
+===== rec-honk-tls
+2026/09/15 12:10:19 socat[7] E SSL_accept(): error:0A000126:SSL routines::unexpected eof while reading
+2026/09/15 12:10:20 socat[8] W xioshutdown_openssl(): SSL_shutdown() -> -1
+2026/09/15 12:10:20 socat[9] W xioshutdown_openssl(): SSL_shutdown() -> -1
+2026/09/15 12:10:20 socat[10] W xioshutdown_openssl(): SSL_shutdown() -> -1
+2026/09/15 12:10:20 socat[11] W xioshutdown_openssl(): SSL_shutdown() -> -1
+2026/09/15 12:10:20 socat[12] W xioshutdown_openssl(): SSL_shutdown() -> -1
+2026/09/15 12:10:20 socat[13] W xioshutdown_openssl(): SSL_shutdown() -> -1
+2026/09/15 12:10:20 socat[14] W xioshutdown_openssl(): SSL_shutdown() -> -1
+2026/09/15 12:10:20 socat[15] W xioshutdown_openssl(): SSL_shutdown() -> -1
+2026/09/15 12:10:20 socat[16] W xioshutdown_openssl(): SSL_shutdown() -> -1
+2026/09/15 12:10:20 socat[17] W xioshutdown_openssl(): SSL_shutdown() -> -1
+2026/09/15 12:10:22 socat[18] W xioshutdown_openssl(): SSL_shutdown() -> -1
+2026/09/15 12:10:23 socat[19] W xioshutdown_openssl(): SSL_shutdown() -> -1
+2026/09/15 12:10:23 socat[20] W xioshutdown_openssl(): SSL_shutdown() -> -1
+2026/09/15 12:10:23 socat[21] W xioshutdown_openssl(): SSL_shutdown() -> -1

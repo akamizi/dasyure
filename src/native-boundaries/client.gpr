@@ -1,0 +1,22 @@
+project Client is
+   for Languages use ("Ada", "C");
+   for Source_Dirs use (".", "../helpers", "../../spark");
+   for Source_Files use
+     ("native_http_client.ads", "native_http_client.adb",
+      "http_limits.ads", "http_limits.adb", "curl_bridge.c",
+      "stabbypossum_http_fields.ads", "stabbypossum_http_fields.adb",
+      "stabbypossum_http_field_helpers.ads", "stabbypossum_http_field_helpers.adb",
+      "stabbypossum_ip_safety_helpers.ads", "stabbypossum_ip_safety_helpers.adb",
+      "client_selftest.adb");
+   for Object_Dir use "../../obj/native-client";
+   for Exec_Dir use "../../bin";
+   for Main use ("client_selftest.adb");
+   package Compiler is
+      for Default_Switches ("Ada") use ("-gnat2022", "-gnata", "-gnatwa", "-g");
+      for Default_Switches ("C") use
+        ("-std=c11", "-Wall", "-Wextra", "-Werror", "-g");
+   end Compiler;
+   package Linker is
+      for Default_Switches ("Ada") use ("-lcurl", "-lpthread");
+   end Linker;
+end Client;

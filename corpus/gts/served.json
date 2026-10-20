@@ -1,0 +1,255 @@
+[
+ {
+  "t": 1789474321.6343868,
+  "method": "GET",
+  "path": "/actors/alice",
+  "status": 200,
+  "headers": {
+   "host": "localhost.localdomain:40817",
+   "user-agent": "gotosocial/0.22.1+git-fdff42b (+https://gts.localhost.localdomain)",
+   "accept": "application/ld+json; profile=\"https://www.w3.org/ns/activitystreams\",application/activity+json",
+   "accept-charset": "utf-8",
+   "accept-encoding": "zstd,gzip",
+   "date": "Tue, 15 Sep 2026 12:12:01 GMT",
+   "signature": "keyId=\"https://gts.localhost.localdomain/users/alice/main-key\",algorithm=\"hs2019\",headers=\"(request-target) host date\",signature=\"ThZSMiGD/Roxl8qbcE2tVG7QweDFMaNB6AvejF6EkqLn7D2TV6vd74ClXImpZeY4bh2CE0DuPGE6gWkPlxpgGZ+SfRKp3Wp+um/g/CmqtxlhkfM8yajwI0tNV8Pne4pDFQ4JUyLPqtF60pP5CEdW2cyEs6fR3IuxqDGK/mi5tCSLKP5Jg8Db486oxiJQzSKUKGd4oCYtnAOTgMCQDpWRuVx2pR5jzXHc1H0ZKupWr8vEVCkREjhWs0pSF4otC1gET81uLihWeRewDK2q785wWZS2WqAkcSbJGcsv06DQCHmntwyMmyAXIDIJkBvrEadO1PytMRyvIz27GbA1imnDYQ==\""
+  }
+ },
+ {
+  "t": 1789474321.6815815,
+  "method": "GET",
+  "path": "/robots.txt",
+  "status": 404,
+  "headers": {
+   "host": "localhost.localdomain:40817",
+   "user-agent": "gotosocial/0.22.1+git-fdff42b (+https://gts.localhost.localdomain)",
+   "accept": "text/plain",
+   "accept-charset": "utf-8",
+   "accept-encoding": "zstd,gzip",
+   "date": "Tue, 15 Sep 2026 12:12:01 GMT",
+   "signature": "keyId=\"https://gts.localhost.localdomain/users/alice/main-key\",algorithm=\"hs2019\",headers=\"(request-target) host date\",signature=\"rqk97HTscAykJPgttoVp6QfXRimht5yhJUXCuIXSrds1cV9owerxgp1RTSMWLiMdCxOnxMtLdv3UdOQI8o5HBBKidEIBMBvikS9zHJ/Pe8WejvYteRLtLe56WXUSh4gz3sReLUF82VKqi/UWTgtjWDgVKl8kWdFWGCSLtqZ/byiXDZFCpcgFDyVv9L0m6UytQqjXIXdloQvUWFVLnsu0Sl0WzoQXXdruDT072PZV8y3HPOXrn3v2SXsdhu7K080QicBPYHT+pqOoaoviCGJgbhpk2i2drbozXj8adI94mbAlVpISR9ueYYLl9DaQkpOlcm6osHt0+JM0CLHLQX7BJA==\""
+  }
+ },
+ {
+  "t": 1789474321.6868916,
+  "method": "GET",
+  "path": "/.well-known/nodeinfo",
+  "status": 200,
+  "headers": {
+   "host": "localhost.localdomain:40817",
+   "user-agent": "gotosocial/0.22.1+git-fdff42b (+https://gts.localhost.localdomain)",
+   "accept": "application/json",
+   "accept-encoding": "zstd,gzip",
+   "date": "Tue, 15 Sep 2026 12:12:01 GMT",
+   "signature": "keyId=\"https://gts.localhost.localdomain/users/alice/main-key\",algorithm=\"hs2019\",headers=\"(request-target) host date\",signature=\"bErvGMAxLVUNrFZZ+tO8qIyOKHYoMFNUtcDtWa+jNR6qapNAUuz37hkAWe3OuGWABOlugPO+2RY6iSthE8aSfLG/+QvA/JKGRQJ5zkNd/qwhFz586qNBt9U9lwJmjhl6W8G3bKFXqaZPvEPDQFrtPIJ4YKFAqqNhExUSg+pKcejczrQo5cDj33l2/zFB6qDa3rQvOWvVFK/jO8YnP1LoTbHNWopb9VA56/lHATLtZZIYQWIgKKU/Dc0c+0+KwMYuBpbFklcAoDsOU6p4FsJ+uGWWZgQKHM3WC/SH9RXfwmph3IBLuJOhNvxoSgx182DhCvSb3lPv8xrbOVl+amcraQ==\""
+  }
+ },
+ {
+  "t": 1789474321.7369213,
+  "method": "GET",
+  "path": "/nodeinfo/2.1",
+  "status": 200,
+  "headers": {
+   "host": "localhost.localdomain:40817",
+   "user-agent": "gotosocial/0.22.1+git-fdff42b (+https://gts.localhost.localdomain)",
+   "accept": "application/json",
+   "accept-encoding": "zstd,gzip",
+   "date": "Tue, 15 Sep 2026 12:12:01 GMT",
+   "signature": "keyId=\"https://gts.localhost.localdomain/users/alice/main-key\",algorithm=\"hs2019\",headers=\"(request-target) host date\",signature=\"kmzz3qFjqYJtfg9y9ljzV5yv3FCgRQ788sise3hRqMqJIsCxpoQOvCuScwKaWW/II8IBAM6boIYy/ch06h0Pmku+mxCgr0xU4HQIP/MVNUOER9d3+z6c9KiRiZ0lmDKYqz8cgFIVP5QJMomb5AwgmPhd+NpmpK512D5EmaGXcHaJE5kCSlNgI6RlhjYhEMP2AErb/0xMuF3gIlM27WLvSpg6eECBdfDttK/LDx/WkwZ84h65Vd6IopPwTizB22mEReNwJ/sjDwx0KRWT3T9NX3XVP9owHEOfdpB5wfUcbi4XPKy5GYbG51M4AEVBUH0qNq7C8UOTkT7R3pIib5Ustw==\""
+  }
+ },
+ {
+  "t": 1789474321.7885382,
+  "method": "GET",
+  "path": "/actors/alice",
+  "status": 200,
+  "headers": {
+   "host": "localhost.localdomain:40817",
+   "user-agent": "gotosocial/0.22.1+git-fdff42b (+https://gts.localhost.localdomain)",
+   "accept": "application/ld+json; profile=\"https://www.w3.org/ns/activitystreams\",application/activity+json",
+   "accept-charset": "utf-8",
+   "accept-encoding": "zstd,gzip",
+   "date": "Tue, 15 Sep 2026 12:12:01 GMT",
+   "signature": "keyId=\"https://gts.localhost.localdomain/users/alice/main-key\",algorithm=\"hs2019\",headers=\"(request-target) host date\",signature=\"ThZSMiGD/Roxl8qbcE2tVG7QweDFMaNB6AvejF6EkqLn7D2TV6vd74ClXImpZeY4bh2CE0DuPGE6gWkPlxpgGZ+SfRKp3Wp+um/g/CmqtxlhkfM8yajwI0tNV8Pne4pDFQ4JUyLPqtF60pP5CEdW2cyEs6fR3IuxqDGK/mi5tCSLKP5Jg8Db486oxiJQzSKUKGd4oCYtnAOTgMCQDpWRuVx2pR5jzXHc1H0ZKupWr8vEVCkREjhWs0pSF4otC1gET81uLihWeRewDK2q785wWZS2WqAkcSbJGcsv06DQCHmntwyMmyAXIDIJkBvrEadO1PytMRyvIz27GbA1imnDYQ==\""
+  }
+ },
+ {
+  "t": 1789474321.8407881,
+  "method": "GET",
+  "path": "/.well-known/webfinger?resource=acct%3Aalice%40localhost.localdomain%3A40817",
+  "status": 200,
+  "headers": {
+   "host": "localhost.localdomain:40817",
+   "user-agent": "gotosocial/0.22.1+git-fdff42b (+https://gts.localhost.localdomain)",
+   "accept": "application/jrd+json,application/json",
+   "accept-encoding": "zstd,gzip",
+   "date": "Tue, 15 Sep 2026 12:12:01 GMT",
+   "signature": "keyId=\"https://gts.localhost.localdomain/users/alice/main-key\",algorithm=\"hs2019\",headers=\"(request-target) host date\",signature=\"j+fn670ka3dGt7UB7LjrILhgt4ZawdxWH2myeLPnyjmplZE0COadhBKD0R2BjmCRAX3sNqgTR6tee4mSfzJWUgOpkR5VXZX1ksedeiUzqiKSPvuL0NEIJgG3FDBIWdx0PNG4WjBC1Hf917GoThfdSwyRUKNPwIou9ChHDibE1yNhEvopbcGWjomYupzaXy+GiUNhcNs3fPyGR/HGLUn+esPydi1PoyiTLS+4u1WS5IFZPqKgvSm3UkBHSS9tFO6v+6pf6GCicpdP1afK/84oF0Clck38mGud+WGrt5NvgEtGCjt8ziFxRyx+OSXmSDtNBgwRvfTDji5iA+qnAK0MqQ==\""
+  }
+ },
+ {
+  "t": 1789474321.8982937,
+  "method": "GET",
+  "path": "/featured/alice",
+  "status": 200,
+  "headers": {
+   "host": "localhost.localdomain:40817",
+   "user-agent": "gotosocial/0.22.1+git-fdff42b (+https://gts.localhost.localdomain)",
+   "accept": "application/ld+json; profile=\"https://www.w3.org/ns/activitystreams\",application/activity+json",
+   "accept-charset": "utf-8",
+   "accept-encoding": "zstd,gzip",
+   "date": "Tue, 15 Sep 2026 12:12:01 GMT",
+   "signature": "keyId=\"https://gts.localhost.localdomain/users/alice/main-key\",algorithm=\"hs2019\",headers=\"(request-target) host date\",signature=\"OTQKMVm3b+l0Xf3a1LBzidwrZJG52p7cSHOecToiFXr2Fu3zVdDRAIkeub4vM66h8AczCIjhHOlSoZMYQSYwFRAWVorrWpiOM1wjcKOsX7303m1Z4sXARMFVsRAHrtThl6Nt37jjWaDLjxGwEbD9FoS5ajAmx01MkJJ6HlUnjxycls6O8IW8F3Wj3wDoZvQhxSL2EeqiP28yuTS7UVSvQw8zz0MMamiIlNogojsonlS5XJX4Zue5uFVgiuilz3rYP7fA2tjXT5/nP6cxbQkhEHE8O/4IhE1jZTLozk058mDy54uUCi9SpmZZekyiqPqOgMzp4QSWniuNH2zMr9EsTw==\""
+  }
+ },
+ {
+  "t": 1789474321.941696,
+  "method": "GET",
+  "path": "/followers/alice",
+  "status": 200,
+  "headers": {
+   "host": "localhost.localdomain:40817",
+   "user-agent": "gotosocial/0.22.1+git-fdff42b (+https://gts.localhost.localdomain)",
+   "accept": "application/ld+json; profile=\"https://www.w3.org/ns/activitystreams\",application/activity+json",
+   "accept-charset": "utf-8",
+   "accept-encoding": "zstd,gzip",
+   "date": "Tue, 15 Sep 2026 12:12:01 GMT",
+   "signature": "keyId=\"https://gts.localhost.localdomain/users/alice/main-key\",algorithm=\"hs2019\",headers=\"(request-target) host date\",signature=\"M1T4JwrUhXa7le57hgIBvb2IRSU+sNMiylJv9CgrfoHLQDs3tOrtC4mlfw60jhQWl0D0dXrmfzJSAXNeAQUkLo/pvyyOI7vl3euWkP5m93BGhUNOEzrxaHzk8cirb7jByi2UKc3LC8aRJid9WZKngDLZVcVsPHGe9Sr+f8SzJKkoYtJYm6iF5wLywA1sEh3W0RdoH5XptC2F9dPerCUdp1s9o22MkK2Zy+s+xT/QO/lI17+7/oO0fX6eaokpx8m7O7NGdZ5y4LWIgFKG3NPahQDZ1BE/V8Oh1fBD1q5+VO4SWj0ctR/5NkCIpxa4AxahUiMFnAoE3aVE5VgkInyuLg==\""
+  }
+ },
+ {
+  "t": 1789474321.990481,
+  "method": "GET",
+  "path": "/following/alice",
+  "status": 200,
+  "headers": {
+   "host": "localhost.localdomain:40817",
+   "user-agent": "gotosocial/0.22.1+git-fdff42b (+https://gts.localhost.localdomain)",
+   "accept": "application/ld+json; profile=\"https://www.w3.org/ns/activitystreams\",application/activity+json",
+   "accept-charset": "utf-8",
+   "accept-encoding": "zstd,gzip",
+   "date": "Tue, 15 Sep 2026 12:12:01 GMT",
+   "signature": "keyId=\"https://gts.localhost.localdomain/users/alice/main-key\",algorithm=\"hs2019\",headers=\"(request-target) host date\",signature=\"E9/MdXw30v1a0tGtAiEsFMVUmWetGA9FlPnh9UuVi9XgDk/YJEuVAllathLu9dfohrr+CvK6xRGLciXsTzmb8KXmJp/oixD4pss5bsO1nIfQ4KQFvC/r9wYWTiKxbpEKcshd0MWELnEJwXNY/fEkCAkDLKXZ/pac+udWDbyAIwJ4Lt0xcFxUF9FOsoxzSjssZca/U7sL+wusKYqHJx5Bb0I25JJPKB7suQm/slhhsVujUYi9Ofq6yE4efiQQs6dpYaacV2CLOw6bZWILB8IoIOUFCjcU9K/EwuTRnz05/5Dc8t9AT78TlZ7Etp+PVSBDq9Zg5wgQw/WrWk9osDwl+w==\""
+  }
+ },
+ {
+  "t": 1789474322.000606,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok"
+ },
+ {
+  "t": 1789474322.0372071,
+  "method": "GET",
+  "path": "/outbox/alice",
+  "status": 200,
+  "headers": {
+   "host": "localhost.localdomain:40817",
+   "user-agent": "gotosocial/0.22.1+git-fdff42b (+https://gts.localhost.localdomain)",
+   "accept": "application/ld+json; profile=\"https://www.w3.org/ns/activitystreams\",application/activity+json",
+   "accept-charset": "utf-8",
+   "accept-encoding": "zstd,gzip",
+   "date": "Tue, 15 Sep 2026 12:12:02 GMT",
+   "signature": "keyId=\"https://gts.localhost.localdomain/users/alice/main-key\",algorithm=\"hs2019\",headers=\"(request-target) host date\",signature=\"ZJDBjhb5/1KB/5udTgvjUvUz8i0aqlPMuy1UAGbVEJGW7AU4E3praMWC3/kz44sGXUdvDBthGkqfak4uj9CV45dTlKW4XDWEa9j/Wd3/rB52+Oc/9v6nwTZ5a1LPBeDQ/8WQmIDmsXkx4YImTBGhpUWqol6v/iROMC3/HPHrU2SkZKWaARKvI+nMz7cIulUzamsa+RsN0s86VDMZFsG3qRuAe5bhzp/Ynl3/MbJ6xZcG7NRiuGteDNVJcJyNmLgggdaWFSL1GoaP5/8jitN6B2j7xL4gaYia3SvWze3LwhKtRJ0YC417Br6fqdd8xZtCaOCD4vr6M77M57N9Jdf/gQ==\""
+  }
+ },
+ {
+  "t": 1789474322.3117824,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok"
+ },
+ {
+  "t": 1789474322.3691845,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok"
+ },
+ {
+  "t": 1789474322.4645996,
+  "method": "GET",
+  "path": "/objects/note-1789474322383303999",
+  "status": 200,
+  "headers": {
+   "host": "localhost.localdomain:40817",
+   "user-agent": "gotosocial/0.22.1+git-fdff42b (+https://gts.localhost.localdomain)",
+   "accept": "application/ld+json; profile=\"https://www.w3.org/ns/activitystreams\",application/activity+json",
+   "accept-charset": "utf-8",
+   "accept-encoding": "zstd,gzip",
+   "date": "Tue, 15 Sep 2026 12:12:02 GMT",
+   "signature": "keyId=\"https://gts.localhost.localdomain/users/alice/main-key\",algorithm=\"hs2019\",headers=\"(request-target) host date\",signature=\"MhyWuSf99ZWh5JynQX61cybssAtJTa2QxoDzG+PxxDo0CsDzk27UNAFCtzMlXtDCEW8A2bGxSqEMmWIFDEcuKP9M5AEVHwNDUAHV1scB/h/4TPekb81HLdnUG24ePOCZ4NebTYf69Zy7wZl1EFuzcZUEWXd2vHx07qQ2L9osw6RkoMpB9qNtP68fyEwnvmmmrVZAGZ9yUrWhdv/unnLT4klds4XoQD2/EIql7oViS9YuLcYWStWUAkuc8gfJHAj9eo51hcH2CmVZalKWdeZpfe6BuBp46YdeiwBdXLOJLWeMsQetrhJKuRx5hwLh0yRfaSUiXHnN02m68XlwGsFghA==\""
+  }
+ },
+ {
+  "t": 1789474322.515481,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok"
+ },
+ {
+  "t": 1789474322.6092875,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok"
+ },
+ {
+  "t": 1789474322.8730757,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok"
+ },
+ {
+  "t": 1789474323.1194744,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok"
+ },
+ {
+  "t": 1789474323.1405747,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok"
+ },
+ {
+  "t": 1789474323.187761,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok"
+ },
+ {
+  "t": 1789474323.2541559,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok"
+ },
+ {
+  "t": 1789474323.3142035,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok"
+ },
+ {
+  "t": 1789474323.3713424,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok"
+ },
+ {
+  "t": 1789474323.3991349,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok"
+ }
+]

@@ -1,0 +1,134 @@
+# THIS FILE IS GENERATED. DO NOT EDIT.
+
+[solution]
+[solution.context]
+solved = true
+[[solution.state]]
+crate = "keystoreada"
+fulfilment = "solved"
+pinned = false
+transitivity = "direct"
+versions = "^1.3.3"
+[solution.state.release]
+authors = [
+"Stephane.Carrez@gmail.com",
+]
+description = "Ada Keystore"
+licenses = "Apache-2.0"
+long-description = "[![Build Status](https://img.shields.io/jenkins/s/https/jenkins.vacs.fr/Bionic-Ada-Keystore.svg)](http://jenkins.vacs.fr/job/Bionic-Ada-Keystore/)\n[![Test Status](https://img.shields.io/jenkins/t/https/jenkins.vacs.fr/Bionic-Ada-Keystore.svg)](http://jenkins.vacs.fr/job/Bionic-Ada-Keystore/)\n[![codecov](https://codecov.io/gh/stcarrez/ada-keystore/branch/master/graph/badge.svg)](https://codecov.io/gh/stcarrez/ada-keystore)\n\n# Overview\n\nAda Keystore is a tool and library to store information in secure wallets\nand protect the stored information by encrypting the content.\nIt is necessary to know one of the wallet password to access its content.\nAda Keystore can be used to safely store passwords, credentials,\nbank accounts and even documents.\n\nWallets are protected by a master key using AES-256 and the wallet\nmaster key is protected by a user password.\nThe wallet defines up to 7 slots that identify\na password key that is able to unlock the master key.  To open a wallet,\nit is necessary to unlock one of these 7 slots by providing the correct\npassword.  Wallet key slots are protected by the user's password\nand the PBKDF2-HMAC-256 algorithm, a random salt, a random counter\nand they are encrypted using AES-256.\n\nValues stored in the wallet are protected by their own encryption keys\nusing AES-256.  A wallet can contain another wallet which is then\nprotected by its own encryption keys and passwords (with 7 independent slots).\nBecause the child wallet has its own master key, it is necessary to known\nthe primary password and the child password to unlock the parent wallet\nfirst and then the child wallet.\n\n## Documents\n\n* [Ada Keystore Guide](https://ada-keystore.readthedocs.io/en/latest/) [PDF](https://github.com/stcarrez/ada-keystore/blob/master/docs/keystore-book.pdf)\n\n"
+maintainers = [
+"Stephane.Carrez@gmail.com",
+]
+maintainers-logins = [
+"stcarrez",
+]
+name = "keystoreada"
+project-files = [
+".alire/keystoreada.gpr",
+]
+tags = [
+"security",
+"storage",
+"nosql",
+]
+version = "1.3.3"
+website = "https://gitlab.com/stcarrez/ada-keystore"
+[solution.state.release.configuration]
+auto_gpr_with = true
+disabled = true
+generate_ada = true
+generate_c = true
+generate_gpr = true
+output_dir = "config"
+[solution.state.release.gpr-externals]
+BUILD = [
+"distrib",
+"debug",
+"optimize",
+"profile",
+"coverage",
+]
+KEYSTORE_LIBRARY_TYPE = [
+"relocatable",
+"static",
+"static-pic",
+]
+[solution.state.release.origin]
+commit = "e0e9d5ef2c92c74d06b3ada5ed162ad3400a9f5c"
+url = "git+https://gitlab.com/stcarrez/ada-keystore.git"
+[[solution.state.release.depends-on]]
+utilada = "^2.5.0"
+[[solution.state]]
+crate = "utilada"
+fulfilment = "solved"
+pinned = false
+transitivity = "direct"
+versions = "=2.5.0"
+[solution.state.release]
+authors = [
+"Stephane.Carrez@gmail.com",
+]
+description = "Utility Library with streams, processes, logs, serialization, encoders"
+licenses = "Apache-2.0"
+long-description = "\n[![Build Status](https://img.shields.io/jenkins/s/https/jenkins.vacs.fr/Ada-Util.svg)](https://jenkins.vacs.fr/job/Ada-Util/)\n[![Test Status](https://img.shields.io/jenkins/t/https/jenkins.vacs.fr/Ada-Util.svg)](https://jenkins.vacs.fr/job/Ada-Util/)\n[![codecov](https://codecov.io/gh/stcarrez/ada-util/branch/master/graph/badge.svg)](https://codecov.io/gh/stcarrez/ada-util)\n\nThis Ada05 library contains various utility packages for building\nAda05 applications.  This includes:\n\n* A logging framework close to Java log4j framework,\n* Support for properties\n* A serialization/deserialization framework for XML, JSON, CSV\n* Ada beans framework\n* Encoding/decoding framework (Base16, Base64, SHA, HMAC-SHA, AES-256)\n* A composing stream framework (raw, files, buffers, pipes, sockets)\n* Several concurrency tools (reference counters, counters, pools, fifos, arrays)\n* Process creation and pipes\n* Support for loading shared libraries (on Windows or Unix)\n* HTTP client library on top of CURL or AWS\n\nAda Util also provides a small test utility library on top of\nAhven or AUnit to help in writing unit tests.  Ahven is the default testing\nframework as it provides better reports.\n\n## Documentation\n\n* [Ada Utility Library Programmer's Guide](https://ada-util.readthedocs.io/en/latest/)\n\n"
+maintainers = [
+"Stephane.Carrez@gmail.com",
+]
+maintainers-logins = [
+"stcarrez",
+]
+name = "utilada"
+project-files = [
+".alire/utilada_conf.gpr",
+"utilada_core.gpr",
+"utilada_base.gpr",
+"utilada_sys.gpr",
+]
+tags = [
+"logging",
+"processes",
+"streams",
+"json",
+"beans",
+"encoders",
+"decoders",
+]
+version = "2.5.0"
+website = "https://gitlab.com/stcarrez/ada-util"
+[solution.state.release.configuration]
+auto_gpr_with = true
+disabled = true
+generate_ada = true
+generate_c = true
+generate_gpr = true
+output_dir = "config"
+[solution.state.release.gpr-externals]
+BUILD = [
+"distrib",
+"debug",
+"optimize",
+"profile",
+"coverage",
+]
+UTIL_LIBRARY_TYPE = [
+"relocatable",
+"static",
+"static-pic",
+]
+UTIL_OS = [
+"win32",
+"win64",
+"linux32",
+"linux64",
+"macos64",
+"netbsd32",
+"netbsd64",
+"freebsd32",
+"freebsd64",
+]
+[solution.state.release.gpr-set-externals]
+UTIL_OS = "linux64"
+[solution.state.release.origin]
+commit = "f65f9ba9cd38c57d11b1248e17207338026b49af"
+url = "git+https://gitlab.com/stcarrez/ada-util.git"
+

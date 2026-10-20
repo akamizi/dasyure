@@ -1,0 +1,56 @@
+{
+ "t": 1789474348.52652,
+ "path": "/inbox",
+ "headers": {
+  "host": "localhost.localdomain:57077",
+  "accept": "*/*",
+  "content-type": "application/activity+json",
+  "date": "Tue, 15 Sep 2026 12:12:28 GMT",
+  "signature": "keyId=\"https://snac.localhost.localdomain/alice#main-key\",algorithm=\"rsa-sha256\",headers=\"(request-target) host digest date\",signature=\"AMv15uXwIy5zOf6scZ6TJk1NW1hgc5lyoyPWwFZny27GB+fe8+JdkGedemFeaBCa3Szu4n9hR9BWCEg2Jo7HQlHmjEqeyzuHDRuyarEQCdFn+2HlgwKiP6HImgsVESVSYDhDhZY6o6gret6hwYOCrSodhjqhpWcopn6j/LnYpNHWkgCBFtGAu/DP2PDaazBCXWFCuxHSlmJnLQUyCgkxIWdpIeS0SZzXlRSaq7VofiUZwOPknponVdFpQtIhNOa/ZsNZ7chtgLLX0n5RfRBMlOeRyXT+XSdrfvNz8RM4xV2G+b1Dzx2aER4oJ5Ud8LZe0RozfGLEIJSmhEcMj0pF+w==\"",
+  "digest": "SHA-256=lGI1eCGc523FdEY/Lml8lvWPGfxQnLsZZeKZeOmDl3k=",
+  "user-agent": "snac/2.94; +https://snac.localhost.localdomain/",
+  "content-length": "1663"
+ },
+ "activity": {
+  "@context": "https://www.w3.org/ns/activitystreams",
+  "type": "Create",
+  "id": "https://snac.localhost.localdomain/alice/p/1789474345.987951/Create",
+  "actor": "https://snac.localhost.localdomain/alice",
+  "published": "2026-09-15T12:12:25Z",
+  "object": {
+   "@context": "https://www.w3.org/ns/activitystreams",
+   "type": "Note",
+   "id": "https://snac.localhost.localdomain/alice/p/1789474345.987951",
+   "published": "2026-09-15T12:12:25Z",
+   "attributedTo": "https://snac.localhost.localdomain/alice",
+   "summary": "",
+   "content": "hello corpus-snac-1789474345968717528<br>",
+   "context": "https://snac.localhost.localdomain/alice/p/1789474345.987951#ctxt",
+   "url": "https://snac.localhost.localdomain/alice/p/1789474345.987951",
+   "to": [
+    "https://www.w3.org/ns/activitystreams#Public"
+   ],
+   "cc": [],
+   "inReplyTo": null,
+   "tag": [],
+   "sourceContent": "hello corpus-snac-1789474345968717528",
+   "replies": {
+    "id": "https://snac.localhost.localdomain/alice/r/1789474345.987951",
+    "type": "Collection",
+    "first": {
+     "type": "CollectionPage",
+     "partOf": "https://snac.localhost.localdomain/alice/r/1789474345.987951",
+     "next": "https://snac.localhost.localdomain/alice/r/1789474345.987951?page=true",
+     "items": []
+    }
+   }
+  },
+  "attributedTo": "https://snac.localhost.localdomain/alice",
+  "cc": [],
+  "to": [
+   "https://www.w3.org/ns/activitystreams#Public"
+  ]
+ },
+ "signature": "ok",
+ "raw": "{\n    \"@context\": \"https://www.w3.org/ns/activitystreams\",\n    \"type\": \"Create\",\n    \"id\": \"https://snac.localhost.localdomain/alice/p/1789474345.987951/Create\",\n    \"actor\": \"https://snac.localhost.localdomain/alice\",\n    \"published\": \"2026-09-15T12:12:25Z\",\n    \"object\": {\n        \"@context\": \"https://www.w3.org/ns/activitystreams\",\n        \"type\": \"Note\",\n        \"id\": \"https://snac.localhost.localdomain/alice/p/1789474345.987951\",\n        \"published\": \"2026-09-15T12:12:25Z\",\n        \"attributedTo\": \"https://snac.localhost.localdomain/alice\",\n        \"summary\": \"\",\n        \"content\": \"hello corpus-snac-1789474345968717528<br>\",\n        \"context\": \"https://snac.localhost.localdomain/alice/p/1789474345.987951#ctxt\",\n        \"url\": \"https://snac.localhost.localdomain/alice/p/1789474345.987951\",\n        \"to\": [\n            \"https://www.w3.org/ns/activitystreams#Public\"\n        ],\n        \"cc\": [\n        ],\n        \"inReplyTo\": null,\n        \"tag\": [\n        ],\n        \"sourceContent\": \"hello corpus-snac-1789474345968717528\",\n        \"replies\": {\n            \"id\": \"https://snac.localhost.localdomain/alice/r/1789474345.987951\",\n            \"type\": \"Collection\",\n            \"first\": {\n                \"type\": \"CollectionPage\",\n                \"partOf\": \"https://snac.localhost.localdomain/alice/r/1789474345.987951\",\n                \"next\": \"https://snac.localhost.localdomain/alice/r/1789474345.987951?page=true\",\n                \"items\": [\n                ]\n            }\n        }\n    },\n    \"attributedTo\": \"https://snac.localhost.localdomain/alice\",\n    \"cc\": [\n    ],\n    \"to\": [\n        \"https://www.w3.org/ns/activitystreams#Public\"\n    ]\n}"
+}

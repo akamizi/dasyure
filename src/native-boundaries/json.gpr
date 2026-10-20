@@ -1,0 +1,14 @@
+project JSON is
+   for Languages use ("Ada", "C");
+   for Source_Dirs use (".");
+   for Source_Files use ("native_json.ads", "native_json.adb",
+     "native_json_values.ads", "native_json_values.adb",
+     "json_limits.ads", "json_limits.adb", "jansson_bridge.c");
+   for Object_Dir use "../../obj/native-json";
+   package Compiler is
+      for Default_Switches ("Ada") use ("-gnat2022", "-gnata", "-gnatwa");
+      for Default_Switches ("C") use
+        ("-std=c11", "-Wall", "-Wextra", "-Werror", "-fPIC",
+         "-I" & external ("JANSSON_INCLUDE", "/usr/include"));
+   end Compiler;
+end JSON;

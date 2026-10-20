@@ -1,0 +1,30 @@
+{
+ "t": 1789474322.609283,
+ "path": "/inbox",
+ "headers": {
+  "host": "localhost.localdomain:40817",
+  "user-agent": "gotosocial/0.22.1+git-fdff42b (+https://gts.localhost.localdomain)",
+  "content-length": "498",
+  "accept-charset": "utf-8",
+  "accept-encoding": "zstd,gzip",
+  "content-type": "application/ld+json; profile=\"https://www.w3.org/ns/activitystreams\"",
+  "date": "Tue, 15 Sep 2026 12:12:02 GMT",
+  "digest": "SHA-256=OuzTjOthUEUMxsMKvq4yQnGUzHWURFO7v85PBYqeKHs=",
+  "signature": "keyId=\"https://gts.localhost.localdomain/users/alice/main-key\",algorithm=\"hs2019\",headers=\"(request-target) host date digest\",signature=\"WAqHf2LFQ6jWVBftB05uREbsvG5tIaWbdaK6rQFjDZKawzi+gprKPFO7Elsv8mEn9Xd1Q6XxvYypEMVHulsAZlU45Y2cTz/0p6fai5N9gATlvkLkUQpaEb3NZFu5Uec4x3wrAqR1jMLvCQLpz3B1nwo3Lm1AMByrd6wiGMG7b0n4WqReHBPMQ1sDWRfRJZvA7bP+X5i0HVG2TE5SkNN5PHYdHFWixFbJbSA1Y7Ox8IvfTZWo4pZyteD4WhR7AJeTWM/UlQohcIrlZLgPrUvUeipgWhI5G+EcExN/XBv6rdxmUpN+UNrlaSZNDzR9izo1kBUD3g0+W/CyZSfVG+OMsg==\""
+ },
+ "activity": {
+  "@context": "https://www.w3.org/ns/activitystreams",
+  "actor": "https://gts.localhost.localdomain/users/alice",
+  "cc": [
+   "https://localhost.localdomain:40817/actors/alice",
+   "https://www.w3.org/ns/activitystreams#Public"
+  ],
+  "id": "https://gts.localhost.localdomain/users/alice/statuses/01M2JFPE48F9GR8AQJWBSZFWMS",
+  "object": "https://localhost.localdomain:40817/objects/note-1789474322383303999",
+  "published": "2026-09-15T12:12:02Z",
+  "to": "https://gts.localhost.localdomain/users/alice/followers",
+  "type": "Announce"
+ },
+ "signature": "ok",
+ "raw": "{\"@context\":\"https://www.w3.org/ns/activitystreams\",\"actor\":\"https://gts.localhost.localdomain/users/alice\",\"cc\":[\"https://localhost.localdomain:40817/actors/alice\",\"https://www.w3.org/ns/activitystreams#Public\"],\"id\":\"https://gts.localhost.localdomain/users/alice/statuses/01M2JFPE48F9GR8AQJWBSZFWMS\",\"object\":\"https://localhost.localdomain:40817/objects/note-1789474322383303999\",\"published\":\"2026-09-15T12:12:02Z\",\"to\":\"https://gts.localhost.localdomain/users/alice/followers\",\"type\":\"Announce\"}"
+}

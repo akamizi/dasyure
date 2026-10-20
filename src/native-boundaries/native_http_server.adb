@@ -1,0 +1,249 @@
+with Interfaces.C;
+with Interfaces.C.Strings;
+with System.Address_To_Access_Conversions;
+with Stabbypossum_HTTP_Request_Gate;
+with Stabbypossum_HTTP_Strict_Helpers;
+with Stabbypossum_HTTP_Fields;
+with Stabbypossum_HTTP_In_Helpers;
+with Native_HTTP_Uploads;
+with Ada.Streams;
+with Ada.Exceptions;
+with Stabbypossum_Log;
+package body Native_HTTP_Server is
+   package C renames Interfaces.C;
+   package CS renames Interfaces.C.Strings;
+   package Replies renames Stabbypossum_HTTP_Response;
+   package Server_Pointers is new System.Address_To_Access_Conversions (Server);
+   package Header_Pointers is new System.Address_To_Access_Conversions (Stabbypossum_HTTP_Fields.List);
+   use Ada.Strings.Unbounded;
+   use Stabbypossum_HTTP_Fields;
+   use type System.Address;
+   use type C.int;
+   use type C.size_t;
+   use type Ada.Streams.Stream_Element_Count;
+   type Admission_Callback is access function
+     (Context, Connection : System.Address; Method, Target, Version : CS.chars_ptr)
+      return C.unsigned with Convention => C;
+   type Dispatch_Callback is access function
+     (Context, Connection : System.Address; Method, Target, Version, Data : CS.chars_ptr;
+      Size : C.size_t) return C.int with Convention => C;
+   type Header_Callback is access function
+     (Context : System.Address; Name, Value : CS.chars_ptr) return C.int
+     with Convention => C;
+   function Native_Start
+     (Bound_Port : out C.unsigned_short; Dispatch : Dispatch_Callback; Admit : Admission_Callback;
+      Context : System.Address; Max_Body, Max_Target : C.size_t;
+      Host : System.Address; Requested_Port : C.unsigned_short;
+      Shared_Listener : C.int; Connections : C.unsigned) return System.Address
+     with Import, Convention => C, External_Name => "xeno_mhd_start";
+   function Native_Headers
+     (Connection : System.Address; Visit : Header_Callback; Context : System.Address)
+      return C.int
+     with Import, Convention => C, External_Name => "xeno_mhd_headers";
+   function Native_Response (Data : System.Address; Size : C.size_t) return System.Address
+     with Import, Convention => C, External_Name => "xeno_mhd_response";
+   procedure Native_Copy_Bytes
+     (Source : CS.chars_ptr; Destination : System.Address; Offset, Size : C.size_t)
+     with Import, Convention => C, External_Name => "xeno_mhd_copy_slice";
+   function Native_Header (Output, Name, Value : System.Address) return C.int
+     with Import, Convention => C, External_Name => "xeno_mhd_response_header";
+   function Native_Send
+     (Connection, Output : System.Address; Status : C.unsigned) return C.int
+     with Import, Convention => C, External_Name => "xeno_mhd_send";
+   procedure Native_Free_Response (Output : System.Address)
+     with Import, Convention => C, External_Name => "xeno_mhd_response_free";
+   function Native_Error (Connection : System.Address; Status : C.unsigned) return C.int
+     with Import, Convention => C, External_Name => "xeno_mhd_error";
+   function Native_Poll (Handle : System.Address; Wait_MS : C.int) return C.int
+     with Import, Convention => C, External_Name => "xeno_mhd_poll";
+   function Native_Listener (Handle : System.Address) return C.int
+     with Import, Convention => C, External_Name => "xeno_mhd_listener";
+   procedure Native_Stop (Handle : System.Address)
+     with Import, Convention => C, External_Name => "xeno_mhd_stop";
+   function Capture_Header
+     (Context : System.Address; Name, Value : CS.chars_ptr) return C.int
+     with Convention => C;
+   function Capture_Header
+     (Context : System.Address; Name, Value : CS.chars_ptr) return C.int
+   is
+      Result : Add_Result;
+   begin
+      Try_Add (Header_Pointers.To_Pointer (Context).all,
+               CS.Value (Name), CS.Value (Value), Result);
+      return (if Result = Added then 1 else 0);
+   exception
+      when others => return 0;
+   end Capture_Header;
+   function Admit
+     (Context, Connection : System.Address; Method, Target, Version : CS.chars_ptr)
+      return C.unsigned with Convention => C;
+   function Admit
+     (Context, Connection : System.Address; Method, Target, Version : CS.chars_ptr)
+      return C.unsigned
+   is
+      Headers : aliased Stabbypossum_HTTP_Fields.List;
+      Owner : constant Server_Pointers.Object_Pointer := Server_Pointers.To_Pointer (Context);
+   begin
+      if Native_Headers (Connection, Capture_Header'Access, Headers'Address) = 0 then return 431; end if;
+      case Stabbypossum_HTTP_Request_Gate.Decide (CS.Value (Method), CS.Value (Target), Headers) is
+         when Stabbypossum_HTTP_Strict_Helpers.Reject_Malformed |
+              Stabbypossum_HTTP_Strict_Helpers.Reject_Websocket => return 400;
+         when Stabbypossum_HTTP_Strict_Helpers.Accept_Request => null;
+      end case;
+      declare
+         Input : constant Request := Stabbypossum_HTTP_Request.Build
+           (CS.Value (Method), CS.Value (Target), Headers, Null_Unbounded_String,
+            Body_Uploaded => False, Version => CS.Value (Version));
+      begin
+         if Stabbypossum_HTTP_Request.Content_Length (Input) >
+           Ada.Streams.Stream_Element_Count (Owner.Max_Body)
+         then return 413; end if;
+      end;
+      return 0;
+   exception
+      when others => return 400;
+   end Admit;
+   function Dispatch
+     (Context, Connection : System.Address; Method, Target, Version, Data : CS.chars_ptr;
+      Size : C.size_t) return C.int with Convention => C;
+   function Dispatch
+     (Context, Connection : System.Address; Method, Target, Version, Data : CS.chars_ptr;
+      Size : C.size_t) return C.int
+   is
+      Owner : constant Server_Pointers.Object_Pointer := Server_Pointers.To_Pointer (Context);
+      Headers : aliased Stabbypossum_HTTP_Fields.List;
+      Body_Bytes : Unbounded_String;
+      Output : System.Address := System.Null_Address;
+      Sent : C.int;
+      Multipart : Boolean;
+      Uploads : Native_HTTP_Uploads.Session;
+   begin
+      if Owner.Process = null then
+         return Native_Error (Connection, 503);
+      end if;
+      if Native_Headers (Connection, Capture_Header'Access, Headers'Address) = 0 then
+         return Native_Error (Connection, 431);
+      end if;
+      Multipart := Stabbypossum_HTTP_In_Helpers.Is_Multipart_Content_Type (Get_Values (Headers,
+        "Content-Type"));
+      if Size > 0 and then not Multipart then
+         declare
+            Bytes : String (1 .. 4096);
+            Cursor : C.size_t := 0;
+         begin
+            -- C.Strings.Value stops at NUL even with an explicit size.
+            -- Signed bodies and binary uploads must preserve every byte.
+            while Cursor < Size loop
+               declare
+                  Count : constant C.size_t := C.size_t'Min (Bytes'Length, Size - Cursor);
+               begin
+                  Native_Copy_Bytes (Data, Bytes'Address, Cursor, Count);
+                  Append (Body_Bytes, Bytes (1 .. Natural (Count)));
+                  Cursor := Cursor + Count;
+               end;
+            end loop;
+         end;
+      end if;
+      declare
+         Input : Request := Stabbypossum_HTTP_Request.Build
+           (CS.Value (Method), CS.Value (Target), Headers, Body_Bytes, Version => CS.Value (Version),
+             Received_Bytes => Natural (Size));
+         Reply : Response;
+         Parsed : Boolean;
+      begin
+         if Multipart then
+            Native_HTTP_Uploads.Parse (Uploads, Input, Connection, Data, Size,
+              To_String (Owner.Upload_Root), Parsed);
+            if not Parsed then return Native_Error (Connection, 400); end if;
+         end if;
+         Reply := Owner.Process (Input);
+         -- The application owns response-size policy (including attachments).
+         -- Do not impose the prototype's 16 MiB ceiling on valid responses.
+         -- Allocation failure is contained by this boundary, below.
+         if Replies.Status_Code (Reply) < 200 then
+            return Native_Error (Connection, 500);
+         end if;
+         declare
+            Text : constant String := Replies.Message_Body (Reply);
+         begin
+         Output := Native_Response (Text'Address, C.size_t (Text'Length));
+         end;
+         if Output = System.Null_Address then
+            return Native_Error (Connection, 503);
+         end if;
+         declare
+            Headers : constant List := Replies.Header (Reply);
+         begin
+         for Index in 1 .. Count (Headers) loop
+            declare
+               Name : aliased C.char_array := C.To_C (Get_Name (Headers, Index));
+               Value : aliased C.char_array := C.To_C (Get_Value (Headers, Index));
+            begin
+               if Native_Header (Output, Name'Address, Value'Address) = 0 then
+                  Stabbypossum_Log.Error ("http.response rejected header name=" & Get_Name (Headers, Index));
+                  Native_Free_Response (Output);
+                  Output := System.Null_Address;
+                  return Native_Error (Connection, 500);
+               end if;
+            end;
+         end loop;
+         end;
+         Sent := Native_Send (Connection, Output, C.unsigned (Replies.Status_Code (Reply)));
+      end;
+      Native_Free_Response (Output);
+      return Sent;
+   exception
+      when Error : others =>
+         Native_Free_Response (Output);
+         Stabbypossum_Log.Error ("http.dispatch exception=" & Ada.Exceptions.Exception_Information (Error));
+         return Native_Error (Connection, 500);
+   end Dispatch;
+   procedure Start (Item : in out Server; Success : out Boolean) is
+   begin
+      Start (Item, null, Success);
+   end Start;
+   procedure Start
+     (Item : in out Server; Process : Handler; Success : out Boolean;
+      Max_Body_Bytes : Positive := 262_144; Upload_Root : String := "";
+      Address : String := "127.0.0.1"; Listen_Port : Natural := 0;
+      Shared_Listener : Integer := -1; Connection_Limit : Positive := 16)
+   is
+      Bound_Port : C.unsigned_short;
+      Host : aliased C.char_array := C.To_C (Address);
+   begin
+      Success := False;
+      if Item.Handle /= System.Null_Address then return; end if;
+      if Listen_Port > 65_535 or else Address = "" then return; end if;
+      for Ch of Address loop
+         if Ch = ASCII.NUL then return; end if;
+      end loop;
+      Item.Process := Process;
+      Item.Upload_Root := To_Unbounded_String (Upload_Root);
+      Item.Max_Body := Max_Body_Bytes;
+      Item.Handle := Native_Start
+        (Bound_Port, Dispatch'Access, Admit'Access, Item'Address, C.size_t (Max_Body_Bytes),
+         Stabbypossum_HTTP_Strict_Helpers.Max_URI_Length, Host'Address,
+         C.unsigned_short (Listen_Port), C.int (Shared_Listener), C.unsigned (Connection_Limit));
+      Item.Bound_Port := Natural (Bound_Port);
+      Success := Item.Handle /= System.Null_Address;
+   end Start;
+   procedure Poll (Item : in out Server; Success : out Boolean; Wait_MS : Natural := 0) is
+   begin
+      Success := Item.Handle /= System.Null_Address
+        and then Native_Poll (Item.Handle, C.int (Wait_MS)) /= 0;
+   end Poll;
+   function Listener (Item : Server) return Integer is
+     (if Item.Handle = System.Null_Address then -1 else Integer (Native_Listener (Item.Handle)));
+   procedure Stop (Item : in out Server) is
+   begin
+      if Item.Handle /= System.Null_Address then Native_Stop (Item.Handle); end if;
+      Item.Handle := System.Null_Address;
+      Item.Bound_Port := 0;
+      Item.Process := null;
+   end Stop;
+   function Port (Item : Server) return Natural is (Item.Bound_Port);
+   overriding procedure Finalize (Item : in out Server) is
+   begin
+      Stop (Item);
+   end Finalize;
+end Native_HTTP_Server;

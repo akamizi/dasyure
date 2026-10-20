@@ -1,0 +1,25 @@
+{
+ "t": 1789474322.3117764,
+ "path": "/inbox",
+ "headers": {
+  "host": "localhost.localdomain:40817",
+  "user-agent": "gotosocial/0.22.1+git-fdff42b (+https://gts.localhost.localdomain)",
+  "content-length": "327",
+  "accept-charset": "utf-8",
+  "accept-encoding": "zstd,gzip",
+  "content-type": "application/ld+json; profile=\"https://www.w3.org/ns/activitystreams\"",
+  "date": "Tue, 15 Sep 2026 12:12:02 GMT",
+  "digest": "SHA-256=LCojM2cpD7kuDO75CBAvJJSThlEGofzIHh4fv4jPgs4=",
+  "signature": "keyId=\"https://gts.localhost.localdomain/users/alice/main-key\",algorithm=\"hs2019\",headers=\"(request-target) host date digest\",signature=\"oBNi2j2xntNbsKpv2clq3m0nhgKqliz+W2PyhML8yG73hsJD2ChMxIQQbm8CJnbmZtAMljRLrQVT7dIKcqj9tEOgE6kCFQHAcpjaNCmmjy9cOF+K9/F+amqW2vvRmjFcJ9MwUgGZ8VAeHOEZLCHAo3kiTJoqMh1EJAMWbLLS8MBtzvob1tdbKAQNzcw7KRHWHuWIKmskvPsbs/bjcmhnWI1SNXg/FB6NUf8BchB8bABHJjo94Xg2+X0WZOvj4DFzH2olBvz5tFgH48StT4XNtqUjg8RWVCjkqR+Hjewpo0fMBjnllLFrU07o9Ra3fBrzg0rSwQ3uJVB83VNIiUK33Q==\""
+ },
+ "activity": {
+  "@context": "https://www.w3.org/ns/activitystreams",
+  "actor": "https://gts.localhost.localdomain/users/alice",
+  "id": "https://gts.localhost.localdomain/users/alice/follow/01D3SQRZ12PGW65K1KBTGE1J26",
+  "object": "https://localhost.localdomain:40817/actors/alice",
+  "to": "https://localhost.localdomain:40817/actors/alice",
+  "type": "Follow"
+ },
+ "signature": "ok",
+ "raw": "{\"@context\":\"https://www.w3.org/ns/activitystreams\",\"actor\":\"https://gts.localhost.localdomain/users/alice\",\"id\":\"https://gts.localhost.localdomain/users/alice/follow/01D3SQRZ12PGW65K1KBTGE1J26\",\"object\":\"https://localhost.localdomain:40817/actors/alice\",\"to\":\"https://localhost.localdomain:40817/actors/alice\",\"type\":\"Follow\"}"
+}

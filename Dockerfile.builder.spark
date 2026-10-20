@@ -1,0 +1,45 @@
+# syntax=docker/dockerfile:1
+
+FROM debian:12
+
+ARG ALIRE_VERSION=2.1.1
+ENV DEBIAN_FRONTEND=noninteractive \
+    SOCKET=openssl \
+    SSL_DYNAMIC=false
+
+RUN test "$(uname -m)" = "x86_64"
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      curl \
+      gcc \
+      make \
+      unzip \
+      xz-utils \
+      git \
+      libssl-dev \
+      zlib1g-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN curl -fsSL \
+      "https://github.com/alire-project/alire/releases/download/v${ALIRE_VERSION}/alr-${ALIRE_VERSION}-bin-x86_64-linux.zip" \
+      -o /tmp/alire.zip \
+ && unzip -q /tmp/alire.zip -d /tmp/alire \
+ && install -m 0755 /tmp/alire/bin/alr /usr/local/bin/alr \
+ && rm -rf /tmp/alire /tmp/alire.zip
+
+RUN alr -n toolchain --select gnat_native=14.2.1 gprbuild=25.0.1 \
+ && alr --version \
+ && alr toolchain
+
+RUN install -d /opt/alire-tools \
+ && cd /opt/alire-tools \
+ && alr -n get --only gnatprove=12.1.1 \
+ && gnatprove_bin="$(find /opt/alire-tools -type f \
+      -path '*/bin/gnatprove' -print -quit)" \
+ && test -n "${gnatprove_bin}" \
+ && ln -s "${gnatprove_bin}" /usr/local/bin/gnatprove \
+ && gnatprove --version
+
+WORKDIR /src

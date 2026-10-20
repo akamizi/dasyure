@@ -1,0 +1,169 @@
+with Ada.Calendar;
+with Ada.Directories;
+with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+
+with Stabbypossum_FS;
+with Stabbypossum_Log;
+with Stabbypossum_Spool_Helpers;
+
+package body Stabbypossum_Spool_Retention is
+   use type Ada.Calendar.Time;
+
+   function Purge_Folder
+     (Config       : Stabbypossum_Server_Config.Server_Config;
+      Folder       : Stabbypossum_Spool_Helpers.V2_Final_State;
+      Max_Age_Days : Natural) return Boolean
+   is
+      Base : constant String := To_String (Config.Basedir);
+      Spool_Root : constant String :=
+        Ada.Directories.Compose (Base, "spool");
+      Retention_Days : constant Natural := Max_Age_Days;
+      Context_Name : constant String :=
+        "spool."
+        & Stabbypossum_Spool_Helpers.V2_State_Directory_Name (Folder);
+      Cutoff : constant Ada.Calendar.Time :=
+        Ada.Calendar.Clock - Duration (Retention_Days) * 86_400.0;
+      Removed  : Natural := 0;
+      Retained : Natural := 0;
+      Failures : Natural := 0;
+
+      --  One decision per payload, and the only one this folder has:
+      --  old enough to go, or stays where it is.
+      procedure Decide (Path : String) is
+      begin
+         declare
+            Modified : constant Ada.Calendar.Time :=
+              Stabbypossum_FS.Modification_Time (Path);
+            Age_Days : constant Natural :=
+              Natural (Duration'Max (0.0, Ada.Calendar.Clock - Modified)
+                       / 86_400.0);
+         begin
+            if Modified > Cutoff then
+               Retained := Retained + 1;
+            elsif Stabbypossum_FS.Durable_Delete_File_Under (Base, Path) then
+               Removed := Removed + 1;
+               Stabbypossum_Log.Info_XULF
+                 (Context => Context_Name,
+                  Event   => "removed",
+                  Reason  => "payload-retired",
+                  File    => "src/storage/stabbypossum_spool_retention.adb",
+                  Line    => 1,
+                  Site    => "xulf-3c6e8a41-9d27-4b5f-8e1a-6f2c4d9b7a53",
+                  Extra   =>
+                    Stabbypossum_Log.Field ("path", Path)
+                    & Stabbypossum_Log.Field ("age-days", Age_Days)
+                    & Stabbypossum_Log.Field ("retention-days", Retention_Days)
+                    & Stabbypossum_Log.Field ("retry", "false"),
+                  Required_Fields => "path,age-days,retention-days,retry");
+            else
+               Failures := Failures + 1;
+               Stabbypossum_Log.Error_XULF
+                 (Context => Context_Name,
+                  Event   => "remove-failed",
+                  Reason  => "delete-failed",
+                  File    => "src/storage/stabbypossum_spool_retention.adb",
+                  Line    => 1,
+                  Site    => "xulf-8b1d5f92-4a6c-4e37-9c0d-2f7e3a6b5c48",
+                  Extra   =>
+                    Stabbypossum_Log.Field ("path", Path)
+                    & Stabbypossum_Log.Field ("age-days", Age_Days)
+                    & Stabbypossum_Log.Field ("retry", "true"),
+                  Required_Fields => "path,age-days,retry");
+            end if;
+         end;
+      exception
+         when others =>
+            Failures := Failures + 1;
+      end Decide;
+
+      --  The three final folders are bucketed by month and sharded
+      --  inside the bucket, so the payloads are two levels below the
+      --  folder: <folder>/<YYYYMM>/<shard>/<queue-id>.json.  The first
+      --  version of this walk looked for ordinary files directly under
+      --  the folder and therefore found none, ever.
+      procedure Walk_Shard (Shard : String) is
+      begin
+         if not Stabbypossum_FS.Scan_Immediate_Files_Under
+           (Shard, Decide'Access)
+         then
+            Failures := Failures + 1;
+         end if;
+      end Walk_Shard;
+
+      procedure Walk_Bucket (Bucket : String) is
+      begin
+         if not Stabbypossum_FS.Scan_Immediate_Subdirectories_Under
+           (Bucket, Walk_Shard'Access)
+         then
+            Failures := Failures + 1;
+         end if;
+      end Walk_Bucket;
+
+      procedure Walk_Partition (Partition : String) is
+         Root : constant String :=
+           Ada.Directories.Compose
+             (Partition,
+              Stabbypossum_Spool_Helpers.V2_State_Directory_Name (Folder));
+      begin
+         if not Stabbypossum_FS.Exists (Root) then
+            return;
+         end if;
+         if not Stabbypossum_FS.Scan_Immediate_Subdirectories_Under
+           (Root, Walk_Bucket'Access)
+         then
+            Failures := Failures + 1;
+         end if;
+      end Walk_Partition;
+   begin
+      if not Stabbypossum_FS.Exists (Spool_Root) then
+         return True;
+      end if;
+
+      if not Stabbypossum_FS.Scan_Immediate_Subdirectories_Under
+        (Spool_Root, Walk_Partition'Access)
+      then
+         Failures := Failures + 1;
+      end if;
+
+      --  Said at DEBUG when it found nothing to do, so an idle instance
+      --  does not write an hourly line saying so, and at INFO the moment
+      --  it removes anything.
+      if Removed > 0 or else Failures > 0 then
+         Stabbypossum_Log.Info_XULF
+           (Context => Context_Name,
+            Event   => "finished",
+            Reason  => (if Failures = 0 then "sweep-complete"
+                        else "sweep-incomplete"),
+            File    => "src/storage/stabbypossum_spool_retention.adb",
+            Line    => 1,
+            Site    => "xulf-6d4f2a83-1c9b-4e58-b7a0-5e3c8f1d9b26",
+            Extra   =>
+              Stabbypossum_Log.Field ("removed", Removed)
+              & Stabbypossum_Log.Field ("retained", Retained)
+              & Stabbypossum_Log.Field ("failures", Failures)
+              & Stabbypossum_Log.Field ("retention-days", Retention_Days)
+              & Stabbypossum_Log.Field
+                ("retry", (if Failures = 0 then "false" else "true")),
+            Required_Fields =>
+              "removed,retained,failures,retention-days,retry");
+      else
+         Stabbypossum_Log.Debug_XULF
+           (Context => Context_Name,
+            Event   => "finished",
+            Reason  => "sweep-complete",
+            File    => "src/storage/stabbypossum_spool_retention.adb",
+            Line    => 1,
+            Site    => "xulf-9f2b7c40-3e81-4d6a-95c2-7a4e1b08d3f5",
+            Extra   =>
+              Stabbypossum_Log.Field ("removed", Removed)
+              & Stabbypossum_Log.Field ("retained", Retained)
+              & Stabbypossum_Log.Field ("retention-days", Retention_Days),
+            Required_Fields => "removed,retained,retention-days");
+      end if;
+
+      return Failures = 0;
+   exception
+      when others =>
+         return False;
+   end Purge_Folder;
+end Stabbypossum_Spool_Retention;

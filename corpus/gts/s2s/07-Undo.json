@@ -1,0 +1,40 @@
+{
+ "t": 1789474323.140572,
+ "path": "/inbox",
+ "headers": {
+  "host": "localhost.localdomain:40817",
+  "user-agent": "gotosocial/0.22.1+git-fdff42b (+https://gts.localhost.localdomain)",
+  "content-length": "815",
+  "accept-charset": "utf-8",
+  "accept-encoding": "zstd,gzip",
+  "content-type": "application/ld+json; profile=\"https://www.w3.org/ns/activitystreams\"",
+  "date": "Tue, 15 Sep 2026 12:12:03 GMT",
+  "digest": "SHA-256=w15C7XYgT5FiX4ZCKzaNHhA5WqKO92MMq931f7NSjTY=",
+  "signature": "keyId=\"https://gts.localhost.localdomain/users/alice/main-key\",algorithm=\"hs2019\",headers=\"(request-target) host date digest\",signature=\"nrhbUyLbP2r0d9HdqLnCIMjvLkqRKN+ADXWxgNcJjTTliyQo6w40oAKf8Hz2oIZ9A+EsJplcy2pkXEM5xhqMoK+hDQkdpouAWhY1kaj0Je5Robfe5VzSdCr+WUk/n2sTYakiYzspavoowt9SdUPATrL8/cZWknfVvvWYDlQTuxhFrsarr/vPlIjl+OUXihDS8VJueSSNReBS1dt1GgDpsDhFvXwiXoHkBvEfefz7o5I0ELa3P04xoKdKWD+eHFeOm+mY+RyqluA8Rst7ksdIwfHQYjgT6z+mQIIYm9m6MSHpUM3N0beskP9YLi3oMLe+7tVCqQ6J62ThrK01hJx16A==\""
+ },
+ "activity": {
+  "@context": "https://www.w3.org/ns/activitystreams",
+  "actor": "https://gts.localhost.localdomain/users/alice",
+  "cc": [
+   "https://localhost.localdomain:40817/actors/alice",
+   "https://www.w3.org/ns/activitystreams#Public"
+  ],
+  "id": "https://gts.localhost.localdomain/01M2JFPENV9JXY1NPQMDTJNY6S",
+  "object": {
+   "actor": "https://gts.localhost.localdomain/users/alice",
+   "cc": [
+    "https://localhost.localdomain:40817/actors/alice",
+    "https://www.w3.org/ns/activitystreams#Public"
+   ],
+   "id": "https://gts.localhost.localdomain/users/alice/statuses/01M2JFPE48F9GR8AQJWBSZFWMS",
+   "object": "https://localhost.localdomain:40817/objects/note-1789474322383303999",
+   "published": "2026-09-15T12:12:02Z",
+   "to": "https://gts.localhost.localdomain/users/alice/followers",
+   "type": "Announce"
+  },
+  "to": "https://gts.localhost.localdomain/users/alice/followers",
+  "type": "Undo"
+ },
+ "signature": "ok",
+ "raw": "{\"@context\":\"https://www.w3.org/ns/activitystreams\",\"actor\":\"https://gts.localhost.localdomain/users/alice\",\"cc\":[\"https://localhost.localdomain:40817/actors/alice\",\"https://www.w3.org/ns/activitystreams#Public\"],\"id\":\"https://gts.localhost.localdomain/01M2JFPENV9JXY1NPQMDTJNY6S\",\"object\":{\"actor\":\"https://gts.localhost.localdomain/users/alice\",\"cc\":[\"https://localhost.localdomain:40817/actors/alice\",\"https://www.w3.org/ns/activitystreams#Public\"],\"id\":\"https://gts.localhost.localdomain/users/alice/statuses/01M2JFPE48F9GR8AQJWBSZFWMS\",\"object\":\"https://localhost.localdomain:40817/objects/note-1789474322383303999\",\"published\":\"2026-09-15T12:12:02Z\",\"to\":\"https://gts.localhost.localdomain/users/alice/followers\",\"type\":\"Announce\"},\"to\":\"https://gts.localhost.localdomain/users/alice/followers\",\"type\":\"Undo\"}"
+}

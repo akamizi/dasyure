@@ -1,0 +1,174 @@
+[
+ {
+  "t": 1789474345.1533794,
+  "method": "GET",
+  "path": "/actors/alice",
+  "status": 200,
+  "headers": {
+   "host": "localhost.localdomain:57077",
+   "accept": "application/activity+json",
+   "date": "Tue, 15 Sep 2026 12:12:25 GMT",
+   "signature": "keyId=\"https://snac.localhost.localdomain/alice#main-key\",algorithm=\"rsa-sha256\",headers=\"(request-target) host digest date\",signature=\"BzNW9R14ibeImyV9UJ9+Lt1fwmBzYiaagbbYNiwvlyTJi3mVgf5A7JpYR0kdWvIgVpxptTq8rpnUNjomoai3uM9hXrRHKg6uJxFWmqHH6vJHU45/kcdaQIH90i7Hp/HIyi4GwSf64M/4rSCH+VkJcWbe23y/H4AQhZmsJPxBnMfdvyJYdCn50FMU7H7DSYNxjsSfSI/QUHNvBUYRBnci9wEIITYTqBAU9u1vFCm2AfPDJuREU1R70cd1FJYeJIWkFzE+Tk7zCvemdPyTsxQDFSYRszZyR+ONJjLMcgpf0ni2AY2citpRXdR90/Wjv6IXxPz6LQM0/+8qPEDYStQ7iQ==\"",
+   "digest": "SHA-256=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+   "user-agent": "snac/2.94; +https://snac.localhost.localdomain/"
+  }
+ },
+ {
+  "t": 1789474345.2109175,
+  "method": "GET",
+  "path": "/followers/alice",
+  "status": 200,
+  "headers": {
+   "host": "localhost.localdomain:57077",
+   "accept": "application/activity+json",
+   "date": "Tue, 15 Sep 2026 12:12:25 GMT",
+   "signature": "keyId=\"https://snac.localhost.localdomain/alice#main-key\",algorithm=\"rsa-sha256\",headers=\"(request-target) host digest date\",signature=\"fIxnkkemHnC1MxU6uZP/MSwZWXhK3UFVg7aCWh3ZOOdwt3JzElbjOW0SAHa7B9vMiD1pjJNQ2KnIJHbHXqM2kC+A4Q97WXjpBVQvpGVzMAZGfcJV7T6smJukG3vlEKkjEgP3s/XJS3qLGvXuZqx4p+52fLgIXhXP8d1qVEBSGZVkihRu2Pkez1eBUnEYr0wq8U3KzMWK/lMM1Rlc+Jo5SGWVgpyuYnNg9wpWNPN6AHXCNUYUPc/Mt2Jwl++9Ic3Tw8UXi5z1EOrb8hOB/1Bs5JnmFPw6LMbrym6Dq1bRenJHwtA1tGX/nsAopiO66W38NzTvNluK0TjbbYimIkfzpQ==\"",
+   "digest": "SHA-256=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+   "user-agent": "snac/2.94; +https://snac.localhost.localdomain/"
+  }
+ },
+ {
+  "t": 1789474345.2810376,
+  "method": "GET",
+  "path": "/following/alice",
+  "status": 200,
+  "headers": {
+   "host": "localhost.localdomain:57077",
+   "accept": "application/activity+json",
+   "date": "Tue, 15 Sep 2026 12:12:25 GMT",
+   "signature": "keyId=\"https://snac.localhost.localdomain/alice#main-key\",algorithm=\"rsa-sha256\",headers=\"(request-target) host digest date\",signature=\"bW6Ley7BFmGzWwSGwLjQudJC4KIwFtClk3clmZncAerE6122XhyaLshDZqlgyfRnYRAv4lVzdTQOYqWFSwNHB/KkNhkxXmUqu+z8Xx3k8Jl06f7gAZloNpYpSXCsvOuAXA0KwqwQTrYirQ6zm3pkmnRAZb2HiIhGjeBaAmYxL+gyJxMUDq4L9n0MXEsVcWIjS820QRvYd1w1H0VYZ0QG4IeXtq9xGU5XC3DPZGprT30Ao3A1jD7nqjlB6CWUvIjVU0KjzMQRG3zRWv0NRQ9W9loFiKcrSJqVTvih7r464hwVV8fIT5pNWdzZ11sFil20h+QcgcaIT+fhdGmTyKOTEg==\"",
+   "digest": "SHA-256=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+   "user-agent": "snac/2.94; +https://snac.localhost.localdomain/"
+  }
+ },
+ {
+  "t": 1789474345.3372207,
+  "method": "GET",
+  "path": "/outbox/alice",
+  "status": 200,
+  "headers": {
+   "host": "localhost.localdomain:57077",
+   "accept": "application/activity+json",
+   "date": "Tue, 15 Sep 2026 12:12:25 GMT",
+   "signature": "keyId=\"https://snac.localhost.localdomain/alice#main-key\",algorithm=\"rsa-sha256\",headers=\"(request-target) host digest date\",signature=\"GcNNHJU+dLlTOyyqwhxLC6XyHRlW/HmlYiFflUTanvJiuLzBGzcRkR4+D8TMm1sC8jf7MMI3VjIOZYvCT3W0wlNl3p/fdHe8aoyCO6mLCIw48TX8c4yCENBOod/gOtnA/n7o/4tGWDaXcK4Fo8rXAnKf1Ecn/sY9WwGtDxGk287Y19sgdZBWwul/yDoRPRLTTfKqfpdYyNoWFMr+2k2CZfzN80XBQtbM4bVE2KBTvtWPRPpsT3HqltsaLK/FMGtwHPjmA8MykLpQnSxN5FHSIP45+5/yzDXR5ktHPEIyx+Y9jXPFs0BrGRyJjubzuHl1eqYSOGHEt9FLqxVgcd5ilg==\"",
+   "digest": "SHA-256=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+   "user-agent": "snac/2.94; +https://snac.localhost.localdomain/"
+  }
+ },
+ {
+  "t": 1789474345.4497478,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok"
+ },
+ {
+  "t": 1789474345.6783056,
+  "method": "GET",
+  "path": "/.well-known/webfinger?resource=acct:alice@localhost.localdomain:57077",
+  "status": 200,
+  "headers": {
+   "host": "localhost.localdomain:57077",
+   "accept": "application/json",
+   "user-agent": "snac/2.94"
+  }
+ },
+ {
+  "t": 1789474345.7793825,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok"
+ },
+ {
+  "t": 1789474348.522053,
+  "method": "GET",
+  "path": "/outbox/alice",
+  "status": 200,
+  "headers": {
+   "host": "localhost.localdomain:57077",
+   "accept": "application/activity+json",
+   "date": "Tue, 15 Sep 2026 12:12:28 GMT",
+   "signature": "keyId=\"https://snac.localhost.localdomain/alice#main-key\",algorithm=\"rsa-sha256\",headers=\"(request-target) host digest date\",signature=\"d93fVeg2gAW91iUt9Tlu+/+eyDNoTJhQDniTZZ0LY+dQeoyJeXp7wP+LndEXp6xIKskW48ww/21WLF0t9vm1ErabZyuyPqsGzk30JbMTHfsU+uhSDs4qG0pbizenx2RLQ5UE4lj/nZqOpnRNu/p7jYUKHKVPiPfAHIgoQnMi87bMG6AylHuFt9Wi0d6DBj85oIZZC8WXJGU9qNfVh/RYbBnQsFom7BD/OdIkuPaSfOQ/MWlhXrWOuNUmx8QscZ2AnJjM5QfYS4KJ3i23JY+g6dktjscf2vuBl7aDTTim7rXNfJSRnwi01AyHMKcYIzb4n3gHG7hP7Eax9fFY43wUHg==\"",
+   "digest": "SHA-256=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+   "user-agent": "snac/2.94; +https://snac.localhost.localdomain/"
+  }
+ },
+ {
+  "t": 1789474348.526522,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok"
+ },
+ {
+  "t": 1789474348.7677844,
+  "method": "GET",
+  "path": "/objects/note-1789474348628638017",
+  "status": 200,
+  "headers": {
+   "host": "localhost.localdomain:57077",
+   "accept": "application/activity+json",
+   "date": "Tue, 15 Sep 2026 12:12:28 GMT",
+   "signature": "keyId=\"https://snac.localhost.localdomain/alice#main-key\",algorithm=\"rsa-sha256\",headers=\"(request-target) host digest date\",signature=\"chlfDMLMxPxXSXFjZTX1BkRq+pHVtp8nzJwIAnB97J0ndQKUMOpr+GoW8RPwpcJGIyw9b/ZtYUoFtqE3khyDO97+2Fn6lNptJ27JfadxdMUcbK9tiFPEBGkxo3nKUr04rCZFj5xjyYkngslX3XhJXudnwjmTJ+09NtG/0mmx5jP5ZtmG9GlBafVeCDrenCqY3fOl+t2qFHuxiDat7P3vpNE/sSeRx1CYPlXWVpICR09AXtYXps6GAfSBIMxouSlAUNl/rl+VTPccFKea7tbv8wDlH/eiu5qFCorZdMPeQk0NtvLZG+nAQSu+VbCKZnWLS4Fj/VJtgekCUHZ/tJtcow==\"",
+   "digest": "SHA-256=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+   "user-agent": "snac/2.94; +https://snac.localhost.localdomain/"
+  }
+ },
+ {
+  "t": 1789474351.655563,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok"
+ },
+ {
+  "t": 1789474354.6244931,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok"
+ },
+ {
+  "t": 1789474357.6393883,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok"
+ },
+ {
+  "t": 1789474360.6392992,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok"
+ },
+ {
+  "t": 1789474363.682334,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok"
+ },
+ {
+  "t": 1789474366.6908844,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok"
+ },
+ {
+  "t": 1789474369.682113,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok"
+ },
+ {
+  "t": 1789474369.873926,
+  "method": "POST",
+  "path": "/inbox",
+  "status": 202,
+  "signature": "ok"
+ }
+]

@@ -1,0 +1,8 @@
+with "json.gpr";
+project Envelope_V2 is
+   for Source_Dirs use ("../storage", "../helpers", "../app", "../../spark");
+   for Object_Dir use "../../obj/native-envelope-v2";
+   package Compiler is
+      for Default_Switches ("Ada") use ("-gnat2022", "-gnata", "-gnatwa");
+   end Compiler;
+end Envelope_V2;
