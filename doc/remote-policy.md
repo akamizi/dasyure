@@ -89,11 +89,14 @@ one message is enough to do harm, the maximum is 0.
 | phishing | 30 days | 0 |
 | illegal content | 30 days | 0 |
 | block | 30 days | 0 |
+| client block | 30 days | 0 |
+| client mute | 30 days | 0 |
 | unanswered follow | 3 days | 3 / day |
 
-"block" is not offered in the menu. It marks the rows converted from
-the old lists and the rows that clients create; the user can give such
-a row a reason later.
+"block", "client block" and "client mute" are not offered in the menu.
+"block" marks the rows converted from the old lists; the client ones
+are the rows a block or a mute from a client app creates. The user can
+give such a row a reason later.
 
 ## When two rules meet
 
@@ -107,9 +110,9 @@ wins:
 
 ## Clients
 
-Mastodon clients still send block and mute through the API. Both create
-a "block" row, with 30 days and 0, which can be changed later from the
-web UI.
+Mastodon clients still send block and mute through the API. A block
+creates a "client block" row and a mute a "client mute" row, both with
+30 days and 0, which can be changed later from the web UI.
 
 The Block and Mute buttons leave the web UI.
 

@@ -19,9 +19,12 @@ is
       Harassment,
       Phishing,
       Illegal_Content,
-      --  The two below are never offered in the menu.  Block marks the
-      --  rows converted from the old lists and the rows clients make.
+      --  The ones below are never offered in the menu.  Block marks the
+      --  rows converted from the old lists; the client ones are a block
+      --  or a mute sent by a client app, a phone for instance.
       Block,
+      Client_Block,
+      Client_Mute,
       Unanswered_Follow);
 
    subtype Menu_Reason is Reason range Spam .. Illegal_Content;
@@ -38,6 +41,8 @@ is
       Phishing          => (30 * Day, 0, Per_Day),
       Illegal_Content   => (30 * Day, 0, Per_Day),
       Block             => (30 * Day, 0, Per_Day),
+      Client_Block      => (30 * Day, 0, Per_Day),
+      Client_Mute       => (30 * Day, 0, Per_Day),
       Unanswered_Follow => (3 * Day, 3, Per_Day));
 
    --  The name a row is stored and shown with.
@@ -51,6 +56,8 @@ is
         when Phishing          => "phishing",
         when Illegal_Content   => "illegal content",
         when Block             => "block",
+        when Client_Block      => "client block",
+        when Client_Mute       => "client mute",
         when Unanswered_Follow => "unanswered follow");
 
 end Stabbypossum_Policy_Reasons;

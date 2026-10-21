@@ -100,6 +100,14 @@ begin
                        = Reasons.Weights (Reasons.Block),
           "an unreadable reason is a block");
 
+   Found.Reason := To_Unbounded_String ("client mute");
+   Check (Save (Base, Users, Found)
+            and then Find (Base, Users, Actor, Found)
+            and then Effective (Found, Instance => False)
+                       = (Latency => 30 * Reasons.Day, Maximum => 0,
+                          Per => Per_Day),
+          "a mute from a client app is 30 days and 0");
+
    Check (Remove (Base, Users, Actor)
             and then not Find (Base, Users, Actor, Found),
           "removed by hand");
