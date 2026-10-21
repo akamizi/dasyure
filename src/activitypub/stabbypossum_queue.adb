@@ -2231,7 +2231,38 @@ package body Stabbypossum_Queue is
       Stabbypossum_JSON.Set_Field (Result, "sourceContent", Content);
       Stabbypossum_JSON.Set_Field (Result, "content", Fresh_Content);
       Stabbypossum_JSON.Set_Field (Result, "updated", ISO_UTC_Now);
-      Stabbypossum_JSON.Set_Field (Result, "tag", Object_Field (Fresh, "tag"));
+      --  The tags come from the new text, but an edit does not change
+      --  whom the post is addressed to: a mention of someone it still
+      --  goes to stays.  The reply's author and its group are mentioned
+      --  by no text, and an edit used to drop them.
+      declare
+         Tags : Stabbypossum_JSON.Value := Array_Field (Fresh, "tag");
+         Old_Tags : constant Stabbypossum_JSON.Value :=
+           Array_Field (Object, "tag");
+      begin
+         for Index in 1 .. Length (Old_Tags) loop
+            declare
+               Item : constant Stabbypossum_JSON.Value := Get (Old_Tags, Index);
+               Href : constant String := String_Field (Item, "href");
+               Present : Boolean := False;
+            begin
+               for Other in 1 .. Length (Tags) loop
+                  Present := Present
+                    or else String_Field (Get (Tags, Other), "href") = Href;
+               end loop;
+               if String_Field (Item, "type") = "Mention"
+                 and then Href /= ""
+                 and then not Present
+                 and then (Value_Contains (Object_Field (Object, "to"), Href)
+                           or else Value_Contains
+                             (Object_Field (Object, "cc"), Href))
+               then
+                  Append (Tags, Item);
+               end if;
+            end;
+         end loop;
+         Stabbypossum_JSON.Set_Field (Result, "tag", Tags);
+      end;
       Update_Content_Map;
       --  An edit rewrites the content and the tags; a quote keeps both.
       return Msg_Quote (Result, String_Field (Object, "quote"));

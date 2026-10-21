@@ -1151,6 +1151,28 @@ def group_timeline(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     if obj.get("audience") != forum or forum not in obj.get("to", []):
         raise AssertionError(f"the reply is not addressed to the community: {obj.get('audience')!r} {obj.get('to')!r}")
 
+    # An edit keeps the mentions no text makes: the community's and the
+    # author's.  It used to rebuild the tags from the text alone.
+    mentioned = {tag.get("href") for tag in obj.get("tag", []) if tag.get("type") == "Mention"}
+    if forum not in mentioned:
+        raise AssertionError(f"the reply does not mention the community: {obj.get('tag')!r}")
+    status, _ = xeno.api("PUT", f"/api/v1/statuses/{answer['id']}", token,
+                         urllib.parse.urlencode({"status": f"answer {rtag} edited"}))
+    if status != 200:
+        raise AssertionError(f"edit of the reply: {status}")
+    deadline = time.monotonic() + 30
+    edits = []
+    while time.monotonic() < deadline and not edits:
+        edits = [item for item in stub.received("Update", actor=xeno.actor)
+                 if f"{rtag} edited" in json.dumps(item.get("activity", {}))]
+        time.sleep(0.5)
+    if not edits:
+        raise AssertionError("the edit of the reply never reached the community")
+    kept = {tag.get("href") for tag in edits[-1]["activity"].get("object", {}).get("tag", [])
+            if tag.get("type") == "Mention"}
+    if not mentioned <= kept:
+        raise AssertionError(f"the edit dropped the reply's mentions: {sorted(mentioned - kept)!r}")
+
     # The community hands the reply to its members with an Announce, as it
     # does every comment.  The reader's own message in a community stays in
     # its thread like anyone else's, and the relay is not a boost.
