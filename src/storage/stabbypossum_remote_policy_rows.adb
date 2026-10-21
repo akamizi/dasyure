@@ -249,7 +249,8 @@ package body Stabbypossum_Remote_Policy_Rows is
 
    function Is_Automatic (Item : Row) return Boolean is
      (To_String (Item.Origin) not in
-        Origin_Hand | Origin_Client | Origin_Import | Origin_Conversion);
+        Origin_Hand | Origin_Client | Origin_Import | Origin_Conversion
+        | Origin_Unanswered_Follow);
 
    function Is_Block (Item : Row; Instance : Boolean) return Boolean is
      (not Item.Resurrected

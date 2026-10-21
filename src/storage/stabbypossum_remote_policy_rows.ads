@@ -57,14 +57,19 @@ package Stabbypossum_Remote_Policy_Rows is
    function Period_Name (Per : Stabbypossum_Remote_Policy.Period) return String;
 
    --  Where the rows the code writes come from.  The automatic ones are
-   --  the rows an event can resurrect; a row made by a person stays
-   --  as they made it.
+   --  the rows an event can resurrect; a row made by a person, or the
+   --  unanswered follow, stays as it was made.
    Origin_Hand       : constant String := "hand";
    Origin_Client     : constant String := "client";
    Origin_Import     : constant String := "import";
    Origin_Conversion : constant String := "conversion";
    Origin_Automatic  : constant String := "automatic";
    Origin_Probe      : constant String := "probe";
+   Origin_Unanswered_Follow : constant String := "unanswered-follow";
+   --  The events that write a block on a user's table, named as they
+   --  happened: a refused delivery, a Block from them, a follow that
+   --  failed.  These are the automatic ones, with Origin_Automatic and
+   --  Origin_Probe.
 
    function Is_Automatic (Item : Row) return Boolean;
 
