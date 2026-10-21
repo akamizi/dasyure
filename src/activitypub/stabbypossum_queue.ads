@@ -144,12 +144,16 @@ package Stabbypossum_Queue is
       Actor       : String;
       Tell_Remote : Boolean := True);
 
-   --  A block asked for by the reader, from the profile or from an
-   --  imported list: recorded, then every follow between the two ended.
+   --  A block asked for by the reader, from a client or from an
+   --  imported list: a row with a maximum of 0 on the reader's table,
+   --  "client block" unless the caller names another reason, then every
+   --  follow between the two ended.
    function Block_Account
      (Config : Stabbypossum_Server_Config.Server_Config;
       User   : Stabbypossum_Storage.User;
-      Actor  : String) return Boolean;
+      Actor  : String;
+      Reason : String := "client block";
+      Origin : String := "client") return Boolean;
 
    --  Blocking a whole instance ends every relationship with it, for
    --  every local user: the actors of that host leave the following and

@@ -1914,9 +1914,11 @@ package body Stabbypossum_MastoAPI is
          return "[]";
    end Account_Contact_List;
 
+   --  The rows a client shows as mutes, or with Blocked as blocks.
    function Account_Muted_List
-     (Config : Stabbypossum_Server_Config.Server_Config;
-      UID    : String) return String
+     (Config  : Stabbypossum_Server_Config.Server_Config;
+      UID     : String;
+      Blocked : Boolean := False) return String
    is
       use Stabbypossum_JSON;
       User : Stabbypossum_Storage.User;
@@ -1931,7 +1933,8 @@ package body Stabbypossum_MastoAPI is
          return "[]";
       end if;
 
-      Items := Stabbypossum_Storage.Muted_List (User);
+      Items := (if Blocked then Stabbypossum_Storage.Blocked_List (User)
+                else Stabbypossum_Storage.Muted_List (User));
       for Index in 1 .. Length (Items) loop
          declare
             Item : constant Stabbypossum_JSON.Value := Get (Items, Index);
@@ -2412,14 +2415,16 @@ package body Stabbypossum_MastoAPI is
             OK := Stabbypossum_Storage.Is_Following (User, Actor)
               and then Stabbypossum_Queue.Unfollow_Actor (Config, User, Actor);
          elsif Op = "mute" then
+            --  A "client mute" row, 30 days and 0: a maximum of 0 is a
+            --  block, and leaves no follow standing either way.
             OK := Stabbypossum_Storage.Mute_Actor (User, Actor);
+            if OK then
+               Stabbypossum_Queue.Sever_Follows (Config, User, Actor);
+            end if;
          elsif Op = "unmute" then
             OK := Stabbypossum_Storage.Unmute_Actor (User, Actor);
          elsif Op = "block" then
-            --  Muting and blocking used to be one operation, so asking
-            --  to block quietly asked to mute: the activity was still
-            --  accepted, the follow in both directions survived, and the
-            --  blocked account went on reading and being read.
+            --  A "client block" row, and the follows ended.
             OK := Stabbypossum_Queue.Block_Account (Config, User, Actor);
          elsif Op = "unblock" then
             OK := Stabbypossum_Storage.Unblock_Actor (User, Actor);
@@ -9837,7 +9842,6 @@ package body Stabbypossum_MastoAPI is
         or else URI = "/api/v2/filters"
         or else URI = "/api/v1/favourites"
         or else URI = "/api/v1/scheduled_statuses"
-        or else URI = "/api/v1/blocks"
         or else URI = "/api/v1/trends/tags"
         or else URI = "/api/v1/trends/statuses"
       then
@@ -9849,6 +9853,14 @@ package body Stabbypossum_MastoAPI is
 
          return Stabbypossum_HTTP_Response.Build
            ("application/json", Account_Muted_List (Config, Auth_UID));
+      elsif URI = "/api/v1/blocks" then
+         if not Is_Authenticated (Auth_UID) then
+            return HTML_Unauthorized;
+         end if;
+
+         return Stabbypossum_HTTP_Response.Build
+           ("application/json",
+            Account_Muted_List (Config, Auth_UID, Blocked => True));
       elsif URI = "/api/v1/preferences" then
          return Stabbypossum_HTTP_Response.Build ("application/json", "{}");
       elsif Strip_Query (URI) = "/api/v1/accounts/lookup" then

@@ -3723,11 +3723,14 @@ package body Stabbypossum_Queue is
    function Block_Account
      (Config : Stabbypossum_Server_Config.Server_Config;
       User   : Stabbypossum_Storage.User;
-      Actor  : String) return Boolean is
+      Actor  : String;
+      Reason : String := "client block";
+      Origin : String := "client") return Boolean is
    begin
-      --  The block is recorded first: whatever the severing manages to
+      --  The row is written first: whatever the severing manages to
       --  do, the account is blocked from here on.
-      if not Stabbypossum_Storage.Block_Actor (User, Actor) then
+      if not Stabbypossum_Storage.Block_Actor (User, Actor, Reason, Origin)
+      then
          return False;
       end if;
       Sever_Follows (Config, User, Actor);
