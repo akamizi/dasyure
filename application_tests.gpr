@@ -43,7 +43,8 @@ project Application_Tests extends "stabbypossum.gpr" is
       "stabbypossum_purge_skeleton_selftest.adb",
       "stabbypossum_keystore_contention_selftest.adb",
       "stabbypossum_purge_helpers_selftest.adb",
-      "stabbypossum_account_import_helpers_selftest.adb");
+      "stabbypossum_account_import_helpers_selftest.adb",
+      "stabbypossum_remote_policy_selftest.adb");
    package Compiler is
       for Default_Switches ("Ada") use
         ("-gnat2022", "-gnata", "-gnatVa", "-g", "-O2");
