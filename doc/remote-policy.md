@@ -1,6 +1,6 @@
 # One policy for remote instances and remote users
 
-Status: agreed 2026-10-21, not implemented.
+Status: agreed 2026-10-21. Built: the rows, the queues, the follows, the conversion, the client API and import/export. Not built yet: the two pages and the Flag and Limit buttons.
 
 ## The idea
 

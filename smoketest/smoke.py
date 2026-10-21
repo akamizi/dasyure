@@ -748,8 +748,9 @@ def groups_page(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
 
 
 def unanswered_follow(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
-    """A Follow nobody answers for three days puts that account in the
-    tarpit for three days: what it sends waits in the tarpit folder."""
+    """A Follow nobody answers for three days puts a row "unanswered
+    follow" on the user's table: what that account sends the user waits
+    in the tarpit folder."""
     stub.add_actor("ghost")
     stub.silent_follow.add("ghost")
     status, found = xeno.api("GET", f"/api/v2/search?q=ghost@{stub.authority}&type=accounts&resolve=true", token)
@@ -783,18 +784,31 @@ def unanswered_follow(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     (xeno.data / "consistency").mkdir(parents=True, exist_ok=True)
     (xeno.data / "consistency" / "last-run").write_text(str(int(time.time()) - 7 * 3600))
 
-    marker = xeno.data / "tarpit-accounts" / hashlib.md5(ghost.encode()).hexdigest()
+    row = xeno.data / "user" / UID / "policy" / (hashlib.md5(ghost.encode()).hexdigest() + ".json")
+
+    def row_reason() -> str:
+        try:
+            return json.loads(row.read_text()).get("reason", "")
+        except (OSError, ValueError):
+            return ""
+
     deadline = time.monotonic() + 90
-    while time.monotonic() < deadline and not marker.exists():
+    while time.monotonic() < deadline and row_reason() != "unanswered follow":
         time.sleep(1)
-    if not marker.exists():
-        raise AssertionError("ghost, silent for three days, was not put in the tarpit")
+    if row_reason() != "unanswered follow":
+        raise AssertionError("ghost, silent for three days, got no unanswered follow row")
     if '"follow-unanswered-three-days"' not in xeno.log():
         raise AssertionError("the tarpit left no line in the log")
 
+    # A row on a sender is the reader's own, so it holds for what comes
+    # to that reader: written to the user, mentioning them.
     tag = f"tarpit-{time.time_ns()}"
     note = stub.note("ghost", f"held back {tag}", ident=tag)
-    code, _ = stub.deliver("ghost", xeno.inbox, stub.activity("ghost", "Create", note, ident=f"{tag}-create"))
+    note["to"] = [xeno.actor]
+    note["cc"] = []
+    note["tag"] = [{"type": "Mention", "href": xeno.actor}]
+    code, _ = stub.deliver("ghost", f"{xeno.actor}/inbox",
+                           stub.activity("ghost", "Create", note, ident=f"{tag}-create", to=[xeno.actor], cc=[]))
     if code not in (200, 202):
         raise AssertionError(f"ghost delivery: {code}")
     deadline = time.monotonic() + 30
@@ -1557,6 +1571,11 @@ def account_lists(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"following export misses alice: {exports['following']!r}")
     if not exports["muted"].startswith("Account address,Hide notifications"):
         raise AssertionError(f"muted export has no header: {exports['muted']!r}")
+    # The table goes out as it is.
+    status, _, table = get(f"{page}/policy.csv")
+    if status != 200 or not any(line.startswith(f"mallory@{stub.authority},client block,")
+                                for line in table.splitlines()):
+        raise AssertionError(f"the policy table export misses mallory's row: {status} {table!r}")
     status, _, _ = get(f"{page}/nobody.csv")
     if status != 404:
         raise AssertionError(f"an unknown list answered {status}")
@@ -1570,7 +1589,8 @@ def account_lists(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
           lambda: any(item["activity"].get("object") == judy
                       for item in stub.received("Follow", actor=xeno.actor)))
     until("ivan was not blocked", lambda: relationship("ivan").get("blocking"))
-    until("kim was not muted", lambda: relationship("kim").get("muting"))
+    # An imported mute comes in as a "block" row, as an imported block.
+    until("kim was not blocked", lambda: relationship("kim").get("blocking"))
     # Each list's last import is counted on the page, and a line that is
     # not an account is shown with its number rather than dropped.
     until("the page did not count the imports",
@@ -1587,21 +1607,16 @@ def account_lists(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
 
 
 def blocked_actor_cases(xeno: Stabbypossum, stub: PeerStub, name: str, label: str, target_uri: str, settle: int,
-                        already: int = 0, refused: bool = False) -> dict:
+                        already: int = 0) -> dict:
     """Nothing a blocked actor sends reaches Home or Notifications: post,
     reply with mention, like, boost, follow.  Its target status keeps its
     counters at zero.
 
     Both blocks here are on an *account*, not on its instance.
 
-    `refused` is set for a hand-placed block, which does not merely hide
-    what arrives but turns it away: an activity addressed to nobody but
-    the blocking reader has no destination left, so the delivery is
-    refused and nothing of it is written down.  A public post is still
-    taken in, because another local user who has not blocked them is a
-    destination for it.  An account blocked automatically, after its
-    inbox refused our deliveries, accepts and hides instead."""
-    addressed = 422 if refused else 202
+    Nothing is refused at the door, hand-placed block or automatic:
+    every delivery is taken in and the row stops it after validation."""
+    addressed = 202
     ts = time.time_ns()
     pause = {"pause_ms": settle}
     post = stub.note(name, f"blocked post {label}-post-{ts}", ident=f"{label}-post-{ts}")
@@ -2332,7 +2347,7 @@ def main() -> int:
 
             # Blocked accounts.  "mallory": followed, then blocked by hand.
             # "eve": follower whose inbox answers 410 to everything we deliver;
-            # after three such rejections Stabbypossum blocks her automatically.
+            # after three such rejections a "block" row is written for her.
             blocked_targets = {}
             for name in ("mallory", "eve"):
                 status, found = xeno.api("GET", f"/api/v2/search?q={name}@{stub.authority}&type=accounts&resolve=true", cookie)
@@ -2373,37 +2388,40 @@ def main() -> int:
                     if any(a["id"] == account for a in following):
                         raise AssertionError(
                             "a blocked account is still in People you follow")
-                    # A block refuses at the door.  Somebody blocks an
-                    # account precisely so as not to be made to hold what
-                    # it sends, so "accepted and hidden" is not good
-                    # enough: the delivery must be turned away and
-                    # nothing of it may reach the disk.
-                    # A block is per reader: it guarantees that *this*
-                    # user neither receives nor stores what the account
-                    # sends.  Addressed to that user's own inbox, the
-                    # delivery is refused at the door and nothing of it
-                    # reaches the disk.  (Stopping an account from
-                    # entering the server at all is the admin's nuke, a
-                    # rung further up: a shared-inbox delivery may still
-                    # be accepted for a different local user who has not
-                    # blocked them.)
+                    # Nothing is refused at the door: the delivery is
+                    # taken (202), the row stops it after validation, and
+                    # it ends in terminal.  Nothing of it reaches the
+                    # user's own files.
                     marker = f"blocked-must-not-land-{time.time_ns()}"
+                    # Written to the user: a row on a sender holds for
+                    # what comes to the reader who wrote it.
                     refused = stub.note("mallory", marker, ident=marker)
+                    refused["to"] = [xeno.actor]
+                    refused["cc"] = []
+                    refused["tag"] = [{"type": "Mention", "href": xeno.actor}]
                     code, _ = stub.deliver(
                         "mallory", f"{xeno.base}/{UID}/inbox",
                         stub.activity("mallory", "Create", refused,
-                                      ident=f"{marker}-create"))
-                    if code not in (403, 410, 422):
+                                      ident=f"{marker}-create", to=[xeno.actor], cc=[]))
+                    if code not in (200, 202):
                         raise AssertionError(
                             f"a blocked account's delivery answered {code}, "
-                            "want a refusal")
-                    time.sleep(args.settle_ms / 1000)
+                            "want it taken in")
+                    deadline = time.monotonic() + 30
+                    stopped = []
+                    while time.monotonic() < deadline and not stopped:
+                        stopped = [f for f in spool_files_with(xeno, "terminal", marker)
+                                   if "remote-policy-block" in f.read_text()]
+                        time.sleep(0.5)
+                    if not stopped:
+                        raise AssertionError(
+                            "a blocked account's delivery did not stop in terminal")
                     landed = subprocess.run(
-                        ["grep", "-rl", marker, str(xeno.data)],
+                        ["grep", "-rl", "--exclude-dir=spool", marker, str(xeno.data / "user")],
                         stdout=subprocess.PIPE, text=True).stdout.strip()
                     if landed:
                         raise AssertionError(
-                            "a blocked account's post was written to disk: "
+                            "a blocked account's post was written to the user's files: "
                             + landed)
                 if name == "eve":
                     # The other half of the same distinction, on an account
@@ -2443,12 +2461,21 @@ def main() -> int:
             stub.deliver("eve", xeno.inbox, follow)
             stub.wait_for("Accept", timeout=60, actor=xeno.actor)  # eve is a follower now (her inbox said 410)
             xeno.api("POST", "/api/v1/statuses", cookie, f"status=to%20followers%20{time.time_ns()}&visibility=public")
-            auto_muted = xeno.data / "user" / UID / "auto-muted"
+            eve_row = xeno.data / "user" / UID / "policy" / (
+                hashlib.md5(stub.actor_id("eve").encode()).hexdigest() + ".json")
+
+            def eve_blocked() -> bool:
+                try:
+                    item = json.loads(eve_row.read_text())
+                except (OSError, ValueError):
+                    return False
+                return item.get("reason") == "block" and not item.get("resurrected")
+
             deadline = time.monotonic() + 60
-            while time.monotonic() < deadline and not (auto_muted.exists() and any(auto_muted.iterdir())):
+            while time.monotonic() < deadline and not eve_blocked():
                 time.sleep(0.5)
-            if not (auto_muted.exists() and any(auto_muted.iterdir())):
-                raise AssertionError("eve was not blocked automatically after three 410s")
+            if not eve_blocked():
+                raise AssertionError("eve got no block row after three 410s")
             stub.inbox_status.pop("eve")
             phase("mallory blocked by hand, eve blocked automatically")
 
@@ -2518,7 +2545,7 @@ def main() -> int:
                 already = sum(1 for n in (before if status == 200 else []) if name in (n.get("account") or {}).get("acct", ""))
                 cases.update(expand_cases(blocked_actor_cases(
                     xeno, stub, name, label, blocked_targets[name], args.settle_ms,
-                    already, refused=(label == "manual"))))
+                    already)))
             # One local target per recorded peer, so replayed conversations never
             # share counters; the local user follows each replaying actor so the
             # replayed posts reach Home, as the peer's did during recording.
@@ -2642,25 +2669,32 @@ def main() -> int:
             policy_failures = []
             peer_host = stub.authority_host
             peer_digest = hashlib.md5(peer_host.encode()).hexdigest()
-            auto_block = xeno.data / "auto-block"
-            auto_block.mkdir(exist_ok=True)
-            blocked_marker = auto_block / peer_digest
+            table = xeno.data / "policy"
+            table.mkdir(exist_ok=True)
 
-            # The state under test, not the ten failures that lead to it:
-            # what puts an instance here is unchanged and proved elsewhere.
+            # The state under test, not the probe that leads to it: a
+            # "block" row on the peer, as the conversion writes one.
             stub.policy_stance = "silence"
             stub.policy_subjects = [xeno.host.split(":")[0]]
-            blocked_marker.write_text(peer_host)
+            (table / (peer_digest + ".json")).write_text(json.dumps(
+                {"schema": 1, "target": peer_host, "reason": "block", "origin": "automatic",
+                 "resurrected": False, "created": int(time.time()), "changed": int(time.time())}))
 
+            # Taken in, never refused at the door, and stopped in terminal.
             shut_id = f"policy-shut-{time.time_ns()}"
             shut = stub.activity(
                 "mallory", "Create",
                 stub.note("mallory", "shut out", ident=f"{shut_id}-note"),
                 ident=shut_id)
             status, _ = stub.deliver("mallory", xeno.inbox, shut)
-            if status != 403:
+            if status not in (200, 202):
                 policy_failures.append(
-                    f"a blocked instance was not refused at the door: {status}")
+                    f"a blocked instance was refused at the door: {status}")
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and not spool_files_with(xeno, "terminal", shut_id):
+                time.sleep(0.5)
+            if not spool_files_with(xeno, "terminal", shut_id):
+                policy_failures.append("what a blocked instance sent did not stop in terminal")
 
             # Readmission is not driven from here.  It needs the sweep
             # running inside the server, and a probe published from

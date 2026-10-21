@@ -4,13 +4,16 @@ with Stabbypossum_JSON;
 with Stabbypossum_Server_Config;
 with Stabbypossum_Storage;
 
---  The four account lists a reader can take away and bring back:
---  who follows them, whom they follow, whom they muted and whom they
+--  The account lists a reader can take away and bring back: who
+--  follows them, whom they follow, whom they muted and whom they
 --  blocked.  The files are Mastodon's, so a list moves between
---  Stabbypossum, Mastodon and GoToSocial as it is.
+--  Stabbypossum, Mastodon and GoToSocial as it is.  Muted and blocked
+--  are read off the reader's remote policy table, and both come back
+--  in as "block" rows.  The table itself goes out as it is, as
+--  policy.csv, and does not come back in.
 package Stabbypossum_Account_Lists is
 
-   type List_Kind is (Followers, Following, Muted, Blocked);
+   type List_Kind is (Followers, Following, Muted, Blocked, Policy);
 
    --  The name in the address and in the file: "followers.csv" is
    --  Followers.  Found is False for any other name.
@@ -23,12 +26,13 @@ package Stabbypossum_Account_Lists is
 
    --  Followers cannot be brought back: nobody can be made to follow.
    function Importable (Kind : List_Kind) return Boolean is
-     (Kind /= Followers);
+     (Kind not in Followers | Policy);
 
    --  The list as Mastodon writes it, sorted, one account per line.
    --  Following carries Mastodon's header and "Show boosts"; Muted is
-   --  every muted account, the ones muted by hand and the ones muted
-   --  automatically alike; Blocked is the accounts blocked by hand.
+   --  the "client mute" rows, Blocked every other row with a maximum of
+   --  0.  Policy is the whole table: account, reason, latency in
+   --  seconds, maximum, period and whether the row is resurrected.
    function Export
      (Config : Stabbypossum_Server_Config.Server_Config;
       User   : Stabbypossum_Storage.User;

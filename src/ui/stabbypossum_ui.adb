@@ -2909,14 +2909,16 @@ package body Stabbypossum_UI is
            when Followers => "Followers",
            when Following => "Following",
            when Muted     => "Muted accounts",
-           when Blocked   => "Blocked accounts");
+           when Blocked   => "Blocked accounts",
+           when Policy    => "Remote policy table");
 
       function Icon (Kind : List_Kind) return String is
         (case Kind is
            when Followers => "user friends",
            when Following => "users",
            when Muted     => "volume off",
-           when Blocked   => "user slash");
+           when Blocked   => "user slash",
+           when Policy    => "table");
 
       function Hint (Kind : List_Kind) return String is
         (case Kind is
@@ -2927,10 +2929,13 @@ package body Stabbypossum_UI is
              "Whom you follow.  Bringing it back sends each of them a "
              & "follow request.",
            when Muted =>
-             "Accounts you muted, and the ones muted automatically.",
+             "Accounts you muted from a client app.  Bringing it back "
+             & "blocks each of them and ends any follow between you.",
            when Blocked =>
              "Accounts you blocked.  Bringing it back blocks each of "
-             & "them and ends any follow between you.");
+             & "them and ends any follow between you.",
+           when Policy =>
+             "Your whole table of rules on remote accounts, as it is.");
 
       --  What became of the latest import of this list.
       function Last_Import (Kind : List_Kind) return String is

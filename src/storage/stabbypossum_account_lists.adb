@@ -15,6 +15,8 @@ with Stabbypossum_JSON;
 with Stabbypossum_Log;
 with Stabbypossum_Queue_Common;
 with Stabbypossum_Queue;
+with Stabbypossum_Remote_Policy;
+with Stabbypossum_Remote_Policy_Rows;
 with Stabbypossum_S2S_HTTP;
 with Stabbypossum_URL_Helpers;
 
@@ -62,7 +64,8 @@ package body Stabbypossum_Account_Lists is
         when Followers => "followers",
         when Following => "following",
         when Muted     => "muted",
-        when Blocked   => "blocked");
+        when Blocked   => "blocked",
+        when Policy    => "policy");
 
    function Account_Address
      (Config : Stabbypossum_Server_Config.Server_Config;
@@ -122,7 +125,7 @@ package body Stabbypossum_Account_Lists is
                                   then "false" else "true")
                                & ",false,",
                              when Muted => Address & ",true",
-                             when Followers | Blocked => Address);
+                             when Followers | Blocked | Policy => Address);
                      end if;
                   end;
                end if;
@@ -140,11 +143,56 @@ package body Stabbypossum_Account_Lists is
                     & ASCII.LF);
          when Muted =>
             Add (Stabbypossum_Storage.Muted_List (User));
-            Add (Stabbypossum_Storage.Automatically_Muted_List (User));
             Append (Text, Stabbypossum_Account_Import_Helpers.Header_Field
                     & ",Hide notifications" & ASCII.LF);
          when Blocked =>
             Add (Stabbypossum_Storage.Blocked_List (User));
+         when Policy =>
+            Append (Text, "Account,Reason,Latency,Maximum,Period,Resurrected"
+                    & ASCII.LF);
+            declare
+               Home : constant String := To_String (User.Basedir);
+
+               procedure Row_Line
+                 (Item : Stabbypossum_Remote_Policy_Rows.Row)
+               is
+                  Rule : constant Stabbypossum_Remote_Policy.Limit :=
+                    Stabbypossum_Remote_Policy_Rows.Effective
+                      (Item, Instance => False);
+                  Address : constant String :=
+                    Account_Address (Config, To_String (Item.Target));
+
+                  function Image (N : Natural) return String is
+                    (Ada.Strings.Fixed.Trim
+                       (Natural'Image (N), Ada.Strings.Both));
+               begin
+                  Lines.Include
+                    ((if Address /= "" then Address
+                      else To_String (Item.Target))
+                     & "," & To_String (Item.Reason)
+                     & "," & Image (Rule.Latency)
+                     & "," & Image (Rule.Maximum)
+                     & "," & Stabbypossum_Remote_Policy_Rows.Period_Name
+                               (Rule.Per)
+                     & "," & (if Item.Resurrected then "true" else "false"));
+               end Row_Line;
+            begin
+               if not Stabbypossum_Remote_Policy_Rows.Scan
+                 (Home, Ada.Directories.Compose (Home, "policy"),
+                  Row_Line'Access)
+               then
+                  Stabbypossum_Log.Error_XULF
+                    (Context => "account.lists",
+                     Event   => "export-partial",
+                     Reason  => "policy-table-unreadable",
+                     File    => "src/storage/stabbypossum_account_lists.adb",
+                     Line    => 1,
+                     Extra   =>
+                       Stabbypossum_Log.Field ("uid", To_String (User.UID))
+                       & Stabbypossum_Log.Field ("retry", "true"),
+                     Required_Fields => "uid,retry");
+               end if;
+            end;
       end case;
       for Line of Lines loop
          Append (Text, Line & ASCII.LF);
@@ -201,7 +249,7 @@ package body Stabbypossum_Account_Lists is
                       (if Field (Line, 2) = "false"
                        then "follow_limited" else "follow"),
                     when Muted => "mute",
-                    when Blocked | Followers => "block");
+                    when Blocked | Followers | Policy => "block");
             when Invalid_Line =>
                Invalid_Count := Invalid_Count + 1;
                if Invalid_Count <= Max_Listed then
@@ -589,18 +637,19 @@ package body Stabbypossum_Account_Lists is
          Real : constant String := To_String (Actor);
          Done : Boolean;
       begin
-         if Operation = "block" then
-            Done := Stabbypossum_Queue.Block_Account (Config, User, Real);
-         elsif Operation = "mute" then
-            Done := Stabbypossum_Storage.Mute_Actor (User, Real);
+         if Operation in "block" | "mute" then
+            --  Both Mastodon lists come in as "block" rows.
+            Done := Stabbypossum_Queue.Block_Account
+              (Config, User, Real,
+               Reason => "block",
+               Origin => Stabbypossum_Remote_Policy_Rows.Origin_Import);
          elsif Stabbypossum_Storage.Is_Blocked (User, Real) then
             return Refuse ("blocked");
          else
+            --  "Show boosts" off is not a reason to slow anyone down:
+            --  the follow is all that comes back.
             Done := Stabbypossum_Storage.Is_Following (User, Real)
               or else Stabbypossum_Queue.Follow_Actor (Config, User, Real);
-            if Done and then Operation = "follow_limited" then
-               Done := Stabbypossum_Storage.Limit_Actor (User, Real);
-            end if;
          end if;
          if not Done then
             return Transient ("operation-failed");

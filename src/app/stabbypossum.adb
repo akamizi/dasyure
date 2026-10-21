@@ -3976,8 +3976,11 @@ begin
                             (User,
                              Ada.Strings.Unbounded.To_String (Actor))
                         then
-                           if not Stabbypossum_Storage.Mute_Actor
-                             (User, Ada.Strings.Unbounded.To_String (Actor))
+                           --  A "block" row, as every imported list.
+                           if not Stabbypossum_Queue.Block_Account
+                             (Config, User,
+                              Ada.Strings.Unbounded.To_String (Actor),
+                              Reason => "block", Origin => "import")
                            then
                               Ada.Command_Line.Set_Exit_Status
                                 (Ada.Command_Line.Failure);
@@ -4264,6 +4267,7 @@ begin
             Write_List (Stabbypossum_Account_Lists.Blocked,
                         "blocked_accounts.csv");
             Write_List (Stabbypossum_Account_Lists.Followers, "followers.csv");
+            Write_List (Stabbypossum_Account_Lists.Policy, "policy.csv");
          end;
       end;
    elsif Ada.Command_Line.Argument (1) = "s2s-headers"
