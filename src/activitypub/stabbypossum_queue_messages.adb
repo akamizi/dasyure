@@ -666,24 +666,6 @@ separate (Stabbypossum_Queue)
                  & Stabbypossum_Log.Field ("retry", "false"),
                Required_Fields =>
                  "action,uid,actor,activity-type,activity-id,inbox,retry");
-         elsif Stabbypossum_Storage.Is_Instance_Blocked (Config, Inbox) then
-            Stabbypossum_Log.Debug_XULF
-              (Context => "queue.fanout",
-               Event   => "inbox-skipped",
-               Reason  => "blocked-instance",
-               File    => "src/activitypub/stabbypossum_queue_messages.adb",
-               Line    => 5416,
-               Site    => "xulf-9e9da11f-dc89-49ed-8872-55c08714dac9",
-               Extra   =>
-                 Stabbypossum_Log.Field ("action", "skip-inbox")
-                 & Stabbypossum_Log.Field ("uid", To_String (User.UID))
-                 & Stabbypossum_Log.Field ("actor", To_String (User.Actor))
-                 & Stabbypossum_Log.Field ("activity-type", Type_Name)
-                 & Stabbypossum_Log.Field ("activity-id", Object_ID (Message))
-                 & Stabbypossum_Log.Field ("inbox", Inbox)
-                 & Stabbypossum_Log.Field ("retry", "false"),
-               Required_Fields =>
-                 "action,uid,actor,activity-type,activity-id,inbox,retry");
          else
             declare
                Before : constant Natural := Natural (Inboxes.Length);

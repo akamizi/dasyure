@@ -88,26 +88,6 @@ separate (Stabbypossum_Queue)
             and then Object_Type (Parent) = "Question");
       end Queued_Message_Is_Poll_Vote;
 
-      function Opaque_Output_Action (Inbox : String)
-        return Stabbypossum_Instance_Policy_Helpers.Opaque_Activity_Action
-      is
-         Object : constant Stabbypossum_JSON.Value := Object_Field (Message, "object");
-         Signal : constant
-           Stabbypossum_Instance_Policy_Helpers.Opaque_Signal_Kind :=
-             Stabbypossum_Instance_Policy_Helpers.Classify_Opaque_Signal
-               (Activity_Type => String_Field (Message, "type"),
-                Object_Type => Object_Type (Object),
-                Is_Poll_Vote => Queued_Message_Is_Poll_Vote,
-                Is_Validated_Group_Transport => False);
-      begin
-         return Stabbypossum_Instance_Policy_Helpers
-           .Select_Opaque_Activity_Action
-             (Instance_Is_Opaque =>
-                Stabbypossum_Storage.Is_Instance_Opaque (Config, Inbox),
-              Direction => Stabbypossum_Instance_Policy_Helpers.Outbound_S2S,
-              Signal => Signal);
-      end Opaque_Output_Action;
-
       type Federated_Store_Result is
         (Federated_Applied, Federated_Rejected, Federated_Retry);
 
@@ -1851,88 +1831,6 @@ separate (Stabbypossum_Queue)
                return;
             end if;
 
-            if Opaque_Output_Action (Inbox) =
-              Stabbypossum_Instance_Policy_Helpers.Discard_Before_Delivery
-            then
-               declare
-                  Object : constant Stabbypossum_JSON.Value :=
-                    Object_Field (Message, "object");
-                  Signal : constant
-                    Stabbypossum_Instance_Policy_Helpers.Opaque_Signal_Kind :=
-                      Stabbypossum_Instance_Policy_Helpers
-                        .Classify_Opaque_Signal
-                          (Activity_Type => String_Field (Message, "type"),
-                           Object_Type => Object_Type (Object),
-                           Is_Poll_Vote => Queued_Message_Is_Poll_Vote,
-                           Is_Validated_Group_Transport => False);
-               begin
-                  Stabbypossum_Log.Debug_XULF
-                    (Context => "instance_policy.opaque",
-                     Event   => "activity-quarantined",
-                     Reason  => "opaque-instance-policy",
-                     File    => "src/activitypub/stabbypossum_queue_worker.adb",
-                     Line    => 1,
-                     Site    => "xulf-d760c703-acde-4f1c-a633-6a68c9e11ca6",
-                     Extra   =>
-                       Stabbypossum_Log.Field
-                         ("action", "discard-before-delivery")
-                       & Stabbypossum_Log.Field ("direction", "outbound-s2s")
-                       & Stabbypossum_Log.Field
-                         ("uid",
-                          (if Has_User then To_String (User.UID)
-                           else Principal_UID))
-                       & Stabbypossum_Log.Field ("inbox", Inbox)
-                       & Stabbypossum_Log.Field
-                         ("activity-type", String_Field (Message, "type"))
-                       & Stabbypossum_Log.Field
-                         ("activity-id", String_Field (Message, "id"))
-                       & Stabbypossum_Log.Field
-                         ("object-type", Object_Type (Object))
-                       & Stabbypossum_Log.Field
-                         ("signal",
-                          Stabbypossum_Instance_Policy_Helpers
-                            .Opaque_Signal_Kind'Image (Signal))
-                       & Stabbypossum_Log.Field ("retry", "false"),
-                     Required_Fields =>
-                       "action,direction,uid,inbox,activity-type,activity-id,"
-                       & "object-type,signal,retry");
-               end;
-               Count := Count + 1;
-               return;
-            end if;
-
-            if Stabbypossum_Storage.Is_Instance_Blocked (Config, Inbox) then
-               Stabbypossum_Log.Debug_XULF
-                 (Context => "queue.output",
-                  Event   => "discard",
-                  Reason  => "blocked-instance",
-                  File    => "src/activitypub/stabbypossum_queue_worker.adb",
-                  Line    => 7281,
-                  Site    => "xulf-2f6a0299-fa50-49bf-b580-0b7c048b5b64",
-                  Extra   =>
-                    Stabbypossum_Log.Field ("action", "discard-output")
-                    & Stabbypossum_Log.Field ("uid",
-                      (if Has_User then To_String (User.UID) else "unknown"))
-                    & Stabbypossum_Log.Field ("actor", Key_ID)
-                    & Stabbypossum_Log.Field ("activity-type",
-                      String_Field (Message, "type"))
-                    & Stabbypossum_Log.Field ("activity-id",
-                      String_Field (Message, "id"))
-                    & Stabbypossum_Log.Field ("inbox", Inbox)
-                    & Stabbypossum_Log.Field ("status", 0)
-                    & Stabbypossum_Log.Field ("previous-status", P_Status)
-                    & Stabbypossum_Log.Field ("retry-count", Retries)
-                    & Stabbypossum_Log.Field
-                      ("max-retry-count", Effective_Retry_Max)
-                    & Stabbypossum_Log.Field ("next-retry-count", Retries)
-                    & Stabbypossum_Log.Field ("retry", "false"),
-                  Required_Fields =>
-                    "action,uid,actor,activity-type,activity-id,inbox,status,"
-                    & "previous-status,retry-count,max-retry-count,"
-                    & "next-retry-count,retry");
-               Count := Count + 1;
-               return;
-            end if;
 
             --  An instance that has not answered for days is not asked
             --  again: the job is closed, not deferred, and a line a day
@@ -1966,33 +1864,6 @@ separate (Stabbypossum_Queue)
               or else To_String (Out_User.Actor) /= Key_ID
             then
                Outcome := Stabbypossum_Spool_Helpers.Permanent_Error;
-               Count := Count + 1;
-               return;
-            end if;
-
-            --  Not one word to an account this user has blocked.  The
-            --  follower list no longer holds them, so a fanout does not
-            --  reach here, but a reply or a mention addresses them
-            --  directly and would -- and delivery has only ever asked
-            --  about the instance, never about the account.
-            if Target_Actor /= ""
-              and then Stabbypossum_Storage.Is_Blocked (Out_User, Target_Actor)
-            then
-               Stabbypossum_Log.Debug_XULF
-                 (Context => "queue.output",
-                  Event   => "discard",
-                  Reason  => "blocked-account",
-                  File    => "src/activitypub/stabbypossum_queue_worker.adb",
-                  Line    => 1,
-                  Site    => "xulf-7c5e1b93-4a26-4d08-8f71-2b6e0d94a35c",
-                  Extra   =>
-                    Stabbypossum_Log.Field ("action", "discard-output")
-                    & Stabbypossum_Log.Field ("uid", To_String (Out_User.UID))
-                    & Stabbypossum_Log.Field ("target-actor", Target_Actor)
-                    & Stabbypossum_Log.Field ("inbox", Inbox)
-                    & Stabbypossum_Log.Field ("retry", "false"),
-                  Required_Fields =>
-                    "action,uid,target-actor,inbox,retry");
                Count := Count + 1;
                return;
             end if;

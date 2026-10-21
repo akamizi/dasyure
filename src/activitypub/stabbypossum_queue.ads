@@ -39,42 +39,13 @@ package Stabbypossum_Queue is
    function Process_All
      (Config : Stabbypossum_Server_Config.Server_Config) return Natural;
 
-   --  The two automatic instance lists are claims about somebody else's
-   --  server, and they go stale in silence: an instance that stops
-   --  blocking us never tells us so.  These ask the probes again and
-   --  let the answer move the entry, so what an administrator sees is
-   --  what is true now rather than what was true when it was written.
-   --
-   --  Neither decides anything.  Both publish the probe job that
-   --  already exists, and its report goes through the one function that
-   --  turns a probe into a state change, in both directions: an
-   --  automatic block whose probes come back clear is lifted, one that
-   --  has gone quiet becomes opaque, an opaque instance that answers
-   --  again leaves that list for whichever state it has earned.
-   --
-   --  Neither ever touches a manual nuke.  Reaching one meant every
-   --  automatic tool had failed and the operator had to act, and
-   --  nothing automatic may undo that.
+   --  Daily: the instance rows the code wrote are claims about somebody
+   --  else's server, and they go stale in silence.  This asks the probe
+   --  again for each, and its report writes the row again or
+   --  resurrects it.  A row written by hand is never asked about.
    --
    --  Returns the number of probe jobs the spool accepted.
-
-   --  Daily: an automatic block answers the probes by construction --
-   --  an instance that does not answer is opaque instead -- so there is
-   --  always something to ask, and the answer can change any day.
-   --
-   --  This is also where the severing is kept true: while an instance
-   --  is blocked, no follow in either direction with that host may
-   --  survive.  Done here rather than once at the moment of blocking so
-   --  that a severing interrupted half way is finished the next day.
    function Reconcile_Automatic_Blocks
-     (Config    : Stabbypossum_Server_Config.Server_Config;
-      Max_Hosts : Natural := 25) return Natural;
-
-   --  Weekly: an opaque instance answers nothing, so asking it often
-   --  buys nothing and costs three requests each time.  What changes
-   --  for these is rare -- somebody fixing their server -- and a week
-   --  is soon enough to notice.
-   function Reconcile_Opaque_Instances
      (Config    : Stabbypossum_Server_Config.Server_Config;
       Max_Hosts : Natural := 25) return Natural;
 

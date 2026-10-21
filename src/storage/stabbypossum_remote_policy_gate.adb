@@ -4,10 +4,8 @@ with Ada.Strings.Unbounded;
 
 with GNAT.MD5;
 
-with Stabbypossum_Account_Tarpit;
 with Stabbypossum_Dead_Instances;
 with Stabbypossum_FS;
-with Stabbypossum_Instance_Auto_Block;
 with Stabbypossum_Instance_Reputation;
 with Stabbypossum_Log;
 with Stabbypossum_Remote_Policy_Rows;
@@ -38,8 +36,8 @@ package body Stabbypossum_Remote_Policy_Gate is
       Inbound  : Boolean := False;
       Instance : Applied;
       Account  : Applied;
-      --  The Bayesian score and the unanswered follow, in seconds from
-      --  the moment the payload entered the spool.
+      --  The Bayesian score, in seconds from the moment the payload
+      --  entered the spool.
       Extra    : Natural := 0;
    end record;
 
@@ -70,41 +68,24 @@ package body Stabbypossum_Remote_Policy_Gate is
       return (others => <>);
    end Find;
 
-   --  The Bayesian score and the opaque hold, as the sanitizer used to
-   --  ask them at tmp, and the account's own hold if it left a follow
-   --  of ours unanswered.
-   function Old_Holds
+   --  The Bayesian score on the sender's instance: it holds only where
+   --  it is harsher than the rows, which Combined sees to.
+   function Bayesian_Hold
      (Config : Stabbypossum_Server_Config.Server_Config;
-      Base, Host, Key_ID : String;
-      Waited : Natural) return Natural
-   is
-      Account_Hold : constant Natural :=
-        Stabbypossum_Account_Tarpit.Remaining_Seconds (Base, Key_ID);
-      Account_Total : constant Natural :=
-        (if Account_Hold = 0 then 0
-         elsif Account_Hold > Natural'Last - Waited then Natural'Last
-         else Waited + Account_Hold);
+      Base, Host : String) return Natural is
    begin
       if Host = "" then
-         return Account_Total;
+         return 0;
       end if;
-      declare
-         Opaque : constant Boolean :=
-           Stabbypossum_Instance_Auto_Block.Is_Opaque (Base, Host);
-         Standing : constant Stabbypossum_Tarpit_Policy.Sender_Standing :=
-           Stabbypossum_Instance_Reputation.Standing
-             (Base, Host, Stabbypossum_Storage.Local_User_Count (Config),
-              Opaque => Opaque);
-      begin
-         return Natural'Max
-           (Stabbypossum_Tarpit_Policy.Next_Delay_Seconds
-              (Standing => Standing, Held_For_Seconds => 0),
-            Account_Total);
-      end;
+      return Stabbypossum_Tarpit_Policy.Next_Delay_Seconds
+        (Standing => Stabbypossum_Instance_Reputation.Standing
+           (Base, Host, Stabbypossum_Storage.Local_User_Count (Config),
+            Opaque => False),
+         Held_For_Seconds => 0);
    exception
       when others =>
-         return Account_Total;
-   end Old_Holds;
+         return 0;
+   end Bayesian_Hold;
 
    function Who
      (Config     : Stabbypossum_Server_Config.Server_Config;
@@ -112,8 +93,7 @@ package body Stabbypossum_Remote_Policy_Gate is
       Source     : Helpers.Envelope_Source;
       UID        : String;
       Key_ID     : String;
-      Data       : Value;
-      Waited     : Natural) return Party
+      Data       : Value) return Party
    is
       Base   : constant String := To_String (Config.Basedir);
       Result : Party;
@@ -135,7 +115,7 @@ package body Stabbypossum_Remote_Policy_Gate is
                Result.Instance := Find
                  (Base, Rows.Instance_Table (Base), Host, True,
                   "instance " & Host);
-               Result.Extra := Old_Holds (Config, Base, Host, Key_ID, Waited);
+               Result.Extra := Bayesian_Hold (Config, Base, Host);
             end if;
             if UID /= "" then
                Result.Account := Find
@@ -212,7 +192,7 @@ package body Stabbypossum_Remote_Policy_Gate is
    is
       Waited : constant Natural := Seconds (Now_Us - Created_Us);
       Item   : constant Party :=
-        Who (Config, Kind, Source, UID, Key_ID, Data, Waited);
+        Who (Config, Kind, Source, UID, Key_ID, Data);
       Rule   : constant Limit := Combined (Item);
       Action : constant Gate_Action :=
         At_Validation (Item.Inbound, Rule, Is_Social (Data), Waited);
@@ -324,7 +304,7 @@ package body Stabbypossum_Remote_Policy_Gate is
       Now    : constant Natural := Seconds (Now_Us);
       Waited : constant Natural := Seconds (Now_Us - Created_Us);
       Item   : constant Party :=
-        Who (Config, Kind, Source, UID, Key_ID, Data, Waited);
+        Who (Config, Kind, Source, UID, Key_ID, Data);
       Rule   : constant Limit := Combined (Item);
       Over   : Boolean := False;
       --  The second at which every full window has room again.

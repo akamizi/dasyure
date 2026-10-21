@@ -7,9 +7,9 @@
 --  Which rows apply:
 --
 --    from a peer, as it arrived   the row on its instance, the
---                                 Bayesian score, the unanswered
---                                 follow, and the reader's row on the
---                                 sender when it came to one inbox
+--                                 Bayesian score, and the reader's
+--                                 row on the sender when it came to
+--                                 one inbox
 --    a copy for one reader        that reader's row on the sender
 --    ours, going out              the row on the target's instance and
 --                                 the author's row on the target, for

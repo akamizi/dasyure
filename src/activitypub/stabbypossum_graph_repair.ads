@@ -17,8 +17,8 @@ with Stabbypossum_Storage;
 --    their end may still hold the follow as asked, so we send the
 --    Accept again (one that is already following ignores it).
 --
---  Never towards someone the user unfollowed, blocked, or whose instance
---  is blocked or nuked; a Follow sent here and left unanswered is not a
+--  Never towards someone the user unfollowed, or who has a standing row
+--  on the user's table or on their instance's; a Follow sent here and left unanswered is not a
 --  reason for the unanswered-follow tarpit.  Each user can turn it off
 --  ("repair_follows").  Everything is files under
 --  user/<uid>/graph-repair/, one per account, named by its md5.

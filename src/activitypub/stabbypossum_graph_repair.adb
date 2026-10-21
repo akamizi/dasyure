@@ -16,6 +16,7 @@ with Stabbypossum_FS;
 with Stabbypossum_Log;
 with Stabbypossum_Queue;
 with Stabbypossum_Queue_Common;
+with Stabbypossum_Remote_Policy_Rows;
 with Stabbypossum_S2S_HTTP;
 with Stabbypossum_Stats;
 with Stabbypossum_URL_Helpers;
@@ -164,6 +165,27 @@ package body Stabbypossum_Graph_Repair is
       return False;
    end Addressed;
 
+   --  A row on the actor or on its instance that is not resurrected:
+   --  somebody, or something, has decided about them.
+   function Has_Row
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      User   : Stabbypossum_Storage.User;
+      Actor  : String) return Boolean
+   is
+      Base : constant String := To_String (Config.Basedir);
+      Home : constant String := To_String (User.Basedir);
+      Item : Stabbypossum_Remote_Policy_Rows.Row;
+   begin
+      return Stabbypossum_Remote_Policy_Rows.Active
+          (Home, Ada.Directories.Compose (Home, "policy"), Actor, Item)
+        or else Stabbypossum_Remote_Policy_Rows.Active
+          (Base, Stabbypossum_Remote_Policy_Rows.Instance_Table (Base),
+           Stabbypossum_Dead_Instances.Host_Of (Actor), Item);
+   exception
+      when others =>
+         return True;
+   end Has_Row;
+
    --  Someone not to follow from here, whatever they send.
    function Barred
      (Config : Stabbypossum_Server_Config.Server_Config;
@@ -171,13 +193,7 @@ package body Stabbypossum_Graph_Repair is
       Actor  : String) return Boolean is
      (Has (User, Tried, Actor)
       or else Has (User, Unfollowed_By, Actor)
-      or else Stabbypossum_Storage.Is_Blocked (User, Actor)
-      or else Stabbypossum_Storage.Is_Instance_Manually_Blocked (Config, Actor)
-      or else Stabbypossum_Storage.Is_Instance_Automatically_Blocked
-                (Config, Actor)
-      or else Stabbypossum_Storage.Is_Instance_Opaque (Config, Actor)
-      or else Stabbypossum_Account_Tarpit.Remaining_Seconds
-                (To_String (Config.Basedir), Actor) > 0);
+      or else Has_Row (Config, User, Actor));
 
    procedure Count_Stranger
      (Config  : Stabbypossum_Server_Config.Server_Config;
@@ -626,14 +642,8 @@ package body Stabbypossum_Graph_Repair is
          if Actor = ""
            or else Ada.Strings.Fixed.Index (Actor, Local) = Actor'First
            or else Has (User, Accepted, Actor)
-           or else Stabbypossum_Storage.Is_Blocked (User, Actor)
-           or else Stabbypossum_Storage.Is_Instance_Manually_Blocked
-                     (Config, Actor)
-           or else Stabbypossum_Storage.Is_Instance_Automatically_Blocked
-                     (Config, Actor)
-           or else Stabbypossum_Storage.Is_Instance_Opaque (Config, Actor)
+           or else Has_Row (Config, User, Actor)
            or else Stabbypossum_Dead_Instances.Is_Dead (Actor)
-           or else Stabbypossum_Account_Tarpit.Remaining_Seconds (Base, Actor) > 0
          then
             null;
          elsif not Has (User, Heard_From, Actor) then

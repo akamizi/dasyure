@@ -5720,8 +5720,6 @@ package body Stabbypossum_Queue is
       Audience : constant
         Stabbypossum_Inbound_Disposition_Helpers.Audience_Class :=
           Inbound_Audience (Message, Object, Actor);
-      Opaque : constant Boolean :=
-        Stabbypossum_Storage.Is_Instance_Opaque (Config, Actor);
       User_Root : constant String :=
         Ada.Directories.Compose (To_String (Config.Basedir), "user");
       Search : Stabbypossum_FS.Search_Type;
@@ -5731,41 +5729,6 @@ package body Stabbypossum_Queue is
       function Allowed_For_User
         (Local_User : Stabbypossum_Storage.User) return Boolean
       is
-         Actor_Object : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Null;
-         Parent : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Null;
-         Parent_ID : constant String := In_Reply_To (Object);
-         Poll_Vote : constant Boolean :=
-           Stabbypossum_Instance_Policy_Helpers.Is_Poll_Vote_Shape
-             (Activity_Name, Object_Type (Object),
-              String_Field (Object, "name") /= "",
-              Parent_ID /= ""
-              and then Stabbypossum_Storage.Get_Object (Config, Parent_ID, Parent)
-              and then Object_Type (Parent) = "Question");
-         Have_Actor : constant Boolean :=
-           Stabbypossum_Storage.Get_Object (Config, Actor, Actor_Object);
-         Group_Transport : constant Boolean :=
-           Activity_Name = "Announce"
-           and then Have_Actor
-           and then Stabbypossum_Groups.Federation.Is_Validated_Transport
-             (Port         =>
-                Stabbypossum_Group_Port.For_Reader (Config, Local_User),
-              Announcer    => Actor,
-              Group_Object => Actor_Object,
-              Envelope     => Object);
-         Signal : constant
-           Stabbypossum_Instance_Policy_Helpers.Opaque_Signal_Kind :=
-             Stabbypossum_Instance_Policy_Helpers.Classify_Opaque_Signal
-               (Activity_Type => Activity_Name,
-                Object_Type => Object_Type (Object),
-                Is_Poll_Vote => Poll_Vote,
-                Is_Validated_Group_Transport => Group_Transport);
-         Opaque_Action : constant
-           Stabbypossum_Instance_Policy_Helpers.Opaque_Activity_Action :=
-             Stabbypossum_Instance_Policy_Helpers
-               .Select_Opaque_Activity_Action
-                 (Instance_Is_Opaque => Opaque,
-                  Direction => Stabbypossum_Instance_Policy_Helpers.Inbound_S2S,
-                  Signal => Signal);
          Relevant : constant Boolean :=
            Is_Message_For_User (Config, Local_User, Message);
          Explicit_Target : constant Boolean :=
@@ -5795,24 +5758,13 @@ package body Stabbypossum_Queue is
                  Relevant_To_Local_User => Relevant or else Explicit_Target,
                  Explicit_Local_Citation => Explicit_Target,
                  Manually_Nuked_Instance => False,
-                 Automatically_Nuked =>
-                   Stabbypossum_Storage.Is_Instance_Automatically_Blocked
-                     (Config, Actor),
+                 --  Nothing is refused at the door: the rows decide
+                 --  after validation.
+                 Automatically_Nuked => False,
                  Serious_Activity => False,
-                 Opaque_Signal_Allowed =>
-                   Opaque_Action =
-                     Stabbypossum_Instance_Policy_Helpers.Allow_Activity,
+                 Opaque_Signal_Allowed => True,
                  Has_Parent => In_Reply_To (Object) /= ""));
       begin
-         --  A user who has blocked this actor is not a destination, so
-         --  when nobody else is either the delivery has nowhere to go
-         --  and is refused before anything is written down.  That is
-         --  the whole point of blocking rather than muting: not "hide
-         --  this from me" but "do not make me hold it".
-         if Stabbypossum_Storage.Is_Blocked (Local_User, Actor) then
-            return False;
-         end if;
-
          return Plan.Outcome = Stabbypossum_Inbound_Disposition_Helpers.Dispatch;
       end Allowed_For_User;
    begin
@@ -5820,7 +5772,6 @@ package body Stabbypossum_Queue is
         or else Actor = ""
         or else Activity =
           Stabbypossum_Inbound_Disposition_Helpers.Unknown_Activity
-        or else Stabbypossum_Storage.Is_Instance_Manually_Blocked (Config, Actor)
       then
          return Inbound_Reject;
       end if;
@@ -5830,29 +5781,7 @@ package body Stabbypossum_Queue is
       --  the same total helper used by the durable worker.  Opaque reblogs may
       --  still pass through the followed-Group exception below.
       declare
-         Parent : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Null;
          Parent_ID : constant String := In_Reply_To (Object);
-         Poll_Vote : constant Boolean :=
-           Stabbypossum_Instance_Policy_Helpers.Is_Poll_Vote_Shape
-             (Activity_Name, Object_Type (Object),
-              String_Field (Object, "name") /= "",
-              Parent_ID /= ""
-              and then Stabbypossum_Storage.Get_Object (Config, Parent_ID, Parent)
-              and then Object_Type (Parent) = "Question");
-         Signal : constant
-           Stabbypossum_Instance_Policy_Helpers.Opaque_Signal_Kind :=
-             Stabbypossum_Instance_Policy_Helpers.Classify_Opaque_Signal
-               (Activity_Type => Activity_Name,
-                Object_Type => Object_Type (Object),
-                Is_Poll_Vote => Poll_Vote,
-                Is_Validated_Group_Transport => False);
-         Opaque_Action : constant
-           Stabbypossum_Instance_Policy_Helpers.Opaque_Activity_Action :=
-             Stabbypossum_Instance_Policy_Helpers
-               .Select_Opaque_Activity_Action
-                 (Instance_Is_Opaque => Opaque,
-                  Direction => Stabbypossum_Instance_Policy_Helpers.Inbound_S2S,
-                  Signal => Signal);
          Alias_Targeted : constant Boolean :=
            Stabbypossum_Webfinger_Aliases.Activity_Targets_Configured_Alias
              (Config, Message);
@@ -5871,13 +5800,11 @@ package body Stabbypossum_Queue is
                  Relevant_To_Local_User => False,
                  Explicit_Local_Citation => False,
                  Manually_Nuked_Instance => False,
-                 Automatically_Nuked =>
-                   Stabbypossum_Storage.Is_Instance_Automatically_Blocked
-                     (Config, Actor),
+                 --  Nothing is refused at the door: the rows decide
+                 --  after validation.
+                 Automatically_Nuked => False,
                  Serious_Activity => False,
-                 Opaque_Signal_Allowed =>
-                   Opaque_Action =
-                     Stabbypossum_Instance_Policy_Helpers.Allow_Activity,
+                 Opaque_Signal_Allowed => True,
                  Has_Parent => Parent_ID /= ""));
       begin
          if Plan.Outcome = Stabbypossum_Inbound_Disposition_Helpers.Dispatch
@@ -6479,12 +6406,6 @@ package body Stabbypossum_Queue is
 
       procedure Ask_And_Sever (Host : String) is
       begin
-         --  Idempotent, and cheap when there is nothing left to cut.
-         --  A relationship with an instance that refuses us is not a
-         --  relationship, and leaving it in place would keep failing
-         --  deliveries against a door we know is shut.
-         Sever_Instance_Follows (Config, Host);
-
          if Stabbypossum_Queue_Publisher.Publish_Instance_Policy_Probe
            (Base, Host)
          then
@@ -6523,53 +6444,6 @@ package body Stabbypossum_Queue is
       return Enqueued;
    end Reconcile_Automatic_Blocks;
 
-   function Reconcile_Opaque_Instances
-     (Config    : Stabbypossum_Server_Config.Server_Config;
-      Max_Hosts : Natural := 25) return Natural
-   is
-      Base     : constant String := To_String (Config.Basedir);
-      Enqueued : Natural := 0;
-      Visited  : Natural := 0;
-
-      --  No severing here: an opaque instance has not refused us, it
-      --  has only stopped answering questions about itself.  What it
-      --  sends waits out its delay and then arrives.
-      procedure Ask (Host : String) is
-      begin
-         if Stabbypossum_Queue_Publisher.Publish_Instance_Policy_Probe
-           (Base, Host)
-         then
-            Enqueued := Enqueued + 1;
-         end if;
-      end Ask;
-   begin
-      Stabbypossum_Storage.Map_Instances_In_Automatic_State
-        (Base,
-         Stabbypossum_Instance_Auto_Block.Opaque_Instance,
-         Max_Hosts,
-         Visited,
-         Ask'Access);
-
-      Stabbypossum_Instance_Auto_Block.Note_Sweep
-        (Base, Stabbypossum_Instance_Auto_Block.Opaque_Instance);
-
-      if Visited > 0 then
-         Stabbypossum_Log.Info_XULF
-           (Context => "instance_policy.reconcile",
-            Event   => "opaque-instances-swept",
-            Reason  => "weekly-sweep",
-            File    => "src/activitypub/stabbypossum_queue.adb",
-            Line    => 1,
-            Site    => "xulf-7a41e5c2-3d68-4f19-b0ea-9c28f7d51a64",
-            Extra   =>
-              Stabbypossum_Log.Field ("visited", Visited)
-              & Stabbypossum_Log.Field ("probes-enqueued", Enqueued)
-              & Stabbypossum_Log.Field ("limit", Max_Hosts),
-            Required_Fields => "visited,probes-enqueued,limit");
-      end if;
-
-      return Enqueued;
-   end Reconcile_Opaque_Instances;
 
    function Process_User_Internal
      (Config  : Stabbypossum_Server_Config.Server_Config;

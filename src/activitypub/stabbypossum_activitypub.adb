@@ -35,17 +35,14 @@ with Stabbypossum_Queue;
 with Stabbypossum_Queue_Publisher;
 with Stabbypossum_Rate_Limit;
 with Stabbypossum_Request_Auth;
-with Stabbypossum_Instance_Auto_Block;
 with Stabbypossum_S2S_HTTP;
 with Stabbypossum_Storage;
-with Stabbypossum_Tarpit_Policy;
 with Stabbypossum_String_Helpers;
 with Stabbypossum_UI_Panels;
 with Stabbypossum_Instance_Health_Helpers;
 with Stabbypossum_UI;
 with Stabbypossum_URL_Helpers;
 with Stabbypossum_Version;
-with Stabbypossum_Webfinger_Alias_Helpers;
 with Stabbypossum_Webfinger_Aliases;
 
 package body Stabbypossum_ActivityPub is
@@ -56,39 +53,6 @@ package body Stabbypossum_ActivityPub is
    use type Stabbypossum_ActivityPub_Helpers.Interaction_Action;
    use type Stabbypossum_Inbound_Disposition_Helpers.Terminal_Outcome;
 
-   --  How long an arriving activity is made to wait before it is worked.
-   --
-   --  An instance that answers none of the three probes tells us nothing
-   --  about whether it has blocked us, so we cannot tell being ignored
-   --  from being refused.  Its traffic is taken in exactly like anyone
-   --  else's and given a due date two days out; when that moment comes
-   --  the question is asked again, and the backlog goes through as soon
-   --  as the instance becomes visible.  Refusing on standing is what
-   --  this replaces: the penalty is time, and only time.
-   function Inbound_Hold_Seconds
-     (Config    : Stabbypossum_Server_Config.Server_Config;
-      Actor_URL : String) return Natural
-   is
-      Host : constant String :=
-        Stabbypossum_Webfinger_Alias_Helpers.Host (Actor_URL);
-   begin
-      if Host = "" then
-         return 0;
-      end if;
-
-      return Stabbypossum_Tarpit_Policy.Next_Delay_Seconds
-        (Standing =>
-           (Instance_Is_Opaque =>
-              Stabbypossum_Instance_Auto_Block.Is_Opaque
-                (To_String (Config.Basedir), Host),
-            --  The score is not wired yet: the defaults are a host
-            --  nobody has reacted to, which is never delayed.
-            others => <>),
-         Held_For_Seconds => 0);
-   exception
-      when others =>
-         return 0;
-   end Inbound_Hold_Seconds;
    use type Stabbypossum_Inbound_Disposition_Helpers.Decision_Reason;
    use type Stabbypossum_Inbound_Disposition_Helpers.Audience_Class;
    use type Stabbypossum_JSON_Lexical_Boundary.Scan_Status;
@@ -460,6 +424,7 @@ package body Stabbypossum_ActivityPub is
       end case;
    end Durable_Input_Response;
 
+   --  An alias host takes only what is addressed to the alias.
    function Blocked_Forbidden return Stabbypossum_HTTP_Response.Data is
    begin
       return Stabbypossum_HTTP_Response.Acknowledge
@@ -467,29 +432,6 @@ package body Stabbypossum_ActivityPub is
          "blocked",
          "text/plain; charset=utf-8");
    end Blocked_Forbidden;
-
-   --  The two states in which we will not take an instance's traffic at
-   --  all: the operator put it out by hand, or the probes found that it
-   --  has put us out.  Opacity is not one of them -- an opaque instance
-   --  has refused us nothing, it has only stopped answering questions
-   --  about itself, and what it sends waits out its delay and arrives.
-   function Refuses_Us
-     (Config : Stabbypossum_Server_Config.Server_Config;
-      URL    : String) return Boolean
-   is
-   begin
-      return Stabbypossum_Storage.Is_Instance_Manually_Blocked (Config, URL)
-        or else Stabbypossum_Storage.Is_Instance_Automatically_Blocked
-                  (Config, URL);
-   end Refuses_Us;
-
-   function Blocked_Gone return Stabbypossum_HTTP_Response.Data is
-   begin
-      return Stabbypossum_HTTP_Response.Acknowledge
-        (Stabbypossum_HTTP_Messages.S410,
-         "blocked: do not retry" & ASCII.LF,
-         "text/plain; charset=utf-8");
-   end Blocked_Gone;
 
    function ActivityPub_Not_Found return Stabbypossum_HTTP_Response.Data is
    begin
@@ -2263,7 +2205,6 @@ package body Stabbypossum_ActivityPub is
          Actor : constant String := Message_String_Field (Message, "actor");
          Type_Name : constant String :=
            Message_String_Field (Message, "type");
-         Manual_Refusal : Boolean := False;
       begin
          Stabbypossum_Log.Debug_XULF
            (Context => "activitypub.inbound",
@@ -2282,54 +2223,6 @@ package body Stabbypossum_ActivityPub is
                 ("id", (if ID = "" then "missing" else ID)),
             Required_Fields => "request-path,type,actor,id");
 
-         --  Automatic and manual blocks refuse alike here.  An
-         --  automatic one means the probes found that this instance has
-         --  blocked or silenced us, and reciprocating it by accepting
-         --  their traffic anyway was a mistake: a silence is not a
-         --  block, so their followers of ours kept reaching us, and we
-         --  read that arriving traffic as proof they had let us back
-         --  in.  It proved nothing.  The probes answer that question
-         --  now, once a day, and this door stays shut until they do.
-         Manual_Refusal :=
-           (ID /= ""
-            and then Stabbypossum_Storage.Is_Instance_Manually_Blocked
-                       (Config, ID))
-           or else (Actor /= ""
-                    and then Stabbypossum_Storage.Is_Instance_Manually_Blocked
-                               (Config, Actor));
-
-         if (ID /= "" and then Refuses_Us (Config, ID))
-           or else (Actor /= "" and then Refuses_Us (Config, Actor))
-         then
-            Stabbypossum_Log.Info_XULF
-              (Context => "activitypub.inbound",
-               Event   => "reject",
-               Reason  => "blocked-instance",
-               File    => "src/activitypub/stabbypossum_activitypub.adb",
-               Line    => 1286,
-               Site    => "xulf-f8ce5380-833f-4f50-875f-75a0363be23d",
-               Extra   =>
-                 Stabbypossum_Log.Field ("action", "reject")
-                 & Stabbypossum_Log.Field ("response", 403)
-                 & Stabbypossum_Log.Field ("retry", "false")
-                 --  Which of the two, because they are diagnosed very
-                 --  differently: one an operator chose, the other the
-                 --  probes found and a daily sweep can undo.
-                 & Stabbypossum_Log.Field
-                     ("block-kind",
-                      (if Manual_Refusal then "manual" else "automatic"))
-                 & Stabbypossum_Log.Field ("request-path", Path)
-                 & Stabbypossum_Log.Field
-                   ("type", (if Type_Name = "" then "missing" else Type_Name))
-                 & Stabbypossum_Log.Field
-                   ("actor", (if Actor = "" then "missing" else Actor))
-                 & Stabbypossum_Log.Field
-                   ("id", (if ID = "" then "missing" else ID)),
-               Required_Fields =>
-                 "action,response,retry,block-kind,request-path,type,"
-                 & "actor,id");
-            return Blocked_Forbidden;
-         end if;
       end;
 
       if Path = "/shared-inbox" or else Path = "/inbox"
@@ -2594,38 +2487,6 @@ package body Stabbypossum_ActivityPub is
       end if;
 
       declare
-         Actor   : constant String := Message_String_Field (Message, "actor");
-      begin
-         --  Refused at the door, before anything is admitted anywhere.
-         --  This is the whole difference between the two: a mute is
-         --  taken in and then ignored, a block never arrives.  What a
-         --  blocked account sends is not filtered later, it is not
-         --  written down at all -- somebody blocks an account precisely
-         --  because they must not be made to hold what it sends.
-         if Actor /= ""
-           and then Stabbypossum_Storage.Is_Blocked (User, Actor)
-         then
-            Stabbypossum_Log.Info_XULF
-              (Context => "activitypub.inbound",
-               Event   => "reject",
-               Reason  => "blocked-actor",
-               File    => "src/activitypub/stabbypossum_activitypub.adb",
-               Line    => 1352,
-               Site    => "xulf-20e5db26-b6f5-49f5-afa2-ff24127197f0",
-               Extra   =>
-                 Stabbypossum_Log.Field ("action", "reject")
-                 & Stabbypossum_Log.Field ("response", 410)
-                 & Stabbypossum_Log.Field ("retry", "false")
-                 & Stabbypossum_Log.Field ("request-path", Path)
-                 & Stabbypossum_Log.Field ("uid", To_String (UID))
-                 & Stabbypossum_Log.Field ("actor", Actor),
-               Required_Fields =>
-                 "action,response,retry,request-path,uid,actor");
-            return Blocked_Gone;
-         end if;
-      end;
-
-      declare
          Preflight : Stabbypossum_Queue.Inbound_Preflight_Result;
          Object : constant Stabbypossum_JSON.Value :=
            Object_Field (Message, "object");
@@ -2701,9 +2562,7 @@ package body Stabbypossum_ActivityPub is
               .Durable_ActivityPub_Request_Snapshot (Request),
             Verified_Key_ID => To_String (Verified_Key_ID),
             Activity_ID     => Message_String_Field (Message, "id"),
-            Status          => Published,
-            Hold_Seconds    =>
-              Inbound_Hold_Seconds (Config, To_String (Verified_Key_ID)));
+            Status          => Published);
       end if;
 
       if Durable_Input_Accepted (Published) then

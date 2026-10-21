@@ -592,7 +592,6 @@ procedure Stabbypossum is
          begin
             declare
                Swept_Blocks : Natural := 0;
-               Swept_Opaque : Natural := 0;
                --  Folder work belongs to the folder threads now.  What
                --  is left here is maintenance that is not a folder: the
                --  nightly sweeps and the feed poll.
@@ -615,16 +614,6 @@ procedure Stabbypossum is
                then
                   Swept_Blocks :=
                     Stabbypossum_Queue.Reconcile_Automatic_Blocks (Config);
-               end if;
-
-               if Stabbypossum_Sweep_Schedule.Is_Due
-                 (Stabbypossum_Storage.Seconds_Since_Instance_Sweep
-                    (Ada.Strings.Unbounded.To_String (Config.Basedir),
-                     Stabbypossum_Instance_Auto_Block.Opaque_Instance),
-                  Stabbypossum_Sweep_Schedule.Weekly)
-               then
-                  Swept_Opaque :=
-                    Stabbypossum_Queue.Reconcile_Opaque_Instances (Config);
                end if;
 
                --  What the timelines show has to open: every six hours
@@ -664,7 +653,7 @@ procedure Stabbypossum is
                --  ever stops running, nobody is ever readmitted, and
                --  that has to be visible from where the cycle is
                --  watched rather than only from inside the sweep.
-               if Swept_Blocks > 0 or else Swept_Opaque > 0 then
+               if Swept_Blocks > 0 then
                   Stabbypossum_Log.Debug_XULF
                     (Context => "app.queue-loop",
                      Event   => "instance-policy-sweep",
@@ -673,9 +662,8 @@ procedure Stabbypossum is
                      Line    => 1,
                      Site    => "xulf-3c9d7b21-8e64-4a05-b1f7-2d6a9e04c8b5",
                      Extra   =>
-                       Stabbypossum_Log.Field ("automatic", Swept_Blocks)
-                       & Stabbypossum_Log.Field ("opaque", Swept_Opaque),
-                     Required_Fields => "automatic,opaque");
+                       Stabbypossum_Log.Field ("automatic", Swept_Blocks),
+                     Required_Fields => "automatic");
                end if;
 
                if Ada.Calendar.Clock > Next_Purge then

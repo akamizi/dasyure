@@ -5782,10 +5782,6 @@ package body Stabbypossum_Storage is
          return True;
       end if;
 
-      if Is_Instance_Blocked (Config, Inbox) then
-         return True;
-      end if;
-
       return Write_Text_File (Path, Inbox);
    exception
       when others =>
