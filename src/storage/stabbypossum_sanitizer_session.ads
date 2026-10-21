@@ -81,6 +81,16 @@ package Stabbypossum_Sanitizer_Session is
       Now_Us : Stabbypossum_Spool_IO.V2.V2_Timestamp;
       Status : out Cycle_Status);
 
+   --  rate: a payload whose hour has come goes to ready when every
+   --  window it is counted in has room, waits for the hour one will,
+   --  or stops in terminal when its sender is blocked or it waited too
+   --  long.  One task calls this, so the counts have one writer.
+   procedure Rate_One
+     (State  : in out Session;
+      Config : Stabbypossum_Server_Config.Server_Config;
+      Now_Us : Stabbypossum_Spool_IO.V2.V2_Timestamp;
+      Status : out Cycle_Status);
+
 private
    subtype Text is Ada.Strings.Unbounded.Unbounded_String;
 

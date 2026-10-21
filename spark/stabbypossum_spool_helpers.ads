@@ -45,6 +45,12 @@ is
       --  has states, and a payload held back must be visible in the
       --  folder that says why, not mixed with feed polls due at dawn.
       V2_Tarpit,
+      --  The sender has a maximum: at most so many of its messages go on
+      --  per window, oldest first, and the others wait here for their
+      --  turn.  Nothing is thrown away for waiting.  Timed, because a
+      --  payload whose turn has not come is given the hour it may ask
+      --  again.
+      V2_Rate,
       V2_Ingress,
       V2_Validation,
       V2_Ready,
@@ -111,7 +117,8 @@ is
    --  payload arrives.  Its job has one condition and one move.
    function V2_Is_Timed (State : V2_Spool_State) return Boolean
    is
-     (State in V2_Tarpit | V2_Scheduling | V2_Deferred | V2_Stalled)
+     (State in V2_Tarpit | V2_Rate | V2_Scheduling | V2_Deferred
+               | V2_Stalled)
      with Global => null;
 
    type V2_Transition_Reason is
@@ -160,11 +167,22 @@ is
       V2_Recover_To_Ready,
       V2_Recover_To_Scheduling,
       V2_Startup_Invalid,
-      --  The sender is held back.  tmp routes here instead of to
-      --  ingress, and the tarpit's own job lets it through when the
-      --  hour comes.
-      V2_Route_Tarpit,
+      --  The sender is held back.  validation sends a cleaned payload
+      --  here instead of to ready, and the tarpit's own job sends it
+      --  back to validation when the hour comes, which asks again.
+      --  Tarpit_Elapsed is the older road, for a payload held raw
+      --  before it was cleaned: it goes to ingress.
+      V2_Validate_Tarpit,
+      V2_Tarpit_Revalidate,
       V2_Tarpit_Elapsed,
+      --  The sender has a maximum.  validation queues the payload in
+      --  rate; rate lets it go to ready when the window has room, gives
+      --  it a later hour when it has not, and stops it in terminal when
+      --  the maximum has become 0 while it waited.
+      V2_Validate_Rate,
+      V2_Rate_Released,
+      V2_Rate_Wait,
+      V2_Rate_Refused,
       --  The four timed folders each have one promotion, and it is the
       --  whole of what their job does: the clock, and nothing else.
       V2_Schedule_Due,
@@ -599,6 +617,7 @@ is
    V2_Layout : constant array (V2_Spool_State) of V2_State_Layout :=
      [V2_Tmp        => ("tmp             ",  3, V2_Flat),
       V2_Tarpit     => ("tarpit          ",  6, V2_Minute_Bucketed),
+      V2_Rate       => ("rate            ",  4, V2_Minute_Bucketed),
       V2_Ingress    => ("ingress         ",  7, V2_Flat),
       V2_Validation => ("validation      ", 10, V2_Flat),
       V2_Ready      => ("ready           ",  5, V2_Flat),

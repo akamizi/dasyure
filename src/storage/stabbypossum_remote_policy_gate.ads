@@ -1,0 +1,57 @@
+--  Where the remote policy table meets the spool.  validation asks what
+--  to do with a cleaned payload, and rate asks whether one of its
+--  payloads may go on.  The decisions themselves are proved in
+--  Stabbypossum_Remote_Policy; this reads the rows, the votes and the
+--  counts they are taken on.
+--
+--  Which rows apply:
+--
+--    from a peer, as it arrived   the row on its instance, the
+--                                 Bayesian score, the unanswered
+--                                 follow, and the reader's row on the
+--                                 sender when it came to one inbox
+--    a copy for one reader        that reader's row on the sender
+--    ours, going out              the row on the target's instance and
+--                                 the author's row on the target, for
+--                                 latency only
+--
+--  The instance is asked once, on the payload as it arrived: the copies
+--  made from it for each reader have already waited for it.
+with Stabbypossum_JSON;
+with Stabbypossum_Remote_Policy;
+with Stabbypossum_Server_Config;
+with Stabbypossum_Spool_Envelope_Helpers;
+
+package Stabbypossum_Remote_Policy_Gate is
+
+   type Verdict is record
+      Action   : Stabbypossum_Remote_Policy.Gate_Action :=
+        Stabbypossum_Remote_Policy.Pass;
+      --  For Hold: the hour to ask again, in microseconds.
+      Until_Us : Long_Long_Integer := 0;
+   end record;
+
+   function At_Validation
+     (Config     : Stabbypossum_Server_Config.Server_Config;
+      Kind       : Stabbypossum_Spool_Envelope_Helpers.Job_Kind;
+      Source     : Stabbypossum_Spool_Envelope_Helpers.Envelope_Source;
+      UID        : String;
+      Key_ID     : String;
+      Data       : Stabbypossum_JSON.Value;
+      Created_Us : Long_Long_Integer;
+      Now_Us     : Long_Long_Integer) return Verdict;
+
+   --  Pass means it goes now, and it has been counted.  Only the rate
+   --  worker calls this, and it is one task: the counts have one
+   --  writer.
+   function At_Rate
+     (Config     : Stabbypossum_Server_Config.Server_Config;
+      Kind       : Stabbypossum_Spool_Envelope_Helpers.Job_Kind;
+      Source     : Stabbypossum_Spool_Envelope_Helpers.Envelope_Source;
+      UID        : String;
+      Key_ID     : String;
+      Data       : Stabbypossum_JSON.Value;
+      Created_Us : Long_Long_Integer;
+      Now_Us     : Long_Long_Integer) return Verdict;
+
+end Stabbypossum_Remote_Policy_Gate;

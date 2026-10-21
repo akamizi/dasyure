@@ -1249,6 +1249,7 @@ procedure Stabbypossum is
          --  this is the only thread that reads it.
          task Tmp_Worker;
          task Tarpit_Worker;
+         task Rate_Worker;
          task Scheduling_Worker;
          task Deferred_Worker;
          task Stalled_Worker;
@@ -1373,6 +1374,55 @@ procedure Stabbypossum is
                Stabbypossum_Spool_Helpers.V2_Tarpit_Elapsed,
                "spool.tarpit");
          end Tarpit_Worker;
+
+         --  rate -> Rate_Worker.  One thread, so the counts it keeps
+         --  have one writer.
+         task body Rate_Worker is
+            use type Stabbypossum_Sanitizer_Session.Cycle_Status;
+            State : Stabbypossum_Sanitizer_Session.Session;
+            Cycle_Status : Stabbypossum_Sanitizer_Session.Cycle_Status;
+            Idle_Sleep : Duration := 0.1;
+         begin
+            Open_Session (Config, State);
+            loop
+               begin
+                  Stabbypossum_Sanitizer_Session.Rate_One
+                    (State, Config,
+                     Stabbypossum_Durable_Spool.V2.Current_Unix_Microseconds,
+                     Cycle_Status);
+                  if Cycle_Status =
+                    Stabbypossum_Sanitizer_Session.Sanitizer_Partition_Invalid
+                  then
+                     delay 1.0;
+                  elsif Cycle_Status =
+                    Stabbypossum_Sanitizer_Session.Sanitizer_Idle
+                  then
+                     Stabbypossum_Spool_Wakeup.Wait
+                       (Stabbypossum_Spool_Helpers.V2_Rate, Idle_Sleep);
+                     Idle_Sleep := Duration'Min (1.0, Idle_Sleep * 2);
+                  else
+                     Idle_Sleep := 0.1;
+                  end if;
+               exception
+                  when Error : others =>
+                     Stabbypossum_Log.Error_XULF
+                       (Context => "spool.rate",
+                        Event   => "cycle-failed",
+                        Reason  => "exception",
+                        File    => "src/app/stabbypossum.adb",
+                        Line    => 1,
+                        Site    => "xulf-7f2b5d93-0a46-4e1c-9b38-6d4e2a1f8c07",
+                        Extra   =>
+                          Stabbypossum_Log.Field ("action", "rate")
+                          & Stabbypossum_Log.Field
+                            ("exception",
+                             Ada.Exceptions.Exception_Name (Error))
+                          & Stabbypossum_Log.Field ("retry", "true"),
+                        Required_Fields => "action,exception,retry");
+                     delay 1.0;
+               end;
+            end loop;
+         end Rate_Worker;
 
          task body Scheduling_Worker is
          begin
@@ -1734,7 +1784,8 @@ procedure Stabbypossum is
                   abort Ingress_Worker;
                   abort Validation_Worker;
                   abort Tmp_Worker;
-         abort Tarpit_Worker;
+                  abort Tarpit_Worker;
+                  abort Rate_Worker;
                   abort Scheduling_Worker;
                   abort Deferred_Worker;
                   abort Stalled_Worker;
@@ -1774,6 +1825,7 @@ procedure Stabbypossum is
          abort Validation_Worker;
          abort Tmp_Worker;
          abort Tarpit_Worker;
+         abort Rate_Worker;
          abort Scheduling_Worker;
          abort Deferred_Worker;
          abort Stalled_Worker;
@@ -1786,7 +1838,8 @@ procedure Stabbypossum is
             abort Ingress_Worker;
             abort Validation_Worker;
             abort Tmp_Worker;
-         abort Tarpit_Worker;
+            abort Tarpit_Worker;
+            abort Rate_Worker;
             abort Scheduling_Worker;
             abort Deferred_Worker;
             abort Stalled_Worker;

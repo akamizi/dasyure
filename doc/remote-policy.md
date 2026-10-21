@@ -22,7 +22,7 @@ The social graph is exempt from it. Follow, Undo Follow, Accept and
 Reject pass at once, in both directions.
 
 **Maximum** works one way only, from them to us. A message over the
-maximum goes to terminal.
+maximum waits in a queue for its turn; see below.
 
 The maximum is one number and one period: hour, day, week or month.
 
@@ -146,10 +146,23 @@ the failure is logged at ERR. The next pass tries again.
 
 ## Counting and timing
 
-The maximum counts over a sliding window ending now: the last hour,
-24 hours, 7 days or 30 days.
+What comes from someone with a row goes through two queues, both
+folders of the spool:
 
-Latency counts from the moment the message enters the spool.
+1. **tarpit**: the message waits the latency, counted from the moment
+   it entered the spool;
+2. **rate**: from here at most the maximum leaves per window, per
+   sender, oldest first. The others wait their turn; nothing is thrown
+   away. The window slides and ends now: the last hour, 24 hours,
+   7 days or 30 days.
+
+A maximum of 0 is the exception: nothing passes, and the message goes
+straight to terminal.
+
+The queues have no limit of their own.
+
+The social graph (Follow, Undo Follow, Accept, Reject) skips both
+queues, but not a maximum of 0: from a blocked account nothing passes.
 
 ## The unanswered follow
 

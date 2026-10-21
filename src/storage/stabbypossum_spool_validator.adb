@@ -4,6 +4,8 @@ with Stabbypossum_Instance_Policy_Helpers;
 with Stabbypossum_JSON;
 with Stabbypossum_Log;
 with Stabbypossum_Queue_Common;
+with Stabbypossum_Remote_Policy;
+with Stabbypossum_Remote_Policy_Gate;
 with Stabbypossum_Spool_Envelope.V2;
 with Stabbypossum_Spool_Envelope_Helpers;
 with Stabbypossum_Spool_Helpers;
@@ -16,6 +18,7 @@ package body Stabbypossum_Spool_Validator is
    use type Envelope.Envelope_Status;
    use type Stabbypossum_Spool_Envelope_Helpers.Job_Kind;
    use type Stabbypossum_Instance_Policy_Helpers.Opaque_Activity_Action;
+   use type Stabbypossum_Remote_Policy.Gate_Action;
 
    function String_Field
      (Object : Stabbypossum_JSON.Value; Name : String; Default : String := "")
@@ -168,6 +171,8 @@ package body Stabbypossum_Spool_Validator is
            & Stabbypossum_Log.Field ("activity-type", String_Field (Message, "type"))
            & Stabbypossum_Log.Field ("activity-id", String_Field (Message, "id"));
          Manual_Nuke, Auto_Nuke, Opaque_Reject : Boolean := False;
+         --  The remote policy table, asked of a cleaned payload only.
+         Policy    : Stabbypossum_Remote_Policy_Gate.Verdict;
          Data_Copy : Stabbypossum_JSON.Value := Data;
          Payload   : Unbounded_String;
          Encoded   : Envelope.Envelope_Status;
@@ -343,6 +348,28 @@ package body Stabbypossum_Spool_Validator is
             end;
          end if;
 
+         --  6. the remote policy table: a maximum of 0 stops it, a
+         --  latency holds it in tarpit, a maximum queues it in rate.
+         --  Asked only of a cleaned payload: a raw one comes back here
+         --  once ingress has cleaned it.
+         if not Rejected and then Status = Envelope.Envelope_OK
+           and then not Raw_Form
+         then
+            Policy := Stabbypossum_Remote_Policy_Gate.At_Validation
+              (Config     => Config,
+               Kind       => Envelope.Kind (Decoded),
+               Source     => Envelope.Source (Decoded),
+               UID        => Envelope.UID (Decoded),
+               Key_ID     => Envelope.Verified_Key_ID (Decoded),
+               Data       => Data,
+               Created_Us => Long_Long_Integer (Envelope.Created_Us (Decoded)),
+               Now_Us     => Long_Long_Integer (Now_Us));
+            if Policy.Action = Stabbypossum_Remote_Policy.Stop then
+               Reason := To_Unbounded_String ("remote-policy-block");
+               Rejected := True;
+            end if;
+         end if;
+
          Stabbypossum_JSON.Set_Field (Verdict, "schema", Integer'(1));
          Stabbypossum_JSON.Set_Field (Verdict, "verdict", (if Rejected then "rejected" else "passed"));
          Stabbypossum_JSON.Set_Field (Verdict, "reason", To_String (Reason));
@@ -399,19 +426,31 @@ package body Stabbypossum_Spool_Validator is
               Envelope.Form (Decoded) =
                 Stabbypossum_Spool_Envelope_Helpers.Acquired_Form;
             Later : constant Boolean := Envelope.Due_Us (Decoded) > Now_Us;
+            Held : constant Boolean :=
+              Policy.Action = Stabbypossum_Remote_Policy.Hold;
+            Queued : constant Boolean :=
+              Policy.Action = Stabbypossum_Remote_Policy.Queue_For_Rate;
             Target : constant Stabbypossum_Spool_Helpers.V2_Spool_State :=
               (if Rejected then Stabbypossum_Spool_Helpers.V2_Terminal
                elsif Raw then Stabbypossum_Spool_Helpers.V2_Ingress
+               elsif Held then Stabbypossum_Spool_Helpers.V2_Tarpit
+               elsif Queued then Stabbypossum_Spool_Helpers.V2_Rate
                elsif Later then Stabbypossum_Spool_Helpers.V2_Scheduling
                else Stabbypossum_Spool_Helpers.V2_Ready);
             Why : constant Stabbypossum_Spool_Helpers.V2_Transition_Reason :=
               (if Rejected then Stabbypossum_Spool_Helpers.V2_Validate_Invalid
                elsif Raw then Stabbypossum_Spool_Helpers.V2_Sanitize_Validation
+               elsif Held then Stabbypossum_Spool_Helpers.V2_Validate_Tarpit
+               elsif Queued then Stabbypossum_Spool_Helpers.V2_Validate_Rate
                elsif Later then Stabbypossum_Spool_Helpers.V2_Validate_Scheduled
                else Stabbypossum_Spool_Helpers.V2_Validate_Passed);
+            Due : constant IO.V2_Timestamp :=
+              (if Rejected or else Raw then IO.Due_Us (Job)
+               elsif Held then IO.V2_Timestamp (Policy.Until_Us)
+               elsif Queued then Now_Us
+               else IO.Due_Us (Job));
          begin
-            IO.Move_Claimed
-              (Partition, Job, Target, Why, IO.Due_Us (Job), Move);
+            IO.Move_Claimed (Partition, Job, Target, Why, Due, Move);
          end;
          if Move /= IO.Transition_Succeeded then
             Log (False, "move-failed", Common);

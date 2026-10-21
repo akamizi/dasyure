@@ -23,4 +23,37 @@ is
       return Received >= Rule.Maximum;
    end Over_Maximum;
 
+   function At_Validation
+     (Inbound : Boolean;
+      Rule    : Limit;
+      Social  : Boolean;
+      Waited  : Natural) return Gate_Action is
+   begin
+      if Inbound and then Is_Block (Rule) then
+         return Stop;
+      elsif Social then
+         return Pass;
+      elsif Waited < Rule.Latency then
+         return Hold;
+      elsif Inbound and then Rule.Maximum < Max_Count then
+         return Queue_For_Rate;
+      end if;
+      return Pass;
+   end At_Validation;
+
+   function At_Rate
+     (Rule   : Limit;
+      Waited : Natural;
+      Over   : Boolean) return Gate_Action is
+   begin
+      if Is_Block (Rule) then
+         return Stop;
+      elsif Waited >= Rule.Latency + Max_Rate_Wait_Seconds then
+         return Stop;
+      elsif Over then
+         return Hold;
+      end if;
+      return Pass;
+   end At_Rate;
+
 end Stabbypossum_Remote_Policy;

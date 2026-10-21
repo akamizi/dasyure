@@ -801,17 +801,89 @@ def unanswered_follow(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     held = []
     while time.monotonic() < deadline and not held:
         held = []
-        for f in (xeno.data / "spool").glob("*/tarpit/**/*.json"):
-            try:
-                raw = json.loads(f.read_text()).get("raw", {}).get("body_base64", "")
-            except ValueError:
-                continue
-            if tag in base64.b64decode(raw).decode("utf-8", "replace"):
-                held.append(f)
+        held = spool_files_with(xeno, "tarpit", tag)
         time.sleep(0.5)
     if not held:
         raise AssertionError("what ghost sent did not wait in the tarpit")
     os.utime(sent, None)
+
+
+def spool_files_with(xeno: Stabbypossum, state: str, tag: str) -> list:
+    """The payloads in one spool folder that carry tag, cleaned or raw."""
+    found = []
+    for f in (xeno.data / "spool").glob(f"*/{state}/**/*.json"):
+        try:
+            text = f.read_text()
+            raw = json.loads(text).get("raw", {}).get("body_base64", "")
+        except ValueError:
+            continue
+        if tag in text or tag in base64.b64decode(raw).decode("utf-8", "replace"):
+            found.append(f)
+    return found
+
+
+def policy_row(xeno: Stabbypossum, actor: str, row: dict) -> None:
+    """A row of the user's remote policy table, written as the page will."""
+    table = xeno.data / "user" / UID / "policy"
+    table.mkdir(parents=True, exist_ok=True)
+    item = {"schema": 1, "target": actor, "origin": "hand", "resurrected": False,
+            "created": int(time.time()), "changed": int(time.time())}
+    item.update(row)
+    (table / (hashlib.md5(actor.encode()).hexdigest() + ".json")).write_text(json.dumps(item))
+
+
+def remote_policy(xeno: Stabbypossum, stub: PeerStub) -> None:
+    """A maximum of one a day lets the first message through and queues
+    the second in rate; a block from a client stops what comes in
+    terminal, without refusing it at the door."""
+    stub.add_actor("flooder")
+    stub.add_actor("blocked")
+    flooder = stub.actor_id("flooder")
+    blocked = stub.actor_id("blocked")
+    policy_row(xeno, flooder, {"reason": "spam", "latency": 0, "maximum": 1, "period": "day"})
+    policy_row(xeno, blocked, {"reason": "client block"})
+
+    # Written to the user, so it is the user's: a row on a sender is the
+    # reader's own and holds only for what comes to that reader.
+    inbox = f"{xeno.actor}/inbox"
+
+    def direct(name: str, text: str, ident: str) -> dict:
+        note = stub.note(name, text, ident=ident)
+        note["to"] = [xeno.actor]
+        note["cc"] = []
+        note["tag"] = [{"type": "Mention", "href": xeno.actor}]
+        return stub.activity(name, "Create", note, ident=f"{ident}-create", to=[xeno.actor], cc=[])
+
+    tag = f"rate-{time.time_ns()}"
+    for n in (1, 2):
+        code, _ = stub.deliver("flooder", inbox, direct("flooder", f"flood {tag}-{n}", f"{tag}-{n}"))
+        if code not in (200, 202):
+            raise AssertionError(f"flooder delivery {n}: {code}")
+        # One after the other, so the first is counted before the second asks.
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and n == 1 and spool_files_with(xeno, "rate", f"{tag}-1"):
+            time.sleep(0.5)
+        time.sleep(2)
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not spool_files_with(xeno, "rate", f"{tag}-2"):
+        time.sleep(0.5)
+    if not spool_files_with(xeno, "rate", f"{tag}-2"):
+        raise AssertionError("the second message of a one-a-day sender did not wait in rate")
+    if spool_files_with(xeno, "rate", f"{tag}-1"):
+        raise AssertionError("the first message of a one-a-day sender is still in rate")
+
+    btag = f"blocked-{time.time_ns()}"
+    code, _ = stub.deliver("blocked", inbox, direct("blocked", f"stopped {btag}", btag))
+    if code not in (200, 202):
+        raise AssertionError(f"a blocked sender was refused at the door: {code}")
+    deadline = time.monotonic() + 30
+    stopped = []
+    while time.monotonic() < deadline and not stopped:
+        stopped = [f for f in spool_files_with(xeno, "terminal", btag)
+                   if "remote-policy-block" in f.read_text()]
+        time.sleep(0.5)
+    if not stopped:
+        raise AssertionError("what a blocked sender sent did not stop in terminal")
 
 
 def graph_repair(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
@@ -2374,6 +2446,8 @@ def main() -> int:
 
             unanswered_follow(xeno, stub, cookie)
             phase("a follow unanswered for three days puts the account in the tarpit")
+            remote_policy(xeno, stub)
+            phase("a sender over its maximum waits in rate; a blocked one stops in terminal")
             graph_repair(xeno, stub, cookie)
             phase("a follow lost on our side is asked again; an unfollow stays")
 

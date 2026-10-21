@@ -617,6 +617,7 @@ is
            --  judgement is not its to make.
            | V2_Sanitize_Validation => V2_Validation,
         when V2_Validate_Passed
+           | V2_Rate_Released
            | V2_Recover_To_Ready => V2_Ready,
         when V2_Import_Legacy_Deferred
            | V2_Validate_Scheduled
@@ -626,7 +627,10 @@ is
         when V2_Publish_Untrusted
            | V2_Tarpit_Elapsed
            | V2_Recover_To_Ingress => V2_Ingress,
-        when V2_Route_Tarpit => V2_Tarpit,
+        when V2_Validate_Tarpit => V2_Tarpit,
+        when V2_Tarpit_Revalidate => V2_Validation,
+        when V2_Validate_Rate
+           | V2_Rate_Wait => V2_Rate,
         when V2_Schedule_Due => V2_Ready,
         when V2_Dispatch_Remote
            | V2_Deferred_Due => V2_Egress,
@@ -644,6 +648,7 @@ is
            | V2_Work_Exhausted
            | V2_Work_Invalid
            | V2_Startup_Invalid
+           | V2_Rate_Refused
            | V2_Invalid => V2_Terminal);
 
    function V2_Can_Leave
@@ -661,11 +666,14 @@ is
            | V2_Recover_To_Ingress
            | V2_Recover_To_Validation
            | V2_Recover_To_Ready
-           | V2_Recover_To_Scheduling
-           | V2_Route_Tarpit => From_State = V2_Tmp,
+           | V2_Recover_To_Scheduling => From_State = V2_Tmp,
         --  The four timed folders: one promotion each, and that
         --  promotion is the whole of what their job does.
-        when V2_Tarpit_Elapsed  => From_State = V2_Tarpit,
+        when V2_Tarpit_Elapsed
+           | V2_Tarpit_Revalidate => From_State = V2_Tarpit,
+        when V2_Rate_Released
+           | V2_Rate_Wait
+           | V2_Rate_Refused => From_State = V2_Rate,
         when V2_Schedule_Due    => From_State = V2_Scheduling,
         when V2_Deferred_Due
            | V2_Deferred_Work_Due => From_State = V2_Deferred,
@@ -680,13 +688,16 @@ is
         --  payloads can say this, and it always leads to terminal: a
         --  judgement may stop a payload, never destroy it.
         when V2_Invalid =>
-          From_State in V2_Tmp | V2_Tarpit | V2_Ingress | V2_Validation
+          From_State in V2_Tmp | V2_Tarpit | V2_Rate | V2_Ingress
+                        | V2_Validation
                         | V2_Ready | V2_Scheduling
                         | V2_Egress | V2_Local
                         | V2_Deferred | V2_Stalled,
         when V2_Sanitize_Validation => From_State = V2_Ingress,
         when V2_Validate_Passed
            | V2_Validate_Scheduled
+           | V2_Validate_Tarpit
+           | V2_Validate_Rate
            | V2_Validate_Invalid => From_State = V2_Validation,
         --  Routing to a door is not a decision -- the kind of job is in
         --  the envelope from the moment the control is published -- so

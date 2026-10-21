@@ -79,4 +79,56 @@ is
        Global => null,
        Post => Over_Maximum'Result = (Received >= Rule.Maximum);
 
+   --  Follow, Undo of a Follow, Accept, Reject: the social graph waits
+   --  in no queue, in either direction.
+   function Is_Social_Graph
+     (Activity_Type, Object_Type : String) return Boolean
+   is
+     (Activity_Type = "Follow"
+      or else Activity_Type = "Accept"
+      or else Activity_Type = "Reject"
+      or else (Activity_Type = "Undo" and then Object_Type = "Follow"));
+
+   type Gate_Action is (Pass, Hold, Queue_For_Rate, Stop);
+
+   --  What validation does with a cleaned payload.  Waited is how long
+   --  it has been in the spool.  The maximum counts only for what comes
+   --  to us, and a maximum of 0 lets nothing of theirs through, the
+   --  social graph included.  Nothing else is stopped: it waits.
+   function At_Validation
+     (Inbound : Boolean;
+      Rule    : Limit;
+      Social  : Boolean;
+      Waited  : Natural) return Gate_Action
+     with
+       Global => null,
+       Post =>
+         At_Validation'Result =
+           (if Inbound and then Is_Block (Rule) then Stop
+            elsif Social then Pass
+            elsif Waited < Rule.Latency then Hold
+            elsif Inbound and then Rule.Maximum < Max_Count
+            then Queue_For_Rate
+            else Pass);
+
+   --  How long a payload may wait in rate once its latency is over.
+   --  Past this it has expired: the risk of sending more than the
+   --  maximum, and it goes to terminal.
+   Max_Rate_Wait_Seconds : constant := Max_Latency_Seconds;
+
+   --  What rate does with a payload whose hour has come.  Over is true
+   --  when any rule on it has no room left in its window.
+   function At_Rate
+     (Rule   : Limit;
+      Waited : Natural;
+      Over   : Boolean) return Gate_Action
+     with
+       Global => null,
+       Post =>
+         At_Rate'Result =
+           (if Is_Block (Rule) then Stop
+            elsif Waited >= Rule.Latency + Max_Rate_Wait_Seconds then Stop
+            elsif Over then Hold
+            else Pass);
+
 end Stabbypossum_Remote_Policy;

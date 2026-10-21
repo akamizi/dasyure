@@ -3099,8 +3099,8 @@ package body Stabbypossum_Spool_IO.V2 is
    end Concurrent_Test;
 
    --  A step that gives a payload a new hour moves it to that minute's
-   --  bucket and leaves the envelope as it was: the tarpit holds a
-   --  payload due now until an hour later.  When that hour comes the
+   --  bucket and leaves the envelope as it was: rate holds a payload
+   --  due now until an hour later.  When that hour comes the
    --  folder's thread takes it -- it is not stopped for its envelope
    --  naming another minute.
    function Bucket_Due_Test (Base : String) return Boolean is
@@ -3140,21 +3140,25 @@ package body Stabbypossum_Spool_IO.V2 is
          Status                => Encoded);
       if Encoded /= Stabbypossum_Spool_Envelope.V2.Envelope_OK
         or else not Publish
-          (Handle, ID, Due, Stabbypossum_Spool_Helpers.V2_Tarpit,
-           Stabbypossum_Spool_Helpers.V2_Route_Tarpit, To_String (Payload), Job)
+          (Handle, ID, Due, Stabbypossum_Spool_Helpers.V2_Validation,
+           Stabbypossum_Spool_Helpers.V2_Publish_Trusted_Ready,
+           To_String (Payload), Job)
         or else not Move
-          (Handle, Job, Stabbypossum_Spool_Helpers.V2_Tarpit,
-           Stabbypossum_Spool_Helpers.V2_Route_Tarpit, Held)
+          (Handle, Job, Stabbypossum_Spool_Helpers.V2_Validation,
+           Stabbypossum_Spool_Helpers.V2_Publish_Trusted_Ready, Due)
+        or else not Move
+          (Handle, Job, Stabbypossum_Spool_Helpers.V2_Rate,
+           Stabbypossum_Spool_Helpers.V2_Validate_Rate, Held)
       then
          return False;
       end if;
 
-      Claim (Handle, Stabbypossum_Spool_Helpers.V2_Tarpit, Held + 1_000_000,
+      Claim (Handle, Stabbypossum_Spool_Helpers.V2_Rate, Held + 1_000_000,
              Claim_Result, Job);
       return Claim_Result = Control_Claimed
         and then Queue_ID (Job) = ID
         and then Stabbypossum_FS.Exists
-          (Queue_Path (Handle, Stabbypossum_Spool_Helpers.V2_Tarpit, ID, Held));
+          (Queue_Path (Handle, Stabbypossum_Spool_Helpers.V2_Rate, ID, Held));
    exception
       when others =>
          return False;

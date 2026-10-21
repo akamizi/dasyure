@@ -9,12 +9,8 @@ with Stabbypossum_Log;
 with Stabbypossum_Spool_Helpers;
 with Stabbypossum_Spool_Envelope.V2;
 with Stabbypossum_Spool_Envelope_Helpers;
-with Stabbypossum_Account_Tarpit;
-with Stabbypossum_Instance_Auto_Block;
-with Stabbypossum_Instance_Reputation;
-with Stabbypossum_Tarpit_Policy;
-with Stabbypossum_Webfinger_Alias_Helpers;
-with Stabbypossum_Storage;
+with Stabbypossum_Remote_Policy;
+with Stabbypossum_Remote_Policy_Gate;
 
 package body Stabbypossum_Sanitizer_Session is
    package IO renames Stabbypossum_Spool_IO.V2;
@@ -294,7 +290,27 @@ package body Stabbypossum_Sanitizer_Session is
                --  envelope; one that does not decode keeps the old
                --  road, and egress quarantines it.
                Work : Boolean := False;
+               --  tarpit holds two kinds too: a payload held after
+               --  validation, clean, which goes back there to be asked
+               --  again, and one an older release held raw at tmp,
+               --  which still has to be cleaned.
+               Clean : Boolean := False;
             begin
+               if Folder = Stabbypossum_Spool_Helpers.V2_Tarpit then
+                  declare
+                     use type Stabbypossum_Spool_Envelope_Helpers.Envelope_Form;
+                     Envelope : Stabbypossum_Spool_Envelope.V2.Decoded_Envelope;
+                     Decoded  : Stabbypossum_Spool_Envelope.V2.Envelope_Status;
+                  begin
+                     Stabbypossum_Spool_Envelope.V2.Decode
+                       (IO.Payload (Job), Folder, IO.Queue_ID (Job),
+                        Envelope, Decoded);
+                     Clean :=
+                       Decoded = Stabbypossum_Spool_Envelope.V2.Envelope_OK
+                       and then Stabbypossum_Spool_Envelope.V2.Form (Envelope)
+                         = Stabbypossum_Spool_Envelope_Helpers.Canonical_Form;
+                  end;
+               end if;
                if Folder = Stabbypossum_Spool_Helpers.V2_Deferred then
                   declare
                      Envelope : Stabbypossum_Spool_Envelope.V2.Decoded_Envelope;
@@ -314,9 +330,12 @@ package body Stabbypossum_Sanitizer_Session is
                IO.Move_Claimed
                  (Partition, Job,
                   (if Work then Stabbypossum_Spool_Helpers.V2_Ready
+                   elsif Clean then Stabbypossum_Spool_Helpers.V2_Validation
                    else Target),
                   (if Work
                    then Stabbypossum_Spool_Helpers.V2_Deferred_Work_Due
+                   elsif Clean
+                   then Stabbypossum_Spool_Helpers.V2_Tarpit_Revalidate
                    else Reason),
                   0, Move);
                if Move /= IO.Transition_Succeeded then
@@ -393,62 +412,169 @@ package body Stabbypossum_Sanitizer_Session is
          Status := Sanitizer_Partition_Invalid;
    end Promote_One;
 
+   procedure Rate_One
+     (State  : in out Session;
+      Config : Stabbypossum_Server_Config.Server_Config;
+      Now_Us : IO.V2_Timestamp;
+      Status : out Cycle_Status)
+   is
+      use type IO.Transition_Status;
+      use type Stabbypossum_Spool_Envelope.V2.Envelope_Status;
+      use type Stabbypossum_Remote_Policy.Gate_Action;
+      Claim : IO.Claim_Status;
+      Move  : IO.Transition_Status;
+      Job   : IO.Physical_Job;
+
+      procedure Visit
+        (Partition : in out IO.Partition_Handle;
+         Outcome   : out Visit_Result) is
+      begin
+         Outcome := Visit_Idle;
+         IO.Claim
+           (Partition, Stabbypossum_Spool_Helpers.V2_Rate, Now_Us,
+            Claim, Job);
+         if Claim = IO.Control_Claimed then
+            begin
+               declare
+                  Envelope : Stabbypossum_Spool_Envelope.V2.Decoded_Envelope;
+                  Decoded  : Stabbypossum_Spool_Envelope.V2.Envelope_Status;
+                  Reason   : Stabbypossum_Spool_Helpers.V2_Transition_Reason;
+                  Due      : IO.V2_Timestamp := 0;
+               begin
+                  Stabbypossum_Spool_Envelope.V2.Decode
+                    (IO.Payload (Job), Stabbypossum_Spool_Helpers.V2_Rate,
+                     IO.Queue_ID (Job), Envelope, Decoded);
+                  if Decoded /= Stabbypossum_Spool_Envelope.V2.Envelope_OK
+                  then
+                     Reason := Stabbypossum_Spool_Helpers.V2_Invalid;
+                  else
+                     declare
+                        Verdict : constant
+                          Stabbypossum_Remote_Policy_Gate.Verdict :=
+                            Stabbypossum_Remote_Policy_Gate.At_Rate
+                              (Config     => Config,
+                               Kind       =>
+                                 Stabbypossum_Spool_Envelope.V2.Kind
+                                   (Envelope),
+                               Source     =>
+                                 Stabbypossum_Spool_Envelope.V2.Source
+                                   (Envelope),
+                               UID        =>
+                                 Stabbypossum_Spool_Envelope.V2.UID
+                                   (Envelope),
+                               Key_ID     =>
+                                 Stabbypossum_Spool_Envelope.V2
+                                   .Verified_Key_ID (Envelope),
+                               Data       =>
+                                 Stabbypossum_Spool_Envelope.V2.Data
+                                   (Envelope),
+                               Created_Us => Long_Long_Integer
+                                 (Stabbypossum_Spool_Envelope.V2.Created_Us
+                                    (Envelope)),
+                               Now_Us     => Long_Long_Integer (Now_Us));
+                     begin
+                        case Verdict.Action is
+                           when Stabbypossum_Remote_Policy.Pass
+                              | Stabbypossum_Remote_Policy.Queue_For_Rate =>
+                              Reason :=
+                                Stabbypossum_Spool_Helpers.V2_Rate_Released;
+                           when Stabbypossum_Remote_Policy.Hold =>
+                              Reason :=
+                                Stabbypossum_Spool_Helpers.V2_Rate_Wait;
+                              Due := IO.V2_Timestamp (Verdict.Until_Us);
+                           when Stabbypossum_Remote_Policy.Stop =>
+                              Reason :=
+                                Stabbypossum_Spool_Helpers.V2_Rate_Refused;
+                              Stabbypossum_Log.Info_XULF
+                                (Context => "spool.rate",
+                                 Event   => "stopped",
+                                 Reason  => "blocked-or-expired",
+                                 File    =>
+                                   "src/storage/stabbypossum_sanitizer_session.adb",
+                                 Line    => 1,
+                                 Site    =>
+                                   "xulf-6a1f3e08-4c27-4b9d-a5e3-0d8b7c2f9e14",
+                                 Extra   =>
+                                   Stabbypossum_Log.Field
+                                     ("queue-id", IO.Queue_ID (Job))
+                                   & Stabbypossum_Log.Field
+                                     ("key-id",
+                                      Stabbypossum_Spool_Envelope.V2
+                                        .Verified_Key_ID (Envelope))
+                                   & Stabbypossum_Log.Field ("retry", "false"),
+                                 Required_Fields => "queue-id,key-id,retry");
+                        end case;
+                     end;
+                  end if;
+                  IO.Move_Claimed
+                    (Partition, Job,
+                     Stabbypossum_Spool_Helpers.V2_Next_State (Reason),
+                     Reason, Due, Move);
+                  if Move /= IO.Transition_Succeeded then
+                     IO.Abandon (Partition, Job);
+                     Stabbypossum_Log.Error_XULF
+                       (Context => "spool.rate",
+                        Event   => "move-failed",
+                        Reason  => IO.Transition_Status'Image (Move),
+                        File    =>
+                          "src/storage/stabbypossum_sanitizer_session.adb",
+                        Line    => 1,
+                        Site    => "xulf-3c9e7b25-1d64-4f80-b2a7-5e0f4d1c8a93",
+                        Extra   =>
+                          Stabbypossum_Log.Field
+                            ("target",
+                             Stabbypossum_Spool_Helpers
+                               .V2_State_Directory_Name
+                                 (Stabbypossum_Spool_Helpers.V2_Next_State
+                                    (Reason)))
+                          & Stabbypossum_Log.Field
+                            ("queue-id", IO.Queue_ID (Job))
+                          & Stabbypossum_Log.Field ("retry", "true"),
+                        Required_Fields => "target,queue-id,retry");
+                  end if;
+               end;
+            exception
+               when Error : others =>
+                  IO.Abandon (Partition, Job);
+                  Stabbypossum_Log.Error_XULF
+                    (Context => "spool.rate",
+                     Event   => "claim-abandoned",
+                     Reason  => "exception",
+                     File    =>
+                       "src/storage/stabbypossum_sanitizer_session.adb",
+                     Line    => 1,
+                     Site    => "xulf-9d4b2a61-7e35-4c18-8f06-b1a3c5e7d240",
+                     Extra   =>
+                       Stabbypossum_Log.Field ("queue-id", IO.Queue_ID (Job))
+                       & Stabbypossum_Log.Field
+                         ("exception", Ada.Exceptions.Exception_Name (Error))
+                       & Stabbypossum_Log.Field ("retry", "true"),
+                     Required_Fields => "queue-id,exception,retry");
+            end;
+            if IO.Is_Claimed (Job) then
+               IO.Abandon (Partition, Job);
+            end if;
+            Outcome := Visit_Processed;
+         elsif Claim = IO.Claim_IO_Failure then
+            Outcome := Visit_Failed;
+         end if;
+      end Visit;
+
+      procedure Pass is new Round (Visit);
+   begin
+      Pass (State, Status);
+   exception
+      when others =>
+         Status := Sanitizer_Partition_Invalid;
+   end Rate_One;
+
    procedure Route_One
      (State  : in out Session;
       Config : Stabbypossum_Server_Config.Server_Config;
       Now_Us : IO.V2_Timestamp;
       Status : out Cycle_Status)
    is
-      --  How long this sender's instance is held back, in seconds.
-      --  Zero means not held.
-      --
-      --  The tarpit is a delay and not a refusal, which is the whole
-      --  point of it: the payload still arrives, late, so whoever votes
-      --  keeps seeing what they are voting on.  A block would cut that
-      --  and leave the standing frozen at whatever it was.
-      --
-      --    opaque instance     what the policy says, flat
-      --    bad reputation      what the Bayesian says
-      --
-      --  Both come from Stabbypossum_Tarpit_Policy.  The forty-eight hours
-      --  were written out here as a literal once, next to the constant
-      --  in the policy that already said it.
-      function Tarpit_Delay (Key_ID : String) return Natural is
-         Base : constant String :=
-           Ada.Strings.Unbounded.To_String (Config.Basedir);
-         Host : constant String :=
-           Stabbypossum_Webfinger_Alias_Helpers.Host (Key_ID);
-         --  The account's own hold, if it left a follow of ours
-         --  unanswered; it does not depend on what is known of its host.
-         Account_Hold : constant Natural :=
-           Stabbypossum_Account_Tarpit.Remaining_Seconds (Base, Key_ID);
-      begin
-         if Host = "" then
-            return Account_Hold;
-         end if;
-         declare
-            Opaque : constant Boolean :=
-              Stabbypossum_Instance_Auto_Block.Is_Opaque (Base, Host);
-            Standing : constant Stabbypossum_Tarpit_Policy.Sender_Standing :=
-              Stabbypossum_Instance_Reputation.Standing
-                (Base, Host,
-                 Stabbypossum_Storage.Local_User_Count (Config),
-                 Opaque => Opaque);
-         begin
-            --  One question, asked once: the policy weighs the opacity
-            --  and the votes together and answers with the delay.
-            --  The longer of the instance's delay and the account's own
-            --  hold, if it left a follow of ours unanswered.
-            return Natural'Max
-              (Stabbypossum_Tarpit_Policy.Next_Delay_Seconds
-                 (Standing => Standing, Held_For_Seconds => 0),
-               Account_Hold);
-         end;
-      exception
-         when others =>
-            return 0;
-      end Tarpit_Delay;
-
+      pragma Unreferenced (Config);
       use type IO.Transition_Status;
       use type Stabbypossum_Spool_Envelope.V2.Envelope_Status;
       use type Stabbypossum_Spool_Envelope_Helpers.Envelope_Source;
@@ -489,33 +615,13 @@ package body Stabbypossum_Sanitizer_Session is
                           Stabbypossum_Spool_Envelope.V2.Source (Envelope)
                             = Stabbypossum_Spool_Envelope_Helpers
                                 .ActivityPub_HTTP_Source;
-                        Hold : constant Natural :=
-                          (if From_Peer
-                           then Tarpit_Delay
-                                  (Stabbypossum_Spool_Envelope.V2
-                                     .Verified_Key_ID (Envelope))
-                           else 0);
                      begin
-                        if Hold > 0 then
-                           --  Held back: the delay is the payload's
-                           --  new hour, and tarpit releases it when
-                           --  that hour comes.
-                           Reason :=
-                             Stabbypossum_Spool_Helpers.V2_Route_Tarpit;
-                           Due := Now_Us
-                             + IO.V2_Timestamp (Hold) * 1_000_000;
-                        elsif From_Peer then
+                        --  A peer that is held back waits after
+                        --  validation now, where its payload is clean
+                        --  and its reader is known.
+                        if From_Peer then
                            --  From another instance: still raw, so
                            --  it is cleaned before it is judged.
-                           --
-                           --  Routing by destination count belongs
-                           --  here too -- a payload that still has
-                           --  several is not a payload yet -- but
-                           --  only once ingress can expand one.
-                           --  Today it can only clean, so sending a
-                           --  canonical parent there leaves it
-                           --  sitting in a folder whose thread has
-                           --  nothing to do with it.
                            Reason := Stabbypossum_Spool_Helpers
                                        .V2_Publish_Untrusted;
                         else
