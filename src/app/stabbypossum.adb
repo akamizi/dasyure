@@ -31,6 +31,7 @@ with Stabbypossum_Log;
 with Stabbypossum_Misc_Format_Helpers;
 with Stabbypossum_Number_Format_Helpers;
 with Stabbypossum_Instance_Auto_Block;
+with Stabbypossum_Remote_Policy_Follows;
 with Stabbypossum_Sweep_Schedule;
 with Stabbypossum_Account_Tarpit;
 with Stabbypossum_Graph_Repair;
@@ -641,6 +642,18 @@ procedure Stabbypossum is
                   --  three days is held back for three days.
                   Stabbypossum_Account_Tarpit.Run (Config);
             Stabbypossum_Graph_Repair.Run (Config);
+               end if;
+
+               --  A row with a maximum of 0 leaves no follow standing:
+               --  once a night, whatever is left under one is removed.
+               if Stabbypossum_Sweep_Schedule.Is_Due
+                 (Stabbypossum_Remote_Policy_Follows.Seconds_Since_Run
+                    (Ada.Strings.Unbounded.To_String (Config.Basedir)),
+                  Stabbypossum_Remote_Policy_Follows.Every)
+               then
+                  Stabbypossum_Remote_Policy_Follows.Note_Run
+                    (Ada.Strings.Unbounded.To_String (Config.Basedir));
+                  Stabbypossum_Remote_Policy_Follows.Run (Config);
                end if;
 
                --  Said from the loop as well as from the sweep, because

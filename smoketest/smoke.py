@@ -885,6 +885,34 @@ def remote_policy(xeno: Stabbypossum, stub: PeerStub) -> None:
     if not stopped:
         raise AssertionError("what a blocked sender sent did not stop in terminal")
 
+    # A follower that gets a row with maximum 0 is told no by the nightly pass.
+    stub.add_actor("severed")
+    severed = stub.actor_id("severed")
+
+    def answers_to_severed(kind: str) -> list:
+        return [r for r in stub.received(kind, actor=xeno.actor)
+                if isinstance(r["activity"].get("object"), dict)
+                and r["activity"]["object"].get("actor") == severed]
+
+    code, _ = stub.deliver("severed", inbox, stub.activity("severed", "Follow", xeno.actor,
+                                                           ident=f"severed-follow-{time.time_ns()}",
+                                                           to=[xeno.actor], cc=[]))
+    if code not in (200, 202):
+        raise AssertionError(f"severed's follow: {code}")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not answers_to_severed("Accept"):
+        time.sleep(0.5)
+    if not answers_to_severed("Accept"):
+        raise AssertionError("severed's follow was not accepted")
+    policy_row(xeno, severed, {"reason": "client block"})
+    (xeno.data / "policy-follows").mkdir(parents=True, exist_ok=True)
+    (xeno.data / "policy-follows" / "last-run").write_text(str(int(time.time()) - 2 * 86400))
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline and not answers_to_severed("Reject"):
+        time.sleep(1)
+    if not answers_to_severed("Reject"):
+        raise AssertionError("a follower under a row with maximum 0 was not rejected by the nightly pass")
+
 
 def graph_repair(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """Someone who writes to the user as to a follower, three times on two
@@ -2447,7 +2475,7 @@ def main() -> int:
             unanswered_follow(xeno, stub, cookie)
             phase("a follow unanswered for three days puts the account in the tarpit")
             remote_policy(xeno, stub)
-            phase("a sender over its maximum waits in rate; a blocked one stops in terminal")
+            phase("a sender over its maximum waits in rate; a blocked one stops in terminal and loses its follow")
             graph_repair(xeno, stub, cookie)
             phase("a follow lost on our side is asked again; an unfollow stays")
 
