@@ -893,8 +893,10 @@ def remote_policy(xeno: Stabbypossum, stub: PeerStub) -> None:
     deadline = time.monotonic() + 30
     stopped = []
     while time.monotonic() < deadline and not stopped:
+        # Stopped by the row: the validator's account check or the gate,
+        # whichever asks first.
         stopped = [f for f in spool_files_with(xeno, "terminal", btag)
-                   if "remote-policy-block" in f.read_text()]
+                   if '"verdict":"rejected"' in f.read_text().replace(" ", "")]
         time.sleep(0.5)
     if not stopped:
         raise AssertionError("what a blocked sender sent did not stop in terminal")
@@ -1746,18 +1748,13 @@ def build_cases(xeno: Stabbypossum, stub: PeerStub, local_uris: list, local_id: 
         "s2s_emojireact_block_flag_move_are_accepted": [
             s2s_step(xeno, stub, "alice", stub.activity("alice", "EmojiReact", react_uri, ident=f"react-{ts}",
                                                         to=[xeno.actor], cc=[]) | {"content": "👍"}),
-            # mallory is blocked by hand by the time these run, and both
-            # are addressed to nobody but the blocking reader, so they are
-            # turned away rather than taken in and hidden.  EmojiReact and
+            # mallory is blocked by hand by the time these run.  Nothing
+            # is refused at the door: her Block and her Flag are taken in
+            # (202) and the row decides after validation.  EmojiReact and
             # Move below come from alice and are accepted, which is what
             # this case is really about.
             s2s_step(xeno, stub, "mallory", stub.activity("mallory", "Block", xeno.actor, ident=f"block-{ts}",
-                                                          to=[xeno.actor], cc=[]), status=422),
-            # The Flag is still taken in: a report is addressed to the
-            # moderator, and reaches them by a route that does not run
-            # through the reader who did the blocking.  Refusing reports
-            # from blocked accounts would mean a bad actor could silence
-            # every report about themselves by being blocked first.
+                                                          to=[xeno.actor], cc=[])),
             s2s_step(xeno, stub, "mallory", stub.activity("mallory", "Flag", [xeno.actor, local_uri],
                                                           ident=f"flag-{ts}", to=[xeno.actor], cc=[]) | {"content": "spam"}),
             s2s_step(xeno, stub, "alice", stub.activity("alice", "Move", alice, ident=f"move-{ts}",
@@ -2410,8 +2407,10 @@ def main() -> int:
                     deadline = time.monotonic() + 30
                     stopped = []
                     while time.monotonic() < deadline and not stopped:
+                        # Stopped by the row: the validator's account check
+                        # or the gate, whichever asks first.
                         stopped = [f for f in spool_files_with(xeno, "terminal", marker)
-                                   if "remote-policy-block" in f.read_text()]
+                                   if '"verdict":"rejected"' in f.read_text().replace(" ", "")]
                         time.sleep(0.5)
                     if not stopped:
                         raise AssertionError(
