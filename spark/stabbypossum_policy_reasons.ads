@@ -23,6 +23,8 @@ is
       --  rows converted from the old lists; the client ones are a block
       --  or a mute sent by a client app, a phone for instance.
       Block,
+      --  What the old "hide boosts" became.
+      Hide_Boosts,
       Client_Block,
       Client_Mute,
       Unanswered_Follow);
@@ -41,6 +43,7 @@ is
       Phishing          => (30 * Day, 0, Per_Day),
       Illegal_Content   => (30 * Day, 0, Per_Day),
       Block             => (30 * Day, 0, Per_Day),
+      Hide_Boosts       => (15 * Day, 3, Per_Day),
       Client_Block      => (30 * Day, 0, Per_Day),
       Client_Mute       => (30 * Day, 0, Per_Day),
       Unanswered_Follow => (3 * Day, 3, Per_Day));
@@ -56,6 +59,7 @@ is
         when Phishing          => "phishing",
         when Illegal_Content   => "illegal content",
         when Block             => "block",
+        when Hide_Boosts       => "limited",
         when Client_Block      => "client block",
         when Client_Mute       => "client mute",
         when Unanswered_Follow => "unanswered follow");

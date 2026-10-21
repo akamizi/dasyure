@@ -1,10 +1,9 @@
---  The sweeps that keep the two automatic instance lists honest read
---  them off disk, and the two lists are not written the same way: an
---  automatic block is a file holding a hostname, an opaque record is a
---  small JSON object that also carries what each probe answered.  One
---  reader serves both, which is exactly where a mistake would sit --
---  and a mistake here is silent, because an entry that cannot be read
---  is simply never re-checked and stays on the list for ever.
+--  The probe and its sweep write and read only rows of the instance
+--  table now.  What is checked here: the old automatic lists become
+--  rows and are gone from disk, the sweep hands on the hosts of the
+--  automatic rows and nothing else, a refused probe writes "probe
+--  failed" and a clear one resurrects it, and a row written by hand is
+--  never touched by either.
 
 with Ada.Command_Line;
 with Ada.Directories;
@@ -16,13 +15,16 @@ with Stabbypossum_FS;
 with Stabbypossum_Instance_Auto_Block;
 with Stabbypossum_Instance_Policy_Helpers;
 with Stabbypossum_Queue_Publisher;
+with Stabbypossum_Remote_Policy_Convert;
+with Stabbypossum_Remote_Policy_Rows;
+with Stabbypossum_Server_Config;
 with Stabbypossum_Sweep_Schedule;
 
 procedure Stabbypossum_Instance_Sweep_Selftest is
    use Ada.Strings.Unbounded;
    use type Ada.Directories.File_Kind;
-   use type Stabbypossum_Instance_Auto_Block.Automatic_State;
 
+   package Rows renames Stabbypossum_Remote_Policy_Rows;
    --  The spool nests by scope, state and bucket, and the shape is the
    --  spool's business rather than this test's: walk whatever is there.
    procedure Walk_Spool
@@ -104,8 +106,11 @@ procedure Stabbypossum_Instance_Sweep_Selftest is
    end Write;
 
    Visited : Natural := 0;
+   Config  : Stabbypossum_Server_Config.Server_Config;
+   Item    : Rows.Row;
 begin
    pragma Assert (Root /= "");
+   Config.Basedir := To_Unbounded_String (Root);
 
    --  Nothing on disk at all: not an error, just nothing to do.
    Seen := 0;
@@ -115,18 +120,46 @@ begin
    pragma Assert (Visited = 0);
    pragma Assert (Seen = 0);
 
-   --  An automatic block is the bare hostname.  The trailing newline is
-   --  deliberate: a file written by a shell has one, and a hostname
-   --  with a newline stuck to it probes nothing.
+   --  The old automatic lists, as they were written: a bare hostname,
+   --  with and without a newline, and a JSON record.
    Write (Auto_Dir, "aaa", "puntarella.party" & ASCII.LF);
    Write (Auto_Dir, "bbb", "example.test");
+   Write (Opaque_Dir, "ccc.json",
+          "{""schema"":1,""host"":""quiet.test"","
+          & """software"":""unknown"",""checked_at"":""2026-09-20""}");
+   --  One that names nothing stays, for somebody to look at.
+   Write (Opaque_Dir, "eee.json", "{""schema"":1}");
+   Write (Ada.Directories.Compose (Root, "block"), "fff",
+          "https://Handmade.Test/" & ASCII.LF);
 
+   Stabbypossum_Remote_Policy_Convert.Run (Config);
+   pragma Assert (not Stabbypossum_FS.Exists
+                    (Ada.Directories.Compose (Auto_Dir, "aaa")));
+   pragma Assert (not Stabbypossum_FS.Exists
+                    (Ada.Directories.Compose (Opaque_Dir, "ccc.json")));
+   pragma Assert (Stabbypossum_FS.Exists
+                    (Ada.Directories.Compose (Opaque_Dir, "eee.json")));
+   pragma Assert
+     (Stabbypossum_Instance_Auto_Block.Is_Automatically_Blocked
+        (Root, "puntarella.party"));
+   pragma Assert
+     (Stabbypossum_Instance_Auto_Block.Is_Manually_Blocked
+        (Root, "handmade.test"));
+   pragma Assert
+     (Rows.Active (Root, Rows.Instance_Table (Root), "quiet.test", Item)
+      and then To_String (Item.Reason) = "probe failed"
+      and then Item.Has_Values
+      and then Item.Values.Maximum = 10
+      and then not Rows.Is_Block (Item, Instance => True));
+
+   --  The sweep asks again about the rows the code wrote: the two
+   --  automatic blocks and the probe row, not the one made by hand.
    Seen := 0;
    Stabbypossum_Instance_Auto_Block.Map_Hosts_In_State
      (Root, Stabbypossum_Instance_Auto_Block.Blocked_Automatically,
       25, Visited, Count'Access);
-   pragma Assert (Visited = 2);
-   pragma Assert (Seen = 2);
+   pragma Assert (Visited = 3);
+   pragma Assert (Seen = 3);
 
    --  The limit is what keeps a long list from becoming one burst of
    --  requests at somebody else's server.
@@ -145,37 +178,10 @@ begin
    pragma Assert (Visited = 0);
    pragma Assert (Seen = 0);
 
-   --  An opaque record is JSON, and the host is one field of it.
-   Write (Opaque_Dir, "ccc.json",
-          "{""schema"":1,""host"":""quiet.test"","
-          & """software"":""unknown"",""checked_at"":""2026-09-20""}");
-
-   --  Unreadable entries must not stop the sweep: the rest of the list
-   --  still deserves to be asked about.
-   Write (Opaque_Dir, "ddd.json", "this is not json");
-   Write (Opaque_Dir, "eee.json", "{""schema"":1}");
-
-   Seen := 0;
-   Stabbypossum_Instance_Auto_Block.Map_Hosts_In_State
-     (Root, Stabbypossum_Instance_Auto_Block.Opaque_Instance,
-      25, Visited, Count'Access);
-   pragma Assert (Visited = 1);
-   pragma Assert (Seen = 1);
-
-   --  The two lists are separate populations and must not leak into
-   --  each other: the daily sweep and the weekly one would otherwise
-   --  treat the same host on the wrong clock.
-   Seen := 0;
-   Stabbypossum_Instance_Auto_Block.Map_Hosts_In_State
-     (Root, Stabbypossum_Instance_Auto_Block.Blocked_Automatically,
-      25, Visited, Count'Access);
-   pragma Assert (Visited = 2);
-
-   --  The other half of a sweep: what it hands each host on to.  The
-   --  decision that follows is proved elsewhere and the probes
-   --  themselves are unchanged, so what is left to show is that a host
-   --  read off the list really does become a probe job in the spool --
-   --  the join between the two, which no contract covers.
+   --  The other half of a sweep: what it hands each host on to.  What
+   --  is left to show is that a host read off the table really does
+   --  become a probe job in the spool -- the join between the two,
+   --  which no contract covers.
    declare
       Published : constant Boolean :=
         Stabbypossum_Queue_Publisher.Publish_Instance_Policy_Probe
@@ -203,85 +209,60 @@ begin
       pragma Assert (Found);
    end;
 
-   --  Readmission itself.  The probes are unchanged and the decision is
-   --  proved, but what the decision is worth depends on the removal
-   --  actually happening -- to *both* readers of the list.  There is one
-   --  list, `auto-block`, which the predicate asks about by path and the
-   --  settings page lists by directory; they cannot disagree, and this
-   --  is what says so.
+   --  What the probe writes.
    declare
       use Stabbypossum_Instance_Policy_Helpers;
 
       Host : constant String := "readmitted.test";
 
-      --  Every probe answered, and answered clear: the peer is reachable
-      --  and is neither blocking nor silencing us.  That, and only that,
-      --  reopens the door.
       Clear : constant Probe_Report :=
         (Domain_Blocks  => Probe_Clear,
          Account_Lookup => Probe_Clear,
          Account_Search => Probe_Clear);
 
-      --  Still shut out.
       Refused : constant Probe_Report :=
         (Domain_Blocks  => Probe_Suspended,
          Account_Lookup => Probe_Clear,
          Account_Search => Probe_Clear);
 
-      Listed : Natural := 0;
-
-      procedure Count_Listed (Found : String) is
+      function Held return Boolean is
+         Found : Rows.Row;
       begin
-         if Found = Host then
-            Listed := Listed + 1;
-         end if;
-      end Count_Listed;
-
-      --  What the settings page would show: the same directory it reads.
-      function Shown return Natural is
-         Reached : Natural := 0;
-      begin
-         Listed := 0;
-         Stabbypossum_Instance_Auto_Block.Map_Hosts_In_State
-           (Root, Stabbypossum_Instance_Auto_Block.Blocked_Automatically,
-            100, Reached, Count_Listed'Access);
-         return Listed;
-      end Shown;
+         return Rows.Active (Root, Rows.Instance_Table (Root), Host, Found)
+           and then To_String (Found.Reason) = "probe failed";
+      end Held;
 
       Applied : Integer;
    begin
-      --  A peer that still refuses us is put on the list and stays there.
+      --  A peer that refuses us gets its row: seven days, ten a day.
       Applied := Stabbypossum_Instance_Auto_Block.Apply_Probe_Report
         (Root, Host, "peer-stub", Refused);
       pragma Assert (Applied >= 0);
-      pragma Assert
-        (Stabbypossum_Instance_Auto_Block.Is_Automatically_Blocked (Root, Host));
-      pragma Assert (Shown = 1);
+      pragma Assert (Held);
 
-      --  A second refusal changes nothing: the sweep runs every day and
-      --  must not pile up entries for a peer already held.
-      Applied := Stabbypossum_Instance_Auto_Block.Apply_Probe_Report
-        (Root, Host, "peer-stub", Refused);
-      pragma Assert (Applied >= 0);
-      pragma Assert (Shown = 1);
-
-      --  They stop.  Both readers must forget it, in the same breath.
+      --  A clear probe resurrects it; the row stays in the table.
       Applied := Stabbypossum_Instance_Auto_Block.Apply_Probe_Report
         (Root, Host, "peer-stub", Clear);
       pragma Assert (Applied >= 0);
+      pragma Assert (not Held);
       pragma Assert
-        (not Stabbypossum_Instance_Auto_Block.Is_Automatically_Blocked
-               (Root, Host));
-      pragma Assert (Shown = 0);
+        (Rows.Find (Root, Rows.Instance_Table (Root), Host, Item)
+         and then Item.Resurrected);
 
-      --  And readmission is not a one-way door: if they shut us out
-      --  again, the next sweep puts them back.
+      --  And shut out again, the row stands again.
       Applied := Stabbypossum_Instance_Auto_Block.Apply_Probe_Report
         (Root, Host, "peer-stub", Refused);
       pragma Assert (Applied >= 0);
+      pragma Assert (Held);
+
+      --  A row made by hand is the administrator's: neither a clear
+      --  probe nor a refused one changes it.
+      Applied := Stabbypossum_Instance_Auto_Block.Apply_Probe_Report
+        (Root, "handmade.test", "peer-stub", Clear);
+      pragma Assert (Applied >= 0);
       pragma Assert
-        (Stabbypossum_Instance_Auto_Block.Is_Automatically_Blocked (Root, Host));
-      pragma Assert (Shown = 1);
+        (Stabbypossum_Instance_Auto_Block.Is_Manually_Blocked
+           (Root, "handmade.test"));
    end;
 
    --  The schedule, which is kept on disk so that a restart does not
@@ -309,13 +290,6 @@ begin
                (Seconds_Since_Sweep (Root, Blocked_Automatically),
                 Stabbypossum_Sweep_Schedule.Daily));
 
-      --  The two schedules are separate: sweeping one must not put off
-      --  the other, which runs on a week rather than a day.
-      pragma Assert
-        (Seconds_Since_Sweep (Root, Opaque_Instance) = Stabbypossum_Sweep_Schedule.Clock_Seconds'Last);
-
-      Note_Sweep (Root, Opaque_Instance);
-      pragma Assert (Seconds_Since_Sweep (Root, Opaque_Instance) < 60);
    end;
 
    Ada.Text_IO.Put_Line ("instance sweep selftest: PASS");

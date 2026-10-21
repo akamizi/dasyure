@@ -31,6 +31,7 @@ with Stabbypossum_Log;
 with Stabbypossum_Misc_Format_Helpers;
 with Stabbypossum_Number_Format_Helpers;
 with Stabbypossum_Instance_Auto_Block;
+with Stabbypossum_Remote_Policy_Convert;
 with Stabbypossum_Remote_Policy_Follows;
 with Stabbypossum_Sweep_Schedule;
 with Stabbypossum_Account_Tarpit;
@@ -653,6 +654,8 @@ procedure Stabbypossum is
                then
                   Stabbypossum_Remote_Policy_Follows.Note_Run
                     (Ada.Strings.Unbounded.To_String (Config.Basedir));
+                  --  What the startup could not convert is tried again.
+                  Stabbypossum_Remote_Policy_Convert.Run (Config);
                   Stabbypossum_Remote_Policy_Follows.Run (Config);
                end if;
 
@@ -4427,6 +4430,10 @@ begin
          --  cannot fail the server and cannot lose anything -- which
          --  is why it sits here and not with the layout migrations the
          --  comment above deliberately keeps out of startup.
+         --  The old block, mute and probe stores become rows before
+         --  anything is taken in: nothing reads them any more.
+         Stabbypossum_Remote_Policy_Convert.Run (Config);
+
          if Stabbypossum_Instance_Reputation.Rebuild_Needed (Config) then
             declare
                Hosts : constant Natural :=

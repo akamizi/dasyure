@@ -7,7 +7,10 @@ with Ada.Directories;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Ada.Text_IO;
 
+with Stabbypossum_FS;
 with Stabbypossum_Policy_Reasons;
+with Stabbypossum_Remote_Policy_Convert;
+with Stabbypossum_Server_Config;
 with Stabbypossum_Remote_Policy; use Stabbypossum_Remote_Policy;
 with Stabbypossum_Remote_Policy_Rows; use Stabbypossum_Remote_Policy_Rows;
 
@@ -111,6 +114,62 @@ begin
    Check (Remove (Base, Users, Actor)
             and then not Find (Base, Users, Actor, Found),
           "removed by hand");
+
+   --  The old per-user lists become rows, and their files go.
+   declare
+      Home   : constant String :=
+        Ada.Directories.Compose (Ada.Directories.Compose (Base, "user"), "carol");
+      Config : Stabbypossum_Server_Config.Server_Config;
+      Old    : constant String := "https://example.org/users/old";
+      Quiet  : constant String := "https://example.org/users/quiet";
+      Table  : constant String := User_Table (Base, "carol");
+   begin
+      Config.Basedir := To_Unbounded_String (Base);
+      Ada.Directories.Create_Path (Ada.Directories.Compose (Home, "muted"));
+      Ada.Directories.Create_Path (Ada.Directories.Compose (Home, "limited"));
+      Check (Stabbypossum_FS.Write_Text_File_Under
+               (Base, Ada.Directories.Compose
+                  (Ada.Directories.Compose (Home, "muted"), "a"),
+                Old & ASCII.LF)
+             and then Stabbypossum_FS.Write_Text_File_Under
+               (Base, Ada.Directories.Compose
+                  (Ada.Directories.Compose (Home, "limited"), "b"), Quiet),
+             "old lists written");
+      Stabbypossum_Remote_Policy_Convert.Run (Config);
+      Check (Find (Base, Table, Old, Found)
+               and then To_String (Found.Reason) = "block"
+               and then Is_Block (Found, Instance => False),
+             "a mute became a block row");
+      Check (Find (Base, Table, Quiet, Found)
+               and then Effective (Found, Instance => False)
+                          = (Latency => 15 * Reasons.Day, Maximum => 3,
+                             Per => Per_Day),
+             "hiding boosts became 15 days and 3 a day");
+      Check (not Ada.Directories.Exists
+               (Ada.Directories.Compose
+                  (Ada.Directories.Compose (Home, "muted"), "a")),
+             "the old file is gone");
+
+      --  A standing block is not softened by a lighter row; a lighter
+      --  row gives way to a block.
+      Check (Put (Base, Table, Old, "trolling", Origin_Hand, Instance => False)
+               and then Find (Base, Table, Old, Found)
+               and then To_String (Found.Reason) = "block",
+             "a block is not softened");
+      Check (Put (Base, Table, Quiet, "block", Origin_Automatic,
+                  Instance => False)
+               and then Find (Base, Table, Quiet, Found)
+               and then To_String (Found.Reason) = "block",
+             "a block replaces a lighter row");
+      Check (Resurrect (Base, Table, Quiet)
+               and then Find (Base, Table, Quiet, Found)
+               and then Found.Resurrected,
+             "an automatic row is resurrected");
+      Check (Resurrect (Base, Table, Old)
+               and then Find (Base, Table, Old, Found)
+               and then not Found.Resurrected,
+             "a converted row is not resurrected by an event");
+   end;
 
    if Failures > 0 then
       Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);

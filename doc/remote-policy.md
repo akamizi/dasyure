@@ -92,8 +92,11 @@ one message is enough to do harm, the maximum is 0.
 | client block | 30 days | 0 |
 | client mute | 30 days | 0 |
 | unanswered follow | 3 days | 3 / day |
+| limited | 15 days | 3 / day |
 
-"block", "client block" and "client mute" are not offered in the menu.
+"block", "client block", "client mute", "unanswered follow" and
+"limited" are not offered in the menu. "limited" marks the rows
+converted from the old hiding of boosts.
 "block" marks the rows converted from the old lists; the client ones
 are the rows a block or a mute from a client app creates. The user can
 give such a row a reason later.

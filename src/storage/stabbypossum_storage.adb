@@ -29,8 +29,10 @@ with Stabbypossum_Mail_From_Helpers;
 with Stabbypossum_Number_Format_Helpers;
 with Stabbypossum_Notification_Ref_Helpers;
 with Stabbypossum_Payload_Limits_Helpers;
+with Stabbypossum_Policy_Reasons;
 with Stabbypossum_Purge_Helpers;
 with Stabbypossum_Queue_Worker_Helpers;
+with Stabbypossum_Remote_Policy_Rows;
 with Stabbypossum_Signing_Keystore;
 with Stabbypossum_String_Helpers;
 with Stabbypossum_Timeline_Helpers;
@@ -1968,127 +1970,166 @@ package body Stabbypossum_Storage is
          return False;
    end Reset_Password;
 
+   --  A reader's decisions on remote accounts are rows of their table,
+   --  user/<uid>/policy.  A row with a maximum of 0 is what the client
+   --  API and the filters call blocked or muted: "client mute" is the
+   --  mute, any other reason is the block.
+   function Account_Table (User : Stabbypossum_Storage.User) return String is
+     (Ada.Directories.Compose (To_String (User.Basedir), "policy"));
+
+   function Account_Block_Row
+     (User  : Stabbypossum_Storage.User;
+      Actor : String;
+      Item  : out Stabbypossum_Remote_Policy_Rows.Row) return Boolean is
+   begin
+      return Actor /= ""
+        and then To_String (User.Basedir) /= ""
+        and then Stabbypossum_Remote_Policy_Rows.Active
+          (To_String (User.Basedir), Account_Table (User), Actor, Item)
+        and then Stabbypossum_Remote_Policy_Rows.Is_Block
+          (Item, Instance => False);
+   exception
+      when others =>
+         return False;
+   end Account_Block_Row;
+
+   Client_Mute : constant String :=
+     Stabbypossum_Policy_Reasons.Name (Stabbypossum_Policy_Reasons.Client_Mute);
+   Limited_Reason : constant String :=
+     Stabbypossum_Policy_Reasons.Name (Stabbypossum_Policy_Reasons.Hide_Boosts);
+
    function Is_Manually_Muted
      (User : Stabbypossum_Storage.User;
       Actor : String) return Boolean
    is
-      Path : constant String :=
-        Ada.Directories.Compose
-          (Ada.Directories.Compose (To_String (User.Basedir), "muted"),
-           MD5_Hex (Actor));
+      Item : Stabbypossum_Remote_Policy_Rows.Row;
    begin
-      return Stabbypossum_FS.Exists (Path)
-        or else Stabbypossum_FS.Exists (Path & ".json");
+      return Account_Block_Row (User, Actor, Item)
+        and then To_String (Item.Reason) = Client_Mute;
    end Is_Manually_Muted;
 
    function Is_Automatically_Muted
      (User : Stabbypossum_Storage.User;
       Actor : String) return Boolean
    is
-      Path : constant String :=
-        Ada.Directories.Compose
-          (Ada.Directories.Compose (To_String (User.Basedir), "auto-muted"),
-           MD5_Hex (Actor));
+      Item : Stabbypossum_Remote_Policy_Rows.Row;
    begin
-      return Stabbypossum_FS.Exists (Path);
+      return Account_Block_Row (User, Actor, Item)
+        and then Stabbypossum_Remote_Policy_Rows.Is_Automatic (Item);
    end Is_Automatically_Muted;
 
    function Is_Muted (User : Stabbypossum_Storage.User; Actor : String)
       return Boolean
    is
    begin
-      return Is_Manually_Muted (User, Actor)
-        or else Is_Automatically_Muted (User, Actor);
+      return Is_Manually_Muted (User, Actor);
    end Is_Muted;
 
    function Is_Limited (User : Stabbypossum_Storage.User; Actor : String)
       return Boolean
    is
-      Path : constant String :=
-        Ada.Directories.Compose
-          (Ada.Directories.Compose (To_String (User.Basedir), "limited"),
-           MD5_Hex (Actor));
+      Item : Stabbypossum_Remote_Policy_Rows.Row;
    begin
-      return Stabbypossum_FS.Exists (Path);
+      return Actor /= ""
+        and then Stabbypossum_Remote_Policy_Rows.Active
+          (To_String (User.Basedir), Account_Table (User), Actor, Item)
+        and then To_String (Item.Reason) = Limited_Reason;
+   exception
+      when others =>
+         return False;
    end Is_Limited;
 
-   function Limit_Actor
-     (User  : Stabbypossum_Storage.User;
-      Actor : String) return Boolean
-   is
-      Dir : constant String :=
-        Ada.Directories.Compose (To_String (User.Basedir), "limited");
-      Path : constant String :=
-        Ada.Directories.Compose (Dir, MD5_Hex (Actor));
-   begin
-      Stabbypossum_FS.Create_Path (Dir);
-      return Write_Text_File (Path, Actor);
-   end Limit_Actor;
-
-   function Unlimit_Actor
-     (User  : Stabbypossum_Storage.User;
-      Actor : String) return Boolean
-   is
-      Path : constant String :=
-        Ada.Directories.Compose
-          (Ada.Directories.Compose (To_String (User.Basedir), "limited"),
-           MD5_Hex (Actor));
-   begin
-      return Delete_File_If_Exists (Path);
-   end Unlimit_Actor;
-
-   function Mute_Actor
-     (User  : Stabbypossum_Storage.User;
-      Actor : String) return Boolean
+   function Put_Account_Row
+     (User   : Stabbypossum_Storage.User;
+      Actor  : String;
+      Reason : String;
+      Origin : String) return Boolean
    is
       Base : constant String := To_String (User.Basedir);
-      Dir : constant String :=
-        Ada.Directories.Compose (Base, "muted");
-      Path : constant String :=
-        Ada.Directories.Compose (Dir, MD5_Hex (Actor));
-      Auto_Path : constant String :=
-        Ada.Directories.Compose
-          (Ada.Directories.Compose (Base, "auto-muted"), MD5_Hex (Actor));
-      Stats_Path : constant String :=
-        Ada.Directories.Compose
-          (Ada.Directories.Compose (Base, "account-health"),
-           MD5_Hex (Actor) & ".json");
-      Locked : Boolean := False;
-      Automatic_Before : Boolean := False;
-      OK : Boolean;
+      OK   : Boolean;
    begin
       if Base = "" or else Actor = "" then
          return False;
       end if;
+      OK := Stabbypossum_Remote_Policy_Rows.Put
+        (Base, Account_Table (User), Actor,
+         Reason => Reason, Origin => Origin, Instance => False);
+      if not OK then
+         Stabbypossum_Log.Error_XULF
+           (Context => "storage.account_row",
+            Event   => "row-not-written",
+            Reason  => Reason,
+            File    => "src/storage/stabbypossum_storage.adb",
+            Line    => 1,
+            Site    => "xulf-2b7e4c19-5a83-4d6f-9e01-8c3f7a5d2b64",
+            Extra   =>
+              Stabbypossum_Log.Field ("uid", To_String (User.UID))
+              & Stabbypossum_Log.Field ("actor", Actor)
+              & Stabbypossum_Log.Field ("origin", Origin)
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "uid,actor,origin,retry");
+      end if;
+      return OK;
+   exception
+      when others =>
+         return False;
+   end Put_Account_Row;
 
+   function Remove_Account_Row
+     (User  : Stabbypossum_Storage.User;
+      Actor : String) return Boolean is
+   begin
+      return Actor /= ""
+        and then Stabbypossum_Remote_Policy_Rows.Remove
+          (To_String (User.Basedir), Account_Table (User), Actor);
+   exception
+      when others =>
+         return False;
+   end Remove_Account_Row;
+
+   function Limit_Actor
+     (User  : Stabbypossum_Storage.User;
+      Actor : String) return Boolean is
+   begin
+      return Put_Account_Row
+        (User, Actor, Limited_Reason, Stabbypossum_Remote_Policy_Rows.Origin_Hand);
+   end Limit_Actor;
+
+   function Unlimit_Actor
+     (User  : Stabbypossum_Storage.User;
+      Actor : String) return Boolean is
+   begin
+      return not Is_Limited (User, Actor)
+        or else Remove_Account_Row (User, Actor);
+   end Unlimit_Actor;
+
+   function Account_Health_Path
+     (User  : Stabbypossum_Storage.User;
+      Actor : String) return String is
+     (Ada.Directories.Compose
+        (Ada.Directories.Compose (To_String (User.Basedir), "account-health"),
+         MD5_Hex (Actor) & ".json"));
+
+   function Mute_Actor
+     (User   : Stabbypossum_Storage.User;
+      Actor  : String;
+      Reason : String := "client mute";
+      Origin : String := "client") return Boolean
+   is
+      Base   : constant String := To_String (User.Basedir);
+      Locked : Boolean := False;
+      OK     : Boolean;
+   begin
+      if Base = "" or else Actor = "" then
+         return False;
+      end if;
       Account_Block_Mutex.Acquire;
       Locked := True;
-      Automatic_Before := Stabbypossum_FS.Exists_Under (Base, Auto_Path);
-      OK := Stabbypossum_FS.Create_Path_Under (Base, Dir)
-        and then Stabbypossum_FS.Write_Text_File_Under
-          (Base, Path, Actor & ASCII.LF)
-        and then Stabbypossum_FS.Delete_File_Under (Base, Auto_Path)
-        and then Stabbypossum_FS.Delete_File_Under (Base, Stats_Path);
+      OK := Put_Account_Row (User, Actor, Reason, Origin)
+        and then Stabbypossum_FS.Delete_File_Under
+          (Base, Account_Health_Path (User, Actor));
       Account_Block_Mutex.Release;
       Locked := False;
-
-      Stabbypossum_Log.Debug_XULF
-        (Context => "storage.account_block",
-         Event   => "manual-block-result",
-         Reason  => (if OK then "manual-state-applied" else "fs-operation-failed"),
-         File    => "src/storage/stabbypossum_storage.adb",
-         Line    => 2442,
-         Site    => "xulf-c00f6394-86ad-4d8b-af54-53c780af8222",
-         Extra   =>
-           Stabbypossum_Log.Field ("action", "create-manual-block")
-           & Stabbypossum_Log.Field ("uid", To_String (User.UID))
-           & Stabbypossum_Log.Field ("actor", Actor)
-           & Stabbypossum_Log.Field
-             ("automatic-promoted", Boolean'Image (Automatic_Before))
-           & Stabbypossum_Log.Field ("success", Boolean'Image (OK))
-           & Stabbypossum_Log.Field ("retry", "false"),
-         Required_Fields =>
-           "action,uid,actor,automatic-promoted,success,retry");
       return OK;
    exception
       when others =>
@@ -2102,47 +2143,21 @@ package body Stabbypossum_Storage is
      (User  : Stabbypossum_Storage.User;
       Actor : String) return Boolean
    is
-      Base : constant String := To_String (User.Basedir);
-      Path : constant String :=
-        Ada.Directories.Compose
-          (Ada.Directories.Compose (Base, "muted"),
-           MD5_Hex (Actor));
-      Stats_Path : constant String :=
-        Ada.Directories.Compose
-          (Ada.Directories.Compose (Base, "account-health"),
-           MD5_Hex (Actor) & ".json");
+      Base   : constant String := To_String (User.Basedir);
       Locked : Boolean := False;
-      OK : Boolean;
+      OK     : Boolean;
    begin
       if Base = "" or else Actor = "" then
          return False;
       end if;
-
       Account_Block_Mutex.Acquire;
       Locked := True;
-      OK := Stabbypossum_FS.Delete_File_Under (Base, Path)
-        and then Stabbypossum_FS.Delete_File_Under (Base, Stats_Path);
+      OK := (not Is_Manually_Muted (User, Actor)
+             or else Remove_Account_Row (User, Actor))
+        and then Stabbypossum_FS.Delete_File_Under
+          (Base, Account_Health_Path (User, Actor));
       Account_Block_Mutex.Release;
       Locked := False;
-
-      Stabbypossum_Log.Debug_XULF
-        (Context => "storage.account_block",
-         Event   => "manual-unblock-result",
-         Reason  => (if OK then "manual-state-removed" else "fs-operation-failed"),
-         File    => "src/storage/stabbypossum_storage.adb",
-         Line    => 2494,
-         Site    => "xulf-88fd731f-0ae1-4235-9516-bd81bff8e64b",
-         Extra   =>
-           Stabbypossum_Log.Field ("action", "remove-manual-block")
-           & Stabbypossum_Log.Field ("uid", To_String (User.UID))
-           & Stabbypossum_Log.Field ("actor", Actor)
-           & Stabbypossum_Log.Field
-             ("automatic-preserved",
-              Boolean'Image (Is_Automatically_Muted (User, Actor)))
-           & Stabbypossum_Log.Field ("success", Boolean'Image (OK))
-           & Stabbypossum_Log.Field ("retry", "false"),
-         Required_Fields =>
-           "action,uid,actor,automatic-preserved,success,retry");
       return OK;
    exception
       when others =>
@@ -2152,131 +2167,112 @@ package body Stabbypossum_Storage is
          return False;
    end Unmute_Actor;
 
-   function Muted_List_From_Directory
+   --  The targets of the reader's rows that Keep says yes to.
+   function Account_Rows_Where
      (User : Stabbypossum_Storage.User;
-      Directory_Name : String) return Stabbypossum_JSON.Value
+      Keep : not null access function
+        (Item : Stabbypossum_Remote_Policy_Rows.Row) return Boolean)
+      return Stabbypossum_JSON.Value
    is
-      use Stabbypossum_JSON;
-      Dir : constant String :=
-        Ada.Directories.Compose (To_String (User.Basedir), Directory_Name);
-      Filter : constant Ada.Directories.Filter_Type :=
-        [Ada.Directories.Ordinary_File => True, others => False];
-      Search : Stabbypossum_FS.Search_Type;
-      Ent    : Ada.Directories.Directory_Entry_Type;
       Result : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Array;
-      Started : Boolean := False;
+
+      procedure Visit (Item : Stabbypossum_Remote_Policy_Rows.Row) is
+      begin
+         if Keep (Item) then
+            Stabbypossum_JSON.Append
+              (Result, Stabbypossum_JSON.Create (To_String (Item.Target)));
+         end if;
+      end Visit;
    begin
-      if not Stabbypossum_FS.Exists (Dir) then
-         return Result;
+      if To_String (User.Basedir) /= ""
+        and then not Stabbypossum_Remote_Policy_Rows.Scan
+          (To_String (User.Basedir), Account_Table (User), Visit'Access)
+      then
+         Stabbypossum_Log.Error_XULF
+           (Context => "storage.account_row",
+            Event   => "table-unreadable",
+            Reason  => "scan-failed",
+            File    => "src/storage/stabbypossum_storage.adb",
+            Line    => 2,
+            Site    => "xulf-6c1d8e3a-4f92-47b5-a0e8-1d9b3c7f5a26",
+            Extra   =>
+              Stabbypossum_Log.Field ("path", Account_Table (User))
+              & Stabbypossum_Log.Field ("retry", "true"),
+            Required_Fields => "path,retry");
       end if;
-
-      Stabbypossum_FS.Start_Search (Search, Dir, "*", Filter);
-      Started := True;
-
-      while Stabbypossum_FS.More_Entries (Search) loop
-         Stabbypossum_FS.Get_Next_Entry (Search, Ent);
-
-         declare
-            Path : constant String := Ada.Directories.Full_Name (Ent);
-            Lines : constant Line_Vectors.Vector := Read_Text_Lines (Path);
-         begin
-            if not Lines.Is_Empty then
-               declare
-                  Actor : constant String := To_String (Lines.First_Element);
-               begin
-                  if Actor /= "" then
-                     Append (Result, Create (Actor));
-                  end if;
-               end;
-            end if;
-         exception
-            when others =>
-               null;
-         end;
-      end loop;
-
-      Stabbypossum_FS.End_Search (Search);
       return Result;
    exception
       when others =>
-         if Started then
-            Stabbypossum_FS.End_Search (Search);
-         end if;
          return Result;
-   end Muted_List_From_Directory;
+   end Account_Rows_Where;
+
+   function Is_Client_Mute_Row
+     (Item : Stabbypossum_Remote_Policy_Rows.Row) return Boolean is
+     (Stabbypossum_Remote_Policy_Rows.Is_Block (Item, Instance => False)
+      and then To_String (Item.Reason) = Client_Mute);
+
+   function Is_Automatic_Block_Row
+     (Item : Stabbypossum_Remote_Policy_Rows.Row) return Boolean is
+     (Stabbypossum_Remote_Policy_Rows.Is_Block (Item, Instance => False)
+      and then Stabbypossum_Remote_Policy_Rows.Is_Automatic (Item));
+
+   function Is_Other_Block_Row
+     (Item : Stabbypossum_Remote_Policy_Rows.Row) return Boolean is
+     (Stabbypossum_Remote_Policy_Rows.Is_Block (Item, Instance => False)
+      and then To_String (Item.Reason) /= Client_Mute);
 
    function Muted_List
-     (User : Stabbypossum_Storage.User) return Stabbypossum_JSON.Value
-   is
+     (User : Stabbypossum_Storage.User) return Stabbypossum_JSON.Value is
    begin
-      return Muted_List_From_Directory (User, "muted");
+      return Account_Rows_Where (User, Is_Client_Mute_Row'Access);
    end Muted_List;
 
    function Automatically_Muted_List
-     (User : Stabbypossum_Storage.User) return Stabbypossum_JSON.Value
-   is
+     (User : Stabbypossum_Storage.User) return Stabbypossum_JSON.Value is
    begin
-      return Muted_List_From_Directory (User, "auto-muted");
+      return Account_Rows_Where (User, Is_Automatic_Block_Row'Access);
    end Automatically_Muted_List;
 
-   --  A block is one file per actor, like a limit: the list is small and
-   --  read on every border decision, so it stays a name lookup rather
-   --  than a scan.  The automatic account-block machinery is a separate
-   --  thing and keeps its own bookkeeping.
    function Is_Blocked
      (User  : Stabbypossum_Storage.User;
       Actor : String) return Boolean
    is
-      Path : constant String :=
-        Ada.Directories.Compose
-          (Ada.Directories.Compose (To_String (User.Basedir), "blocked"),
-           MD5_Hex (Actor));
+      Item : Stabbypossum_Remote_Policy_Rows.Row;
    begin
-      return Actor /= "" and then Stabbypossum_FS.Exists (Path);
+      return Account_Block_Row (User, Actor, Item)
+        and then To_String (Item.Reason) /= Client_Mute;
    end Is_Blocked;
 
    function Block_Actor
-     (User  : Stabbypossum_Storage.User;
-      Actor : String) return Boolean
-   is
-      Dir : constant String :=
-        Ada.Directories.Compose (To_String (User.Basedir), "blocked");
-      Path : constant String :=
-        Ada.Directories.Compose (Dir, MD5_Hex (Actor));
+     (User   : Stabbypossum_Storage.User;
+      Actor  : String;
+      Reason : String := "client block";
+      Origin : String := "client") return Boolean is
    begin
-      if To_String (User.Basedir) = "" or else Actor = "" then
-         return False;
-      end if;
-
-      Stabbypossum_FS.Create_Path (Dir);
-      return Write_Text_File (Path, Actor);
+      return Put_Account_Row (User, Actor, Reason, Origin);
    end Block_Actor;
 
    function Unblock_Actor
      (User  : Stabbypossum_Storage.User;
-      Actor : String) return Boolean
-   is
-      Path : constant String :=
-        Ada.Directories.Compose
-          (Ada.Directories.Compose (To_String (User.Basedir), "blocked"),
-           MD5_Hex (Actor));
+      Actor : String) return Boolean is
    begin
-      return Delete_File_If_Exists (Path);
+      return not Is_Blocked (User, Actor)
+        or else Remove_Account_Row (User, Actor);
    end Unblock_Actor;
 
    function Blocked_List
-     (User : Stabbypossum_Storage.User) return Stabbypossum_JSON.Value
-   is
+     (User : Stabbypossum_Storage.User) return Stabbypossum_JSON.Value is
    begin
-      return Muted_List_From_Directory (User, "blocked");
+      return Account_Rows_Where (User, Is_Other_Block_Row'Access);
    end Blocked_List;
 
    function Is_Silenced
      (User  : Stabbypossum_Storage.User;
       Actor : String) return Boolean
    is
+      Item : Stabbypossum_Remote_Policy_Rows.Row;
    begin
-      return Is_Muted (User, Actor) or else Is_Blocked (User, Actor);
+      return Account_Block_Row (User, Actor, Item);
    end Is_Silenced;
 
    function Account_Block_Record
@@ -2292,12 +2288,8 @@ package body Stabbypossum_Storage is
       Digest : constant String := MD5_Hex (Actor);
       Stats_Dir : constant String :=
         Ada.Directories.Compose (Base, "account-health");
-      Auto_Dir : constant String :=
-        Ada.Directories.Compose (Base, "auto-muted");
       Stats_Path : constant String :=
         Ada.Directories.Compose (Stats_Dir, Digest & ".json");
-      Auto_Path : constant String :=
-        Ada.Directories.Compose (Auto_Dir, Digest);
       Actor_Host : constant String := Instance_Hostname (Actor);
       Local_Host : constant String := Instance_Hostname (To_String (User.Actor));
       Target_Valid : constant Boolean :=
@@ -2380,8 +2372,9 @@ package body Stabbypossum_Storage is
       Rejections_After :=
         Stabbypossum_Account_Block_Helpers.Next_Rejection_Count
           (Rejections_Before, Event);
-      Manually_Blocked := Is_Manually_Muted (User, Actor);
       Automatically_Blocked := Is_Automatically_Muted (User, Actor);
+      Manually_Blocked :=
+        not Automatically_Blocked and then Is_Silenced (User, Actor);
       Action := Stabbypossum_Account_Block_Helpers.Select_Action
         (Event                 => Event,
          Rejections_After      => Rejections_After,
@@ -2394,7 +2387,12 @@ package body Stabbypossum_Storage is
          when Stabbypossum_Account_Block_Helpers.Keep_State =>
             null;
          when Stabbypossum_Account_Block_Helpers.Reset_Rejections =>
-            if not Stabbypossum_FS.Delete_File_Under (Base, Stats_Path) then
+            --  Accepted after refusals or a failed follow: the row the
+            --  code wrote for them is resurrected.
+            if not Stabbypossum_FS.Delete_File_Under (Base, Stats_Path)
+              or else not Stabbypossum_Remote_Policy_Rows.Resurrect
+                (Base, Account_Table (User), Actor)
+            then
                Result := -1;
             end if;
          when Stabbypossum_Account_Block_Helpers.Increment_Rejections =>
@@ -2413,15 +2411,18 @@ package body Stabbypossum_Storage is
                end if;
             end;
          when Stabbypossum_Account_Block_Helpers.Create_Automatic_Block =>
-            if not Stabbypossum_FS.Create_Path_Under (Base, Auto_Dir)
-              or else not Stabbypossum_FS.Write_Text_File_Under
-                (Base, Auto_Path, Actor)
+            if not Put_Account_Row
+                (User, Actor,
+                 Stabbypossum_Policy_Reasons.Name
+                   (Stabbypossum_Policy_Reasons.Block),
+                 Event_Name)
               or else not Stabbypossum_FS.Delete_File_Under (Base, Stats_Path)
             then
                Result := -1;
             end if;
          when Stabbypossum_Account_Block_Helpers.Remove_Automatic_Block =>
-            if not Stabbypossum_FS.Delete_File_Under (Base, Auto_Path)
+            if not Stabbypossum_Remote_Policy_Rows.Resurrect
+                (Base, Account_Table (User), Actor)
               or else not Stabbypossum_FS.Delete_File_Under (Base, Stats_Path)
             then
                Result := -1;

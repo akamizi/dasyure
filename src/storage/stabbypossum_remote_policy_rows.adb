@@ -1,3 +1,4 @@
+with Ada.Calendar;
 with Ada.Directories;
 
 with GNAT.MD5;
@@ -232,5 +233,82 @@ package body Stabbypossum_Remote_Policy_Rows is
       when others =>
          return False;
    end Scan;
+
+   function Now_Seconds return Natural is
+      use type Ada.Calendar.Time;
+      Raw : constant Duration :=
+        Ada.Calendar.Clock - Ada.Calendar.Time_Of (1970, 1, 1, 0.0);
+   begin
+      return (if Raw <= 0.0 then 0
+              elsif Raw >= Duration (Natural'Last) then Natural'Last
+              else Natural (Raw));
+   exception
+      when others =>
+         return 0;
+   end Now_Seconds;
+
+   function Is_Automatic (Item : Row) return Boolean is
+     (To_String (Item.Origin) not in
+        Origin_Hand | Origin_Client | Origin_Import | Origin_Conversion);
+
+   function Is_Block (Item : Row; Instance : Boolean) return Boolean is
+     (not Item.Resurrected
+      and then Stabbypossum_Remote_Policy.Is_Block
+        (Effective (Item, Instance)));
+
+   function Active
+     (Base, Table, Target : String; Item : out Row) return Boolean is
+   begin
+      return Find (Base, Table, Target, Item) and then not Item.Resurrected;
+   end Active;
+
+   function Put
+     (Base, Table, Target : String;
+      Reason     : String;
+      Origin     : String;
+      Instance   : Boolean;
+      Has_Values : Boolean := False;
+      Values     : Limit := No_Penalty) return Boolean
+   is
+      Old  : Row;
+      Item : Row;
+      Now  : constant Natural := Now_Seconds;
+   begin
+      if Target = "" then
+         return False;
+      end if;
+      Item :=
+        (Target      => To_Unbounded_String (Target),
+         Reason      => To_Unbounded_String (Reason),
+         Origin      => To_Unbounded_String (Origin),
+         Has_Values  => Has_Values,
+         Values      => Values,
+         Resurrected => False,
+         Created     => Now,
+         Changed     => Now);
+      if Find (Base, Table, Target, Old) then
+         if not Old.Resurrected
+           and then (Is_Block (Old, Instance)
+                     or else not Is_Block (Item, Instance))
+         then
+            return True;
+         end if;
+         Item.Created := Old.Created;
+      end if;
+      return Save (Base, Table, Item);
+   end Put;
+
+   function Resurrect (Base, Table, Target : String) return Boolean is
+      Item : Row;
+   begin
+      if not Active (Base, Table, Target, Item)
+        or else not Is_Automatic (Item)
+      then
+         return True;
+      end if;
+      Item.Resurrected := True;
+      Item.Changed := Now_Seconds;
+      return Save (Base, Table, Item);
+   end Resurrect;
 
 end Stabbypossum_Remote_Policy_Rows;

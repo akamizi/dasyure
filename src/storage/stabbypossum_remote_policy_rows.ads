@@ -56,4 +56,42 @@ package Stabbypossum_Remote_Policy_Rows is
 
    function Period_Name (Per : Stabbypossum_Remote_Policy.Period) return String;
 
+   --  Where the rows the code writes come from.  The automatic ones are
+   --  the rows an event can resurrect; a row made by a person stays
+   --  as they made it.
+   Origin_Hand       : constant String := "hand";
+   Origin_Client     : constant String := "client";
+   Origin_Import     : constant String := "import";
+   Origin_Conversion : constant String := "conversion";
+   Origin_Automatic  : constant String := "automatic";
+   Origin_Probe      : constant String := "probe";
+
+   function Is_Automatic (Item : Row) return Boolean;
+
+   --  A row with a maximum of 0.  A resurrected row never is.
+   function Is_Block (Item : Row; Instance : Boolean) return Boolean;
+
+   --  Found, and not resurrected.
+   function Active
+     (Base, Table, Target : String; Item : out Row) return Boolean;
+
+   --  Writes a row for Target, unless one already stands that is as
+   --  harsh: a row that is not resurrected is replaced only when the
+   --  new one is a block and the old one is not.  True when the table
+   --  holds a standing row for Target afterwards.  With Has_Values the
+   --  numbers are the row's own, otherwise they come from Reason.
+   function Put
+     (Base, Table, Target : String;
+      Reason     : String;
+      Origin     : String;
+      Instance   : Boolean;
+      Has_Values : Boolean := False;
+      Values     : Stabbypossum_Remote_Policy.Limit :=
+        Stabbypossum_Remote_Policy.No_Penalty) return Boolean;
+
+   --  The event that used to lift a decision: a standing automatic row
+   --  for Target is marked resurrected.  True when nothing was left to
+   --  do or the row was written.
+   function Resurrect (Base, Table, Target : String) return Boolean;
+
 end Stabbypossum_Remote_Policy_Rows;
