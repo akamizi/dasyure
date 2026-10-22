@@ -2415,7 +2415,7 @@ package body Stabbypossum_MastoAPI is
             OK := Stabbypossum_Storage.Is_Following (User, Actor)
               and then Stabbypossum_Queue.Unfollow_Actor (Config, User, Actor);
          elsif Op = "mute" then
-            --  A "client mute" row, 30 days and 0: a maximum of 0 is a
+            --  A "Client Mute" row, 30 days and 0: a maximum of 0 is a
             --  block, and leaves no follow standing either way.
             OK := Stabbypossum_Storage.Mute_Actor (User, Actor);
             if OK then
@@ -2424,7 +2424,7 @@ package body Stabbypossum_MastoAPI is
          elsif Op = "unmute" then
             OK := Stabbypossum_Storage.Unmute_Actor (User, Actor);
          elsif Op = "block" then
-            --  A "client block" row, and the follows ended.
+            --  A "Client Block" row, and the follows ended.
             OK := Stabbypossum_Queue.Block_Account (Config, User, Actor);
          elsif Op = "unblock" then
             OK := Stabbypossum_Storage.Unblock_Actor (User, Actor);

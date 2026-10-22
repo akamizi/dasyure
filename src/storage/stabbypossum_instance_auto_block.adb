@@ -298,7 +298,7 @@ package body Stabbypossum_Instance_Auto_Block is
       end if;
       if not Rows.Put
         (Base, Rows.Instance_Table (Base), Host,
-         Reason   => Reasons.Name (Reasons.Block),
+         Reason   => Reasons.Name (Reasons.Antisocial),
          Origin   => Rows.Origin_Hand,
          Instance => True)
       then

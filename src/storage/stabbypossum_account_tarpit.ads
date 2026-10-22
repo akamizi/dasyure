@@ -2,7 +2,7 @@ with Stabbypossum_Server_Config;
 
 --  An account that makes its follows wait for approval has to answer
 --  them: a Follow of ours left without Accept or Reject for three days
---  puts a row "unanswered follow" on the page of the user who sent it,
+--  puts a row "Unresponsive" on the page of the user who sent it,
 --  three days and three a day.  The row stays until somebody removes it
 --  by hand.  It is a delay, never a block.
 package Stabbypossum_Account_Tarpit is

@@ -2500,10 +2500,11 @@ package body Stabbypossum_UI is
    end Save_Users;
 
    --  The two tables of rules: the reader's on remote accounts, and the
-   --  instance's on remote instances.  One renderer for both.  A reader
-   --  picks a reason from the menu and never sees the numbers; the
-   --  administrator sees latency and maximum on both pages, and on the
-   --  instance page writes the reason as text.
+   --  instance's on remote instances.  One renderer for both.  On the
+   --  user page everyone, the administrator too, flags an account with
+   --  a reason from the menu and never sees the numbers; on the instance
+   --  page the administrator writes the reason as text and sets latency
+   --  and maximum.
 
    function Policy_Number (N : Natural) return String is
      (Ada.Strings.Fixed.Trim (Natural'Image (N), Ada.Strings.Both));
@@ -2563,9 +2564,10 @@ package body Stabbypossum_UI is
         & "</select>";
    end Policy_Maximum_Field;
 
+   --  Every reason is in the menu.
    function Is_Menu_Reason (Text : String) return Boolean is
    begin
-      for R in Stabbypossum_Policy_Reasons.Menu_Reason loop
+      for R in Stabbypossum_Policy_Reasons.Reason loop
          if Stabbypossum_Policy_Reasons.Name (R) = Text then
             return True;
          end if;
@@ -2573,8 +2575,9 @@ package body Stabbypossum_UI is
       return False;
    end Is_Menu_Reason;
 
-   --  The menu, with Current first when it is a reason the code wrote:
-   --  keeping it is a choice, and the page must not change it unasked.
+   --  The menu, with Current first when it is no reason at all, as in a
+   --  damaged file: keeping it is a choice, and the page must not change
+   --  it unasked.
    function Policy_Reason_Menu (Current : String; Form : String) return String
    is
       Out_HTML : Unbounded_String;
@@ -2586,7 +2589,7 @@ package body Stabbypossum_UI is
             "<option value=""" & HTML_String (Current) & """ selected>"
             & HTML_String (Current) & "</option>");
       end if;
-      for R in Stabbypossum_Policy_Reasons.Menu_Reason loop
+      for R in Stabbypossum_Policy_Reasons.Reason loop
          declare
             Name : constant String := Stabbypossum_Policy_Reasons.Name (R);
          begin
@@ -2652,7 +2655,7 @@ package body Stabbypossum_UI is
                then " <span class=""ui tiny basic label"">resurrected</span>"
                else "")
             & "</td>"
-            & (if Is_Admin
+            & (if Instance
                then "<td>" & Policy_Latency_Field (Shown, False, Form)
                  & "</td><td>" & Policy_Maximum_Field (Shown, False, Form)
                  & "</td>"
@@ -2689,9 +2692,9 @@ package body Stabbypossum_UI is
 
       declare
          Title : constant String :=
-           (if Instance then "Remote instances" else "Remote users");
+           (if Instance then "Remote instances" else "Flag remote users");
          Numbers_Head : constant String :=
-           (if Is_Admin then "<th>Latency</th><th>Maximum</th>" else "");
+           (if Instance then "<th>Latency</th><th>Maximum</th>" else "");
          Result : Stabbypossum_HTTP_Response.Data :=
            Stabbypossum_HTTP_Response.Build
              ("text/html; charset=utf-8",
@@ -2714,7 +2717,9 @@ package body Stabbypossum_UI is
               & "<div class=""xeno-settings-panel"">"
               & "<h3 class=""ui dividing header"">"
               & "<i class=""plus icon""></i>"
-              & "<span class=""content"">Add a row</span></h3>"
+              & "<span class=""content"">"
+              & (if Instance then "Add a row" else "Add a flag")
+              & "</span></h3>"
               & "<form method=""post"" class=""ui form xeno-policy-add"""
               & " action=""" & Action & """>"
               & "<input type=""hidden"" name=""action"" value=""add"">"
@@ -2726,7 +2731,7 @@ package body Stabbypossum_UI is
               & (if Instance then "instance.example"
                  else "@name@instance.example") & """ value="""
               & HTML_String (Prefill) & """></div>"
-              & (if Is_Admin
+              & (if Instance
                  then "<div class=""field""><label>Latency</label>"
                    & Policy_Latency_Field
                        (Stabbypossum_Remote_Policy.No_Penalty, True, "")
@@ -2735,30 +2740,27 @@ package body Stabbypossum_UI is
                        (Stabbypossum_Remote_Policy.No_Penalty, True, "")
                    & "</div>"
                  else "")
-              & "<div class=""field""><label>Reason</label>"
+              & "<div class=""field""><label>"
+              & (if Instance then "Reason" else "Flag") & "</label>"
               & (if Instance then Policy_Reason_Text ("", "")
                  else Policy_Reason_Menu ("", ""))
               & "</div>"
               & "<div class=""field""><label>&nbsp;</label>"
               & "<button class=""ui primary button"" type=""submit"">"
               & "Add</button></div></div>"
-              & "<p class=""hint"">"
               & (if Instance
-                 then "What comes from the instance waits the latency, and "
-                   & "no more than the maximum gets through in each period. "
-                   & "A maximum of 0 refuses everything, waits 30 days, and "
-                   & "ends every follow with the instance."
-                 elsif Is_Admin
-                 then "Type the account as @name@host or its address. "
-                   & "Leave latency and maximum empty to take them from "
-                   & "the reason."
-                 else "Type the account as @name@host or its address, and "
-                   & "pick what you hold it guilty of.")
-              & "</p></form></div>"
+                 then "<p class=""hint"">What comes from the instance waits "
+                   & "the latency, and no more than the maximum gets "
+                   & "through in each period. A maximum of 0 refuses "
+                   & "everything, waits 30 days, and ends every follow "
+                   & "with the instance.</p>"
+                 else "")
+              & "</form></div>"
               & "<div class=""xeno-settings-panel"">"
               & "<h3 class=""ui dividing header"">"
               & "<i class=""table icon""></i>"
-              & "<span class=""content"">Rows</span></h3>"
+              & "<span class=""content"">"
+              & (if Instance then "Rows" else "Flags") & "</span></h3>"
               & (if not Scan_OK
                  then "<div class=""ui small warning message"">The table "
                    & "could not be read completely.</div>"
@@ -2768,13 +2770,16 @@ package body Stabbypossum_UI is
                  else "<table class=""ui compact celled table "
                    & "xeno-policy-table""><thead><tr><th>"
                    & (if Instance then "Instance" else "Account") & "</th>"
-                   & Numbers_Head & "<th>Reason</th><th></th></tr></thead>"
+                   & Numbers_Head & "<th>"
+                   & (if Instance then "Reason" else "Flag")
+                   & "</th><th></th></tr></thead>"
                    & "<tbody>" & To_String (Lines) & "</tbody></table>")
-              & "<p class=""hint"">A row the code wrote can be given a "
-              & "reason of your own.  Removing a row lets the "
-              & (if Instance then "instance" else "account")
-              & " through again; the follows a block ended are not "
-              & "put back.</p>"
+              & (if Instance
+                 then "<p class=""hint"">A row the code wrote can be given "
+                   & "a reason of your own.  Removing a row lets the "
+                   & "instance through again; the follows a block ended "
+                   & "are not put back.</p>"
+                 else "")
               & "</div>"
               & (if Instance
                  then "<div class=""xeno-settings-panel"">"
@@ -2979,8 +2984,9 @@ package body Stabbypossum_UI is
          Weight : Stabbypossum_Remote_Policy.Limit :=
            Stabbypossum_Remote_Policy.No_Penalty;
          Item   : Rows.Row;
+         --  Numbers only on the instance page, which is the administrator's.
          Has_Numbers : constant Boolean :=
-           Is_Admin and then (Latency_Text /= "" or else Maximum_Text /= "");
+           Instance and then (Latency_Text /= "" or else Maximum_Text /= "");
          Now : constant Natural := Rows.Now_Seconds;
       begin
          if Action = "change" then
@@ -3004,7 +3010,7 @@ package body Stabbypossum_UI is
          elsif not (Is_Menu_Reason (Reason)
                     or else (Found and then Reason = To_String (Old.Reason)))
          then
-            return Back ("Pick the reason from the menu.");
+            return Back ("Pick the flag from the menu.");
          end if;
 
          for R in Reasons.Reason loop

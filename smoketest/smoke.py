@@ -793,10 +793,10 @@ def unanswered_follow(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
             return ""
 
     deadline = time.monotonic() + 90
-    while time.monotonic() < deadline and row_reason() != "unanswered follow":
+    while time.monotonic() < deadline and row_reason() != "Unresponsive":
         time.sleep(1)
-    if row_reason() != "unanswered follow":
-        raise AssertionError("ghost, silent for three days, got no unanswered follow row")
+    if row_reason() != "Unresponsive":
+        raise AssertionError("ghost, silent for three days, got no Unresponsive row")
     if '"follow-unanswered-three-days"' not in xeno.log():
         raise AssertionError("the tarpit left no line in the log")
 
@@ -848,11 +848,12 @@ def policy_row(xeno: Stabbypossum, actor: str, row: dict) -> None:
 
 def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
     """The two pages of rules, used as a person uses them.  Flag opens the
-    reader's page with the account filled in; a row is added, changed
-    and removed by hand; numbers equal to the reason's are the reason's.
-    Limit opens the instance page with the host filled in, and there a
-    maximum of 0 brings 30 days with it.  Another account sees no
-    numbers and cannot open the instance page."""
+    reader's page with the account filled in; a flag is added, changed
+    and removed by hand, and nobody, the administrator neither, sees or
+    sets numbers there.  A row stored with an old reason name shows the
+    new one.  Limit opens the instance page with the host filled in, and
+    there a maximum of 0 brings 30 days with it.  Another account cannot
+    open the instance page."""
     login = base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()
     admin = {"Host": xeno.host, "Authorization": f"Basic {login}", "Cookie": xeno.guard,
              "Accept": "text/html"}
@@ -880,39 +881,45 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
     flagged = stub.actor_id("flagged")
 
     status, text = page(f"remote-users?account={urllib.parse.quote(flagged, safe='')}")
-    if status != 200 or f'value="{flagged}"' not in text:
+    if status != 200 or f'value="{flagged}"' not in text or "Flag remote users" not in text:
         raise AssertionError(f"Flag does not open the page with the account: {status}")
+    if "<th>Latency</th>" in text or 'name="latency"' in text:
+        raise AssertionError("the user page shows numbers to the administrator")
+    for name in ("Spam", "Antisocial", "Boost Spam", "Client Block", "Client Mute", "Unresponsive"):
+        if f'<option value="{name}"' not in text:
+            raise AssertionError(f"the flag menu lacks {name}")
 
-    status, text = send("remote-users", {"action": "add", "target": flagged, "reason": "trolling"})
+    status, text = send("remote-users", {"action": "add", "target": flagged, "reason": "Trolling",
+                                         "latency": "2", "latency_unit": "days",
+                                         "maximum": "5", "period": "day"})
     item = row(users, flagged)
-    if status != 200 or not item or item.get("reason") != "trolling" or item.get("origin") != "hand" \
+    if status != 200 or not item or item.get("reason") != "Trolling" or item.get("origin") != "hand" \
             or "maximum" in item:
-        raise AssertionError(f"a row added by hand: {status} {item!r}")
+        raise AssertionError(f"a flag added by hand, numbers ignored: {status} {item!r}")
     if f'data-target="{flagged}"' not in text:
-        raise AssertionError("the added row is not listed")
+        raise AssertionError("the added flag is not listed")
 
-    status, _ = send("remote-users", {"action": "change", "target": flagged, "reason": "trolling",
-                                      "latency": "2", "latency_unit": "days",
-                                      "maximum": "5", "period": "day"})
+    status, _ = send("remote-users", {"action": "change", "target": flagged, "reason": "Client Block"})
     item = row(users, flagged)
-    if status != 200 or not item or (item.get("latency"), item.get("maximum"), item.get("period")) \
-            != (2 * 86400, 5, "day"):
-        raise AssertionError(f"numbers set by the administrator: {status} {item!r}")
-
-    status, _ = send("remote-users", {"action": "change", "target": flagged, "reason": "trolling",
-                                      "latency": "96", "latency_unit": "hours",
-                                      "maximum": "3", "period": "day"})
-    item = row(users, flagged)
-    if status != 200 or not item or "maximum" in item:
-        raise AssertionError(f"numbers equal to the reason's stayed the row's own: {item!r}")
+    if status != 200 or not item or item.get("reason") != "Client Block" or "maximum" in item:
+        raise AssertionError(f"a flag changed by hand: {status} {item!r}")
 
     status, _ = send("remote-users", {"action": "change", "target": flagged, "reason": "made up"})
-    if row(users, flagged).get("reason") != "trolling":
-        raise AssertionError("a reason outside the menu was taken on the user page")
+    if row(users, flagged).get("reason") != "Client Block":
+        raise AssertionError("a flag outside the menu was taken on the user page")
 
     status, _ = send("remote-users", {"action": "remove", "target": flagged})
     if status != 200 or row(users, flagged) is not None:
-        raise AssertionError(f"a row removed by hand is still there: {status}")
+        raise AssertionError(f"a flag removed by hand is still there: {status}")
+
+    # A row written before the rename keeps its file and shows the new name.
+    stub.add_actor("boosty")
+    boosty = stub.actor_id("boosty")
+    policy_row(xeno, boosty, {"reason": "limited"})
+    status, text = page("remote-users")
+    if status != 200 or '<option value="Boost Spam" selected>' not in text:
+        raise AssertionError(f"an old limited row does not show as Boost Spam: {status}")
+    send("remote-users", {"action": "remove", "target": boosty})
 
     status, text = page("remote-instances?host=limited.example")
     if status != 200 or 'value="limited.example"' not in text:
@@ -1029,7 +1036,7 @@ def remote_policy(xeno: Stabbypossum, stub: PeerStub) -> None:
         time.sleep(0.5)
     if not answers_to_severed("Accept"):
         raise AssertionError("severed's follow was not accepted")
-    policy_row(xeno, severed, {"reason": "client block"})
+    policy_row(xeno, severed, {"reason": "Client Block"})
     (xeno.data / "policy-follows").mkdir(parents=True, exist_ok=True)
     (xeno.data / "policy-follows" / "last-run").write_text(str(int(time.time()) - 2 * 86400))
     deadline = time.monotonic() + 90
@@ -1684,7 +1691,7 @@ def account_lists(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"muted export has no header: {exports['muted']!r}")
     # The table goes out as it is.
     status, _, table = get(f"{page}/policy.csv")
-    if status != 200 or not any(line.startswith(f"mallory@{stub.authority},client block,")
+    if status != 200 or not any(line.startswith(f"mallory@{stub.authority},Client Block,")
                                 for line in table.splitlines()):
         raise AssertionError(f"the policy table export misses mallory's row: {status} {table!r}")
     status, _, _ = get(f"{page}/nobody.csv")
@@ -2577,7 +2584,7 @@ def main() -> int:
                     item = json.loads(eve_row.read_text())
                 except (OSError, ValueError):
                     return False
-                return item.get("reason") == "block" and not item.get("resurrected")
+                return item.get("reason") == "Antisocial" and not item.get("resurrected")
 
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline and not eve_blocked():

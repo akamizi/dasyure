@@ -1972,7 +1972,7 @@ package body Stabbypossum_Storage is
 
    --  A reader's decisions on remote accounts are rows of their table,
    --  user/<uid>/policy.  A row with a maximum of 0 is what the client
-   --  API and the filters call blocked or muted: "client mute" is the
+   --  API and the filters call blocked or muted: "Client Mute" is the
    --  mute, any other reason is the block.
    function Account_Table (User : Stabbypossum_Storage.User) return String is
      (Ada.Directories.Compose (To_String (User.Basedir), "policy"));
@@ -1996,7 +1996,7 @@ package body Stabbypossum_Storage is
    Client_Mute : constant String :=
      Stabbypossum_Policy_Reasons.Name (Stabbypossum_Policy_Reasons.Client_Mute);
    Limited_Reason : constant String :=
-     Stabbypossum_Policy_Reasons.Name (Stabbypossum_Policy_Reasons.Hide_Boosts);
+     Stabbypossum_Policy_Reasons.Name (Stabbypossum_Policy_Reasons.Boost_Spam);
 
    function Is_Manually_Muted
      (User : Stabbypossum_Storage.User;
@@ -2113,7 +2113,7 @@ package body Stabbypossum_Storage is
    function Mute_Actor
      (User   : Stabbypossum_Storage.User;
       Actor  : String;
-      Reason : String := "client mute";
+      Reason : String := "Client Mute";
       Origin : String := "client") return Boolean
    is
       Base   : constant String := To_String (User.Basedir);
@@ -2246,7 +2246,7 @@ package body Stabbypossum_Storage is
    function Block_Actor
      (User   : Stabbypossum_Storage.User;
       Actor  : String;
-      Reason : String := "client block";
+      Reason : String := "Client Block";
       Origin : String := "client") return Boolean is
    begin
       return Put_Account_Row (User, Actor, Reason, Origin);
@@ -2414,7 +2414,7 @@ package body Stabbypossum_Storage is
             if not Put_Account_Row
                 (User, Actor,
                  Stabbypossum_Policy_Reasons.Name
-                   (Stabbypossum_Policy_Reasons.Block),
+                   (Stabbypossum_Policy_Reasons.Antisocial),
                  Event_Name)
               or else not Stabbypossum_FS.Delete_File_Under (Base, Stats_Path)
             then

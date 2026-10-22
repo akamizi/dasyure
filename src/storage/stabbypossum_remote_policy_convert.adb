@@ -168,19 +168,19 @@ package body Stabbypossum_Remote_Policy_Convert is
                            | Instance_Block =>
                            Written := Rows.Put
                              (Base, Table, Target,
-                              Reason   => Reasons.Name (Reasons.Block),
+                              Reason   => Reasons.Name (Reasons.Antisocial),
                               Origin   => Rows.Origin_Conversion,
                               Instance => Is_Instance (Store));
                         when Account_Auto_Muted | Instance_Auto_Block =>
                            Written := Rows.Put
                              (Base, Table, Target,
-                              Reason   => Reasons.Name (Reasons.Block),
+                              Reason   => Reasons.Name (Reasons.Antisocial),
                               Origin   => Rows.Origin_Automatic,
                               Instance => Is_Instance (Store));
                         when Account_Limited =>
                            Written := Rows.Put
                              (Base, Table, Target,
-                              Reason   => Reasons.Name (Reasons.Hide_Boosts),
+                              Reason   => Reasons.Name (Reasons.Boost_Spam),
                               Origin   => Rows.Origin_Conversion,
                               Instance => False);
                         when Instance_Opaque =>

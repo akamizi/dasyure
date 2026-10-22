@@ -146,13 +146,13 @@ package Stabbypossum_Queue is
 
    --  A block asked for by the reader, from a client or from an
    --  imported list: a row with a maximum of 0 on the reader's table,
-   --  "client block" unless the caller names another reason, then every
+   --  "Client Block" unless the caller names another reason, then every
    --  follow between the two ended.
    function Block_Account
      (Config : Stabbypossum_Server_Config.Server_Config;
       User   : Stabbypossum_Storage.User;
       Actor  : String;
-      Reason : String := "client block";
+      Reason : String := "Client Block";
       Origin : String := "client") return Boolean;
 
    --  Blocking a whole instance ends every relationship with it, for

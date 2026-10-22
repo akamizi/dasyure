@@ -19,49 +19,65 @@ is
       Harassment,
       Phishing,
       Illegal_Content,
-      --  The ones below are never offered in the menu.  Block marks the
-      --  rows converted from the old lists; the client ones are a block
-      --  or a mute sent by a client app, a phone for instance.
-      Block,
+      --  The rows converted from the old block lists, and the ones the
+      --  code writes when a remote account turns us away.
+      Antisocial,
       --  What the old "hide boosts" became.
-      Hide_Boosts,
+      Boost_Spam,
+      --  A block or a mute sent by a client app, a phone for instance.
       Client_Block,
       Client_Mute,
-      Unanswered_Follow);
-
-   subtype Menu_Reason is Reason range Spam .. Illegal_Content;
+      --  An account that leaves our Follow unanswered.
+      Unresponsive);
 
    Hour : constant := 60 * 60;
    Day  : constant := 24 * Hour;
 
    Weights : constant array (Reason) of Limit :=
-     (Spam              => (10 * Day, 10, Per_Week),
-      Trolling          => (96 * Hour, 3, Per_Day),
-      Advertisement     => (3 * Day, 3, Per_Week),
-      Propaganda        => (7 * Day, 1, Per_Day),
-      Harassment        => (14 * Day, 1, Per_Week),
-      Phishing          => (30 * Day, 0, Per_Day),
-      Illegal_Content   => (30 * Day, 0, Per_Day),
-      Block             => (30 * Day, 0, Per_Day),
-      Hide_Boosts       => (15 * Day, 3, Per_Day),
-      Client_Block      => (30 * Day, 0, Per_Day),
-      Client_Mute       => (30 * Day, 0, Per_Day),
-      Unanswered_Follow => (3 * Day, 3, Per_Day));
+     (Spam            => (10 * Day, 10, Per_Week),
+      Trolling        => (96 * Hour, 3, Per_Day),
+      Advertisement   => (3 * Day, 3, Per_Week),
+      Propaganda      => (7 * Day, 1, Per_Day),
+      Harassment      => (14 * Day, 1, Per_Week),
+      Phishing        => (30 * Day, 0, Per_Day),
+      Illegal_Content => (30 * Day, 0, Per_Day),
+      Antisocial      => (30 * Day, 0, Per_Day),
+      Boost_Spam      => (15 * Day, 3, Per_Day),
+      Client_Block    => (30 * Day, 0, Per_Day),
+      Client_Mute     => (30 * Day, 0, Per_Day),
+      Unresponsive    => (3 * Day, 3, Per_Day));
 
    --  The name a row is stored and shown with.
    function Name (Item : Reason) return String is
      (case Item is
-        when Spam              => "spam",
-        when Trolling          => "trolling",
-        when Advertisement     => "advertisement",
-        when Propaganda        => "propaganda",
-        when Harassment        => "harassment",
-        when Phishing          => "phishing",
-        when Illegal_Content   => "illegal content",
-        when Block             => "block",
-        when Hide_Boosts       => "limited",
-        when Client_Block      => "client block",
-        when Client_Mute       => "client mute",
-        when Unanswered_Follow => "unanswered follow");
+        when Spam            => "Spam",
+        when Trolling        => "Trolling",
+        when Advertisement   => "Advertisement",
+        when Propaganda      => "Propaganda",
+        when Harassment      => "Harassment",
+        when Phishing        => "Phishing",
+        when Illegal_Content => "Illegal Content",
+        when Antisocial      => "Antisocial",
+        when Boost_Spam      => "Boost Spam",
+        when Client_Block    => "Client Block",
+        when Client_Mute     => "Client Mute",
+        when Unresponsive    => "Unresponsive");
+
+   --  The name rows were stored with until 2026-10-22; they are still
+   --  read with it.
+   function Old_Name (Item : Reason) return String is
+     (case Item is
+        when Spam            => "spam",
+        when Trolling        => "trolling",
+        when Advertisement   => "advertisement",
+        when Propaganda      => "propaganda",
+        when Harassment      => "harassment",
+        when Phishing        => "phishing",
+        when Illegal_Content => "illegal content",
+        when Antisocial      => "block",
+        when Boost_Spam      => "limited",
+        when Client_Block    => "client block",
+        when Client_Mute     => "client mute",
+        when Unresponsive    => "unanswered follow");
 
 end Stabbypossum_Policy_Reasons;

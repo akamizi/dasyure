@@ -53,12 +53,14 @@ package body Stabbypossum_Remote_Policy_Rows is
      (Name : String; Item : out Reasons.Reason) return Boolean is
    begin
       for Candidate in Reasons.Reason loop
-         if Reasons.Name (Candidate) = Name then
+         if Reasons.Name (Candidate) = Name
+           or else Reasons.Old_Name (Candidate) = Name
+         then
             Item := Candidate;
             return True;
          end if;
       end loop;
-      Item := Reasons.Block;
+      Item := Reasons.Antisocial;
       return False;
    end Parse_Reason;
 
@@ -74,7 +76,7 @@ package body Stabbypossum_Remote_Policy_Rows is
          Extra   =>
            Stabbypossum_Log.Field ("table", Table)
            & Stabbypossum_Log.Field ("target", Target)
-           & Stabbypossum_Log.Field ("applied", "block"),
+           & Stabbypossum_Log.Field ("applied", "Antisocial"),
          Required_Fields => "table,target,applied");
    end Log_Unreadable;
 
@@ -92,7 +94,7 @@ package body Stabbypossum_Remote_Policy_Rows is
          --  Only a damaged file gets here; Load already said so at ERR.
          --  It was most likely a block, and freeing it would let the
          --  account through unnoticed.
-         Rule := Reasons.Weights (Reasons.Block);
+         Rule := Reasons.Weights (Reasons.Antisocial);
       end if;
       return (if Instance then For_Instance (Rule) else Rule);
    end Effective;
@@ -122,6 +124,10 @@ package body Stabbypossum_Remote_Policy_Rows is
          end if;
       elsif not Parse_Reason (To_String (Result.Reason), Known) then
          Log_Unreadable (Table, To_String (Result.Target), "unknown-reason");
+      end if;
+      --  A row stored with an old name is read with the new one.
+      if Parse_Reason (To_String (Result.Reason), Known) then
+         Result.Reason := To_Unbounded_String (Reasons.Name (Known));
       end if;
       return Result;
    end To_Row;

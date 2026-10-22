@@ -133,12 +133,12 @@ package Stabbypossum_Storage is
      (User  : Stabbypossum_Storage.User;
       Actor : String) return Boolean;
 
-   --  A row on the reader's table, "client mute" when a client app
+   --  A row on the reader's table, "Client Mute" when a client app
    --  asked; an imported list passes its own reason and origin.
    function Mute_Actor
      (User   : Stabbypossum_Storage.User;
       Actor  : String;
-      Reason : String := "client mute";
+      Reason : String := "Client Mute";
       Origin : String := "client") return Boolean;
 
    function Unmute_Actor
@@ -146,7 +146,7 @@ package Stabbypossum_Storage is
       Actor : String) return Boolean;
 
    --  All of these are rows of the reader's remote policy table.  A
-   --  row with a maximum of 0 is blocked; with the reason "client mute"
+   --  row with a maximum of 0 is blocked; with the reason "Client Mute"
    --  it is what a client calls muted.  "limited" is the old hiding of
    --  boosts, which became a row of its own.
    function Is_Blocked
@@ -156,7 +156,7 @@ package Stabbypossum_Storage is
    function Block_Actor
      (User   : Stabbypossum_Storage.User;
       Actor  : String;
-      Reason : String := "client block";
+      Reason : String := "Client Block";
       Origin : String := "client") return Boolean;
 
    function Unblock_Actor

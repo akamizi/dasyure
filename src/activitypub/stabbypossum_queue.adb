@@ -3724,7 +3724,7 @@ package body Stabbypossum_Queue is
      (Config : Stabbypossum_Server_Config.Server_Config;
       User   : Stabbypossum_Storage.User;
       Actor  : String;
-      Reason : String := "client block";
+      Reason : String := "Client Block";
       Origin : String := "client") return Boolean is
    begin
       --  The row is written first: whatever the severing manages to

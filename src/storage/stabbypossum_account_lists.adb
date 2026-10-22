@@ -638,10 +638,10 @@ package body Stabbypossum_Account_Lists is
          Done : Boolean;
       begin
          if Operation in "block" | "mute" then
-            --  Both Mastodon lists come in as "block" rows.
+            --  Both Mastodon lists come in as "Antisocial" rows.
             Done := Stabbypossum_Queue.Block_Account
               (Config, User, Real,
-               Reason => "block",
+               Reason => "Antisocial",
                Origin => Stabbypossum_Remote_Policy_Rows.Origin_Import);
          elsif Stabbypossum_Storage.Is_Blocked (User, Real) then
             return Refuse ("blocked");

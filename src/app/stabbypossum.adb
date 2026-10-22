@@ -3976,11 +3976,11 @@ begin
                             (User,
                              Ada.Strings.Unbounded.To_String (Actor))
                         then
-                           --  A "block" row, as every imported list.
+                           --  An "Antisocial" row, as every imported list.
                            if not Stabbypossum_Queue.Block_Account
                              (Config, User,
                               Ada.Strings.Unbounded.To_String (Actor),
-                              Reason => "block", Origin => "import")
+                              Reason => "Antisocial", Origin => "import")
                            then
                               Ada.Command_Line.Set_Exit_Status
                                 (Ada.Command_Line.Failure);

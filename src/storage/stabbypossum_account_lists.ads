@@ -30,7 +30,7 @@ package Stabbypossum_Account_Lists is
 
    --  The list as Mastodon writes it, sorted, one account per line.
    --  Following carries Mastodon's header and "Show boosts"; Muted is
-   --  the "client mute" rows, Blocked every other row with a maximum of
+   --  the "Client Mute" rows, Blocked every other row with a maximum of
    --  0.  Policy is the whole table: account, reason, latency in
    --  seconds, maximum, period and whether the row is resurrected.
    function Export

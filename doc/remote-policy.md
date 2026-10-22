@@ -1,6 +1,8 @@
 # One policy for remote instances and remote users
 
-Status: agreed 2026-10-21, built. The two pages are Settings, Remote users and Remote instances.
+Status: agreed 2026-10-21, built. The two pages are Settings, Remote users
+(titled "Flag remote users") and Remote instances. Reasons renamed
+2026-10-22.
 
 ## The idea
 
@@ -33,11 +35,17 @@ The maximum is one number and one period: hour, day, week or month.
 | every local user, the admin included | a page with their own rules on remote users |
 | the admin only | a page with the rules on remote instances |
 
-Each page is a table with four columns:
+The user page is a table with two columns:
 
-| User or instance | Latency | Maximum | Reason |
+| User | Flag |
+|---|---|
+| @someone@example.org | Trolling |
+
+The instance page is a table with four columns:
+
+| Instance | Latency | Maximum | Reason |
 |---|---|---|---|
-| @someone@example.org | 7 days | 2 / day | trolling |
+| example.org | 7 days | 2 / day | spam farm |
 
 A user row holds only between that remote account and the local user
 who set it.
@@ -47,11 +55,14 @@ hand, by typing the remote user (`@name@host` or the actor URL) or the
 instance host, and any row can be removed or changed. Adding by hand
 does not need the remote profile to be open.
 
-A user adds a row, removes it, or changes its reason. The reason is a
-drop-down menu, and the user never sees latency or maximum.
+A user adds a flag, removes it, or changes it. The flag is a
+drop-down menu with every reason, and nobody, the admin included, sees
+or sets latency and maximum on the user page: a flag takes its numbers
+from its reason. A page to create and delete flags with their numbers
+will come later.
 
-The admin sees latency and maximum on both of their pages and can
-change them on each row.
+The admin sees latency and maximum on the instance page and can change
+them on each row.
 
 On the instance page, a maximum of 0 and a latency of 30 days go
 together.
@@ -67,8 +78,8 @@ For the admin, the red Nuke button on the profile becomes a red
 instance already filled in, and the admin fills in latency, maximum
 and the reason. On the instance page the reason is free text, not the
 menu. Instance rows made by the code carry a fixed text the
-admin can rewrite: "probe failed" for a failed probe, "block" for a
-converted block.
+admin can rewrite: "probe failed" for a failed probe, "Antisocial" for
+a converted block.
 
 ## Reasons
 
@@ -81,25 +92,30 @@ one message is enough to do harm, the maximum is 0.
 
 | Reason | Latency | Maximum |
 |---|---|---|
-| spam | 10 days | 10 / week |
-| trolling | 96 hours | 3 / day |
-| advertisement | 3 days | 3 / week |
-| propaganda | 7 days | 1 / day |
-| harassment | 14 days | 1 / week |
-| phishing | 30 days | 0 |
-| illegal content | 30 days | 0 |
-| block | 30 days | 0 |
-| client block | 30 days | 0 |
-| client mute | 30 days | 0 |
-| unanswered follow | 3 days | 3 / day |
-| limited | 15 days | 3 / day |
+| Spam | 10 days | 10 / week |
+| Trolling | 96 hours | 3 / day |
+| Advertisement | 3 days | 3 / week |
+| Propaganda | 7 days | 1 / day |
+| Harassment | 14 days | 1 / week |
+| Phishing | 30 days | 0 |
+| Illegal Content | 30 days | 0 |
+| Antisocial | 30 days | 0 |
+| Boost Spam | 15 days | 3 / day |
+| Client Block | 30 days | 0 |
+| Client Mute | 30 days | 0 |
+| Unresponsive | 3 days | 3 / day |
 
-"block", "client block", "client mute", "unanswered follow" and
-"limited" are not offered in the menu. "limited" marks the rows
-converted from the old hiding of boosts.
-"block" marks the rows converted from the old lists; the client ones
-are the rows a block or a mute from a client app creates. The user can
-give such a row a reason later.
+Every reason is in the menu. "Antisocial" marks the rows converted from
+the old block lists and the ones the code writes when a remote account
+turns us away. "Boost Spam" marks the rows converted from the old
+hiding of boosts. "Client Block" and "Client Mute" are the rows a block
+or a mute from a client app creates. "Unresponsive" is the unanswered
+follow, below.
+
+Until 2026-10-22 the rows were stored with other names: "block",
+"limited", "client block", "client mute", "unanswered follow" and the
+lower-case forms of the others. Those files are still read, with the
+new name.
 
 ## When two rules meet
 
@@ -114,7 +130,7 @@ wins:
 ## Clients
 
 Mastodon clients still send block and mute through the API. A block
-creates a "client block" row and a mute a "client mute" row, both with
+creates a "Client Block" row and a mute a "Client Mute" row, both with
 30 days and 0, which can be changed later from the web UI.
 
 The Block and Mute buttons leave the web UI.
@@ -136,7 +152,7 @@ The code and the pages for all of these go away:
 
 ## Conversion
 
-Every old file that blocks, mutes or nukes becomes a "block" row with
+Every old file that blocks, mutes or nukes becomes an "Antisocial" row with
 30 days and 0. This covers users and instances alike, and the automatic
 blocks too.
 
@@ -174,9 +190,8 @@ becomes a row in the table, and `tarpit-accounts/` goes away. The table
 handles everything.
 
 The row goes on the page of the local user whose Follow waits, with the
-reason "unanswered follow", 3 days and 3 / day. It stays there; the
-user or the admin removes it by hand. "unanswered follow" is not
-offered in the menu.
+reason "Unresponsive", 3 days and 3 / day. It stays there; the user or
+the admin removes it by hand.
 
 ## Follows
 
@@ -192,7 +207,7 @@ removed follows are not put back by us; either side can follow again.
 - **Probe:** the instance probe stays, but its only output is a row in
   the table: when it fails, the instance gets 7 days and 10 / day.
 - **Rejected by them:** a remote user who blocks one of our users, a
-  follow that fails, or three refused deliveries give a "block" row,
+  follow that fails, or three refused deliveries give an "Antisocial" row,
   30 days and 0, on that local user's page.
 - **Unanswered follow:** see above.
 
@@ -200,11 +215,11 @@ removed follows are not put back by us; either side can follow again.
 
 | Old store | New row |
 |---|---|
-| `<user>/blocked/`, `<user>/muted/`, `<user>/auto-muted/` | "block", 30 days, 0, on that user's page |
-| `<user>/limited/` (hide boosts) | 15 days, 3 / day |
-| `block/`, `auto-block/` | "block", 30 days, 0, instance page |
+| `<user>/blocked/`, `<user>/muted/`, `<user>/auto-muted/` | "Antisocial", 30 days, 0, on that user's page |
+| `<user>/limited/` (hide boosts) | "Boost Spam", 15 days, 3 / day |
+| `block/`, `auto-block/` | "Antisocial", 30 days, 0, instance page |
 | `opaque-instance/` | 7 days, 10 / day, instance page |
-| `tarpit-accounts/` | "unanswered follow" |
+| `tarpit-accounts/` | "Unresponsive" |
 
 `instance-policy/`, `instance-policy-trigger/`, `instance-policy-pass/`
 and `<user>/account-health/` are deleted: they are evidence and
@@ -213,7 +228,7 @@ counters of the old system, not decisions.
 ## Import and export
 
 Export writes the table as it is. Import converts the Mastodon block
-and mute lists into "block" rows.
+and mute lists into "Antisocial" rows.
 
 ## Rows are kept
 

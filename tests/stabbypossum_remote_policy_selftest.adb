@@ -100,7 +100,7 @@ begin
    Check (Save (Base, Users, Found)
             and then Find (Base, Users, Actor, Found)
             and then Effective (Found, Instance => False)
-                       = Reasons.Weights (Reasons.Block),
+                       = Reasons.Weights (Reasons.Antisocial),
           "an unreadable reason is a block");
 
    Found.Reason := To_Unbounded_String ("client mute");
@@ -108,8 +108,9 @@ begin
             and then Find (Base, Users, Actor, Found)
             and then Effective (Found, Instance => False)
                        = (Latency => 30 * Reasons.Day, Maximum => 0,
-                          Per => Per_Day),
-          "a mute from a client app is 30 days and 0");
+                          Per => Per_Day)
+            and then To_String (Found.Reason) = "Client Mute",
+          "a mute from a client app is 30 days and 0, read with its new name");
 
    Check (Remove (Base, Users, Actor)
             and then not Find (Base, Users, Actor, Found),
@@ -137,7 +138,7 @@ begin
              "old lists written");
       Stabbypossum_Remote_Policy_Convert.Run (Config);
       Check (Find (Base, Table, Old, Found)
-               and then To_String (Found.Reason) = "block"
+               and then To_String (Found.Reason) = "Antisocial"
                and then Is_Block (Found, Instance => False),
              "a mute became a block row");
       Check (Find (Base, Table, Quiet, Found)
@@ -154,12 +155,12 @@ begin
       --  row gives way to a block.
       Check (Put (Base, Table, Old, "trolling", Origin_Hand, Instance => False)
                and then Find (Base, Table, Old, Found)
-               and then To_String (Found.Reason) = "block",
+               and then To_String (Found.Reason) = "Antisocial",
              "a block is not softened");
       Check (Put (Base, Table, Quiet, "block", Origin_Automatic,
                   Instance => False)
                and then Find (Base, Table, Quiet, Found)
-               and then To_String (Found.Reason) = "block",
+               and then To_String (Found.Reason) = "Antisocial",
              "a block replaces a lighter row");
       Check (Resurrect (Base, Table, Quiet)
                and then Find (Base, Table, Quiet, Found)
