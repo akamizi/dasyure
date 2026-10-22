@@ -928,7 +928,8 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
     if status != 200 or 'value="limited.example"' not in text:
         raise AssertionError(f"Limit does not open the instance page with the host: {status}")
     if "Flag remote instances" not in text or 'name="latency"' in text \
-            or '<option value="Probe Failed"' not in text or '<option value="Client Block"' not in text:
+            or '<option value="Probe Failed"' in text or '<option value="Unresponsive"' not in text \
+            or '<option value="Client Block"' not in text:
         raise AssertionError("the instance page is not the flag page with the whole menu")
     status, _ = send("remote-instances", {"action": "add", "target": "Limited.Example.", "reason": "testing"})
     if row(instances, "limited.example") is not None:

@@ -17,8 +17,8 @@ package body Stabbypossum_Account_Tarpit is
 
    Here : constant String := "src/storage/stabbypossum_account_tarpit.adb";
 
-   --  The row of the user whose Follow waits: "Unresponsive", three
-   --  days and three a day.  A row already standing on them is kept.
+   --  The row of the user whose Follow waits: "Unresponsive", seven
+   --  days and ten a day.  A row already standing on them is kept.
    function Hold (User : Stabbypossum_Storage.User; Actor : String)
       return Boolean
    is

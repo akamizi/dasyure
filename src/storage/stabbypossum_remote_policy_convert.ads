@@ -7,7 +7,7 @@ with Stabbypossum_Server_Config;
 --    user/<uid>/limited/              "limited"
 --    block/                           "block", on the instance table
 --    auto-block/                      "block", automatic
---    opaque-instance/                 "Probe Failed"
+--    opaque-instance/                 "Unresponsive"
 --
 --  Each file becomes its row first and is deleted after; a file whose
 --  row cannot be written stays, is logged at ERR and is tried again on

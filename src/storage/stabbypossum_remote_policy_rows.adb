@@ -55,7 +55,7 @@ package body Stabbypossum_Remote_Policy_Rows is
    begin
       for Candidate in Reasons.Reason loop
          if Reasons.Name (Candidate) = Name
-           or else Reasons.Old_Name (Candidate) = Name
+           or else Reasons.Is_Old_Name (Candidate, Name)
          then
             Item := Candidate;
             return True;

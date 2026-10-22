@@ -84,7 +84,7 @@ For the admin, the red Nuke button on the profile becomes a red
 **Limit** button. It opens the instance page, admin only, with the
 instance already filled in, and the admin picks the flag. Instance
 rows made by the code carry a built-in flag the admin can change:
-"Probe Failed" for a failed probe, "Antisocial" for a converted block.
+"Unresponsive" for a failed probe, "Antisocial" for a converted block.
 
 ## Reasons
 
@@ -108,25 +108,24 @@ one message is enough to do harm, the maximum is 0.
 | Boost Spam | 15 days | 3 / day |
 | Client Block | 30 days | 0 |
 | Client Mute | 30 days | 0 |
-| Unresponsive | 3 days | 3 / day |
-| Probe Failed | 7 days | 10 / day |
+| Unresponsive | 7 days | 10 / day |
 
 Every reason is in the menu. "Antisocial" marks the rows converted from
 the old block lists and the ones the code writes when a remote account
 turns us away. "Boost Spam" marks the rows converted from the old
 hiding of boosts. "Client Block" and "Client Mute" are the rows a block
 or a mute from a client app creates. "Unresponsive" is the unanswered
-follow, below. "Probe Failed" is what a failed probe writes on an
-instance.
+follow, below, and what a failed probe writes on an instance: both are
+a side that does not answer.
 
 Until 2026-10-22 the rows were stored with other names: "block",
 "limited", "client block", "client mute", "unanswered follow", "probe
-failed" and the lower-case forms of the others. Those files are still read, with the
+failed", "Probe Failed" and the lower-case forms of the others. Those files are still read, with the
 new name.
 
 ## Flags added by the admin
 
-The thirteen reasons above are built in and stay. The admin can add
+The twelve reasons above are built in and stay. The admin can add
 more from Settings, Flags, a page only the admin opens: each added
 flag has a name, a latency and a maximum, and the admin can change
 its numbers or remove it. The page lists only the added flags, not the
@@ -236,7 +235,7 @@ becomes a row in the table, and `tarpit-accounts/` goes away. The table
 handles everything.
 
 The row goes on the page of the local user whose Follow waits, with the
-reason "Unresponsive", 3 days and 3 / day. It stays there; the user or
+reason "Unresponsive", 7 days and 10 / day. It stays there; the user or
 the admin removes it by hand.
 
 ## Follows
@@ -252,7 +251,7 @@ removed follows are not put back by us; either side can follow again.
 ## Automatic rows
 
 - **Probe:** the instance probe stays, but its only output is a row in
-  the table: when it fails, the instance gets "Probe Failed", 7 days
+  the table: when it fails, the instance gets "Unresponsive", 7 days
   and 10 / day.
 - **Rejected by them:** a remote user who blocks one of our users, a
   follow that fails, or three refused deliveries give an "Antisocial" row,
@@ -266,7 +265,7 @@ removed follows are not put back by us; either side can follow again.
 | `<user>/blocked/`, `<user>/muted/`, `<user>/auto-muted/` | "Antisocial", 30 days, 0, on that user's page |
 | `<user>/limited/` (hide boosts) | "Boost Spam", 15 days, 3 / day |
 | `block/`, `auto-block/` | "Antisocial", 30 days, 0, instance page |
-| `opaque-instance/` | "Probe Failed", 7 days, 10 / day, instance page |
+| `opaque-instance/` | "Unresponsive", 7 days, 10 / day, instance page |
 | `tarpit-accounts/` | "Unresponsive" |
 
 `instance-policy/`, `instance-policy-trigger/`, `instance-policy-pass/`

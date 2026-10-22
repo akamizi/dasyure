@@ -147,7 +147,7 @@ begin
         (Root, "handmade.test"));
    pragma Assert
      (Rows.Active (Root, Rows.Instance_Table (Root), "quiet.test", Item)
-      and then To_String (Item.Reason) = "Probe Failed"
+      and then To_String (Item.Reason) = "Unresponsive"
       and then not Item.Has_Values
       and then Rows.Effective (Item, Instance => True).Maximum = 10
       and then not Rows.Is_Block (Item, Instance => True));
@@ -229,7 +229,7 @@ begin
          Found : Rows.Row;
       begin
          return Rows.Active (Root, Rows.Instance_Table (Root), Host, Found)
-           and then To_String (Found.Reason) = "Probe Failed";
+           and then To_String (Found.Reason) = "Unresponsive";
       end Held;
 
       Applied : Integer;

@@ -233,7 +233,7 @@ package body Stabbypossum_Instance_Auto_Block is
       else
          OK := Rows.Put
            (Base, Table, Remote_Host,
-            Reason   => Reasons.Name (Reasons.Probe_Failed),
+            Reason   => Reasons.Name (Reasons.Unresponsive),
             Origin   => Rows.Origin_Probe,
             Instance => True);
       end if;

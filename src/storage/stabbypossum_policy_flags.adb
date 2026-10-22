@@ -97,7 +97,8 @@ package body Stabbypossum_Policy_Flags is
    begin
       for R in Reasons.Reason loop
          if Lower (Name) = Lower (Reasons.Name (R))
-           or else Lower (Name) = Reasons.Old_Name (R)
+           or else Reasons.Is_Old_Name (R, Lower (Name))
+           or else Reasons.Is_Old_Name (R, Name)
          then
             return True;
          end if;

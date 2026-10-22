@@ -185,7 +185,7 @@ package body Stabbypossum_Remote_Policy_Convert is
                         when Instance_Opaque =>
                            Written := Rows.Put
                              (Base, Table, Target,
-                              Reason   => Reasons.Name (Reasons.Probe_Failed),
+                              Reason   => Reasons.Name (Reasons.Unresponsive),
                               Origin   => Rows.Origin_Probe,
                               Instance => True);
                      end case;

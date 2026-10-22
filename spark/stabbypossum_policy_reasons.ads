@@ -27,10 +27,9 @@ is
       --  A block or a mute sent by a client app, a phone for instance.
       Client_Block,
       Client_Mute,
-      --  An account that leaves our Follow unanswered.
-      Unresponsive,
-      --  An instance whose probe failed.
-      Probe_Failed);
+      --  An account that leaves our Follow unanswered, or an instance
+      --  whose probe failed.
+      Unresponsive);
 
    Hour : constant := 60 * 60;
    Day  : constant := 24 * Hour;
@@ -47,8 +46,7 @@ is
       Boost_Spam      => (15 * Day, 3, Per_Day),
       Client_Block    => (30 * Day, 0, Per_Day),
       Client_Mute     => (30 * Day, 0, Per_Day),
-      Unresponsive    => (3 * Day, 3, Per_Day),
-      Probe_Failed    => (7 * Day, 10, Per_Day));
+      Unresponsive    => (7 * Day, 10, Per_Day));
 
    --  The name a row is stored and shown with.
    function Name (Item : Reason) return String is
@@ -64,11 +62,9 @@ is
         when Boost_Spam      => "Boost Spam",
         when Client_Block    => "Client Block",
         when Client_Mute     => "Client Mute",
-        when Unresponsive    => "Unresponsive",
-        when Probe_Failed    => "Probe Failed");
+        when Unresponsive    => "Unresponsive");
 
-   --  The name rows were stored with until 2026-10-22; they are still
-   --  read with it.
+   --  The name rows were stored with until 2026-10-22.
    function Old_Name (Item : Reason) return String is
      (case Item is
         when Spam            => "spam",
@@ -82,7 +78,14 @@ is
         when Boost_Spam      => "limited",
         when Client_Block    => "client block",
         when Client_Mute     => "client mute",
-        when Unresponsive    => "unanswered follow",
-        when Probe_Failed    => "probe failed");
+        when Unresponsive    => "unanswered follow");
+
+   --  The names rows were stored with until 2026-10-22, still read with
+   --  the new one.  Unresponsive also takes in the failed probe, a flag
+   --  of its own for a few hours.
+   function Is_Old_Name (Item : Reason; Text : String) return Boolean is
+     (Text = Old_Name (Item)
+      or else (Item = Unresponsive
+               and then (Text = "probe failed" or else Text = "Probe Failed")));
 
 end Stabbypossum_Policy_Reasons;
