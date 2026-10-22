@@ -125,11 +125,30 @@ begin
       Gone       : Flags.Flag;
    begin
       Check (Flags.Valid_Name ("Spoilers 2")
+               and then Flags.Valid_Name ("no-dash (ok)")
+               and then Flags.Valid_Name
+                 (Character'Val (16#C2#) & Character'Val (16#A7#)
+                  & " 130 StGB")
+               and then Flags.Valid_Name ((1 .. 40 => 'x'))
+               and then not Flags.Valid_Name ((1 .. 41 => 'x'))
                and then not Flags.Valid_Name ("")
                and then not Flags.Valid_Name (" Spoilers")
                and then not Flags.Valid_Name ("two  spaces")
-               and then not Flags.Valid_Name ("no-dash"),
+               and then not Flags.Valid_Name ("a,b")
+               and then not Flags.Valid_Name ("a""b")
+               and then not Flags.Valid_Name ("tab" & ASCII.HT)
+               and then not Flags.Valid_Name ("bad " & Character'Val (16#C3#)),
              "flag names");
+      declare
+         Sections : String (1 .. 80);
+      begin
+         for I in 1 .. 40 loop
+            Sections (2 * I - 1 .. 2 * I) :=
+              Character'Val (16#C2#) & Character'Val (16#A7#);
+         end loop;
+         Check (Flags.Valid_Name (Sections),
+                "forty section signs are forty characters, not eighty");
+      end;
       Check (Flags.Is_Builtin ("SPAM") and then Flags.Is_Builtin ("block")
                and then not Flags.Is_Builtin ("Spoilers"),
              "built-in names, old ones too, in any case");

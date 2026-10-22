@@ -7,7 +7,6 @@ with Stabbypossum_FS;
 with Stabbypossum_JSON;
 with Stabbypossum_Log;
 with Stabbypossum_Policy_Reasons;
-with Stabbypossum_Remote_Policy;
 with Stabbypossum_Remote_Policy_Rows;
 with Stabbypossum_Storage;
 
@@ -186,14 +185,9 @@ package body Stabbypossum_Remote_Policy_Convert is
                         when Instance_Opaque =>
                            Written := Rows.Put
                              (Base, Table, Target,
-                              Reason     => "probe failed",
-                              Origin     => Rows.Origin_Probe,
-                              Instance   => True,
-                              Has_Values => True,
-                              Values     =>
-                                (Latency => 7 * Reasons.Day,
-                                 Maximum => 10,
-                                 Per     => Stabbypossum_Remote_Policy.Per_Day));
+                              Reason   => Reasons.Name (Reasons.Probe_Failed),
+                              Origin   => Rows.Origin_Probe,
+                              Instance => True);
                      end case;
                      if not Written then
                         Log_Kept (Path, "row-not-written");

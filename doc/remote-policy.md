@@ -1,7 +1,8 @@
 # One policy for remote instances and remote users
 
 Status: agreed 2026-10-21, built. The two pages are Settings, Remote users
-(titled "Flag remote users") and Remote instances. Reasons renamed
+(titled "Flag remote users") and Remote instances (titled "Flag remote
+instances"); both flag with the same menu. Reasons renamed
 2026-10-22.
 
 ## The idea
@@ -47,11 +48,13 @@ The user page is a table with two columns:
 |---|---|
 | @someone@example.org | Trolling |
 
-The instance page is a table with four columns:
+The instance page is the same table, for instances: when too many
+users of one instance misbehave, the whole instance is flagged with the
+same flags as a user.
 
-| Instance | Latency | Maximum | Reason |
-|---|---|---|---|
-| example.org | 7 days | 2 / day | spam farm |
+| Instance | Flag |
+|---|---|
+| example.org | Spam |
 
 A user row holds only between that remote account and the local user
 who set it.
@@ -62,16 +65,14 @@ instance host, and any row can be removed or changed. Adding by hand
 does not need the remote profile to be open.
 
 A user adds a flag, removes it, or changes it. The flag is a
-drop-down menu with every reason, and nobody, the admin included, sees
-or sets latency and maximum on the user page: a flag takes its numbers
-from its reason. A page to create and delete flags with their numbers
-will come later.
+drop-down menu with every reason and every flag the admin added, the
+same on both pages, and nobody sees or sets latency and maximum there:
+a flag takes its numbers from its reason, or from the Flags page.
 
-The admin sees latency and maximum on the instance page and can change
-them on each row.
+A row written with numbers of its own, by the code or by an older page,
+keeps them, and shows its reason, until somebody picks a flag for it.
 
-On the instance page, a maximum of 0 and a latency of 30 days go
-together.
+On an instance, a maximum of 0 and a latency of 30 days go together.
 
 The profile of a remote user, where the Block and Mute buttons were,
 has one link instead: **Flag**. It opens the user page from the
@@ -81,11 +82,9 @@ adds the row. The other rows are listed below, and can be removed.
 
 For the admin, the red Nuke button on the profile becomes a red
 **Limit** button. It opens the instance page, admin only, with the
-instance already filled in, and the admin fills in latency, maximum
-and the reason. On the instance page the reason is free text, not the
-menu. Instance rows made by the code carry a fixed text the
-admin can rewrite: "probe failed" for a failed probe, "Antisocial" for
-a converted block.
+instance already filled in, and the admin picks the flag. Instance
+rows made by the code carry a built-in flag the admin can change:
+"Probe Failed" for a failed probe, "Antisocial" for a converted block.
 
 ## Reasons
 
@@ -110,38 +109,42 @@ one message is enough to do harm, the maximum is 0.
 | Client Block | 30 days | 0 |
 | Client Mute | 30 days | 0 |
 | Unresponsive | 3 days | 3 / day |
+| Probe Failed | 7 days | 10 / day |
 
 Every reason is in the menu. "Antisocial" marks the rows converted from
 the old block lists and the ones the code writes when a remote account
 turns us away. "Boost Spam" marks the rows converted from the old
 hiding of boosts. "Client Block" and "Client Mute" are the rows a block
 or a mute from a client app creates. "Unresponsive" is the unanswered
-follow, below.
+follow, below. "Probe Failed" is what a failed probe writes on an
+instance.
 
 Until 2026-10-22 the rows were stored with other names: "block",
-"limited", "client block", "client mute", "unanswered follow" and the
-lower-case forms of the others. Those files are still read, with the
+"limited", "client block", "client mute", "unanswered follow", "probe
+failed" and the lower-case forms of the others. Those files are still read, with the
 new name.
 
 ## Flags added by the admin
 
-The twelve reasons above are built in and stay. The admin can add
+The thirteen reasons above are built in and stay. The admin can add
 more from Settings, Flags, a page only the admin opens: each added
 flag has a name, a latency and a maximum, and the admin can change
 its numbers or remove it. The page lists only the added flags, not the
 built-in ones.
 
-- A name is letters, digits and single spaces, at most 40 characters.
-  It cannot be a built-in name, old or new, in any case, nor the name
-  of another added flag. It is not changed: remove the flag and add a
+- A name is printable text, in any alphabet, with signs such as § or
+  parentheses, at most 40 characters, with single spaces between words.
+  The comma and the double quote are refused: they would split the
+  CSV line of the export. It cannot be a built-in name, old or new,
+  nor the name of another added flag; ASCII letters are compared in
+  any case. It is not changed: remove the flag and add a
   new one.
-- Each flag is one file, `flags/<md5 of the lower-case name>.json`.
-- The added flags come after the built-in ones in the menu of the user
-  page. A row stores only the flag's name, so a change to the numbers
+- Each flag is one file, `flags/<md5 of the name, ASCII letters in
+  lower case>.json`.
+- The added flags come after the built-in ones in the menu of both
+  pages. A row stores only the flag's name, so a change to the numbers
   reaches every row that carries it. A flag that becomes a block ends
   the follows at the nightly pass.
-- On the instance page, a reason that names an added flag takes its
-  numbers, as a built-in one does.
 - A flag that any row carries, on the instance page or on any user's,
   cannot be removed: the page says how many rows carry it, and they
   have to be changed first.
@@ -249,7 +252,8 @@ removed follows are not put back by us; either side can follow again.
 ## Automatic rows
 
 - **Probe:** the instance probe stays, but its only output is a row in
-  the table: when it fails, the instance gets 7 days and 10 / day.
+  the table: when it fails, the instance gets "Probe Failed", 7 days
+  and 10 / day.
 - **Rejected by them:** a remote user who blocks one of our users, a
   follow that fails, or three refused deliveries give an "Antisocial" row,
   30 days and 0, on that local user's page.
@@ -262,7 +266,7 @@ removed follows are not put back by us; either side can follow again.
 | `<user>/blocked/`, `<user>/muted/`, `<user>/auto-muted/` | "Antisocial", 30 days, 0, on that user's page |
 | `<user>/limited/` (hide boosts) | "Boost Spam", 15 days, 3 / day |
 | `block/`, `auto-block/` | "Antisocial", 30 days, 0, instance page |
-| `opaque-instance/` | 7 days, 10 / day, instance page |
+| `opaque-instance/` | "Probe Failed", 7 days, 10 / day, instance page |
 | `tarpit-accounts/` | "Unresponsive" |
 
 `instance-policy/`, `instance-policy-trigger/`, `instance-policy-pass/`

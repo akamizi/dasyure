@@ -20,8 +20,21 @@ package body Stabbypossum_Policy_Flags is
    Schema : constant := 1;
    Max_Flag_Bytes : constant := 4_096;
 
-   function Lower (Text : String) return String
-     renames Ada.Characters.Handling.To_Lower;
+   --  ASCII letters only: a byte of a longer UTF-8 character is left as
+   --  it is.
+   function Lower (Text : String) return String is
+      Result : String := Text;
+   begin
+      for C of Result loop
+         if C in 'A' .. 'Z' then
+            C := Ada.Characters.Handling.To_Lower (C);
+         end if;
+      end loop;
+      return Result;
+   end Lower;
+
+   function Same_Name (A, B : String) return Boolean is
+     (Lower (A) = Lower (B));
 
    function Table (Base : String) return String is
      (Ada.Directories.Compose (Base, "flags"));
@@ -31,20 +44,53 @@ package body Stabbypossum_Policy_Flags is
         (Table (Base), GNAT.MD5.Digest (Lower (Name)) & ".json"));
 
    function Valid_Name (Name : String) return Boolean is
+      Count : Natural := 0;
+      I     : Positive := Name'First;
    begin
-      if Name'Length = 0 or else Name'Length > Max_Name_Length
+      if Name'Length = 0
         or else Name (Name'First) = ' ' or else Name (Name'Last) = ' '
       then
          return False;
       end if;
-      for I in Name'Range loop
-         if not (Name (I) in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9'
-                 or else (Name (I) = ' ' and then Name (I - 1) /= ' '))
-         then
-            return False;
-         end if;
+      while I <= Name'Last loop
+         declare
+            Lead : constant Natural := Character'Pos (Name (I));
+            Size : constant Natural :=
+              (if Lead < 16#80# then 1
+               elsif Lead in 16#C2# .. 16#DF# then 2
+               elsif Lead in 16#E0# .. 16#EF# then 3
+               elsif Lead in 16#F0# .. 16#F4# then 4
+               else 0);
+         begin
+            if Size = 0 or else I + Size - 1 > Name'Last then
+               return False;
+            elsif Size = 1 then
+               --  The comma and the double quote would split the CSV
+               --  line of the export; control characters are not text.
+               if Lead < 16#20# or else Lead = 16#7F#
+                 or else Name (I) in ',' | '"'
+                 or else (Name (I) = ' ' and then Name (I + 1) = ' ')
+               then
+                  return False;
+               end if;
+            else
+               for K in I + 1 .. I + Size - 1 loop
+                  if Character'Pos (Name (K)) not in 16#80# .. 16#BF# then
+                     return False;
+                  end if;
+               end loop;
+               --  The C1 controls, U+0080 to U+009F.
+               if Lead = 16#C2#
+                 and then Character'Pos (Name (I + 1)) < 16#A0#
+               then
+                  return False;
+               end if;
+            end if;
+            Count := Count + 1;
+            I := I + Size;
+         end;
       end loop;
-      return True;
+      return Count <= Max_Name_Length;
    end Valid_Name;
 
    function Is_Builtin (Name : String) return Boolean is

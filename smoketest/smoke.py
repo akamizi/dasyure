@@ -852,7 +852,8 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
     and removed by hand, and nobody, the administrator neither, sees or
     sets numbers there.  A row stored with an old reason name shows the
     new one.  Limit opens the instance page with the host filled in, and
-    there a maximum of 0 brings 30 days with it.  The administrator adds
+    an instance is flagged there from the same menu, numbers ignored; a
+    row with numbers of its own keeps them until it is given a flag.  The administrator adds
     a flag of their own, which shows in the menu, carries its numbers to
     the rows, and cannot be removed while a row carries it.  Another
     account cannot open the instance page nor the flags."""
@@ -926,19 +927,31 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
     status, text = page("remote-instances?host=limited.example")
     if status != 200 or 'value="limited.example"' not in text:
         raise AssertionError(f"Limit does not open the instance page with the host: {status}")
+    if "Flag remote instances" not in text or 'name="latency"' in text \
+            or '<option value="Probe Failed"' not in text or '<option value="Client Block"' not in text:
+        raise AssertionError("the instance page is not the flag page with the whole menu")
     status, _ = send("remote-instances", {"action": "add", "target": "Limited.Example.", "reason": "testing"})
     if row(instances, "limited.example") is not None:
-        raise AssertionError("an instance row without numbers and with a reason of its own was written")
+        raise AssertionError("an instance row with a reason off the menu was written")
     status, text = send("remote-instances", {"action": "add", "target": "Limited.Example.",
-                                             "reason": "testing", "latency": "1",
-                                             "latency_unit": "days", "maximum": "0",
-                                             "period": "day"})
+                                             "reason": "Antisocial", "latency": "1",
+                                             "latency_unit": "days", "maximum": "5", "period": "day"})
     item = row(instances, "limited.example")
-    if status != 200 or not item or (item.get("reason"), item.get("latency"), item.get("maximum")) \
-            != ("testing", 30 * 86400, 0):
-        raise AssertionError(f"an instance row with a maximum of 0: {status} {item!r}")
+    if status != 200 or not item or item.get("reason") != "Antisocial" or "maximum" in item:
+        raise AssertionError(f"an instance flagged, numbers ignored: {status} {item!r}")
     if 'data-target="limited.example"' not in text or "Dead instances" not in text:
         raise AssertionError("the instance page lacks the row or the dead instances")
+    # A row with numbers of its own keeps them while its reason is kept.
+    item["reason"], item["latency"], item["maximum"], item["period"] = "Blocco Gratuito", 1296000, 3, "day"
+    (instances / (hashlib.md5(b"limited.example").hexdigest() + ".json")).write_text(json.dumps(item))
+    send("remote-instances", {"action": "change", "target": "limited.example", "reason": "Blocco Gratuito"})
+    item = row(instances, "limited.example")
+    if not item or (item.get("reason"), item.get("maximum")) != ("Blocco Gratuito", 3):
+        raise AssertionError(f"a row kept its reason and lost its numbers: {item!r}")
+    send("remote-instances", {"action": "change", "target": "limited.example", "reason": "Spam"})
+    item = row(instances, "limited.example")
+    if not item or item.get("reason") != "Spam" or "maximum" in item:
+        raise AssertionError(f"a row given a flag kept its own numbers: {item!r}")
     status, _ = send("remote-instances", {"action": "remove", "target": "limited.example"})
     if row(instances, "limited.example") is not None:
         raise AssertionError("an instance row removed by hand is still there")
@@ -976,10 +989,18 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
         raise AssertionError(f"the flags page lists built-in flags or does not open: {status}")
     numbers = {"latency": "2", "latency_unit": "days", "maximum": "4", "period": "day"}
     send("flags", {"action": "add", "name": "spam", **numbers})
-    send("flags", {"action": "add", "name": "no-dash", **numbers})
+    send("flags", {"action": "add", "name": "a,b", **numbers})
     send("flags", {"action": "add", "name": "Spoilers"})
-    if flag("spam") is not None or flag("no-dash") is not None or flag("Spoilers") is not None:
+    if flag("spam") is not None or flag("a,b") is not None or flag("Spoilers") is not None:
         raise AssertionError("a built-in name, a bad name or a flag without numbers was written")
+    section = "\u00a7 130 StGB"
+    send("flags", {"action": "add", "name": section, **numbers})
+    if (flag(section) or {}).get("name") != section:
+        raise AssertionError(f"a flag named with a section sign: {flag(section)!r}")
+    status, text = page("remote-instances")
+    if f'<option value="{section}"' not in text:
+        raise AssertionError("an added flag is not in the menu of the instance page")
+    send("flags", {"action": "remove", "name": section})
     status, text = send("flags", {"action": "add", "name": "Spoilers", **numbers})
     item = flag("Spoilers")
     if status != 200 or not item or (item.get("name"), item.get("latency"), item.get("maximum"), item.get("period")) \

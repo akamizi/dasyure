@@ -9,7 +9,6 @@ with Stabbypossum_JSON;
 with Stabbypossum_FS;
 with Stabbypossum_Log;
 with Stabbypossum_Policy_Reasons;
-with Stabbypossum_Remote_Policy;
 with Stabbypossum_Remote_Policy_Rows;
 
 --  Every state an instance can be in is a row of the instance table now.
@@ -24,11 +23,6 @@ package body Stabbypossum_Instance_Auto_Block is
    package Rows renames Stabbypossum_Remote_Policy_Rows;
    package Reasons renames Stabbypossum_Policy_Reasons;
 
-   --  What a failed probe costs an instance: seven days, ten a day.
-   Probe_Failed : constant String := "probe failed";
-   Probe_Failed_Limit : constant Stabbypossum_Remote_Policy.Limit :=
-     (Latency => 7 * Reasons.Day, Maximum => 10,
-      Per     => Stabbypossum_Remote_Policy.Per_Day);
 
    protected State_Mutex is
       entry Acquire;
@@ -239,11 +233,9 @@ package body Stabbypossum_Instance_Auto_Block is
       else
          OK := Rows.Put
            (Base, Table, Remote_Host,
-            Reason     => Probe_Failed,
-            Origin     => Rows.Origin_Probe,
-            Instance   => True,
-            Has_Values => True,
-            Values     => Probe_Failed_Limit);
+            Reason   => Reasons.Name (Reasons.Probe_Failed),
+            Origin   => Rows.Origin_Probe,
+            Instance => True);
       end if;
       OK := OK
         and then Stabbypossum_FS.Delete_File_Under

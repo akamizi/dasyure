@@ -1,7 +1,7 @@
 --  The flags the administrator adds to the built-in reasons, one file
 --  each, with their own latency and maximum.
 --
---    flags/<md5 of the lower-case name>.json
+--    flags/<md5 of the name, ASCII letters in lower case>.json
 --
 --  A row names its flag and the numbers live here, so a change to a
 --  flag reaches every row that carries it.  A flag in use is not
@@ -25,14 +25,20 @@ package Stabbypossum_Policy_Flags is
    --  Base is the instance's folder.
    function Table (Base : String) return String;
 
-   --  ASCII letters, digits and single spaces between words, at most
-   --  Max_Name_Length characters.
+   --  Printable UTF-8 text of at most Max_Name_Length characters, with
+   --  single spaces between words.  No comma and no double quote, which
+   --  would split the CSV line of the export.
    function Valid_Name (Name : String) return Boolean;
 
-   --  A built-in reason, under its name or its old one, in any case.
+   --  The same flag name, ASCII letters in any case.
+   function Same_Name (A, B : String) return Boolean;
+
+   --  A built-in reason, under its name or its old one, ASCII letters in
+   --  any case.
    function Is_Builtin (Name : String) return Boolean;
 
-   --  Name in any case; Item.Name comes back as the flag was made.
+   --  Name with ASCII letters in any case; Item.Name comes back as the
+   --  flag was made.
    function Find (Base, Name : String; Item : out Flag) return Boolean;
 
    --  Writes the flag, replacing the one with the same name.

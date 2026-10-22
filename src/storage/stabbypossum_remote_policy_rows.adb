@@ -1,5 +1,4 @@
 with Ada.Calendar;
-with Ada.Characters.Handling;
 with Ada.Directories;
 
 with GNAT.MD5;
@@ -281,12 +280,13 @@ package body Stabbypossum_Remote_Policy_Rows is
    end Scan;
 
    function Uses (Base, Name : String; Count : out Natural) return Boolean is
-      use Ada.Characters.Handling;
       Read_OK : Boolean := True;
 
       procedure Visit (Item : Row) is
       begin
-         if To_Lower (To_String (Item.Reason)) = To_Lower (Name) then
+         if Stabbypossum_Policy_Flags.Same_Name
+             (To_String (Item.Reason), Name)
+         then
             Count := Count + 1;
          end if;
       end Visit;
