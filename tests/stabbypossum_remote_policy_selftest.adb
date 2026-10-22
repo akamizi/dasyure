@@ -8,6 +8,7 @@ with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Ada.Text_IO;
 
 with Stabbypossum_FS;
+with Stabbypossum_Policy_Flags;
 with Stabbypossum_Policy_Reasons;
 with Stabbypossum_Remote_Policy_Convert;
 with Stabbypossum_Server_Config;
@@ -111,6 +112,51 @@ begin
                           Per => Per_Day)
             and then To_String (Found.Reason) = "Client Mute",
           "a mute from a client app is 30 days and 0, read with its new name");
+
+   --  A flag the administrator added: its numbers reach the row, read
+   --  from the instance's folder or from the user's.
+   declare
+      package Flags renames Stabbypossum_Policy_Flags;
+      Spoilers : constant Limit :=
+        (Latency => 2 * Reasons.Day, Maximum => 4, Per => Per_Day);
+      Home  : constant String :=
+        Ada.Directories.Compose (Ada.Directories.Compose (Base, "user"), "bob");
+      Uses_Count : Natural;
+      Gone       : Flags.Flag;
+   begin
+      Check (Flags.Valid_Name ("Spoilers 2")
+               and then not Flags.Valid_Name ("")
+               and then not Flags.Valid_Name (" Spoilers")
+               and then not Flags.Valid_Name ("two  spaces")
+               and then not Flags.Valid_Name ("no-dash"),
+             "flag names");
+      Check (Flags.Is_Builtin ("SPAM") and then Flags.Is_Builtin ("block")
+               and then not Flags.Is_Builtin ("Spoilers"),
+             "built-in names, old ones too, in any case");
+      Check (Flags.Save
+               (Base, (Name => To_Unbounded_String ("Spoilers"),
+                       Values => Spoilers, Created => 1)),
+             "flag saved");
+      Found.Resurrected := False;
+      Found.Has_Values := False;
+      Found.Reason := To_Unbounded_String ("spoilers");
+      Check (Save (Base, Users, Found)
+               and then Find (Base, Users, Actor, Found)
+               and then Found.Has_Flag
+               and then To_String (Found.Reason) = "Spoilers"
+               and then Effective (Found, Instance => False) = Spoilers,
+             "a row carries the numbers of an added flag");
+      Check (Stabbypossum_FS.Write_Text_File_Under
+               (Base, Ada.Directories.Compose (Home, "user.json"), "{}")
+               and then Find (Home, Users, Actor, Found)
+               and then Effective (Found, Instance => False) = Spoilers,
+             "read from the user's folder too");
+      Check (Uses (Base, "SPOILERS", Uses_Count) and then Uses_Count = 1,
+             "the rows that carry a flag are counted");
+      Check (Flags.Remove (Base, "spoilers")
+               and then not Flags.Find (Base, "Spoilers", Gone),
+             "flag removed");
+   end;
 
    Check (Remove (Base, Users, Actor)
             and then not Find (Base, Users, Actor, Found),

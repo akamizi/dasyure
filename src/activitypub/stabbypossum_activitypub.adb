@@ -1391,6 +1391,8 @@ package body Stabbypossum_ActivityPub is
                        (User, Config, Instance => True,
                         Prefill => Stabbypossum_HTTP_Request.Parameter
                           (Request, "host"));
+                  when Stabbypossum_UI_Panels.Flags =>
+                     return Stabbypossum_UI.Flags_Page (User, Config);
                   when Stabbypossum_UI_Panels.Account_Lists =>
                      return Stabbypossum_UI.Account_Lists_Page (User, Config);
                   when Stabbypossum_UI_Panels.Groups =>
@@ -1904,6 +1906,10 @@ package body Stabbypossum_ActivityPub is
                      Instance =>
                        Stabbypossum_UI_Panels."="
                          (Which, Stabbypossum_UI_Panels.Remote_Instances));
+               end if;
+               if Found and then Which in Stabbypossum_UI_Panels.Flags then
+                  --  Refuses for itself whoever is not the administrator.
+                  return Stabbypossum_UI.Save_Flags (Request, User, Config);
                end if;
                if Found and then Which in Stabbypossum_UI_Panels.Users then
                   --  Its own form, and its own refusal inside: adding

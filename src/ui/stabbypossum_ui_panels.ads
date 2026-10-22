@@ -42,6 +42,7 @@ package Stabbypossum_UI_Panels is
       Groups,        --  remote communities this account takes part in
       Remote_Users,  --  this account's rules on remote accounts
       Remote_Instances, --  the instance's rules on remote instances
+      Flags,         --  the flags added to the built-in reasons
       Users,         --  the accounts on this instance: add, and remove
       SMTP,          --  the mail account this instance sends through
       Following,     --  who this account follows, and how to follow more
@@ -80,6 +81,7 @@ package Stabbypossum_UI_Panels is
    S_Groups        : aliased constant String := "groups";
    S_Remote_Users  : aliased constant String := "remote-users";
    S_Remote_Inst   : aliased constant String := "remote-instances";
+   S_Flags         : aliased constant String := "flags";
    S_Users         : aliased constant String := "users";
    S_SMTP          : aliased constant String := "smtp";
    S_Following     : aliased constant String := "following";
@@ -103,6 +105,7 @@ package Stabbypossum_UI_Panels is
    L_Groups        : aliased constant String := "Groups";
    L_Remote_Users  : aliased constant String := "Remote users";
    L_Remote_Inst   : aliased constant String := "Remote instances";
+   L_Flags         : aliased constant String := "Flags";
    L_Users         : aliased constant String := "Users";
    L_SMTP          : aliased constant String := "Smtp";
    L_Following     : aliased constant String := "Following";
@@ -126,6 +129,7 @@ package Stabbypossum_UI_Panels is
    I_Groups        : aliased constant String := "comments outline";
    I_Remote_Users  : aliased constant String := "user times";
    I_Remote_Inst   : aliased constant String := "shield alternate";
+   I_Flags         : aliased constant String := "flag";
    I_Users         : aliased constant String := "users";
    I_SMTP          : aliased constant String := "envelope outline";
    I_Following     : aliased constant String := "users";
@@ -166,6 +170,8 @@ package Stabbypossum_UI_Panels is
                         I_Remote_Users'Access, False),
       Remote_Instances => (S_Remote_Inst'Access, L_Remote_Inst'Access,
                         I_Remote_Inst'Access, True),
+      Flags         => (S_Flags'Access, L_Flags'Access,
+                        I_Flags'Access, True),
       Users         => (S_Users'Access, L_Users'Access,
                         I_Users'Access, True),
       SMTP          => (S_SMTP'Access, L_SMTP'Access,

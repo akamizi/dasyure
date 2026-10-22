@@ -117,6 +117,29 @@ Until 2026-10-22 the rows were stored with other names: "block",
 lower-case forms of the others. Those files are still read, with the
 new name.
 
+## Flags added by the admin
+
+The twelve reasons above are built in and stay. The admin can add
+more from Settings, Flags, a page only the admin opens: each added
+flag has a name, a latency and a maximum, and the admin can change
+its numbers or remove it. The page lists only the added flags, not the
+built-in ones.
+
+- A name is letters, digits and single spaces, at most 40 characters.
+  It cannot be a built-in name, old or new, in any case, nor the name
+  of another added flag. It is not changed: remove the flag and add a
+  new one.
+- Each flag is one file, `flags/<md5 of the lower-case name>.json`.
+- The added flags come after the built-in ones in the menu of the user
+  page. A row stores only the flag's name, so a change to the numbers
+  reaches every row that carries it. A flag that becomes a block ends
+  the follows at the nightly pass.
+- On the instance page, a reason that names an added flag takes its
+  numbers, as a built-in one does.
+- A flag that any row carries, on the instance page or on any user's,
+  cannot be removed: the page says how many rows carry it, and they
+  have to be changed first.
+
 ## When two rules meet
 
 A message can fall under the rule on its author and the rule on the

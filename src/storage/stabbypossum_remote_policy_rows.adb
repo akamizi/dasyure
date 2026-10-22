@@ -1,4 +1,5 @@
 with Ada.Calendar;
+with Ada.Characters.Handling;
 with Ada.Directories;
 
 with GNAT.MD5;
@@ -6,6 +7,7 @@ with GNAT.MD5;
 with Stabbypossum_FS;
 with Stabbypossum_JSON; use Stabbypossum_JSON;
 with Stabbypossum_Log;
+with Stabbypossum_Policy_Flags;
 with Stabbypossum_Policy_Reasons;
 with Native_JSON_Values;
 use type Native_JSON_Values.Value_Kind;
@@ -90,6 +92,8 @@ package body Stabbypossum_Remote_Policy_Rows is
          Rule := Item.Values;
       elsif Parse_Reason (To_String (Item.Reason), Known) then
          Rule := Reasons.Weights (Known);
+      elsif Item.Has_Flag then
+         Rule := Item.Flag_Values;
       else
          --  Only a damaged file gets here; Load already said so at ERR.
          --  It was most likely a block, and freeing it would let the
@@ -122,8 +126,6 @@ package body Stabbypossum_Remote_Policy_Rows is
          else
             Log_Unreadable (Table, To_String (Result.Target), "bad-period");
          end if;
-      elsif not Parse_Reason (To_String (Result.Reason), Known) then
-         Log_Unreadable (Table, To_String (Result.Target), "unknown-reason");
       end if;
       --  A row stored with an old name is read with the new one.
       if Parse_Reason (To_String (Result.Reason), Known) then
@@ -132,8 +134,37 @@ package body Stabbypossum_Remote_Policy_Rows is
       return Result;
    end To_Row;
 
+   --  A user's table is read with the user's folder as Base, which holds
+   --  user.json; the instance's folder is two up from it.
+   function Instance_Base (Base : String) return String is
+     (if Stabbypossum_FS.Exists_Under
+           (Base, Ada.Directories.Compose (Base, "user.json"))
+      then Ada.Directories.Containing_Directory
+             (Ada.Directories.Containing_Directory (Base))
+      else Base);
+
+   procedure Attach_Flag (Base : String; Item : in out Row) is
+      Known : Reasons.Reason;
+      Found : Stabbypossum_Policy_Flags.Flag;
+   begin
+      Item.Has_Flag := False;
+      if not Item.Has_Values
+        and then not Parse_Reason (To_String (Item.Reason), Known)
+        and then Stabbypossum_Policy_Flags.Find
+                   (Base, To_String (Item.Reason), Found)
+      then
+         Item.Has_Flag := True;
+         Item.Flag_Values := Found.Values;
+         Item.Reason := Found.Name;
+      end if;
+   exception
+      when others =>
+         Item.Has_Flag := False;
+   end Attach_Flag;
+
    function Load (Base, Table, File : String; Item : out Row) return Boolean
    is
+      Known  : Reasons.Reason;
       Raw    : Unbounded_String;
       Status : Stabbypossum_FS.Bounded_Read_Status;
    begin
@@ -153,6 +184,15 @@ package body Stabbypossum_Remote_Policy_Rows is
             return False;
          end if;
          Item := To_Row (Table, Data);
+         if not Item.Has_Values
+           and then not Parse_Reason (To_String (Item.Reason), Known)
+         then
+            Attach_Flag (Instance_Base (Base), Item);
+            if not Item.Has_Flag then
+               Log_Unreadable
+                 (Table, To_String (Item.Target), "unknown-reason");
+            end if;
+         end if;
          return True;
       end;
    exception
@@ -240,6 +280,44 @@ package body Stabbypossum_Remote_Policy_Rows is
          return False;
    end Scan;
 
+   function Uses (Base, Name : String; Count : out Natural) return Boolean is
+      use Ada.Characters.Handling;
+      Read_OK : Boolean := True;
+
+      procedure Visit (Item : Row) is
+      begin
+         if To_Lower (To_String (Item.Reason)) = To_Lower (Name) then
+            Count := Count + 1;
+         end if;
+      end Visit;
+
+      procedure Visit_User (Folder : String) is
+      begin
+         if not Scan (Base, Ada.Directories.Compose (Folder, "policy"),
+                      Visit'Access)
+         then
+            Read_OK := False;
+         end if;
+      end Visit_User;
+
+      Users : constant String := Ada.Directories.Compose (Base, "user");
+   begin
+      Count := 0;
+      if not Scan (Base, Instance_Table (Base), Visit'Access) then
+         Read_OK := False;
+      end if;
+      if Stabbypossum_FS.Exists_Under (Base, Users)
+        and then not Stabbypossum_FS.Scan_Immediate_Subdirectories_Under
+                       (Users, Visit_User'Access)
+      then
+         Read_OK := False;
+      end if;
+      return Read_OK;
+   exception
+      when others =>
+         return False;
+   end Uses;
+
    function Now_Seconds return Natural is
       use type Ada.Calendar.Time;
       Raw : constant Duration :=
@@ -292,7 +370,9 @@ package body Stabbypossum_Remote_Policy_Rows is
          Values      => Values,
          Resurrected => False,
          Created     => Now,
-         Changed     => Now);
+         Changed     => Now,
+         Has_Flag    => False,
+         Flag_Values => No_Penalty);
       if Find (Base, Table, Target, Old) then
          if not Old.Resurrected
            and then (Is_Block (Old, Instance)

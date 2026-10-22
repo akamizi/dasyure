@@ -29,10 +29,24 @@ package Stabbypossum_Remote_Policy_Rows is
       Resurrected : Boolean := False;
       Created     : Natural := 0;
       Changed     : Natural := 0;
+      --  Never stored: the numbers of a flag the administrator added,
+      --  read with the row, so a change to the flag reaches the row.
+      Has_Flag    : Boolean := False;
+      Flag_Values : Stabbypossum_Remote_Policy.Limit;
    end record;
 
    function Instance_Table (Base : String) return String;
    function User_Table (Base, Uid : String) return String;
+
+   --  Fills Has_Flag and Flag_Values when the reason names a flag the
+   --  administrator added, and gives the reason the flag's own spelling.
+   --  Base is the instance's folder.
+   procedure Attach_Flag (Base : String; Item : in out Row);
+
+   --  How many rows, on the instance table and on every user's, carry
+   --  the reason Name, in any case.  False when a table could not be
+   --  read completely.  Base is the instance's folder.
+   function Uses (Base, Name : String; Count : out Natural) return Boolean;
 
    --  The numbers the row stands for.  On an instance a maximum of 0
    --  brings the longest wait with it.
@@ -55,6 +69,9 @@ package Stabbypossum_Remote_Policy_Rows is
       Process     : not null access procedure (Item : Row)) return Boolean;
 
    function Period_Name (Per : Stabbypossum_Remote_Policy.Period) return String;
+   function Parse_Period
+     (Name : String; Per : out Stabbypossum_Remote_Policy.Period)
+      return Boolean;
 
    --  Seconds since 1970, as the rows stamp Created and Changed.
    function Now_Seconds return Natural;

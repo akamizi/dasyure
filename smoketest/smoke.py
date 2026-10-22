@@ -852,8 +852,10 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
     and removed by hand, and nobody, the administrator neither, sees or
     sets numbers there.  A row stored with an old reason name shows the
     new one.  Limit opens the instance page with the host filled in, and
-    there a maximum of 0 brings 30 days with it.  Another account cannot
-    open the instance page."""
+    there a maximum of 0 brings 30 days with it.  The administrator adds
+    a flag of their own, which shows in the menu, carries its numbers to
+    the rows, and cannot be removed while a row carries it.  Another
+    account cannot open the instance page nor the flags."""
     login = base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()
     admin = {"Host": xeno.host, "Authorization": f"Basic {login}", "Cookie": xeno.guard,
              "Accept": "text/html"}
@@ -960,6 +962,53 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
                                           "maximum": "1", "period": "day"}, reader, plain)
     if status != 403 or row(instances, "reader.example") is not None:
         raise AssertionError(f"a reader wrote a row on the instance page: {status}")
+
+    flags = xeno.data / "flags"
+
+    def flag(name: str) -> dict | None:
+        try:
+            return json.loads((flags / (hashlib.md5(name.lower().encode()).hexdigest() + ".json")).read_text())
+        except (OSError, ValueError):
+            return None
+
+    status, text = page("flags")
+    if status != 200 or "No flags added." not in text or 'data-flag="Spam"' in text:
+        raise AssertionError(f"the flags page lists built-in flags or does not open: {status}")
+    numbers = {"latency": "2", "latency_unit": "days", "maximum": "4", "period": "day"}
+    send("flags", {"action": "add", "name": "spam", **numbers})
+    send("flags", {"action": "add", "name": "no-dash", **numbers})
+    send("flags", {"action": "add", "name": "Spoilers"})
+    if flag("spam") is not None or flag("no-dash") is not None or flag("Spoilers") is not None:
+        raise AssertionError("a built-in name, a bad name or a flag without numbers was written")
+    status, text = send("flags", {"action": "add", "name": "Spoilers", **numbers})
+    item = flag("Spoilers")
+    if status != 200 or not item or (item.get("name"), item.get("latency"), item.get("maximum"), item.get("period")) \
+            != ("Spoilers", 2 * 86400, 4, "day") or 'data-flag="Spoilers"' not in text:
+        raise AssertionError(f"an added flag: {status} {item!r}")
+    status, text = page("remote-users")
+    if '<option value="Spoilers"' not in text:
+        raise AssertionError("the added flag is not in the menu of the user page")
+    send("remote-users", {"action": "add", "target": flagged, "reason": "spoilers"})
+    item = row(users, flagged)
+    if not item or item.get("reason") != "Spoilers" or "maximum" in item:
+        raise AssertionError(f"a row with an added flag: {item!r}")
+    send("flags", {"action": "change", "name": "Spoilers", "latency": "1", "latency_unit": "days",
+                   "maximum": "0", "period": "day"})
+    if (flag("Spoilers") or {}).get("maximum") != 0:
+        raise AssertionError(f"a flag changed by hand: {flag('Spoilers')!r}")
+    status, text = send("flags", {"action": "remove", "name": "Spoilers"})
+    if flag("Spoilers") is None or "is carried by 1 row" not in text:
+        raise AssertionError(f"a flag carried by a row was removed: {status}")
+    send("remote-users", {"action": "remove", "target": flagged})
+    send("flags", {"action": "remove", "name": "Spoilers"})
+    if flag("Spoilers") is not None:
+        raise AssertionError("a flag nobody carries was not removed")
+    status, _ = page("flags", reader, plain)
+    if status == 200:
+        raise AssertionError("a reader opened the flags page")
+    status, _ = send("flags", {"action": "add", "name": "Reader", **numbers}, reader, plain)
+    if status != 403 or flag("Reader") is not None:
+        raise AssertionError(f"a reader added a flag: {status}")
 
 
 def remote_policy(xeno: Stabbypossum, stub: PeerStub) -> None:
@@ -2619,7 +2668,7 @@ def main() -> int:
             remote_policy(xeno, stub)
             phase("a sender over its maximum waits in rate; a blocked one stops in terminal and loses its follow")
             policy_pages(xeno, stub)
-            phase("rows are added, changed and removed by hand on both pages of rules")
+            phase("rows are added, changed and removed by hand on both pages of rules, and flags on their own")
             graph_repair(xeno, stub, cookie)
             phase("a follow lost on our side is asked again; an unfollow stays")
 
