@@ -2958,6 +2958,20 @@ def main() -> int:
             stub.policy_subjects = []
             phase(f"instance policy: {len(policy_failures)} failures")
 
+            # A malformed Cookie header makes libmicrohttpd say so; what it
+            # says is an XULF line like every other, not bare text.
+            for cookie in ("a=b c", 'a="b', ";;=;", "a=b;c", "\x01=\x02"):
+                try:
+                    http_json("GET", f"{xeno.base}/", {"Host": xeno.host, "Cookie": cookie})
+                except (OSError, ValueError):
+                    pass
+            time.sleep(1)
+            library = [line for line in xeno.log().splitlines() if "Cookie header" in line]
+            bare = [line for line in library if not line.startswith("{")]
+            if bare:
+                policy_failures.append(f"libmicrohttpd wrote bare lines: {bare[:2]!r}")
+            phase(f"library messages: {len(library)} as XULF, {len(bare)} bare")
+
             failures = list(policy_failures)
             try:
                 check_results(artifacts / "results.jtl", cases)

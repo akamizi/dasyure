@@ -14,6 +14,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <stdarg.h>
+#include <time.h>
 
 typedef int (*dispatch_fn)(void *, void *, const char *, const char *,
                           const char *, const char *, size_t);
@@ -57,6 +59,43 @@ static enum MHD_Result empty_response(struct MHD_Connection *connection,
     MHD_destroy_response(response);
     return result;
 }
+/* libmicrohttpd's own messages, a malformed Cookie header for instance,
+ * as an XULF line like every other: the default logger printed them
+ * bare to stderr.  One write(2) per line, so it does not interleave with
+ * the lines Ada writes there. */
+static void library_message(void *cls, const char *format, va_list ap) {
+    (void)cls;
+    char text[512], escaped[1100], line[1500];
+    if (vsnprintf(text, sizeof text, format, ap) < 0) return;
+    size_t out = 0;
+    for (const unsigned char *c = (const unsigned char *)text;
+         *c && out + 7 < sizeof escaped; c++) {
+        if (*c == '"' || *c == '\\') {
+            escaped[out++] = '\\'; escaped[out++] = (char)*c;
+        } else if (*c < 0x20) {
+            if (*c != '\n') out += (size_t)snprintf(escaped + out, 7, "\\u%04x", *c);
+        } else {
+            escaped[out++] = (char)*c;
+        }
+    }
+    escaped[out] = 0;
+    struct timespec now;
+    struct tm utc;
+    if (clock_gettime(CLOCK_REALTIME, &now) || !gmtime_r(&now.tv_sec, &utc)) return;
+    int length = snprintf(line, sizeof line,
+        "{\"format\":\"XULF\",\"version\":1,\"timestamp\":"
+        "\"%04d-%02d-%02d %02d:%02d:%02d.%02d\",\"level\":\"warn\","
+        "\"context\":\"http.mhd\",\"info\":\"library-message\","
+        "\"reason\":\"libmicrohttpd\","
+        "\"path\":\"src/native-boundaries/mhd_bridge.c\",\"line\": 1,"
+        "\"site\":\"xulf-8f11b468-9a2f-4b60-af40-c942d2ef8a43\","
+        "\"message\":\"%s\",\"retry\":\"false\"}\n",
+        utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday, utc.tm_hour,
+        utc.tm_min, utc.tm_sec, (int)(now.tv_nsec / 10000000), escaped);
+    if (length > 0)
+        (void)!write(2, line, (size_t)length < sizeof line ? (size_t)length : sizeof line - 1);
+}
+
 static void *capture_target(void *cls, const char *uri,
                             struct MHD_Connection *connection) {
     (void)connection;
@@ -264,6 +303,7 @@ void *xeno_mhd_start(unsigned short *port, dispatch_fn dispatch, admission_fn ad
         MHD_OPTION_CONNECTION_TIMEOUT, (unsigned int)10,
         MHD_OPTION_URI_LOG_CALLBACK, capture_target, server,
         MHD_OPTION_NOTIFY_COMPLETED, completed, server,
+        MHD_OPTION_EXTERNAL_LOGGER, library_message, NULL,
         MHD_OPTION_END);
     if (addresses) freeaddrinfo(addresses);
     if (!server->daemon) {
