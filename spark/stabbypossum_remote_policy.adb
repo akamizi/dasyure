@@ -24,18 +24,17 @@ is
    end Over_Maximum;
 
    function At_Validation
-     (Inbound : Boolean;
-      Rule    : Limit;
+     (Rule    : Limit;
       Social  : Boolean;
       Waited  : Natural) return Gate_Action is
    begin
-      if Inbound and then Is_Block (Rule) then
+      if Is_Block (Rule) then
          return Stop;
       elsif Social then
          return Pass;
       elsif Waited < Rule.Latency then
          return Hold;
-      elsif Inbound and then Rule.Maximum < Max_Count then
+      elsif Rule.Maximum < Max_Count then
          return Queue_For_Rate;
       end if;
       return Pass;

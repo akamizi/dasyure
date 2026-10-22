@@ -1,6 +1,8 @@
 with Stabbypossum_Legacy_Fields;
 with Stabbypossum_JSON;
 with Stabbypossum_Counter_Delivery;
+with Stabbypossum_Remote_Policy;
+with Stabbypossum_Remote_Policy_Gate;
 separate (Stabbypossum_Queue)
    function Process_User_Message
      (Config  : Stabbypossum_Server_Config.Server_Config;
@@ -16,6 +18,10 @@ separate (Stabbypossum_Queue)
       --  The inboxes a public post reaches only because they are in the
       --  list of known shared inboxes: no one there was addressed.
       Broadcast_Only : String_Vectors.Vector;
+      --  The recipients with a row of the user's on them, each sent its
+      --  own copy at its own inbox, so the spool holds and counts it for
+      --  that account alone.
+      Own_Actors, Own_Inboxes : String_Vectors.Vector;
       Type_Name : constant String := String_Field (Message, "type");
       Single_Attempt : constant Boolean :=
         Boolean_Field (Message, "instance_single_attempt")
@@ -776,11 +782,36 @@ separate (Stabbypossum_Queue)
       for Actor of Recipients loop
          if not Is_Local_URL (Config, Actor) then
             declare
+               use type Stabbypossum_Remote_Policy.Limit;
+               Rule : constant Stabbypossum_Remote_Policy.Limit :=
+                 Stabbypossum_Remote_Policy_Gate.Outbound_Rule
+                   (Config, To_String (User.UID), Actor,
+                    With_Instance => False);
+               Blocked : constant Boolean :=
+                 Stabbypossum_Remote_Policy.Is_Block (Rule);
+               Own : constant Boolean :=
+                 not Blocked
+                 and then Rule /= Stabbypossum_Remote_Policy.No_Penalty;
                Inbox : constant String :=
-                 Stabbypossum_S2S_HTTP.Get_Actor_Inbox
-                   (Config, User, Actor, True);
+                 (if Blocked then ""
+                  else Stabbypossum_S2S_HTTP.Get_Actor_Inbox
+                         (Config, User, Actor, Shared => not Own));
             begin
-               if Inbox = "" then
+               if Blocked then
+                  Stabbypossum_Log.Info_XULF
+                    (Context => "remote.policy",
+                     Event   => "stopped",
+                     Reason  => "blocked",
+                     File    => "src/activitypub/stabbypossum_queue_messages.adb",
+                     Line    => 1,
+                     Site    => "xulf-19ea8e9e-4695-42af-a66d-7d545d17b7ab",
+                     Extra   =>
+                       Stabbypossum_Log.Field ("uid", To_String (User.UID))
+                       & Stabbypossum_Log.Field ("actor", Actor)
+                       & Stabbypossum_Log.Field ("message-type", Type_Name)
+                       & Stabbypossum_Log.Field ("retry", "false"),
+                     Required_Fields => "uid,actor,message-type,retry");
+               elsif Inbox = "" then
                   Stabbypossum_Log.Debug_XULF
                     (Context => "queue.fanout",
                      Event   => "recipient-skipped",
@@ -826,7 +857,16 @@ separate (Stabbypossum_Queue)
                        & "retry");
                end if;
 
-               Enqueue_Inbox (Inbox);
+               if Blocked or else Inbox = "" then
+                  null;
+               elsif Own then
+                  if not Own_Actors.Contains (Actor) then
+                     Own_Actors.Append (Actor);
+                     Own_Inboxes.Append (Inbox);
+                  end if;
+               else
+                  Enqueue_Inbox (Inbox);
+               end if;
             end;
          else
             --  The local shared-inbox round trip exists only to apply an
@@ -943,6 +983,14 @@ separate (Stabbypossum_Queue)
          if not Stabbypossum_Storage.Enqueue_Output
            (Config, User, Message_To_Send, Inbox, 0, 0, Single_Attempt,
             Broadcast => Broadcast_Only.Contains (Inbox))
+         then
+            return False;
+         end if;
+      end loop;
+      for Index in Own_Actors.First_Index .. Own_Actors.Last_Index loop
+         if not Stabbypossum_Storage.Enqueue_Output
+           (Config, User, Message_To_Send, Own_Inboxes (Index), 0, 0,
+            Single_Attempt, Target_Actor => Own_Actors (Index))
          then
             return False;
          end if;

@@ -33,7 +33,6 @@ package body Stabbypossum_Remote_Policy_Gate is
    end record;
 
    type Party is record
-      Inbound  : Boolean := False;
       Instance : Applied;
       Account  : Applied;
       --  The Bayesian score, in seconds from the moment the payload
@@ -87,6 +86,22 @@ package body Stabbypossum_Remote_Policy_Gate is
          return 0;
    end Bayesian_Hold;
 
+   --  What we send: the row on the target's instance and the author's
+   --  row on the target, counted apart from what comes in, since each
+   --  maximum holds in its own direction.
+   function Going_Out (Base, UID, Target, Host : String) return Party is
+      Result : Party;
+   begin
+      Result.Instance := Find
+        (Base, Rows.Instance_Table (Base), Host, True, "to instance " & Host);
+      if UID /= "" then
+         Result.Account := Find
+           (Base, Rows.User_Table (Base, UID), Target, False,
+            "to user " & UID & " " & Target);
+      end if;
+      return Result;
+   end Going_Out;
+
    function Who
      (Config     : Stabbypossum_Server_Config.Server_Config;
       Kind       : Helpers.Job_Kind;
@@ -110,7 +125,6 @@ package body Stabbypossum_Remote_Policy_Gate is
             Host    : constant String :=
               Stabbypossum_Dead_Instances.Host_Of (Sender);
          begin
-            Result.Inbound := True;
             if Source = Helpers.ActivityPub_HTTP_Source then
                Result.Instance := Find
                  (Base, Rows.Instance_Table (Base), Host, True,
@@ -126,17 +140,12 @@ package body Stabbypossum_Remote_Policy_Gate is
       elsif Kind = Helpers.Output_Job then
          declare
             Target : constant String := String_Field (Data, "target_actor");
-            Host   : constant String :=
-              Stabbypossum_Dead_Instances.Host_Of
-                (if Target /= "" then Target
-                 else String_Field (Data, "inbox"));
          begin
-            Result.Instance := Find
-              (Base, Rows.Instance_Table (Base), Host, True, "");
-            if UID /= "" then
-               Result.Account := Find
-                 (Base, Rows.User_Table (Base, UID), Target, False, "");
-            end if;
+            Result := Going_Out
+              (Base, UID, Target,
+               Stabbypossum_Dead_Instances.Host_Of
+                 (if Target /= "" then Target
+                  else String_Field (Data, "inbox")));
          end;
       end if;
       return Result;
@@ -195,7 +204,7 @@ package body Stabbypossum_Remote_Policy_Gate is
         Who (Config, Kind, Source, UID, Key_ID, Data);
       Rule   : constant Limit := Combined (Item);
       Action : constant Gate_Action :=
-        At_Validation (Item.Inbound, Rule, Is_Social (Data), Waited);
+        At_Validation (Rule, Is_Social (Data), Waited);
    begin
       return (Action   => Action,
               Until_Us => Created_Us + Long_Long_Integer (Rule.Latency) * Micro);
@@ -206,6 +215,29 @@ package body Stabbypossum_Remote_Policy_Gate is
          Log_Gate_Failure ("validation", "hold");
          return (Action => Hold, Until_Us => Now_Us + 60 * Micro);
    end At_Validation;
+
+   function Outbound_Rule
+     (Config        : Stabbypossum_Server_Config.Server_Config;
+      UID           : String;
+      Actor         : String;
+      With_Instance : Boolean := True) return Limit
+   is
+      Item : Party :=
+        Going_Out
+          (To_String (Config.Basedir), UID, Actor,
+           Stabbypossum_Dead_Instances.Host_Of (Actor));
+   begin
+      if not With_Instance then
+         Item.Instance := (others => <>);
+      end if;
+      return Combined (Item);
+   exception
+      when others =>
+         --  Kept back rather than let through unasked: the spool asks
+         --  again.
+         Log_Gate_Failure ("outbound", "spool");
+         return (Latency => 1, Maximum => Max_Count, Per => Per_Day);
+   end Outbound_Rule;
 
    --  The counts.  One file per counter, the second of every message
    --  let through in the last month, one to a line.

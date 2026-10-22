@@ -92,23 +92,22 @@ is
    type Gate_Action is (Pass, Hold, Queue_For_Rate, Stop);
 
    --  What validation does with a cleaned payload.  Waited is how long
-   --  it has been in the spool.  The maximum counts only for what comes
-   --  to us, and a maximum of 0 lets nothing of theirs through, the
-   --  social graph included.  Nothing else is stopped: it waits.
+   --  it has been in the spool.  The rules are the same both ways, for
+   --  what comes to us and for what we send: a maximum of 0 lets nothing
+   --  through, the social graph included, and the maximum counts in each
+   --  direction.  Nothing else is stopped: it waits.
    function At_Validation
-     (Inbound : Boolean;
-      Rule    : Limit;
+     (Rule    : Limit;
       Social  : Boolean;
       Waited  : Natural) return Gate_Action
      with
        Global => null,
        Post =>
          At_Validation'Result =
-           (if Inbound and then Is_Block (Rule) then Stop
+           (if Is_Block (Rule) then Stop
             elsif Social then Pass
             elsif Waited < Rule.Latency then Hold
-            elsif Inbound and then Rule.Maximum < Max_Count
-            then Queue_For_Rate
+            elsif Rule.Maximum < Max_Count then Queue_For_Rate
             else Pass);
 
    --  How long a payload may wait in rate once its latency is over.

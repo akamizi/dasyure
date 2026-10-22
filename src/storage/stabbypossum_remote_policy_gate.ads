@@ -12,8 +12,9 @@
 --                                 one inbox
 --    a copy for one reader        that reader's row on the sender
 --    ours, going out              the row on the target's instance and
---                                 the author's row on the target, for
---                                 latency only
+--                                 the author's row on the target, the
+--                                 same rules as coming in, counted on
+--                                 counters of their own
 --
 --  The instance is asked once, on the payload as it arrived: the copies
 --  made from it for each reader have already waited for it.
@@ -40,6 +41,15 @@ package Stabbypossum_Remote_Policy_Gate is
       Data       : Stabbypossum_JSON.Value;
       Created_Us : Long_Long_Integer;
       Now_Us     : Long_Long_Integer) return Verdict;
+
+   --  The rule on what UID sends to Actor: the row on the actor's
+   --  instance, unless With_Instance is False, and UID's row on the
+   --  actor.
+   function Outbound_Rule
+     (Config        : Stabbypossum_Server_Config.Server_Config;
+      UID           : String;
+      Actor         : String;
+      With_Instance : Boolean := True) return Stabbypossum_Remote_Policy.Limit;
 
    --  Pass means it goes now, and it has been counted.  Only the rate
    --  worker calls this, and it is one task: the counts have one

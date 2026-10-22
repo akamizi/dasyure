@@ -107,8 +107,8 @@ package body Stabbypossum_Remote_Policy_Follows is
          Stabbypossum_Queue.Sever_Instance_Follows
            (Config, Stabbypossum_URL_Helpers.Normalize_Host (Target));
       elsif Stabbypossum_Storage.Open_User (Config, UID, User) then
-         --  Ours to tell: the Undo and the Reject are social graph and
-         --  wait for no latency.
+         --  The Undo and the Reject are written as for any unfollow;
+         --  the gate stops them, as everything else to a blocked side.
          Stabbypossum_Queue.Sever_Follows (Config, User, Target);
       end if;
    end Sever;

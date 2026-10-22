@@ -23,8 +23,14 @@ both wait.
 The social graph is exempt from it. Follow, Undo Follow, Accept and
 Reject pass at once, in both directions.
 
-**Maximum** works one way only, from them to us. A message over the
-maximum waits in a queue for its turn; see below.
+**Maximum** works both ways too, counted apart in each direction: at
+most so many messages from them to us, and at most so many from us to
+them. A message over the maximum waits in a queue for its turn; see
+below.
+
+The rules are symmetric: whatever happens to what comes in happens to
+what goes out. In a quarrel, every answer waits the latency on the way
+there and on the way back.
 
 The maximum is one number and one period: hour, day, week or month.
 
@@ -188,13 +194,13 @@ the failure is logged at ERR. The next pass tries again.
 
 ## Counting and timing
 
-What comes from someone with a row goes through two queues, both
-folders of the spool:
+What comes from someone with a row, and what goes to them, goes
+through two queues, both folders of the spool:
 
 1. **tarpit**: the message waits the latency, counted from the moment
    it entered the spool;
 2. **rate**: from here at most the maximum leaves per window, per
-   sender, oldest first. The others wait their turn; nothing is thrown
+   sender coming in and per receiver going out, oldest first. The others wait their turn; nothing is thrown
    away. The window slides and ends now: the last hour, 24 hours,
    7 days or 30 days.
 
@@ -204,7 +210,21 @@ straight to terminal.
 The queues have no limit of their own.
 
 The social graph (Follow, Undo Follow, Accept, Reject) skips both
-queues, but not a maximum of 0: from a blocked account nothing passes.
+queues, but not a maximum of 0: from a blocked account nothing passes,
+and to it nothing goes. Not even the Reject and the Undo Follow that
+end the follows when the row is written: the follows end on our side
+only.
+
+Going out, a recipient with a row on the user's page gets a copy of
+its own, at its own inbox, so the row holds for that account alone; a
+recipient under a block gets nothing. The rules decide only what we
+send and when. What another instance shows its own users, once a copy
+for someone else on it has arrived, is up to its own policy.
+
+Some messages, a Follow, an Undo or an Accept, are sent at once rather
+than through the spool. The same rules hold there: under a block they
+are not sent, and anything that is not social graph with a row on it
+goes by the spool.
 
 ## The unanswered follow
 
@@ -219,7 +239,8 @@ the admin removes it by hand.
 ## Follows
 
 A row with a maximum of 0 is a block: it removes the follows in both
-directions between the two sides. Every night a pass removes any
+directions between the two sides, on our side; the other side is not
+told. Every night a pass removes any
 follow left under such a row.
 
 Removing the row gives the account back: its messages pass again. The

@@ -1011,10 +1011,25 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
         raise AssertionError(f"a reader added a flag: {status}")
 
 
-def remote_policy(xeno: Stabbypossum, stub: PeerStub) -> None:
+def stopped_going_out(xeno: Stabbypossum, actor: str, kind: str) -> bool:
+    """Ours, to actor, stopped by a row with a maximum of 0: on the
+    straight road the log says so, through the spool it ends in
+    terminal."""
+    for line in xeno.log().splitlines():
+        if '"context":"remote.policy","info":"stopped"' in line and actor in line \
+                and f'"message-type":"{kind}"' in line:
+            return True
+    return any(f'"type":"{kind}"' in f.read_text().replace(" ", "")
+               and '"verdict":"rejected"' in f.read_text().replace(" ", "")
+               for f in spool_files_with(xeno, "terminal", actor))
+
+
+def remote_policy(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """A maximum of one a day lets the first message through and queues
     the second in rate; a block from a client stops what comes in
-    terminal, without refusing it at the door."""
+    terminal, without refusing it at the door.  The same holds for what
+    we send: to a blocked account nothing goes, the social graph
+    included, and to a one-a-day account the second post waits in rate."""
     stub.add_actor("flooder")
     stub.add_actor("blocked")
     flooder = stub.actor_id("flooder")
@@ -1088,11 +1103,53 @@ def remote_policy(xeno: Stabbypossum, stub: PeerStub) -> None:
     policy_row(xeno, severed, {"reason": "Client Block"})
     (xeno.data / "policy-follows").mkdir(parents=True, exist_ok=True)
     (xeno.data / "policy-follows" / "last-run").write_text(str(int(time.time()) - 2 * 86400))
+    # The nightly pass ends the follow, and the Reject it writes is
+    # stopped like everything else to a blocked side.
     deadline = time.monotonic() + 90
-    while time.monotonic() < deadline and not answers_to_severed("Reject"):
+    while time.monotonic() < deadline and not stopped_going_out(xeno, severed, "Reject"):
         time.sleep(1)
-    if not answers_to_severed("Reject"):
-        raise AssertionError("a follower under a row with maximum 0 was not rejected by the nightly pass")
+    if not stopped_going_out(xeno, severed, "Reject"):
+        raise AssertionError("the nightly pass wrote no Reject for a follower under a row with maximum 0")
+    if answers_to_severed("Reject"):
+        raise AssertionError("a Reject reached a follower under a row with maximum 0")
+
+    # Ours, going out: a block stops it, a maximum of one a day lets one
+    # post through and queues the next in rate.
+    stub.add_actor("deaf")
+    stub.add_actor("listener")
+    deaf = stub.actor_id("deaf")
+    listener = stub.actor_id("listener")
+    policy_row(xeno, deaf, {"reason": "Client Block"})
+    policy_row(xeno, listener, {"reason": "Spam", "latency": 0, "maximum": 1, "period": "day"})
+
+    def to(name: str, text: str) -> None:
+        body = urllib.parse.urlencode({"status": f"@{name}@{stub.authority} {text}", "visibility": "direct"})
+        status, _ = xeno.api("POST", "/api/v1/statuses", token, body)
+        if status != 200:
+            raise AssertionError(f"a post to {name}: {status}")
+
+    def got(tag: str) -> bool:
+        return any(tag in json.dumps(item.get("activity", {})) for item in stub.received("Create"))
+
+    otag = f"out-{time.time_ns()}"
+    to("deaf", f"never {otag}-deaf")
+    to("listener", f"first {otag}-1")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not got(f"{otag}-1"):
+        time.sleep(0.5)
+    if not got(f"{otag}-1"):
+        raise AssertionError("the first post to a one-a-day account did not go out")
+    to("listener", f"second {otag}-2")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not spool_files_with(xeno, "rate", f"{otag}-2"):
+        time.sleep(0.5)
+    if not spool_files_with(xeno, "rate", f"{otag}-2") or got(f"{otag}-2"):
+        raise AssertionError("the second post to a one-a-day account did not wait in rate")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not stopped_going_out(xeno, deaf, "Create"):
+        time.sleep(0.5)
+    if not stopped_going_out(xeno, deaf, "Create") or got(f"{otag}-deaf"):
+        raise AssertionError("a post to a blocked account was not stopped")
 
 
 def graph_repair(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
@@ -2538,11 +2595,17 @@ def main() -> int:
                     # Blocking ends the relationship: we followed mallory a
                     # moment ago, and a blocked account that stays in the
                     # People list is one that still receives everything we
-                    # post.  The remote is told with an Undo of our Follow.
+                    # post.  The Undo of our Follow is stopped like
+                    # everything else to a blocked side.
                     if rel[0].get("following") or rel[0].get("followed_by"):
                         raise AssertionError(
                             f"block left the follow standing: {rel[0]!r}")
-                    stub.wait_for("Undo", timeout=30, actor=xeno.actor)
+                    mallory_actor = stub.actor_id("mallory")
+                    deadline = time.monotonic() + 30
+                    while time.monotonic() < deadline and not stopped_going_out(xeno, mallory_actor, "Undo"):
+                        time.sleep(0.5)
+                    if not stopped_going_out(xeno, mallory_actor, "Undo"):
+                        raise AssertionError("the Undo to a blocked account was not stopped")
                     status, following = xeno.api(
                         "GET", "/api/v1/accounts/" + ACCOUNT["id"] + "/following?limit=80", cookie)
                     if status != 200:
@@ -2665,7 +2728,7 @@ def main() -> int:
 
             unanswered_follow(xeno, stub, cookie)
             phase("a follow unanswered for three days puts the account in the tarpit")
-            remote_policy(xeno, stub)
+            remote_policy(xeno, stub, cookie)
             phase("a sender over its maximum waits in rate; a blocked one stops in terminal and loses its follow")
             policy_pages(xeno, stub)
             phase("rows are added, changed and removed by hand on both pages of rules, and flags on their own")
