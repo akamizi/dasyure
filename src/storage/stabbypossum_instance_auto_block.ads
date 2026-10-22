@@ -21,10 +21,6 @@ package Stabbypossum_Instance_Auto_Block is
       Actor_URL   : String;
       Remote_Host : String) return Integer;
 
-   function Pass_Opaque
-     (Base        : String;
-      Remote_Host : String) return Integer;
-
    function Block
      (Base     : String;
       Instance : String;
@@ -33,13 +29,6 @@ package Stabbypossum_Instance_Auto_Block is
    function Unblock
      (Base : String;
       Host : String) return Integer;
-
-   function Set_Nuked
-     (Base       : String;
-      Instance   : String;
-      Host       : String;
-      Local_Host : String;
-      Nuked      : Boolean) return Integer;
 
    function Is_Blocked
      (Base : String;
@@ -50,10 +39,6 @@ package Stabbypossum_Instance_Auto_Block is
       Host : String) return Boolean;
 
    function Is_Automatically_Blocked
-     (Base : String;
-      Host : String) return Boolean;
-
-   function Is_Opaque
      (Base : String;
       Host : String) return Boolean;
 

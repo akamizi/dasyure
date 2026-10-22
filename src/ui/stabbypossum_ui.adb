@@ -2,7 +2,6 @@ with Ada.Calendar.Conversions;
 with Interfaces.C;
 with Ada.Calendar.Formatting;
 with Ada.Characters.Handling;
-with Ada.Containers.Vectors;
 with Ada.Directories;
 with Ada.Exceptions;
 with GNAT.MD5;
@@ -46,6 +45,12 @@ with Stabbypossum_Path_Safety_Helpers;
 with Stabbypossum_PEM_Boundary;
 with Stabbypossum_PEM_Helpers;
 with Stabbypossum_Queue;
+with Stabbypossum_Account_Import_Helpers;
+with Stabbypossum_Instance_Policy_Helpers;
+with Stabbypossum_Policy_Reasons;
+with Stabbypossum_Remote_Policy;
+with Stabbypossum_Remote_Policy_Follows;
+with Stabbypossum_Remote_Policy_Rows;
 with Stabbypossum_S2S_HTTP;
 with Stabbypossum_Request_Auth;
 with Stabbypossum_Keystore;
@@ -71,10 +76,6 @@ package body Stabbypossum_UI is
    use type Stabbypossum_Local_Delivery.Cursor_Status;
    use type Stabbypossum_Local_Delivery.Live_Count_Status;
    use type Stabbypossum_Local_Delivery.Window_Status;
-
-   package Block_Path_Vectors is new Ada.Containers.Vectors
-     (Index_Type   => Natural,
-      Element_Type => Unbounded_String);
 
    Semantic_Static_Prefix : constant String := "/static/semantic-ui/";
    Semantic_Static_Root   : constant String := "static/semantic-ui";
@@ -127,15 +128,6 @@ package body Stabbypossum_UI is
    function Emoji_HTML
      (Escaped : String;
       Emojis  : Stabbypossum_JSON.Value) return String;
-   function Automatic_Blocklist_Card
-     (Config : Stabbypossum_Server_Config.Server_Config) return String;
-   function Opaque_Instances_Card
-     (Config : Stabbypossum_Server_Config.Server_Config) return String;
-   function Manual_Blocklist_Card
-     (Config : Stabbypossum_Server_Config.Server_Config) return String;
-   function Account_Blocklist_Card
-     (User : Stabbypossum_Storage.User;
-      Automatic : Boolean) return String;
    function Followed_Groups_Card
      (Config : Stabbypossum_Server_Config.Server_Config;
       User   : Stabbypossum_Storage.User) return String;
@@ -327,175 +319,7 @@ package body Stabbypossum_UI is
    end Checked;
 
 
-   function Automatic_Blocklist_Card
-     (Config : Stabbypossum_Server_Config.Server_Config) return String
-   is
-      Dir     : constant String :=
-        Ada.Directories.Compose (To_String (Config.Basedir), "auto-block");
-      Search  : Stabbypossum_FS.Search_Type;
-      Ent     : Ada.Directories.Directory_Entry_Type;
-      Items   : Unbounded_String;
-      Count   : Natural := 0;
-      Started : Boolean := False;
 
-      procedure Append_Instance (Path : String) is
-         Host : constant String :=
-           Ada.Strings.Fixed.Trim (Read_File (Path), Ada.Strings.Both);
-      begin
-         if Host /= "" then
-            Append
-              (Items,
-               "<div class=""item""><i class=""ban icon""></i>"
-               & "<span>" & HTML_String (Host) & "</span></div>");
-            Count := Count + 1;
-         end if;
-      exception
-         when others =>
-            null;
-      end Append_Instance;
-   begin
-      if Stabbypossum_FS.Exists (Dir) then
-         Stabbypossum_FS.Start_Search
-           (Search, Dir, "",
-            [Ada.Directories.Ordinary_File => True, others => False]);
-         Started := True;
-
-         while Stabbypossum_FS.More_Entries (Search) loop
-            Stabbypossum_FS.Get_Next_Entry (Search, Ent);
-            Append_Instance (Ada.Directories.Full_Name (Ent));
-         end loop;
-
-         Stabbypossum_FS.End_Search (Search);
-         Started := False;
-      end if;
-
-      return
-        "<section class=""xeno-csv-card xeno-advanced-left"">"
-        & "<div class=""header""><i class=""shield alternate icon""></i> "
-        & "Automatically blocked instances</div>"
-        & "<p class=""hint"">A public moderation probe reported the local "
-        & "administrator account as limited or suspended. A normal, valid "
-        & "signed incoming ActivityPub activity runs the probes again; only "
-        & "a conclusive clear result removes this reciprocal block "
-        & "automatically.</p>"
-        & (if Count = 0 then
-             "<div class=""ui small message"">No automatically blocked "
-             & "instances.</div>"
-           else
-             "<div class=""ui relaxed divided list xeno-auto-block-list"">"
-             & To_String (Items) & "</div>")
-        & "</section>";
-   exception
-      when others =>
-         if Started then
-            Stabbypossum_FS.End_Search (Search);
-         end if;
-         return
-           "<section class=""xeno-csv-card xeno-advanced-left"">"
-           & "<div class=""header""><i class=""shield alternate icon""></i> "
-           & "Automatically blocked instances</div>"
-           & "<div class=""ui small warning message"">The automatic "
-           & "blocklist could not be read.</div></section>";
-   end Automatic_Blocklist_Card;
-
-   function Opaque_Instances_Card
-     (Config : Stabbypossum_Server_Config.Server_Config) return String
-   is
-      use Stabbypossum_JSON;
-      Base : constant String := To_String (Config.Basedir);
-      Dir : constant String := Ada.Directories.Compose (Base, "opaque-instance");
-      Items : Unbounded_String;
-      Count : Natural := 0;
-      Scan_OK : Boolean := True;
-
-      procedure Append_Instance (Path : String) is
-         Raw : Unbounded_String;
-         Read_OK : Boolean := False;
-      begin
-         Stabbypossum_FS.Read_Exact_File_Under (Base, Path, Raw, Read_OK);
-         if not Read_OK then
-            Scan_OK := False;
-            return;
-         end if;
-
-         declare
-            Entry_JSON : constant Stabbypossum_JSON.Value := Read (To_String (Raw));
-            Host : constant String := String_Field (Entry_JSON, "host");
-            Software : constant String :=
-              String_Field (Entry_JSON, "software", "unknown");
-            Domain_Blocks : constant String :=
-              String_Field (Entry_JSON, "domain_blocks", "unknown");
-            Lookup : constant String :=
-              String_Field (Entry_JSON, "account_lookup", "unknown");
-            Search : constant String :=
-              String_Field (Entry_JSON, "account_search", "unknown");
-            Checked_At : constant String :=
-              String_Field (Entry_JSON, "checked_at", "unknown");
-         begin
-            if Host = "" then
-               Scan_OK := False;
-               return;
-            end if;
-            Append
-              (Items,
-               "<div class=""item xeno-opaque-instance-item"">"
-               & "<i class=""question circle outline icon""></i>"
-               & "<div class=""content""><div class=""header"">"
-               & HTML_String (Host) & "</div><div class=""description"">"
-               & "Software: " & HTML_String (Software)
-               & " | domain blocks: " & HTML_String (Domain_Blocks)
-               & " | lookup: " & HTML_String (Lookup)
-               & " | search: " & HTML_String (Search)
-               & " | checked: " & HTML_String (Checked_At)
-               & "</div><div class=""ui mini buttons"">"
-               & "<button type=""button"" class=""ui basic negative button "
-               & "xeno-opaque-nuke"" data-host=""" & HTML_String (Host)
-               & """>Nuke</button><button type=""button"" class=""ui "
-               & "basic positive button xeno-opaque-pass"" data-host="""
-               & HTML_String (Host) & """>Pass</button></div></div></div>");
-            Count := Count + 1;
-         end;
-      exception
-         when others =>
-            Scan_OK := False;
-      end Append_Instance;
-   begin
-      if Stabbypossum_FS.Exists_Under (Base, Dir) then
-         Scan_OK := Stabbypossum_FS.Scan_Immediate_Files_Under
-           (Dir, Append_Instance'Access);
-      end if;
-
-      return
-        "<section class=""xeno-csv-card xeno-advanced-left"">"
-        & "<div class=""header""><i class=""question circle outline "
-        & "icon""></i> Opaque instances</div>"
-        & "<p class=""hint"">All three public moderation probes were "
-        & "inconclusive, so there is no way to tell whether this instance "
-        & "has blocked us or is merely quiet. Nothing is refused: what it "
-        & "sends is held for 48 hours and then delivered, and each held "
-        & "message asks again when its time comes -- an instance that "
-        & "starts answering the probes releases its own backlog with no "
-        & "intervention. Nothing waits longer than 30 days in total. "
-        & "Pass it to lift the delay for a peer known to have no API, or "
-        & "Nuke it to refuse it outright.</p>"
-        & (if not Scan_OK then
-             "<div class=""ui small warning message"">The opaque instance "
-             & "list could not be read completely.</div>"
-           elsif Count = 0 then
-             "<div class=""ui small message"">No opaque instances.</div>"
-           else
-             "<div class=""ui relaxed divided list "
-             & "xeno-opaque-instance-list"">" & To_String (Items) & "</div>")
-        & "</section>";
-   exception
-      when others =>
-         return
-           "<section class=""xeno-csv-card xeno-advanced-left"">"
-           & "<div class=""header""><i class=""question circle outline "
-           & "icon""></i> Opaque instances</div>"
-           & "<div class=""ui small warning message"">The opaque instance "
-           & "list could not be read.</div></section>";
-   end Opaque_Instances_Card;
 
    function Dead_Instances_Card return String is
       Items : Unbounded_String;
@@ -563,72 +387,6 @@ package body Stabbypossum_UI is
            & "list could not be read.</div></section>";
    end Dead_Instances_Card;
 
-   function Manual_Blocklist_Card
-     (Config : Stabbypossum_Server_Config.Server_Config) return String
-   is
-      Base  : constant String := To_String (Config.Basedir);
-      Dir   : constant String := Ada.Directories.Compose (Base, "block");
-      Paths : Block_Path_Vectors.Vector;
-      Items : Unbounded_String;
-      Count : Natural := 0;
-
-      procedure Collect_Path (Path : String) is
-      begin
-         Paths.Append (To_Unbounded_String (Path));
-      end Collect_Path;
-   begin
-      if Stabbypossum_FS.Exists_Under (Base, Dir) then
-         Stabbypossum_FS.Map_Immediate_Files_Under (Dir, Collect_Path'Access);
-      end if;
-
-      if not Paths.Is_Empty then
-         for Cursor in Paths.First_Index .. Paths.Last_Index loop
-            declare
-               Path : constant String := To_String (Paths.Element (Cursor));
-               Raw  : constant String :=
-                 Ada.Strings.Fixed.Trim
-                   (Stabbypossum_FS.Read_Text_File_Under (Base, Path),
-                    Ada.Strings.Both);
-               Host : constant String :=
-                 Stabbypossum_Storage.Instance_Hostname (Raw);
-            begin
-               if Host /= "" then
-                  Append
-                    (Items,
-                     "<div class=""item xeno-manual-block-item"">"
-                     & "<i class=""radiation icon""></i>"
-                     & "<span>" & HTML_String (Host) & "</span>"
-                     & "<button type=""button"" class=""ui tiny basic "
-                     & "button xeno-unnuke"" data-instance="""
-                     & HTML_String (Host) & """>Unnuke</button></div>");
-                  Count := Count + 1;
-               end if;
-            end;
-         end loop;
-      end if;
-
-      return
-        "<section class=""xeno-csv-card xeno-advanced-left"">"
-        & "<div class=""header""><i class=""radiation icon""></i> "
-        & "Manually nuked instances</div>"
-        & "<p class=""hint"">Nuked instances are blocked globally in both "
-        & "directions until an administrator explicitly unnukes them.</p>"
-        & (if Count = 0 then
-             "<div class=""ui small message"">No manually nuked "
-             & "instances.</div>"
-           else
-             "<div class=""ui relaxed divided list xeno-manual-block-list"">"
-             & To_String (Items) & "</div>")
-        & "</section>";
-   exception
-      when others =>
-         return
-           "<section class=""xeno-csv-card xeno-advanced-left"">"
-           & "<div class=""header""><i class=""radiation icon""></i> "
-           & "Manually nuked instances</div>"
-           & "<div class=""ui small warning message"">The manual "
-           & "blocklist could not be read.</div></section>";
-   end Manual_Blocklist_Card;
 
    function Followed_Groups_Card
      (Config : Stabbypossum_Server_Config.Server_Config;
@@ -706,86 +464,6 @@ package body Stabbypossum_UI is
            & "list could not be read.</div></section>";
    end Followed_Groups_Card;
 
-   function Account_Blocklist_Card
-     (User : Stabbypossum_Storage.User;
-      Automatic : Boolean) return String
-   is
-      use Stabbypossum_JSON;
-      Actors : constant Stabbypossum_JSON.Value :=
-        (if Automatic
-         then Stabbypossum_Storage.Automatically_Muted_List (User)
-         else Stabbypossum_Storage.Muted_List (User));
-      Items : Unbounded_String;
-      Count : Natural := 0;
-   begin
-      for Index in 1 .. Length (Actors) loop
-         declare
-            Value : constant Stabbypossum_JSON.Value := Get (Actors, Index);
-         begin
-            if Stabbypossum_JSON.Kind (Value) = Stabbypossum_JSON.String_Value then
-               declare
-                  Actor : constant String := String'(Stabbypossum_JSON.Get (Value));
-               begin
-                  if Actor /= "" then
-                     Append
-                       (Items,
-                        "<div class=""item xeno-account-block-item"">"
-                        & "<i class=""user slash icon""></i>"
-                        & (if Is_HTTP_URL (Actor)
-                           then
-                             "<a href=""" & HTML_String (Actor) & """>"
-                             & HTML_String (Actor) & "</a>"
-                           else
-                             "<span>" & HTML_String (Actor) & "</span>")
-                        & (if Automatic then ""
-                           else
-                             "<button type=""button"" class=""ui tiny basic "
-                             & "button xeno-readmit-account"" data-actor="""
-                             & HTML_String (Actor)
-                             & """>Readmit</button>")
-                        & "</div>");
-                     Count := Count + 1;
-                  end if;
-               end;
-            end if;
-         end;
-      end loop;
-
-      return
-        "<section class=""xeno-csv-card xeno-account-block-card"">"
-        & "<div class=""header""><i class=""user shield icon""></i> "
-        & (if Automatic
-           then "Automatically blocked accounts"
-           else "Manually blocked or muted accounts")
-        & "</div>"
-        & (if Automatic
-           then
-             "<p class=""hint"">A valid remote Block is reciprocated "
-             & "immediately; otherwise three consecutive account-specific "
-             & "410 rejections are required. An explicit signed Undo(Block) "
-             & "readmits the account automatically.</p>"
-           else
-             "<p class=""hint"">Accounts blocked or muted by you remain "
-             & "blocked until you explicitly readmit them.</p>")
-        & (if Count = 0 then
-             "<div class=""ui small message"">No "
-             & (if Automatic then "automatically" else "manually")
-             & " blocked accounts.</div>"
-           else
-             "<div class=""ui relaxed divided list "
-             & "xeno-account-block-list"">" & To_String (Items) & "</div>")
-        & "</section>";
-   exception
-      when others =>
-         return
-           "<section class=""xeno-csv-card xeno-account-block-card"">"
-           & "<div class=""header""><i class=""user shield icon""></i> "
-           & (if Automatic
-              then "Automatically blocked accounts"
-              else "Manually blocked or muted accounts")
-           & "</div><div class=""ui small warning message"">The account "
-           & "blocklist could not be read.</div></section>";
-   end Account_Blocklist_Card;
 
    function HTML_String (Value : String) return String is
    begin
@@ -1660,7 +1338,7 @@ package body Stabbypossum_UI is
       Panel_Found : Boolean;
       Sidebar_Panel : Stabbypossum_UI_Panels.Panel;
       Page_Resource : constant String := HTML_String (Resource);
-      Can_Nuke : constant Boolean :=
+      Can_Limit : constant Boolean :=
         Stabbypossum_Instance_Health_Helpers.Is_Instance_Admin
           (To_String (User.UID), To_String (Config.Admin_Account));
       Title : constant String :=
@@ -1721,7 +1399,7 @@ package body Stabbypossum_UI is
          & " data-actor=""" & Actor & """"
          & " data-uid=""" & UID & """"
          & " data-host=""" & Host & """"
-         & " data-can-nuke=""" & (if Can_Nuke then "true" else "false")
+         & " data-can-limit=""" & (if Can_Limit then "true" else "false")
          & """>"
          & "<div class=""ui active centered inline loader""></div>"
          & "</main>"
@@ -1729,10 +1407,8 @@ package body Stabbypossum_UI is
          & (if View = "people" then
               "<section id=""xeno-people-blocklists"""
               & " class=""xeno-shell xeno-people-blocklists"""
-              & " aria-label=""Followed groups and account moderation"">"
+              & " aria-label=""Followed groups"">"
               & Followed_Groups_Card (Config, User)
-              & Account_Blocklist_Card (User, Automatic => False)
-              & Account_Blocklist_Card (User, Automatic => True)
               & "</section>"
             else "")
          & "</body>"
@@ -2823,71 +2499,613 @@ package body Stabbypossum_UI is
            (User, Config, "That did not work; the log says why.");
    end Save_Users;
 
-   --  Who this instance refuses, and who it cannot see.  Three lists
-   --  that were tucked under the signing key, where nobody would look
-   --  for them: automatic blocks, opaque instances, and the ones
-   --  blocked by hand.
-   function Moderation_Page
-     (User   : Stabbypossum_Storage.User;
-      Config : Stabbypossum_Server_Config.Server_Config)
-      return Stabbypossum_HTTP_Response.Data
+   --  The two tables of rules: the reader's on remote accounts, and the
+   --  instance's on remote instances.  One renderer for both.  A reader
+   --  picks a reason from the menu and never sees the numbers; the
+   --  administrator sees latency and maximum on both pages, and on the
+   --  instance page writes the reason as text.
+
+   function Policy_Number (N : Natural) return String is
+     (Ada.Strings.Fixed.Trim (Natural'Image (N), Ada.Strings.Both));
+
+   --  Blank, the field asks for a number; otherwise it shows Values.
+   --  Form ties the field to a form elsewhere in the row.
+   function Policy_Latency_Field
+     (Values : Stabbypossum_Remote_Policy.Limit;
+      Blank  : Boolean;
+      Form   : String) return String
    is
+      Day  : constant := Stabbypossum_Policy_Reasons.Day;
+      Hour : constant := Stabbypossum_Policy_Reasons.Hour;
+      In_Days : constant Boolean :=
+        Blank or else Values.Latency mod Day = 0;
+      Amount : constant String :=
+        (if Blank then ""
+         elsif In_Days then Policy_Number (Values.Latency / Day)
+         else Policy_Number (Values.Latency / Hour));
+   begin
+      return
+        "<input type=""number"" name=""latency"" min=""0"" size=""4"""
+        & " value=""" & Amount & """" & Form & ">"
+        & "<select name=""latency_unit""" & Form & ">"
+        & "<option value=""hours""" & (if In_Days then "" else " selected")
+        & ">hours</option>"
+        & "<option value=""days""" & (if In_Days then " selected" else "")
+        & ">days</option></select>";
+   end Policy_Latency_Field;
+
+   function Policy_Maximum_Field
+     (Values : Stabbypossum_Remote_Policy.Limit;
+      Blank  : Boolean;
+      Form   : String) return String
+   is
+      use type Stabbypossum_Remote_Policy.Period;
+      Options : Unbounded_String;
+   begin
+      for Per in Stabbypossum_Remote_Policy.Period loop
+         Append
+           (Options,
+            "<option value="""
+            & Stabbypossum_Remote_Policy_Rows.Period_Name (Per) & """"
+            & (if (Blank and then Per = Stabbypossum_Remote_Policy.Per_Day)
+                 or else (not Blank and then Per = Values.Per)
+               then " selected" else "")
+            & ">" & Stabbypossum_Remote_Policy_Rows.Period_Name (Per)
+            & "</option>");
+      end loop;
+      return
+        "<input type=""number"" name=""maximum"" min=""0"""
+        & " max=""" & Policy_Number (Stabbypossum_Remote_Policy.Max_Count)
+        & """ size=""5"" value="""
+        & (if Blank then "" else Policy_Number (Values.Maximum)) & """"
+        & Form & "> / "
+        & "<select name=""period""" & Form & ">" & To_String (Options)
+        & "</select>";
+   end Policy_Maximum_Field;
+
+   function Is_Menu_Reason (Text : String) return Boolean is
+   begin
+      for R in Stabbypossum_Policy_Reasons.Menu_Reason loop
+         if Stabbypossum_Policy_Reasons.Name (R) = Text then
+            return True;
+         end if;
+      end loop;
+      return False;
+   end Is_Menu_Reason;
+
+   --  The menu, with Current first when it is a reason the code wrote:
+   --  keeping it is a choice, and the page must not change it unasked.
+   function Policy_Reason_Menu (Current : String; Form : String) return String
+   is
+      Out_HTML : Unbounded_String;
+   begin
+      Append (Out_HTML, "<select name=""reason""" & Form & ">");
+      if Current /= "" and then not Is_Menu_Reason (Current) then
+         Append
+           (Out_HTML,
+            "<option value=""" & HTML_String (Current) & """ selected>"
+            & HTML_String (Current) & "</option>");
+      end if;
+      for R in Stabbypossum_Policy_Reasons.Menu_Reason loop
+         declare
+            Name : constant String := Stabbypossum_Policy_Reasons.Name (R);
+         begin
+            Append
+              (Out_HTML,
+               "<option value=""" & Name & """"
+               & (if Name = Current then " selected" else "") & ">"
+               & Name & "</option>");
+         end;
+      end loop;
+      Append (Out_HTML, "</select>");
+      return To_String (Out_HTML);
+   end Policy_Reason_Menu;
+
+   function Policy_Reason_Text (Current : String; Form : String) return String
+   is ("<input type=""text"" name=""reason"" maxlength=""200"" size=""18"""
+       & " value=""" & HTML_String (Current) & """" & Form & ">");
+
+   function Policy_Table (Base : String; Instance : Boolean) return String is
+     (if Instance then Stabbypossum_Remote_Policy_Rows.Instance_Table (Base)
+      else Ada.Directories.Compose (Base, "policy"));
+
+   function Policy_Page
+     (User     : Stabbypossum_Storage.User;
+      Config   : Stabbypossum_Server_Config.Server_Config;
+      Instance : Boolean;
+      Prefill  : String := "";
+      Notice   : String := "") return Stabbypossum_HTTP_Response.Data
+   is
+      package Rows renames Stabbypossum_Remote_Policy_Rows;
       UID   : constant String := HTML_String (To_String (User.UID));
       Host  : constant String := HTML_String (To_String (Config.Host));
-      Can_Nuke : constant Boolean :=
+      Is_Admin : constant Boolean :=
         Stabbypossum_Instance_Health_Helpers.Is_Instance_Admin
           (To_String (User.UID), To_String (Config.Admin_Account));
+      Which : constant Stabbypossum_UI_Panels.Panel :=
+        (if Instance then Stabbypossum_UI_Panels.Remote_Instances
+         else Stabbypossum_UI_Panels.Remote_Users);
+      Action : constant String :=
+        HTML_String (To_String (User.Actor)) & "/admin/settings/"
+        & Stabbypossum_UI_Panels.Layout (Which).Slug.all;
+      Base : constant String :=
+        (if Instance then To_String (Config.Basedir)
+         else To_String (User.Basedir));
+      Lines : Unbounded_String;
+      Count : Natural := 0;
+
+      procedure Visit (Item : Rows.Row) is
+         Target : constant String := HTML_String (To_String (Item.Target));
+         Id     : constant String := "xeno-policy-row-" & Policy_Number (Count);
+         Form   : constant String := " form=""" & Id & """";
+         --  What the row stands for once it stands again: Save on a
+         --  resurrected row brings it back as it was.
+         Shown  : constant Stabbypossum_Remote_Policy.Limit :=
+           Rows.Effective ((Item with delta Resurrected => False), Instance);
+      begin
+         Count := Count + 1;
+         Append
+           (Lines,
+            "<tr class=""xeno-policy-row"" data-target=""" & Target & """>"
+            & "<td>" & Target
+            & (if Item.Resurrected
+               then " <span class=""ui tiny basic label"">resurrected</span>"
+               else "")
+            & "</td>"
+            & (if Is_Admin
+               then "<td>" & Policy_Latency_Field (Shown, False, Form)
+                 & "</td><td>" & Policy_Maximum_Field (Shown, False, Form)
+                 & "</td>"
+               else "")
+            & "<td>"
+            & (if Instance
+               then Policy_Reason_Text (To_String (Item.Reason), Form)
+               else Policy_Reason_Menu (To_String (Item.Reason), Form))
+            & "</td><td class=""collapsing"">"
+            & "<form id=""" & Id & """ method=""post"" action=""" & Action
+            & """ class=""xeno-policy-change"">"
+            & "<input type=""hidden"" name=""action"" value=""change"">"
+            & "<input type=""hidden"" name=""target"" value=""" & Target
+            & """><button class=""ui tiny basic button"" type=""submit"">"
+            & "Save</button></form>"
+            & "<form method=""post"" action=""" & Action
+            & """ class=""xeno-policy-remove"">"
+            & "<input type=""hidden"" name=""action"" value=""remove"">"
+            & "<input type=""hidden"" name=""target"" value=""" & Target
+            & """><button class=""ui tiny red basic button"" type=""submit"">"
+            & "Remove</button></form>"
+            & "</td></tr>");
+      end Visit;
+
+      Scan_OK : Boolean;
    begin
-      --  The router already refuses this to anybody else.  Asked again
-      --  here because the page should not depend on being reached by
-      --  one particular road: the sibling pages check for themselves,
-      --  and the next route added is the one that forgets.
-      if not Can_Nuke then
-         Stabbypossum_Log.Debug_XULF
-           (Context => "ui.moderation",
-            Event   => "page-rejected",
-            Reason  => "administrator-required",
-            File    => "src/ui/stabbypossum_ui.adb",
-            Line    => 2485,
-            Site    => "xulf-9c2f7d41-6e83-4a15-b0d7-5f3e18a9c6b2",
-            Extra   =>
-              Stabbypossum_Log.Field ("uid", To_String (User.UID))
-              & Stabbypossum_Log.Field ("action", "moderation-page")
-              & Stabbypossum_Log.Field ("retry", "false"),
-            Required_Fields => "uid,action,retry");
+      if Instance and then not Is_Admin then
          return Stabbypossum_HTTP_Response.Acknowledge
            (Stabbypossum_HTTP_Messages.S403, "forbidden" & ASCII.LF,
             "text/plain");
       end if;
 
+      Scan_OK := Rows.Scan (Base, Policy_Table (Base, Instance), Visit'Access);
+
       declare
+         Title : constant String :=
+           (if Instance then "Remote instances" else "Remote users");
+         Numbers_Head : constant String :=
+           (if Is_Admin then "<th>Latency</th><th>Maximum</th>" else "");
          Result : Stabbypossum_HTTP_Response.Data :=
            Stabbypossum_HTTP_Response.Build
              ("text/html; charset=utf-8",
-              Admin_Head ("Moderation - @" & UID & "@" & Host)
+              Admin_Head (Title & " - @" & UID & "@" & Host)
               & "</head><body>"
               & Top_Nav (User, Config, "settings")
               & "<div class=""xeno-admin-layout"">"
-              & Settings_Sidebar
-                  (User, Config, Stabbypossum_UI_Panels.Moderation)
+              & Settings_Sidebar (User, Config, Which)
               & "<main class=""xeno-shell xeno-main"">"
               & "<section class=""ui basic segment xeno-settings"">"
               & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
-              & "<i class=""shield alternate icon""></i>"
-              & "<span class=""content"">Moderation<div class=""sub header"">"
-              & "@" & UID & "@" & Host & "</div></span></h2></div>"
+              & "<i class=""" & Stabbypossum_UI_Panels.Layout (Which).Icon.all
+              & " icon""></i><span class=""content"">" & Title
+              & "<div class=""sub header"">"
+              & (if Instance then Host else "@" & UID & "@" & Host)
+              & "</div></span></h2></div>"
+              & (if Notice = "" then ""
+                 else "<div class=""ui message xeno-policy-notice"">"
+                   & HTML_String (Notice) & "</div>")
               & "<div class=""xeno-settings-panel"">"
-              & Automatic_Blocklist_Card (Config)
-              & (if Can_Nuke then Opaque_Instances_Card (Config) else "")
-              & (if Can_Nuke then Dead_Instances_Card else "")
-              & (if Can_Nuke then Manual_Blocklist_Card (Config) else "")
+              & "<h3 class=""ui dividing header"">"
+              & "<i class=""plus icon""></i>"
+              & "<span class=""content"">Add a row</span></h3>"
+              & "<form method=""post"" class=""ui form xeno-policy-add"""
+              & " action=""" & Action & """>"
+              & "<input type=""hidden"" name=""action"" value=""add"">"
+              & "<div class=""fields"">"
+              & "<div class=""field""><label>"
+              & (if Instance then "Instance" else "Account") & "</label>"
+              & "<input type=""text"" name=""target"" required"
+              & " autocomplete=""off"" size=""28"" placeholder="""
+              & (if Instance then "instance.example"
+                 else "@name@instance.example") & """ value="""
+              & HTML_String (Prefill) & """></div>"
+              & (if Is_Admin
+                 then "<div class=""field""><label>Latency</label>"
+                   & Policy_Latency_Field
+                       (Stabbypossum_Remote_Policy.No_Penalty, True, "")
+                   & "</div><div class=""field""><label>Maximum</label>"
+                   & Policy_Maximum_Field
+                       (Stabbypossum_Remote_Policy.No_Penalty, True, "")
+                   & "</div>"
+                 else "")
+              & "<div class=""field""><label>Reason</label>"
+              & (if Instance then Policy_Reason_Text ("", "")
+                 else Policy_Reason_Menu ("", ""))
               & "</div>"
+              & "<div class=""field""><label>&nbsp;</label>"
+              & "<button class=""ui primary button"" type=""submit"">"
+              & "Add</button></div></div>"
+              & "<p class=""hint"">"
+              & (if Instance
+                 then "What comes from the instance waits the latency, and "
+                   & "no more than the maximum gets through in each period. "
+                   & "A maximum of 0 refuses everything, waits 30 days, and "
+                   & "ends every follow with the instance."
+                 elsif Is_Admin
+                 then "Type the account as @name@host or its address. "
+                   & "Leave latency and maximum empty to take them from "
+                   & "the reason."
+                 else "Type the account as @name@host or its address, and "
+                   & "pick what you hold it guilty of.")
+              & "</p></form></div>"
+              & "<div class=""xeno-settings-panel"">"
+              & "<h3 class=""ui dividing header"">"
+              & "<i class=""table icon""></i>"
+              & "<span class=""content"">Rows</span></h3>"
+              & (if not Scan_OK
+                 then "<div class=""ui small warning message"">The table "
+                   & "could not be read completely.</div>"
+                 else "")
+              & (if Count = 0
+                 then "<div class=""ui small message"">No rows.</div>"
+                 else "<table class=""ui compact celled table "
+                   & "xeno-policy-table""><thead><tr><th>"
+                   & (if Instance then "Instance" else "Account") & "</th>"
+                   & Numbers_Head & "<th>Reason</th><th></th></tr></thead>"
+                   & "<tbody>" & To_String (Lines) & "</tbody></table>")
+              & "<p class=""hint"">A row the code wrote can be given a "
+              & "reason of your own.  Removing a row lets the "
+              & (if Instance then "instance" else "account")
+              & " through again; the follows a block ended are not "
+              & "put back.</p>"
+              & "</div>"
+              & (if Instance
+                 then "<div class=""xeno-settings-panel"">"
+                   & Dead_Instances_Card & "</div>"
+                 else "")
               & "</section></main></div></body></html>");
       begin
          Stabbypossum_Auth.Set_UI_Session (Result, User, Config);
          return Result;
       end;
-   end Moderation_Page;
+   end Policy_Page;
+
+   function Save_Policy
+     (Request  : Stabbypossum_HTTP_Request.Data;
+      User     : Stabbypossum_Storage.User;
+      Config   : Stabbypossum_Server_Config.Server_Config;
+      Instance : Boolean) return Stabbypossum_HTTP_Response.Data
+   is
+      package Rows renames Stabbypossum_Remote_Policy_Rows;
+      package Reasons renames Stabbypossum_Policy_Reasons;
+      use type Stabbypossum_Remote_Policy.Limit;
+      P : constant Stabbypossum_HTTP_Parameters.List :=
+        Stabbypossum_HTTP_Request.Parameters (Request);
+      Is_Admin : constant Boolean :=
+        Stabbypossum_Instance_Health_Helpers.Is_Instance_Admin
+          (To_String (User.UID), To_String (Config.Admin_Account));
+      Action : constant String := Stabbypossum_HTTP_Parameters.Get (P, "action");
+      Typed  : constant String :=
+        Ada.Strings.Fixed.Trim
+          (Stabbypossum_HTTP_Parameters.Get (P, "target"), Ada.Strings.Both);
+      Reason : constant String :=
+        Ada.Strings.Fixed.Trim
+          (Stabbypossum_HTTP_Parameters.Get (P, "reason"), Ada.Strings.Both);
+      Latency_Text : constant String :=
+        Ada.Strings.Fixed.Trim
+          (Stabbypossum_HTTP_Parameters.Get (P, "latency"), Ada.Strings.Both);
+      Maximum_Text : constant String :=
+        Ada.Strings.Fixed.Trim
+          (Stabbypossum_HTTP_Parameters.Get (P, "maximum"), Ada.Strings.Both);
+      Base : constant String :=
+        (if Instance then To_String (Config.Basedir)
+         else To_String (User.Basedir));
+      Table : constant String := Policy_Table (Base, Instance);
+      Local_Host : constant String :=
+        Stabbypossum_Storage.Instance_Hostname (To_String (Config.Baseurl));
+
+      function Back (Notice : String) return Stabbypossum_HTTP_Response.Data is
+        (Policy_Page (User, Config, Instance, Notice => Notice));
+
+      procedure Log (Event, Target : String) is
+      begin
+         Stabbypossum_Log.Info_XULF
+           (Context => "ui.remote-policy",
+            Event   => Event,
+            Reason  => "changed-by-hand",
+            File    => "src/ui/stabbypossum_ui.adb",
+            Line    => 1,
+            Extra   =>
+              Stabbypossum_Log.Field ("uid", To_String (User.UID))
+              & Stabbypossum_Log.Field
+                ("table", (if Instance then "instance" else "user"))
+              & Stabbypossum_Log.Field ("target", Target)
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "uid,table,target,retry");
+      end Log;
+
+      procedure Log_Failure (Event, Target : String) is
+      begin
+         Stabbypossum_Log.Error_XULF
+           (Context => "ui.remote-policy",
+            Event   => Event,
+            Reason  => "row-file-not-written",
+            File    => "src/ui/stabbypossum_ui.adb",
+            Line    => 2,
+            Extra   =>
+              Stabbypossum_Log.Field ("uid", To_String (User.UID))
+              & Stabbypossum_Log.Field ("path", Table)
+              & Stabbypossum_Log.Field ("target", Target)
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "uid,path,target,retry");
+      end Log_Failure;
+
+      --  The row's key: the actor's address, or the normalized host.
+      --  Why says what was wrong when it comes back empty.
+      procedure Resolve
+        (Target : out Unbounded_String;
+         Why    : out Unbounded_String) is
+      begin
+         Target := Null_Unbounded_String;
+         Why := Null_Unbounded_String;
+         if Typed = "" or else Typed'Length > 2048 then
+            Why := To_Unbounded_String
+              (if Instance then "Type the instance host."
+               else "Type the account: @name@host or its address.");
+            return;
+         end if;
+         if Instance then
+            declare
+               Host : constant String :=
+                 Stabbypossum_Storage.Instance_Hostname (Typed);
+            begin
+               if Host = ""
+                 or else not Stabbypossum_Instance_Policy_Helpers
+                               .Valid_Probe_Host (Host)
+               then
+                  Why := To_Unbounded_String
+                    (Typed & " is not an instance host.");
+               elsif Host = Local_Host then
+                  Why := To_Unbounded_String
+                    ("That is this instance; the rules are for remote ones.");
+               else
+                  Target := To_Unbounded_String (Host);
+               end if;
+            end;
+            return;
+         end if;
+         if Stabbypossum_String_Helpers.Starts_With (Typed, "https://")
+           or else Stabbypossum_String_Helpers.Starts_With (Typed, "http://")
+         then
+            Target := To_Unbounded_String (Typed);
+         elsif Stabbypossum_Account_Import_Helpers.Valid_Handle (Typed) then
+            declare
+               Found  : Stabbypossum_Storage.Text;
+               WF_UID : Stabbypossum_Storage.Text;
+               Status : constant Integer :=
+                 Stabbypossum_S2S_HTTP.Webfinger_Request_Signed
+                   (Config, User,
+                    Stabbypossum_Account_Import_Helpers.Handle (Typed),
+                    Found, WF_UID);
+            begin
+               if Status in 200 .. 299 and then To_String (Found) /= "" then
+                  Target := To_Unbounded_String (To_String (Found));
+               else
+                  Why := To_Unbounded_String
+                    ("Could not find " & Typed & ": its instance did not "
+                     & "say who it is.");
+                  return;
+               end if;
+            end;
+         else
+            Why := To_Unbounded_String
+              (Typed & " is not an account: type @name@host or its "
+               & "address.");
+            return;
+         end if;
+         if Stabbypossum_Storage.Instance_Hostname (To_String (Target))
+           = Local_Host
+         then
+            Target := Null_Unbounded_String;
+            Why := To_Unbounded_String
+              ("That account is on this instance; the rules are for "
+               & "remote accounts.");
+         end if;
+      end Resolve;
+
+      function Parse (Text : String; Value : out Natural) return Boolean is
+      begin
+         Value := 0;
+         if Text = "" or else Text'Length > 9 then
+            return False;
+         end if;
+         for Ch of Text loop
+            if Ch not in '0' .. '9' then
+               return False;
+            end if;
+         end loop;
+         Value := Natural'Value (Text);
+         return True;
+      end Parse;
+   begin
+      if Instance and then not Is_Admin then
+         return Stabbypossum_HTTP_Response.Acknowledge
+           (Stabbypossum_HTTP_Messages.S403, "forbidden" & ASCII.LF,
+            "text/plain");
+      end if;
+
+      if Action = "remove" then
+         declare
+            Old : Rows.Row;
+         begin
+            if Typed = "" or else not Rows.Find (Base, Table, Typed, Old) then
+               return Back ("There is no row for " & Typed & ".");
+            elsif not Rows.Remove (Base, Table, Typed) then
+               Log_Failure ("row-not-removed", Typed);
+               return Back
+                 ("Could not remove the row for " & Typed
+                  & "; the log says why.");
+            end if;
+            Log ("row-removed", Typed);
+            return Back ("The row for " & Typed & " is gone.");
+         end;
+      elsif Action not in "add" | "change" then
+         return Back ("Unknown action.");
+      end if;
+
+      declare
+         Target : Unbounded_String;
+         Why    : Unbounded_String;
+         Old    : Rows.Row;
+         Found  : Boolean;
+         Known  : Boolean := False;
+         Weight : Stabbypossum_Remote_Policy.Limit :=
+           Stabbypossum_Remote_Policy.No_Penalty;
+         Item   : Rows.Row;
+         Has_Numbers : constant Boolean :=
+           Is_Admin and then (Latency_Text /= "" or else Maximum_Text /= "");
+         Now : constant Natural := Rows.Now_Seconds;
+      begin
+         if Action = "change" then
+            Target := To_Unbounded_String (Typed);
+            if Typed = "" or else not Rows.Find (Base, Table, Typed, Old) then
+               return Back ("There is no row for " & Typed & ".");
+            end if;
+            Found := True;
+         else
+            Resolve (Target, Why);
+            if Target = Null_Unbounded_String then
+               return Back (To_String (Why));
+            end if;
+            Found := Rows.Find (Base, Table, To_String (Target), Old);
+         end if;
+
+         if Instance then
+            if Reason = "" or else Reason'Length > 200 then
+               return Back ("Write the reason, in at most 200 characters.");
+            end if;
+         elsif not (Is_Menu_Reason (Reason)
+                    or else (Found and then Reason = To_String (Old.Reason)))
+         then
+            return Back ("Pick the reason from the menu.");
+         end if;
+
+         for R in Reasons.Reason loop
+            if Reasons.Name (R) = Reason then
+               Known := True;
+               Weight := Reasons.Weights (R);
+            end if;
+         end loop;
+
+         Item :=
+           (Target      => Target,
+            Reason      => To_Unbounded_String (Reason),
+            Origin      => To_Unbounded_String (Rows.Origin_Hand),
+            Has_Values  => False,
+            Values      => Stabbypossum_Remote_Policy.No_Penalty,
+            Resurrected => False,
+            Created     => (if Found then Old.Created else Now),
+            Changed     => Now);
+
+         if Has_Numbers then
+            declare
+               Day  : constant := Reasons.Day;
+               Hour : constant := Reasons.Hour;
+               In_Days : constant Boolean :=
+                 Stabbypossum_HTTP_Parameters.Get (P, "latency_unit") /= "hours";
+               Amount, Maximum : Natural := 0;
+               Per : Stabbypossum_Remote_Policy.Period :=
+                 Stabbypossum_Remote_Policy.Per_Day;
+               Per_OK : Boolean := False;
+            begin
+               if (Latency_Text /= "" and then not Parse (Latency_Text, Amount))
+                 or else (Maximum_Text /= ""
+                          and then not Parse (Maximum_Text, Maximum))
+                 or else Amount > (if In_Days then 30 else 30 * 24)
+                 or else Maximum > Stabbypossum_Remote_Policy.Max_Count
+               then
+                  return Back
+                    ("Latency and maximum are whole numbers: the latency "
+                     & "at most 30 days, the maximum at most 65535.");
+               end if;
+               if Maximum_Text = "" then
+                  Maximum := Stabbypossum_Remote_Policy.Max_Count;
+               end if;
+               for Candidate in Stabbypossum_Remote_Policy.Period loop
+                  if Rows.Period_Name (Candidate)
+                    = Stabbypossum_HTTP_Parameters.Get (P, "period")
+                  then
+                     Per := Candidate;
+                     Per_OK := True;
+                  end if;
+               end loop;
+               if not Per_OK then
+                  return Back ("Pick the period of the maximum.");
+               end if;
+               Item.Values :=
+                 (Latency => Amount * (if In_Days then Day else Hour),
+                  Maximum => Maximum,
+                  Per     => Per);
+               if Instance then
+                  Item.Values :=
+                    Stabbypossum_Remote_Policy.For_Instance (Item.Values);
+               end if;
+               --  Numbers equal to the reason's are the reason's: the
+               --  row follows the weights when they change.
+               Item.Has_Values := not (Known and then Item.Values = Weight);
+            end;
+         elsif Instance and then not Known then
+            return Back ("Give the latency and the maximum.");
+         end if;
+
+         if not Rows.Save (Base, Table, Item) then
+            Log_Failure ("row-not-written", To_String (Target));
+            return Back
+              ("Could not save the row for " & To_String (Target)
+               & "; the log says why.");
+         end if;
+         Log ((if Found then "row-changed" else "row-added"),
+              To_String (Target));
+         if Rows.Is_Block (Item, Instance) then
+            Stabbypossum_Remote_Policy_Follows.Sever
+              (Config, (if Instance then "" else To_String (User.UID)), Item);
+         end if;
+         return Back ("Saved the row for " & To_String (Target) & ".");
+      end;
+   exception
+      when Error : others =>
+         Stabbypossum_Log.Error_XULF
+           (Context => "ui.remote-policy",
+            Event   => "save-failed",
+            Reason  => "exception",
+            File    => "src/ui/stabbypossum_ui.adb",
+            Line    => 3,
+            Extra   =>
+              Stabbypossum_Log.Field ("uid", To_String (User.UID))
+              & Stabbypossum_Log.Field
+                ("exception", Ada.Exceptions.Exception_Name (Error))
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "uid,exception,retry");
+         return Back ("That did not work; the log says why.");
+   end Save_Policy;
+
 
    function Account_Lists_Page
      (User   : Stabbypossum_Storage.User;

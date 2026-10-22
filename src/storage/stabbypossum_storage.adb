@@ -5670,16 +5670,6 @@ package body Stabbypossum_Storage is
         (Base, State, Limit, Visited, Visit);
    end Map_Instances_In_Automatic_State;
 
-   function Instance_Pass_Opaque
-     (Config      : Stabbypossum_Server_Config.Server_Config;
-      Remote_Host : String) return Integer
-   is
-   begin
-      return Stabbypossum_Instance_Auto_Block.Pass_Opaque
-        (Base        => To_String (Config.Basedir),
-         Remote_Host => Remote_Host);
-   end Instance_Pass_Opaque;
-
    function Instance_Block
      (Config   : Stabbypossum_Server_Config.Server_Config;
       Instance : String) return Integer
@@ -5700,20 +5690,6 @@ package body Stabbypossum_Storage is
         (Base => To_String (Config.Basedir),
          Host => Hostname_From_URL (Instance));
    end Instance_Unblock;
-
-   function Instance_Set_Nuked
-     (Config   : Stabbypossum_Server_Config.Server_Config;
-      Instance : String;
-      Nuked    : Boolean) return Integer
-   is
-   begin
-      return Stabbypossum_Instance_Auto_Block.Set_Nuked
-        (Base       => To_String (Config.Basedir),
-         Instance   => Instance,
-         Host       => Hostname_From_URL (Instance),
-         Local_Host => Hostname_From_URL (To_String (Config.Baseurl)),
-         Nuked      => Nuked);
-   end Instance_Set_Nuked;
 
    function Is_Instance_Blocked
      (Config : Stabbypossum_Server_Config.Server_Config;
@@ -5744,16 +5720,6 @@ package body Stabbypossum_Storage is
         (Base => To_String (Config.Basedir),
          Host => Hostname_From_URL (URL));
    end Is_Instance_Automatically_Blocked;
-
-   function Is_Instance_Opaque
-     (Config : Stabbypossum_Server_Config.Server_Config;
-      URL    : String) return Boolean
-   is
-   begin
-      return Stabbypossum_Instance_Auto_Block.Is_Opaque
-        (Base => To_String (Config.Basedir),
-         Host => Hostname_From_URL (URL));
-   end Is_Instance_Opaque;
 
    function Is_Instance_Administratively_Passed
      (Config : Stabbypossum_Server_Config.Server_Config;

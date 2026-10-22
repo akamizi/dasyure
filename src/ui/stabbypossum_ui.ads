@@ -84,10 +84,24 @@ package Stabbypossum_UI is
       Config  : Stabbypossum_Server_Config.Server_Config)
       return Stabbypossum_HTTP_Response.Data;
 
-   function Moderation_Page
-     (User   : Stabbypossum_Storage.User;
-      Config : Stabbypossum_Server_Config.Server_Config)
-      return Stabbypossum_HTTP_Response.Data;
+   --  A table of rules on remote senders: the reader's own on remote
+   --  accounts, or, with Instance, the administrator's on remote
+   --  instances.  Prefill is what the add form starts with, the account
+   --  or the host a profile's Flag or Limit came from.
+   function Policy_Page
+     (User     : Stabbypossum_Storage.User;
+      Config   : Stabbypossum_Server_Config.Server_Config;
+      Instance : Boolean;
+      Prefill  : String := "";
+      Notice   : String := "") return Stabbypossum_HTTP_Response.Data;
+
+   --  Adds, changes or removes one row, by hand, and answers with the
+   --  page.
+   function Save_Policy
+     (Request  : Stabbypossum_HTTP_Request.Data;
+      User     : Stabbypossum_Storage.User;
+      Config   : Stabbypossum_Server_Config.Server_Config;
+      Instance : Boolean) return Stabbypossum_HTTP_Response.Data;
 
    --  The account lists: each one taken away as a Mastodon CSV, and
    --  every one but the followers brought back.

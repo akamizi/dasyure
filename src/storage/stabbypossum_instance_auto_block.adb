@@ -7,12 +7,10 @@ with GNAT.MD5;
 with Stabbypossum_JSON;
 
 with Stabbypossum_FS;
-with Stabbypossum_Instance_Health_Helpers;
 with Stabbypossum_Log;
 with Stabbypossum_Policy_Reasons;
 with Stabbypossum_Remote_Policy;
 with Stabbypossum_Remote_Policy_Rows;
-with Stabbypossum_String_Helpers;
 
 --  Every state an instance can be in is a row of the instance table now.
 --  What is left of its own is the count of failed deliveries that sends
@@ -92,15 +90,6 @@ package body Stabbypossum_Instance_Auto_Block is
         and then Rows.Is_Block (Item, Instance => True)
         and then Rows.Is_Automatic (Item);
    end Is_Automatically_Blocked;
-
-   function Is_Opaque
-     (Base : String;
-      Host : String) return Boolean
-   is
-      pragma Unreferenced (Base, Host);
-   begin
-      return False;
-   end Is_Opaque;
 
    function Is_Administratively_Passed
      (Base : String;
@@ -295,22 +284,6 @@ package body Stabbypossum_Instance_Auto_Block is
          return -1;
    end Handle_Signed_Activity;
 
-   --  The administrator lets through an instance the probe held back.
-   function Pass_Opaque
-     (Base        : String;
-      Remote_Host : String) return Integer
-   is
-   begin
-      if Is_Manually_Blocked (Base, Remote_Host) then
-         return -3;
-      end if;
-      return (if Rows.Resurrect (Base, Rows.Instance_Table (Base), Remote_Host)
-              then 0 else -1);
-   exception
-      when others =>
-         return -1;
-   end Pass_Opaque;
-
    function Block
      (Base     : String;
       Instance : String;
@@ -352,49 +325,6 @@ package body Stabbypossum_Instance_Auto_Block is
       when others =>
          return -1;
    end Unblock;
-
-   function Set_Nuked
-     (Base       : String;
-      Instance   : String;
-      Host       : String;
-      Local_Host : String;
-      Nuked      : Boolean) return Integer
-   is
-      use type Stabbypossum_Instance_Health_Helpers.Nuke_Transition;
-      Transition : constant Stabbypossum_Instance_Health_Helpers
-        .Nuke_Transition :=
-          Stabbypossum_Instance_Health_Helpers.Select_Nuke_Transition
-            (Target_Is_HTTP   => Stabbypossum_String_Helpers.Is_HTTP_URL
-               (Instance),
-             Target_Host      => Host,
-             Local_Host       => Local_Host,
-             Requested_Nuked  => Nuked,
-             Manually_Blocked => Is_Manually_Blocked (Base, Host),
-             Automatically_Blocked => Is_Automatically_Blocked (Base, Host));
-   begin
-      if Base = "" then
-         return -1;
-      end if;
-      case Transition is
-         when Stabbypossum_Instance_Health_Helpers.Reject_Nuke_Target =>
-            return -3;
-         when Stabbypossum_Instance_Health_Helpers.Keep_Nuke_State =>
-            return 0;
-         when Stabbypossum_Instance_Health_Helpers.Create_Manual_Block =>
-            --  By hand, over whatever the code had written.
-            if not Rows.Remove (Base, Rows.Instance_Table (Base), Host) then
-               Log_Row_Failure (Host, "nuke");
-               return -1;
-            end if;
-            return Block (Base, Instance, Host);
-         when Stabbypossum_Instance_Health_Helpers.Remove_Manual_Block =>
-            return (if Rows.Remove (Base, Rows.Instance_Table (Base), Host)
-                    then 0 else -1);
-      end case;
-   exception
-      when others =>
-         return -1;
-   end Set_Nuked;
 
    Unix_Epoch : constant Ada.Calendar.Time :=
      Ada.Calendar.Time_Of (1970, 1, 1);

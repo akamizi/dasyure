@@ -2,9 +2,9 @@
   "use strict";
 
   // The admin shell is one page per subject now, and most of them carry
-  // no settings form at all -- Moderation is buttons only.  Returning
-  // here when the form is missing left every handler below unattached
-  // on those pages: the Nuke and Unnuke buttons did nothing at all when
+  // no settings form at all -- the dead instances are buttons only.
+  // Returning here when the form is missing left every handler below
+  // unattached on those pages: the buttons did nothing at all when
   // clicked, with no error anywhere.
   const form = document.getElementById("xeno-settings-form");
   const result = (form && form.querySelector(".xeno-settings-result"))
@@ -21,82 +21,6 @@
     }
     window.alert(message);
   }
-
-  document.querySelectorAll(".xeno-unnuke").forEach(button => {
-    button.addEventListener("click", async () => {
-      const instance = button.dataset.instance || "";
-      if (!instance || !window.confirm(`Unnuke ${instance}?`)) return;
-
-      button.disabled = true;
-      button.classList.add("loading");
-      try {
-        const authority = instance.includes(":") && !instance.startsWith("[")
-          ? `[${instance}]`
-          : instance;
-        const response = await fetch("/api/v1/stabbypossum/nuke", {
-          method: "POST",
-          headers: {
-            Accept: "application/json",
-            "Content-Type": "application/json",
-            "X-Instance-UI": "1"
-          },
-          credentials: "same-origin",
-          body: JSON.stringify({ actor: `https://${authority}/`, nuked: false })
-        });
-        if (!response.ok) {
-          throw new Error(`Unnuke failed (${response.status})`);
-        }
-        window.location.reload();
-      } catch (error) {
-        report(error.message || String(error));
-        button.disabled = false;
-        button.classList.remove("loading");
-      }
-    });
-  });
-
-  async function opaqueAction(button, action) {
-    const host = button.dataset.host || "";
-    if (!host) return;
-    if (action === "nuke" && !window.confirm(`Nuke ${host}?`)) return;
-
-    button.disabled = true;
-    button.classList.add("loading");
-    try {
-      const endpoint = action === "nuke"
-        ? "/api/v1/stabbypossum/nuke"
-        : "/api/v1/stabbypossum/instance-policy/pass";
-      const body = action === "nuke"
-        ? { actor: `https://${host}/`, nuked: true }
-        : { host };
-      const response = await fetch(endpoint, {
-        method: "POST",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-          "X-Instance-UI": "1"
-        },
-        credentials: "same-origin",
-        body: JSON.stringify(body)
-      });
-      if (!response.ok) {
-        throw new Error(`${action === "nuke" ? "Nuke" : "Pass"} failed (${response.status})`);
-      }
-      window.location.reload();
-    } catch (error) {
-      report(error.message || String(error));
-      button.disabled = false;
-      button.classList.remove("loading");
-    }
-  }
-
-  document.querySelectorAll(".xeno-opaque-pass").forEach(button => {
-    button.addEventListener("click", () => opaqueAction(button, "pass"));
-  });
-
-  document.querySelectorAll(".xeno-opaque-nuke").forEach(button => {
-    button.addEventListener("click", () => opaqueAction(button, "nuke"));
-  });
 
   async function deadInstanceAction(button, host, dead) {
     if (!host) return;
@@ -214,7 +138,7 @@
   //  it was split into pages.  Posting where the form says posts to
   //  the panel, and the panel is what tells the server which fields
   //  this page owns.
-  //  Pages that carry no form -- Moderation is one -- skip this and
+  //  Pages that carry no form -- Remote instances is one -- skip this and
   //  keep the button handlers above.
   if (!form) return;
 

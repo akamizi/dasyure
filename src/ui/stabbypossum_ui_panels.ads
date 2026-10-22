@@ -40,7 +40,8 @@ package Stabbypossum_UI_Panels is
                      --  question asked twice
       Account_Lists, --  the account lists, taken away and brought back
       Groups,        --  remote communities this account takes part in
-      Moderation,    --  opaque instances, and the ones blocked by hand
+      Remote_Users,  --  this account's rules on remote accounts
+      Remote_Instances, --  the instance's rules on remote instances
       Users,         --  the accounts on this instance: add, and remove
       SMTP,          --  the mail account this instance sends through
       Following,     --  who this account follows, and how to follow more
@@ -77,7 +78,8 @@ package Stabbypossum_UI_Panels is
    S_Instance      : aliased constant String := "instance";
    S_Account_Lists : aliased constant String := "import-export";
    S_Groups        : aliased constant String := "groups";
-   S_Moderation    : aliased constant String := "moderation";
+   S_Remote_Users  : aliased constant String := "remote-users";
+   S_Remote_Inst   : aliased constant String := "remote-instances";
    S_Users         : aliased constant String := "users";
    S_SMTP          : aliased constant String := "smtp";
    S_Following     : aliased constant String := "following";
@@ -99,7 +101,8 @@ package Stabbypossum_UI_Panels is
    L_Instance      : aliased constant String := "Landing page";
    L_Account_Lists : aliased constant String := "Import / export";
    L_Groups        : aliased constant String := "Groups";
-   L_Moderation    : aliased constant String := "Moderation";
+   L_Remote_Users  : aliased constant String := "Remote users";
+   L_Remote_Inst   : aliased constant String := "Remote instances";
    L_Users         : aliased constant String := "Users";
    L_SMTP          : aliased constant String := "Smtp";
    L_Following     : aliased constant String := "Following";
@@ -121,7 +124,8 @@ package Stabbypossum_UI_Panels is
    I_Instance      : aliased constant String := "server";
    I_Account_Lists : aliased constant String := "exchange";
    I_Groups        : aliased constant String := "comments outline";
-   I_Moderation    : aliased constant String := "shield alternate";
+   I_Remote_Users  : aliased constant String := "user times";
+   I_Remote_Inst   : aliased constant String := "shield alternate";
    I_Users         : aliased constant String := "users";
    I_SMTP          : aliased constant String := "envelope outline";
    I_Following     : aliased constant String := "users";
@@ -158,8 +162,10 @@ package Stabbypossum_UI_Panels is
                         I_Account_Lists'Access, False),
       Groups        => (S_Groups'Access, L_Groups'Access,
                         I_Groups'Access, False),
-      Moderation    => (S_Moderation'Access, L_Moderation'Access,
-                        I_Moderation'Access, True),
+      Remote_Users  => (S_Remote_Users'Access, L_Remote_Users'Access,
+                        I_Remote_Users'Access, False),
+      Remote_Instances => (S_Remote_Inst'Access, L_Remote_Inst'Access,
+                        I_Remote_Inst'Access, True),
       Users         => (S_Users'Access, L_Users'Access,
                         I_Users'Access, True),
       SMTP          => (S_SMTP'Access, L_SMTP'Access,
@@ -188,7 +194,7 @@ package Stabbypossum_UI_Panels is
 
    --  Which panels the settings form renders itself: the groups the
    --  one big form used to show all at once.  The rest are pages of
-   --  their own -- the landing page, moderation, and the three the
+   --  their own -- the landing page, the two tables of rules, and the three the
    --  client draws.
    subtype Form_Panel is Panel range Profile .. Identity;
 

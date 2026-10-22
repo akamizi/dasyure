@@ -846,6 +846,115 @@ def policy_row(xeno: Stabbypossum, actor: str, row: dict) -> None:
     (table / (hashlib.md5(actor.encode()).hexdigest() + ".json")).write_text(json.dumps(item))
 
 
+def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
+    """The two pages of rules, used as a person uses them.  Flag opens the
+    reader's page with the account filled in; a row is added, changed
+    and removed by hand; numbers equal to the reason's are the reason's.
+    Limit opens the instance page with the host filled in, and there a
+    maximum of 0 brings 30 days with it.  Another account sees no
+    numbers and cannot open the instance page."""
+    login = base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()
+    admin = {"Host": xeno.host, "Authorization": f"Basic {login}", "Cookie": xeno.guard,
+             "Accept": "text/html"}
+
+    def page(path: str, headers: dict = admin, uid: str = UID) -> tuple[int, str]:
+        status, _, body = http_json("GET", f"{xeno.base}/{uid}/admin/settings/{path}", headers)
+        return status, body.decode("utf-8", "replace")
+
+    def send(path: str, fields: dict, headers: dict = admin, uid: str = UID) -> tuple[int, str]:
+        status, _, body = http_json(
+            "POST", f"{xeno.base}/{uid}/admin/settings/{path}",
+            {**headers, "Content-Type": "application/x-www-form-urlencoded"},
+            urllib.parse.urlencode(fields).encode())
+        return status, body.decode("utf-8", "replace")
+
+    def row(table: Path, target: str) -> dict | None:
+        try:
+            return json.loads((table / (hashlib.md5(target.encode()).hexdigest() + ".json")).read_text())
+        except (OSError, ValueError):
+            return None
+
+    users = xeno.data / "user" / UID / "policy"
+    instances = xeno.data / "policy"
+    stub.add_actor("flagged")
+    flagged = stub.actor_id("flagged")
+
+    status, text = page(f"remote-users?account={urllib.parse.quote(flagged, safe='')}")
+    if status != 200 or f'value="{flagged}"' not in text:
+        raise AssertionError(f"Flag does not open the page with the account: {status}")
+
+    status, text = send("remote-users", {"action": "add", "target": flagged, "reason": "trolling"})
+    item = row(users, flagged)
+    if status != 200 or not item or item.get("reason") != "trolling" or item.get("origin") != "hand" \
+            or "maximum" in item:
+        raise AssertionError(f"a row added by hand: {status} {item!r}")
+    if f'data-target="{flagged}"' not in text:
+        raise AssertionError("the added row is not listed")
+
+    status, _ = send("remote-users", {"action": "change", "target": flagged, "reason": "trolling",
+                                      "latency": "2", "latency_unit": "days",
+                                      "maximum": "5", "period": "day"})
+    item = row(users, flagged)
+    if status != 200 or not item or (item.get("latency"), item.get("maximum"), item.get("period")) \
+            != (2 * 86400, 5, "day"):
+        raise AssertionError(f"numbers set by the administrator: {status} {item!r}")
+
+    status, _ = send("remote-users", {"action": "change", "target": flagged, "reason": "trolling",
+                                      "latency": "96", "latency_unit": "hours",
+                                      "maximum": "3", "period": "day"})
+    item = row(users, flagged)
+    if status != 200 or not item or "maximum" in item:
+        raise AssertionError(f"numbers equal to the reason's stayed the row's own: {item!r}")
+
+    status, _ = send("remote-users", {"action": "change", "target": flagged, "reason": "made up"})
+    if row(users, flagged).get("reason") != "trolling":
+        raise AssertionError("a reason outside the menu was taken on the user page")
+
+    status, _ = send("remote-users", {"action": "remove", "target": flagged})
+    if status != 200 or row(users, flagged) is not None:
+        raise AssertionError(f"a row removed by hand is still there: {status}")
+
+    status, text = page("remote-instances?host=limited.example")
+    if status != 200 or 'value="limited.example"' not in text:
+        raise AssertionError(f"Limit does not open the instance page with the host: {status}")
+    status, _ = send("remote-instances", {"action": "add", "target": "Limited.Example.", "reason": "testing"})
+    if row(instances, "limited.example") is not None:
+        raise AssertionError("an instance row without numbers and with a reason of its own was written")
+    status, text = send("remote-instances", {"action": "add", "target": "Limited.Example.",
+                                             "reason": "testing", "latency": "1",
+                                             "latency_unit": "days", "maximum": "0",
+                                             "period": "day"})
+    item = row(instances, "limited.example")
+    if status != 200 or not item or (item.get("reason"), item.get("latency"), item.get("maximum")) \
+            != ("testing", 30 * 86400, 0):
+        raise AssertionError(f"an instance row with a maximum of 0: {status} {item!r}")
+    if 'data-target="limited.example"' not in text or "Dead instances" not in text:
+        raise AssertionError("the instance page lacks the row or the dead instances")
+    status, _ = send("remote-instances", {"action": "remove", "target": "limited.example"})
+    if row(instances, "limited.example") is not None:
+        raise AssertionError("an instance row removed by hand is still there")
+
+    plain = f"policyplain{time.time_ns() % 100000}"
+    status, answer = send("users", {"action": "create", "uid": plain})
+    found = re.search(r"The password is (\S+) --", answer)
+    if status != 200 or not found:
+        raise AssertionError(f"create a second account: {status}")
+    other = base64.b64encode(f"{plain}:{html.unescape(found.group(1))}".encode()).decode()
+    reader = {"Host": xeno.host, "Authorization": f"Basic {other}", "Cookie": xeno.guard,
+              "Accept": "text/html"}
+    status, text = page("remote-users", reader, plain)
+    if status != 200 or "<th>Latency</th>" in text or "/admin/settings/remote-instances" in text:
+        raise AssertionError(f"a reader sees the numbers or the instance page: {status}")
+    status, _ = page("remote-instances", reader, plain)
+    if status == 200:
+        raise AssertionError("a reader opened the instance page")
+    status, _ = send("remote-instances", {"action": "add", "target": "reader.example",
+                                          "reason": "x", "latency": "1", "latency_unit": "days",
+                                          "maximum": "1", "period": "day"}, reader, plain)
+    if status != 403 or row(instances, "reader.example") is not None:
+        raise AssertionError(f"a reader wrote a row on the instance page: {status}")
+
+
 def remote_policy(xeno: Stabbypossum, stub: PeerStub) -> None:
     """A maximum of one a day lets the first message through and queues
     the second in rate; a block from a client stops what comes in
@@ -2006,11 +2115,11 @@ def dead_instances(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
 
     def moderation() -> str:
         status, _, page = http_json(
-            "GET", f"{xeno.base}/{UID}/admin/settings/moderation",
+            "GET", f"{xeno.base}/{UID}/admin/settings/remote-instances",
             {"Host": xeno.host, "Authorization": f"Basic {login}", "Cookie": xeno.guard,
              "Accept": "text/html"})
         if status != 200:
-            raise AssertionError(f"moderation page: {status}")
+            raise AssertionError(f"remote instances page: {status}")
         return page.decode("utf-8", "replace")
 
     def listed(host: str) -> bool:
@@ -2029,7 +2138,7 @@ def dead_instances(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     def delivered(marker: str) -> bool:
         return any(marker in json.dumps(item["activity"]) for item in stub.received("Create", actor=xeno.actor))
 
-    # By hand: listed on the moderation page, and raised from it.
+    # By hand: listed on the remote instances page, and raised from it.
     if admin("gone.example", True) != 200 or not listed("gone.example"):
         raise AssertionError("a host declared dead is not listed")
     if admin("gone.example", False) != 200 or listed("gone.example"):
@@ -2502,6 +2611,8 @@ def main() -> int:
             phase("a follow unanswered for three days puts the account in the tarpit")
             remote_policy(xeno, stub)
             phase("a sender over its maximum waits in rate; a blocked one stops in terminal and loses its follow")
+            policy_pages(xeno, stub)
+            phase("rows are added, changed and removed by hand on both pages of rules")
             graph_repair(xeno, stub, cookie)
             phase("a follow lost on our side is asked again; an unfollow stays")
 

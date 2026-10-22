@@ -1381,8 +1381,16 @@ package body Stabbypossum_ActivityPub is
                      return Stabbypossum_UI.Settings_Page (User, Config, Which);
                   when Stabbypossum_UI_Panels.Instance =>
                      return Stabbypossum_UI.Instance_Profile_Page (User, Config);
-                  when Stabbypossum_UI_Panels.Moderation =>
-                     return Stabbypossum_UI.Moderation_Page (User, Config);
+                  when Stabbypossum_UI_Panels.Remote_Users =>
+                     return Stabbypossum_UI.Policy_Page
+                       (User, Config, Instance => False,
+                        Prefill => Stabbypossum_HTTP_Request.Parameter
+                          (Request, "account"));
+                  when Stabbypossum_UI_Panels.Remote_Instances =>
+                     return Stabbypossum_UI.Policy_Page
+                       (User, Config, Instance => True,
+                        Prefill => Stabbypossum_HTTP_Request.Parameter
+                          (Request, "host"));
                   when Stabbypossum_UI_Panels.Account_Lists =>
                      return Stabbypossum_UI.Account_Lists_Page (User, Config);
                   when Stabbypossum_UI_Panels.Groups =>
@@ -1885,6 +1893,17 @@ package body Stabbypossum_ActivityPub is
                  (Full (Full'First + 15 .. Full'Last), Found, Which);
                if Found and then Which in Stabbypossum_UI_Panels.SMTP then
                   return Stabbypossum_UI.Save_SMTP (Request, User, Config);
+               end if;
+               if Found
+                 and then Which in Stabbypossum_UI_Panels.Remote_Users
+                                 | Stabbypossum_UI_Panels.Remote_Instances
+               then
+                  --  Each refuses for itself whoever may not change it.
+                  return Stabbypossum_UI.Save_Policy
+                    (Request, User, Config,
+                     Instance =>
+                       Stabbypossum_UI_Panels."="
+                         (Which, Stabbypossum_UI_Panels.Remote_Instances));
                end if;
                if Found and then Which in Stabbypossum_UI_Panels.Users then
                   --  Its own form, and its own refusal inside: adding

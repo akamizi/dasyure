@@ -11,7 +11,7 @@
   const resource = app.dataset.resource || "";
   const actorURL = new URL(app.dataset.actor, siteURL);
   const actorPath = actorURL.pathname;
-  const canNuke = app.dataset.canNuke === "true";
+  const canLimit = app.dataset.canLimit === "true";
   const defaultAvatar = "/static/stabbypossum/default-icon.png";
   let currentAccountPromise;
   // Mirrors Stabbypossum_Html_Sanitizer_Helpers on the server: two lists,
@@ -254,22 +254,6 @@
       button.disabled = false;
       button.classList.remove("loading");
     }
-  }
-
-  function bindAccountReadmission() {
-    document.querySelectorAll(".xeno-readmit-account").forEach(button => {
-      if (button.dataset.readmitBound === "true") return;
-      button.dataset.readmitBound = "true";
-      button.addEventListener("click", () => perform(button, async () => {
-        const actor = button.dataset.actor || "";
-        if (!actor || !window.confirm(`Readmit ${actor}?`)) return;
-        await api("/api/v1/stabbypossum/account-readmit", {
-          method: "POST",
-          body: JSON.stringify({ actor })
-        });
-        window.location.reload();
-      }));
-    });
   }
 
   function contentFormatField(label = "Format") {
@@ -1793,7 +1777,7 @@ function renderStatus(inputStatus, depth = 0) {
     return details;
   }
 
-  function profileSummary(account, relationship, limitState, nukeState = null) {
+  function profileSummary(account, relationship) {
     const section = node("section", "ui segment xeno-profile");
     const headerURL = safeURL(account.header || account.header_static);
     if (headerURL) {
@@ -1861,43 +1845,28 @@ function renderStatus(inputStatus, depth = 0) {
       relationship.following ? "Unfollow" : "Follow"
     );
     follow.type = "button";
-    const block = node(
-      "button",
-      "ui basic button",
-      relationship.blocking ? "Unblock" : "Block"
-    );
-    block.type = "button";
     const direct = node("button", "ui basic button", "Direct message");
     direct.type = "button";
-    const limit = node(
-      "button",
-      "ui basic button",
-      limitState.limited ? "Unmute" : "Mute"
-    );
-    limit.type = "button";
-    actions.append(follow, block, limit);
-    if (nukeState) {
-      const nuke = node(
-        "button",
-        "ui red basic button",
-        nukeState.nuked ? "Unnuke" : "Nuke"
-      );
-      nuke.type = "button";
-      actions.append(nuke);
-      nuke.addEventListener("click", () => perform(nuke, async () => {
-        const requested = !nukeState.nuked;
-        const host = nukeState.host || new URL(account.url).hostname;
-        const prompt = requested
-          ? `Nuke ${host}? This blocks all incoming and outgoing federation with the entire instance.`
-          : `Unnuke ${host}? The instance will receive a fresh 25-rejection window.`;
-        if (!window.confirm(prompt)) return;
-        const updated = await api("/api/v1/stabbypossum/nuke", {
-          method: "POST",
-          body: JSON.stringify({ actor: account.url, nuked: requested })
-        });
-        Object.assign(nukeState, updated);
-        nuke.textContent = nukeState.nuked ? "Unnuke" : "Nuke";
-      }));
+    // A rule on a remote account, on the reader's own page of rules:
+    // Flag opens it with the account filled in.  The administrator's
+    // Limit does the same for the whole instance.
+    const accountAddress = account.uri || account.url;
+    let remoteHost = "";
+    try {
+      remoteHost = new URL(accountAddress).hostname;
+    } catch (_) {
+      remoteHost = "";
+    }
+    actions.append(follow);
+    if (remoteHost && remoteHost !== siteURL.hostname) {
+      const flag = node("a", "ui basic button", "Flag");
+      flag.href = `${actorPath}/admin/settings/remote-users?account=${encodeURIComponent(accountAddress)}`;
+      actions.append(flag);
+      if (canLimit) {
+        const limit = node("a", "ui red basic button", "Limit");
+        limit.href = `${actorPath}/admin/settings/remote-instances?host=${encodeURIComponent(remoteHost)}`;
+        actions.append(limit);
+      }
     }
     actions.append(direct, listMembershipControl(account));
     section.append(actions);
@@ -1917,28 +1886,6 @@ function renderStatus(inputStatus, depth = 0) {
       follow.textContent = relationship.following ? "Unfollow" : "Follow";
     }));
 
-    block.addEventListener("click", () => perform(block, async () => {
-      const operation = relationship.blocking ? "unblock" : "block";
-      const updated = await api(
-        `/api/v1/accounts/${encodeURIComponent(account.id)}/${operation}`,
-        { method: "POST", body: "{}" }
-      );
-      Object.assign(relationship, updated);
-      block.textContent = relationship.blocking ? "Unblock" : "Block";
-    }));
-
-    limit.addEventListener("click", () => perform(limit, async () => {
-      const updated = await api("/api/v1/stabbypossum/limit", {
-        method: "POST",
-        body: JSON.stringify({
-          actor: account.url,
-          limited: !limitState.limited
-        })
-      });
-      limitState.limited = updated.limited;
-      limit.textContent = limitState.limited ? "Unmute" : "Mute";
-    }));
-
     return section;
   }
 
@@ -1948,30 +1895,11 @@ function renderStatus(inputStatus, depth = 0) {
       const account = await api(
         `/api/v1/accounts/${encodeURIComponent(resource)}`
       );
-      let nukeState = null;
-      if (canNuke) {
-        try {
-          const target = new URL(account.url);
-          if (target.hostname !== siteURL.hostname) {
-            nukeState = await api(
-              `/api/v1/stabbypossum/nuked?actor=${encodeURIComponent(account.url)}`
-            );
-          }
-        } catch (_) {
-          nukeState = null;
-        }
-      }
-      const [relationships, limitState] = await Promise.all([
-        api(`/api/v1/accounts/relationships?id[]=${encodeURIComponent(resource)}`),
-        api(
-          `/api/v1/stabbypossum/limited?actor=${encodeURIComponent(account.url)}`
-        )
-      ]);
-      const relationship = relationships[0] || {
-        following: false,
-        blocking: false
-      };
-      app.append(profileSummary(account, relationship, limitState, nukeState));
+      const relationships = await api(
+        `/api/v1/accounts/relationships?id[]=${encodeURIComponent(resource)}`
+      );
+      const relationship = relationships[0] || { following: false };
+      app.append(profileSummary(account, relationship));
       app.append(node("h2", "ui header xeno-section-title", "Posts"));
 
       const feed = node("section", "xeno-feed");
@@ -2108,7 +2036,6 @@ function renderStatus(inputStatus, depth = 0) {
   //  RSS sources, which are not people at all.  Four pages now, each
   //  the answer to one question.
   function followSearchForm() {
-    bindAccountReadmission();
     app.replaceChildren();
     const search = node("form", "ui form xeno-people-search");
     const fields = node("div", "fields");

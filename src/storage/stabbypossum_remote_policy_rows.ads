@@ -56,6 +56,9 @@ package Stabbypossum_Remote_Policy_Rows is
 
    function Period_Name (Per : Stabbypossum_Remote_Policy.Period) return String;
 
+   --  Seconds since 1970, as the rows stamp Created and Changed.
+   function Now_Seconds return Natural;
+
    --  Where the rows the code writes come from.  The automatic ones are
    --  the rows an event can resurrect; a row made by a person, or the
    --  unanswered follow, stays as it was made.

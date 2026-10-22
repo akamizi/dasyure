@@ -620,10 +620,6 @@ package Stabbypossum_Storage is
      (Config : Stabbypossum_Server_Config.Server_Config;
       MD5    : String) return Boolean;
 
-   function Instance_Pass_Opaque
-     (Config      : Stabbypossum_Server_Config.Server_Config;
-      Remote_Host : String) return Integer;
-
    function Instance_Block
      (Config   : Stabbypossum_Server_Config.Server_Config;
       Instance : String) return Integer;
@@ -631,11 +627,6 @@ package Stabbypossum_Storage is
    function Instance_Unblock
      (Config   : Stabbypossum_Server_Config.Server_Config;
       Instance : String) return Integer;
-
-   function Instance_Set_Nuked
-     (Config   : Stabbypossum_Server_Config.Server_Config;
-      Instance : String;
-      Nuked    : Boolean) return Integer;
 
    function Instance_Hostname (URL : String) return String;
 
@@ -654,10 +645,6 @@ package Stabbypossum_Storage is
       URL    : String) return Boolean;
 
    function Is_Instance_Automatically_Blocked
-     (Config : Stabbypossum_Server_Config.Server_Config;
-      URL    : String) return Boolean;
-
-   function Is_Instance_Opaque
      (Config : Stabbypossum_Server_Config.Server_Config;
       URL    : String) return Boolean;
 
