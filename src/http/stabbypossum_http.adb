@@ -12,6 +12,7 @@ with Stabbypossum_Authentication_Helpers;
 with Stabbypossum_C2S_Congestion;
 with Stabbypossum_C2S_Congestion_Helpers;
 with Stabbypossum_FS;
+with Stabbypossum_Form_Helpers;
 with Stabbypossum_HTTP_Helpers;
 with Stabbypossum_HTTP_Compression;
 with Stabbypossum_HTTP_Strict;
@@ -361,6 +362,25 @@ package body Stabbypossum_HTTP is
             & "</XRD>");
       end Host_Meta;
 
+      --  Registrations are open: whoever wants an account writes to the
+      --  administrator, at the address the landing page already shows.
+      function Maintainer return String is
+         Email : constant String :=
+           To_String
+             (Stabbypossum_Server_Config.Load_Public_Profile
+                (Server_Config).Admin_Email);
+      begin
+         if not Stabbypossum_Form_Helpers.Is_Email_Safe (Email) then
+            return "";
+         end if;
+         return ",""maintainer"":{""name"":"
+           & JSON_String (To_String (Server_Config.Admin_Account))
+           & ",""email"":" & JSON_String (Email) & "}";
+      exception
+         when others =>
+            return "";
+      end Maintainer;
+
       function NodeInfo_2_0 return Stabbypossum_HTTP_Response.Data is
          Baseurl : constant String := To_String (Server_Config.Baseurl);
          Users_Total : Natural;
@@ -389,12 +409,13 @@ package body Stabbypossum_HTTP is
             & "},""localPosts"":"
             & Natural'Image (Local_Posts)
             & "},"
-            & """openRegistrations"":false,"
+            & """openRegistrations"":true,"
             & """metadata"":{""nodeDescription"":"
             & JSON_String (To_String (Server_Config.Short_Description))
             & ",""nodeName"":"
             & JSON_String (To_String (Server_Config.Title))
-            & ",""baseURL"":" & JSON_String (Baseurl) & "}}");
+            & ",""baseURL"":" & JSON_String (Baseurl)
+            & Maintainer & "}}");
       end NodeInfo_2_0;
 
       function NodeInfo_2_1 return Stabbypossum_HTTP_Response.Data is
@@ -429,12 +450,13 @@ package body Stabbypossum_HTTP is
             & "},""localPosts"":"
             & Natural'Image (Local_Posts)
             & "},"
-            & """openRegistrations"":false,"
+            & """openRegistrations"":true,"
             & """metadata"":{""nodeDescription"":"
             & JSON_String (To_String (Server_Config.Short_Description))
             & ",""nodeName"":"
             & JSON_String (To_String (Server_Config.Title))
-            & ",""baseURL"":" & JSON_String (Baseurl) & "}}");
+            & ",""baseURL"":" & JSON_String (Baseurl)
+            & Maintainer & "}}");
       end NodeInfo_2_1;
 
       function Finalize_Response
