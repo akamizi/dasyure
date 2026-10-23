@@ -3094,6 +3094,44 @@ package body Stabbypossum_UI is
          return Back ("That did not work; the log says why.");
    end Save_Policy;
 
+   --  A rule as words: "10 days", "96 hours"; "10 / week", or 0.
+   function Policy_Limit_Text
+     (Values : Stabbypossum_Remote_Policy.Limit) return String
+   is
+      Day  : constant := Stabbypossum_Policy_Reasons.Day;
+      Hour : constant := Stabbypossum_Policy_Reasons.Hour;
+   begin
+      return
+        "<td>"
+        & (if Values.Latency mod Day = 0
+           then Policy_Number (Values.Latency / Day) & " days"
+           else Policy_Number (Values.Latency / Hour) & " hours")
+        & "</td><td>"
+        & (if Values.Maximum = 0 then "0"
+           else Policy_Number (Values.Maximum) & " / "
+             & Stabbypossum_Remote_Policy_Rows.Period_Name (Values.Per))
+        & "</td>";
+   end Policy_Limit_Text;
+
+   --  The built-in flags, to read: their numbers live in the code.
+   function Builtin_Flags_Table return String is
+      Lines : Unbounded_String;
+   begin
+      for R in Stabbypossum_Policy_Reasons.Reason loop
+         Append
+           (Lines,
+            "<tr class=""xeno-builtin-flag"" data-flag="""
+            & Stabbypossum_Policy_Reasons.Name (R) & """><td>"
+            & Stabbypossum_Policy_Reasons.Name (R) & "</td>"
+            & Policy_Limit_Text (Stabbypossum_Policy_Reasons.Weights (R))
+            & "</tr>");
+      end loop;
+      return
+        "<table class=""ui compact celled table xeno-builtin-flags"">"
+        & "<thead><tr><th>Name</th><th>Latency</th><th>Maximum</th></tr>"
+        & "</thead><tbody>" & To_String (Lines) & "</tbody></table>";
+   end Builtin_Flags_Table;
+
    function Flags_Page
      (User   : Stabbypossum_Storage.User;
       Config : Stabbypossum_Server_Config.Server_Config;
@@ -3206,6 +3244,12 @@ package body Stabbypossum_UI is
                    & "<th>Latency</th><th>Maximum</th><th></th></tr>"
                    & "</thead><tbody>" & To_String (Lines)
                    & "</tbody></table>")
+              & "</div>"
+              & "<div class=""xeno-settings-panel"">"
+              & "<h3 class=""ui dividing header"">"
+              & "<i class=""lock icon""></i>"
+              & "<span class=""content"">Built-in flags</span></h3>"
+              & Builtin_Flags_Table
               & "</div>"
               & "</section></main></div></body></html>");
       begin

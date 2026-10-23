@@ -393,9 +393,16 @@ package body Stabbypossum_Remote_Policy_Gate is
          Note (Item.Instance, Instance_Kept);
          Note (Item.Account, Account_Kept);
       end if;
-      return (Action   => Action,
-              Until_Us => Long_Long_Integer (Natural'Max (Room_At, Now + 1))
-                            * Micro);
+      declare
+         --  The spool files rate by the minute.  A time inside the
+         --  minute the payload is filed under names that same folder,
+         --  and a move onto itself fails: it waits for the next minute.
+         Wake : constant Natural := Natural'Max (Room_At, Now + 1);
+      begin
+         return (Action   => Action,
+                 Until_Us => Long_Long_Integer ((Wake + 59) / 60 * 60)
+                               * Micro);
+      end;
    exception
       when others =>
          --  Asked again in a minute rather than let through unasked.

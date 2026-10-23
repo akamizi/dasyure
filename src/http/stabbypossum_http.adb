@@ -362,6 +362,18 @@ package body Stabbypossum_HTTP is
             & "</XRD>");
       end Host_Meta;
 
+      --  The staff, as FEP-0151 names them: the administrator's actor.
+      function Staff return String is
+         Admin : constant String := To_String (Server_Config.Admin_Account);
+      begin
+         if Admin = "" then
+            return "";
+         end if;
+         return ",""staffAccounts"":["
+           & JSON_String (To_String (Server_Config.Baseurl) & "/" & Admin)
+           & "]";
+      end Staff;
+
       --  Registrations are open: whoever wants an account writes to the
       --  administrator, at the address the landing page already shows.
       function Maintainer return String is
@@ -399,7 +411,10 @@ package body Stabbypossum_HTTP is
             & Stabbypossum_Version.Full_Version
             & """},"
             & """protocols"":[""activitypub""],"
-            & """services"":{""outbound"":[],""inbound"":[]},"
+            --  The Feeds panel follows RSS and Atom sources; nothing is
+            --  published to another service.
+            & """services"":{""outbound"":[],"
+            & """inbound"":[""atom1.0"",""rss2.0""]},"
             & """usage"":{""users"":{""total"":"
             & Natural'Image (Users_Total)
             & ",""activeMonth"":"
@@ -415,6 +430,11 @@ package body Stabbypossum_HTTP is
             & ",""nodeName"":"
             & JSON_String (To_String (Server_Config.Title))
             & ",""baseURL"":" & JSON_String (Baseurl)
+            & Staff & ",""federation"":{""enabled"":true}"
+            --  What the software does, in the shape Pleroma and Akkoma
+            --  give it; only what is there.
+            & ",""features"":[""mastodon_api"",""groups"","
+            & """remote_policy_flags"",""markdown"",""polls"",""editing""]"
             & Maintainer & "}}");
       end NodeInfo_2_0;
 
@@ -440,7 +460,10 @@ package body Stabbypossum_HTTP is
             & Stabbypossum_Version.Repository
             & """},"
             & """protocols"":[""activitypub""],"
-            & """services"":{""outbound"":[],""inbound"":[]},"
+            --  The Feeds panel follows RSS and Atom sources; nothing is
+            --  published to another service.
+            & """services"":{""outbound"":[],"
+            & """inbound"":[""atom1.0"",""rss2.0""]},"
             & """usage"":{""users"":{""total"":"
             & Natural'Image (Users_Total)
             & ",""activeMonth"":"
@@ -456,6 +479,11 @@ package body Stabbypossum_HTTP is
             & ",""nodeName"":"
             & JSON_String (To_String (Server_Config.Title))
             & ",""baseURL"":" & JSON_String (Baseurl)
+            & Staff & ",""federation"":{""enabled"":true}"
+            --  What the software does, in the shape Pleroma and Akkoma
+            --  give it; only what is there.
+            & ",""features"":[""mastodon_api"",""groups"","
+            & """remote_policy_flags"",""markdown"",""polls"",""editing""]"
             & Maintainer & "}}");
       end NodeInfo_2_1;
 

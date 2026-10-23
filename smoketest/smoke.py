@@ -986,8 +986,12 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
             return None
 
     status, text = page("flags")
-    if status != 200 or "No flags added." not in text or 'data-flag="Spam"' in text:
-        raise AssertionError(f"the flags page lists built-in flags or does not open: {status}")
+    if status != 200 or "No flags added." not in text or 'class="xeno-flag-row" data-flag="Spam"' in text:
+        raise AssertionError(f"the flags page lists built-in flags as editable or does not open: {status}")
+    builtin = text[text.find("xeno-builtin-flags"):]
+    if '<tr class="xeno-builtin-flag" data-flag="Spam"><td>Spam</td><td>10 days</td><td>10 / week</td></tr>' \
+            not in builtin or "<input" in builtin or "<button" in builtin:
+        raise AssertionError("the built-in flags are not shown to read only")
     numbers = {"latency": "2", "latency_unit": "days", "maximum": "4", "period": "day"}
     send("flags", {"action": "add", "name": "spam", **numbers})
     send("flags", {"action": "add", "name": "a,b", **numbers})
@@ -1102,6 +1106,31 @@ def remote_policy(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         time.sleep(0.5)
     if not stopped:
         raise AssertionError("what a blocked sender sent did not stop in terminal")
+
+    # A sender whose window frees in the middle of a minute: the spool
+    # files rate by the minute, and "ask again in a few seconds" named
+    # the minute the message was already in.  The move onto itself
+    # failed, and the worker asked again at once, over and over.
+    stub.add_actor("edge")
+    edge = stub.actor_id("edge")
+    policy_row(xeno, edge, {"reason": "Spam", "latency": 0, "maximum": 1, "period": "day"})
+    room = int(time.time()) + 75
+    room += (30 - room % 60) % 60          # half way through a minute
+    counts = xeno.data / "policy-count"
+    counts.mkdir(parents=True, exist_ok=True)
+    (counts / hashlib.md5(f"user {UID} {edge}".encode()).hexdigest()).write_text(f"{room - 86400}\n")
+    etag = f"edge-{time.time_ns()}"
+    code, _ = stub.deliver("edge", inbox, direct("edge", f"edge {etag}", etag))
+    if code not in (200, 202):
+        raise AssertionError(f"edge delivery: {code}")
+    deadline = time.time() + (room - time.time()) + 90
+    while time.time() < deadline and (time.time() < room or spool_files_with(xeno, "rate", etag)):
+        time.sleep(1)
+    if spool_files_with(xeno, "rate", etag):
+        raise AssertionError("a message whose window freed did not leave rate")
+    loops = xeno.log().count('"context":"spool.rate","info":"move-failed"')
+    if loops:
+        raise AssertionError(f"rate moved a message onto its own minute: {loops} failed moves")
 
     # A follower that gets a row with maximum 0 is told no by the nightly pass.
     stub.add_actor("severed")
