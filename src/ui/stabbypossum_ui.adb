@@ -2744,7 +2744,20 @@ package body Stabbypossum_UI is
          Append
            (Lines,
             "<tr class=""xeno-policy-row"" data-target=""" & Target & """>"
-            & "<td>" & Target
+            & "<td>"
+            --  A link, in a new tab, to look at the account or the
+            --  instance again without leaving the page: an account is its
+            --  address, an instance its host.  Only web addresses.
+            & (if Instance
+               then "<a href=""https://" & Target & "/"" target=""_blank"""
+                 & " rel=""noopener noreferrer"">" & Target & "</a>"
+               elsif Stabbypossum_String_Helpers.Starts_With
+                       (To_String (Item.Target), "https://")
+                 or else Stabbypossum_String_Helpers.Starts_With
+                       (To_String (Item.Target), "http://")
+               then "<a href=""" & Target & """ target=""_blank"""
+                 & " rel=""noopener noreferrer"">" & Target & "</a>"
+               else Target)
             & (if Item.Resurrected
                then " <span class=""ui tiny basic label"">resurrected</span>"
                else "")

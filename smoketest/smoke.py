@@ -901,6 +901,8 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
         raise AssertionError(f"a flag added by hand, numbers ignored: {status} {item!r}")
     if f'data-target="{flagged}"' not in text:
         raise AssertionError("the added flag is not listed")
+    if f'<a href="{flagged}" target="_blank" rel="noopener noreferrer">{flagged}</a>' not in text:
+        raise AssertionError("the flagged account is not a link to it in a new tab")
 
     status, _ = send("remote-users", {"action": "change", "target": flagged, "reason": "Client Block"})
     item = row(users, flagged)
@@ -942,6 +944,8 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
         raise AssertionError(f"an instance flagged, numbers ignored: {status} {item!r}")
     if 'data-target="limited.example"' not in text or "Dead instances" not in text:
         raise AssertionError("the instance page lacks the row or the dead instances")
+    if '<a href="https://limited.example/" target="_blank" rel="noopener noreferrer">limited.example</a>' not in text:
+        raise AssertionError("the flagged instance is not a link to it in a new tab")
     # A row with numbers of its own keeps them while its reason is kept.
     item["reason"], item["latency"], item["maximum"], item["period"] = "Blocco Gratuito", 1296000, 3, "day"
     (instances / (hashlib.md5(b"limited.example").hexdigest() + ".json")).write_text(json.dumps(item))
