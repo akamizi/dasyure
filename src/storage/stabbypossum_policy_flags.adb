@@ -149,7 +149,17 @@ package body Stabbypossum_Policy_Flags is
                Maximum => Natural'Min
                  (Natural_Field (Data, "maximum"),
                   Stabbypossum_Remote_Policy.Max_Count),
-               Per     => Per),
+               Per     => Per,
+               --  A flag made before the expiry takes the default.
+               Expiry  =>
+                 (if Has_Field (Data, "expiry")
+                  then Natural'Min
+                         (Natural_Field (Data, "expiry"),
+                          Stabbypossum_Remote_Policy.Max_Latency_Seconds)
+                  else Stabbypossum_Remote_Policy.Default_Expiry
+                         (Natural'Min
+                            (Natural_Field (Data, "maximum"),
+                             Stabbypossum_Remote_Policy.Max_Count)))),
             Created => Natural_Field (Data, "created"));
          return True;
       end;
@@ -184,6 +194,7 @@ package body Stabbypossum_Policy_Flags is
       Set_Field (Data, "latency", Item.Values.Latency);
       Set_Field (Data, "maximum", Item.Values.Maximum);
       Set_Field (Data, "period", Rows.Period_Name (Item.Values.Per));
+      Set_Field (Data, "expiry", Item.Values.Expiry);
       Set_Field (Data, "created", Item.Created);
       return Stabbypossum_FS.Create_Path_Under (Base, Table (Base))
         and then Stabbypossum_FS.Write_Text_File_Under

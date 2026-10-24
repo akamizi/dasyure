@@ -35,6 +35,12 @@ there and on the way back.
 
 The maximum is one number and one period: hour, day, week or month.
 
+**Expiry** is how long a message may wait in rate, after its latency,
+for its turn. Past it the message goes to terminal. It is a day unless
+the flag says otherwise, and nothing when the maximum is 0, since then
+nothing waits. The admin sets it on the Flags page, at most 30 days.
+When two rules meet, the shorter expiry wins.
+
 ## The pages
 
 | Who | What they see |
@@ -207,7 +213,8 @@ through two queues, both folders of the spool:
    7 days or 30 days.
 
 A maximum of 0 is the exception: nothing passes, and the message goes
-straight to terminal.
+straight to terminal. A message that waited in rate past its expiry
+goes there too.
 
 The queues have no limit of their own.
 

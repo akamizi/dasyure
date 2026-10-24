@@ -236,7 +236,8 @@ package body Stabbypossum_Remote_Policy_Gate is
          --  Kept back rather than let through unasked: the spool asks
          --  again.
          Log_Gate_Failure ("outbound", "spool");
-         return (Latency => 1, Maximum => Max_Count, Per => Per_Day);
+         return (Latency => 1, Maximum => Max_Count, Per => Per_Day,
+                 Expiry => Default_Expiry_Seconds);
    end Outbound_Rule;
 
    --  The counts.  One file per counter, the second of every message

@@ -62,7 +62,7 @@ begin
    Check (Both.Maximum = 10 and then Both.Per = Per_Week,
           "lower rate wins over the same period");
    Check (Harsher (No_Penalty, Trolling) = Trolling, "no penalty loses to anything");
-   Check (For_Instance ((Latency => 0, Maximum => 0, Per => Per_Day)).Latency
+   Check (For_Instance ((Latency => 0, Maximum => 0, Per => Per_Day, Expiry => 0)).Latency
             = Max_Latency_Seconds,
           "instance maximum 0 brings 30 days");
    Check (not Over_Maximum (Trolling, 2) and then Over_Maximum (Trolling, 3),
@@ -80,12 +80,14 @@ begin
           "numbers come from the reason");
 
    Found.Has_Values := True;
-   Found.Values := (Latency => 7 * Reasons.Day, Maximum => 2, Per => Per_Day);
+   Found.Values := (Latency => 7 * Reasons.Day, Maximum => 2, Per => Per_Day,
+                    Expiry => 2 * Reasons.Hour);
    Check (Save (Base, Users, Found), "save by hand");
    Check (Find (Base, Users, Actor, Found)
             and then Effective (Found, Instance => False) = Found.Values
-            and then Found.Values.Maximum = 2,
-          "numbers set by hand come back");
+            and then Found.Values.Maximum = 2
+            and then Found.Values.Expiry = 2 * Reasons.Hour,
+          "numbers set by hand come back, the expiry with them");
 
    Found.Resurrected := True;
    Check (Save (Base, Users, Found), "save resurrected");
@@ -109,16 +111,36 @@ begin
             and then Find (Base, Users, Actor, Found)
             and then Effective (Found, Instance => False)
                        = (Latency => 30 * Reasons.Day, Maximum => 0,
-                          Per => Per_Day)
+                          Per => Per_Day, Expiry => 0)
             and then To_String (Found.Reason) = "Client Mute",
           "a mute from a client app is 30 days and 0, read with its new name");
+
+   --  The expiry: stored with the row, a day by default, nothing when
+   --  nothing passes; the shorter wins; rate stops what waited past it.
+   Check (Default_Expiry (0) = 0
+            and then Default_Expiry (5) = Default_Expiry_Seconds,
+          "default expiry");
+   Check (Harsher ((Latency => 0, Maximum => 5, Per => Per_Day,
+                    Expiry => 3 * Reasons.Hour),
+                   (Latency => 0, Maximum => 9, Per => Per_Day,
+                    Expiry => 2 * Reasons.Day)).Expiry = 3 * Reasons.Hour,
+          "the shorter expiry wins");
+   Check (At_Rate ((Latency => Reasons.Hour, Maximum => 5, Per => Per_Day,
+                    Expiry => Reasons.Hour),
+                   Waited => 2 * Reasons.Hour, Over => True) = Stop
+            and then At_Rate ((Latency => Reasons.Hour, Maximum => 5,
+                               Per => Per_Day, Expiry => Reasons.Hour),
+                              Waited => 2 * Reasons.Hour - 1,
+                              Over => True) = Hold,
+          "rate stops what waited past latency and expiry");
 
    --  A flag the administrator added: its numbers reach the row, read
    --  from the instance's folder or from the user's.
    declare
       package Flags renames Stabbypossum_Policy_Flags;
       Spoilers : constant Limit :=
-        (Latency => 2 * Reasons.Day, Maximum => 4, Per => Per_Day);
+        (Latency => 2 * Reasons.Day, Maximum => 4, Per => Per_Day,
+         Expiry => Default_Expiry_Seconds);
       Home  : constant String :=
         Ada.Directories.Compose (Ada.Directories.Compose (Base, "user"), "bob");
       Uses_Count : Natural;
@@ -209,7 +231,8 @@ begin
       Check (Find (Base, Table, Quiet, Found)
                and then Effective (Found, Instance => False)
                           = (Latency => 15 * Reasons.Day, Maximum => 3,
-                             Per => Per_Day),
+                             Per => Per_Day,
+                             Expiry => Default_Expiry_Seconds),
              "hiding boosts became 15 days and 3 a day");
       Check (not Ada.Directories.Exists
                (Ada.Directories.Compose

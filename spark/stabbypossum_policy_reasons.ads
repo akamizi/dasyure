@@ -34,19 +34,21 @@ is
    Hour : constant := 60 * 60;
    Day  : constant := 24 * Hour;
 
+   --  The last number is how long a payload may wait in rate after its
+   --  latency: a day, or nothing where nothing passes anyway.
    Weights : constant array (Reason) of Limit :=
-     (Spam            => (10 * Day, 10, Per_Week),
-      Trolling        => (96 * Hour, 3, Per_Day),
-      Advertisement   => (3 * Day, 3, Per_Week),
-      Propaganda      => (7 * Day, 1, Per_Day),
-      Harassment      => (14 * Day, 1, Per_Week),
-      Phishing        => (30 * Day, 0, Per_Day),
-      Illegal_Content => (30 * Day, 0, Per_Day),
-      Antisocial      => (30 * Day, 0, Per_Day),
-      Boost_Spam      => (15 * Day, 3, Per_Day),
-      Client_Block    => (30 * Day, 0, Per_Day),
-      Client_Mute     => (30 * Day, 0, Per_Day),
-      Unresponsive    => (7 * Day, 10, Per_Day));
+     (Spam            => (10 * Day, 10, Per_Week, Day),
+      Trolling        => (96 * Hour, 3, Per_Day, Day),
+      Advertisement   => (3 * Day, 3, Per_Week, Day),
+      Propaganda      => (7 * Day, 1, Per_Day, Day),
+      Harassment      => (14 * Day, 1, Per_Week, Day),
+      Phishing        => (30 * Day, 0, Per_Day, 0),
+      Illegal_Content => (30 * Day, 0, Per_Day, 0),
+      Antisocial      => (30 * Day, 0, Per_Day, 0),
+      Boost_Spam      => (15 * Day, 3, Per_Day, Day),
+      Client_Block    => (30 * Day, 0, Per_Day, 0),
+      Client_Mute     => (30 * Day, 0, Per_Day, 0),
+      Unresponsive    => (7 * Day, 10, Per_Day, Day));
 
    --  The name a row is stored and shown with.
    function Name (Item : Reason) return String is

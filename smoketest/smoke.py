@@ -993,8 +993,10 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
     if status != 200 or "No flags added." not in text or 'class="xeno-flag-row" data-flag="Spam"' in text:
         raise AssertionError(f"the flags page lists built-in flags as editable or does not open: {status}")
     builtin = text[text.find("xeno-builtin-flags"):]
-    if '<tr class="xeno-builtin-flag" data-flag="Spam"><td>Spam</td><td>10 days</td><td>10 / week</td></tr>' \
-            not in builtin or "<input" in builtin or "<button" in builtin:
+    if '<tr class="xeno-builtin-flag" data-flag="Spam"><td>Spam</td><td>10 days</td><td>10 / week</td>' \
+            '<td>1 day</td></tr>' not in builtin \
+            or '<tr class="xeno-builtin-flag" data-flag="Phishing"><td>Phishing</td><td>30 days</td><td>0</td>' \
+            '<td>&mdash;</td></tr>' not in builtin or "<input" in builtin or "<button" in builtin:
         raise AssertionError("the built-in flags are not shown to read only")
     numbers = {"latency": "2", "latency_unit": "days", "maximum": "4", "period": "day"}
     send("flags", {"action": "add", "name": "spam", **numbers})
@@ -1012,8 +1014,9 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
     send("flags", {"action": "remove", "name": section})
     status, text = send("flags", {"action": "add", "name": "Spoilers", **numbers})
     item = flag("Spoilers")
-    if status != 200 or not item or (item.get("name"), item.get("latency"), item.get("maximum"), item.get("period")) \
-            != ("Spoilers", 2 * 86400, 4, "day") or 'data-flag="Spoilers"' not in text:
+    if status != 200 or not item or (item.get("name"), item.get("latency"), item.get("maximum"), item.get("period"),
+                                     item.get("expiry")) \
+            != ("Spoilers", 2 * 86400, 4, "day", 86400) or 'data-flag="Spoilers"' not in text:
         raise AssertionError(f"an added flag: {status} {item!r}")
     status, text = page("remote-users")
     if '<option value="Spoilers"' not in text:
@@ -1024,8 +1027,14 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
         raise AssertionError(f"a row with an added flag: {item!r}")
     send("flags", {"action": "change", "name": "Spoilers", "latency": "1", "latency_unit": "days",
                    "maximum": "0", "period": "day"})
-    if (flag("Spoilers") or {}).get("maximum") != 0:
-        raise AssertionError(f"a flag changed by hand: {flag('Spoilers')!r}")
+    if ((flag("Spoilers") or {}).get("maximum"), (flag("Spoilers") or {}).get("expiry")) != (0, 0):
+        raise AssertionError(f"a flag changed by hand, no expiry when nothing passes: {flag('Spoilers')!r}")
+    send("flags", {"action": "change", "name": "Spoilers", "latency": "1", "latency_unit": "days",
+                   "maximum": "3", "period": "day", "expiry": "6", "expiry_unit": "hours"})
+    if ((flag("Spoilers") or {}).get("maximum"), (flag("Spoilers") or {}).get("expiry")) != (3, 6 * 3600):
+        raise AssertionError(f"a flag given an expiry of its own: {flag('Spoilers')!r}")
+    send("flags", {"action": "change", "name": "Spoilers", "latency": "1", "latency_unit": "days",
+                   "maximum": "0", "period": "day"})
     status, text = send("flags", {"action": "remove", "name": "Spoilers"})
     if flag("Spoilers") is None or "is carried by 1 row" not in text:
         raise AssertionError(f"a flag carried by a row was removed: {status}")

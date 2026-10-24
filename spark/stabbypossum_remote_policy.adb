@@ -6,14 +6,15 @@ is
    begin
       return (Latency => Natural'Max (A.Latency, B.Latency),
               Maximum => Slower.Maximum,
-              Per     => Slower.Per);
+              Per     => Slower.Per,
+              Expiry  => Natural'Min (A.Expiry, B.Expiry));
    end Harsher;
 
    function For_Instance (Rule : Limit) return Limit is
    begin
       if Rule.Maximum = 0 then
          return (Latency => Max_Latency_Seconds, Maximum => 0,
-                 Per => Rule.Per);
+                 Per => Rule.Per, Expiry => 0);
       end if;
       return Rule;
    end For_Instance;
@@ -47,7 +48,7 @@ is
    begin
       if Is_Block (Rule) then
          return Stop;
-      elsif Waited >= Rule.Latency + Max_Rate_Wait_Seconds then
+      elsif Waited >= Rule.Latency + Rule.Expiry then
          return Stop;
       elsif Over then
          return Hold;

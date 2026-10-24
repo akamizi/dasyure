@@ -121,7 +121,15 @@ package body Stabbypossum_Remote_Policy_Rows is
                  (Natural_Field (Item, "latency"), Max_Latency_Seconds),
                Maximum => Natural'Min
                  (Natural_Field (Item, "maximum"), Max_Count),
-               Per     => Per);
+               Per     => Per,
+               --  A row written before the expiry takes the default.
+               Expiry  =>
+                 (if Has_Field (Item, "expiry")
+                  then Natural'Min
+                         (Natural_Field (Item, "expiry"), Max_Latency_Seconds)
+                  else Default_Expiry
+                         (Natural'Min
+                            (Natural_Field (Item, "maximum"), Max_Count))));
          else
             Log_Unreadable (Table, To_String (Result.Target), "bad-period");
          end if;
@@ -231,6 +239,7 @@ package body Stabbypossum_Remote_Policy_Rows is
          Set_Field (Data, "latency", Item.Values.Latency);
          Set_Field (Data, "maximum", Item.Values.Maximum);
          Set_Field (Data, "period", Period_Name (Item.Values.Per));
+         Set_Field (Data, "expiry", Item.Values.Expiry);
       end if;
       return Stabbypossum_FS.Create_Path_Under (Base, Table)
         and then Stabbypossum_FS.Write_Text_File_Under

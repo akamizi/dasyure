@@ -2511,29 +2511,42 @@ package body Stabbypossum_UI is
 
    --  Blank, the field asks for a number; otherwise it shows Values.
    --  Form ties the field to a form elsewhere in the row.
-   function Policy_Latency_Field
-     (Values : Stabbypossum_Remote_Policy.Limit;
-      Blank  : Boolean;
-      Form   : String) return String
+   --  A span of time in hours or days, under Name and Name_unit.
+   function Policy_Seconds_Field
+     (Name    : String;
+      Seconds : Natural;
+      Blank   : Boolean;
+      Form    : String) return String
    is
       Day  : constant := Stabbypossum_Policy_Reasons.Day;
       Hour : constant := Stabbypossum_Policy_Reasons.Hour;
-      In_Days : constant Boolean :=
-        Blank or else Values.Latency mod Day = 0;
+      In_Days : constant Boolean := Blank or else Seconds mod Day = 0;
       Amount : constant String :=
         (if Blank then ""
-         elsif In_Days then Policy_Number (Values.Latency / Day)
-         else Policy_Number (Values.Latency / Hour));
+         elsif In_Days then Policy_Number (Seconds / Day)
+         else Policy_Number (Seconds / Hour));
    begin
       return
-        "<input type=""number"" name=""latency"" min=""0"" size=""4"""
+        "<input type=""number"" name=""" & Name & """ min=""0"" size=""4"""
         & " value=""" & Amount & """" & Form & ">"
-        & "<select name=""latency_unit""" & Form & ">"
+        & "<select name=""" & Name & "_unit""" & Form & ">"
         & "<option value=""hours""" & (if In_Days then "" else " selected")
         & ">hours</option>"
         & "<option value=""days""" & (if In_Days then " selected" else "")
         & ">days</option></select>";
-   end Policy_Latency_Field;
+   end Policy_Seconds_Field;
+
+   function Policy_Latency_Field
+     (Values : Stabbypossum_Remote_Policy.Limit;
+      Blank  : Boolean;
+      Form   : String) return String
+   is (Policy_Seconds_Field ("latency", Values.Latency, Blank, Form));
+
+   function Policy_Expiry_Field
+     (Values : Stabbypossum_Remote_Policy.Limit;
+      Blank  : Boolean;
+      Form   : String) return String
+   is (Policy_Seconds_Field ("expiry", Values.Expiry, Blank, Form));
 
    function Policy_Maximum_Field
      (Values : Stabbypossum_Remote_Policy.Limit;
@@ -2645,8 +2658,9 @@ package body Stabbypossum_UI is
      (if Instance then Stabbypossum_Remote_Policy_Rows.Instance_Table (Base)
       else Ada.Directories.Compose (Base, "policy"));
 
-   --  Latency, its unit, maximum and period, as the form sends them.  An
-   --  empty latency is none and an empty maximum is no limit.  Why says
+   --  Latency, its unit, maximum, period and expiry, as the form sends
+   --  them.  An empty latency is none, an empty maximum is no limit and
+   --  an empty expiry is the default.  Why says
    --  what was wrong when it answers False.
    function Policy_Limit
      (P      : Stabbypossum_HTTP_Parameters.List;
@@ -2663,7 +2677,12 @@ package body Stabbypossum_UI is
           (Stabbypossum_HTTP_Parameters.Get (P, "maximum"), Ada.Strings.Both);
       In_Days : constant Boolean :=
         Stabbypossum_HTTP_Parameters.Get (P, "latency_unit") /= "hours";
-      Amount, Maximum : Natural := 0;
+      Expiry_Text : constant String :=
+        Ada.Strings.Fixed.Trim
+          (Stabbypossum_HTTP_Parameters.Get (P, "expiry"), Ada.Strings.Both);
+      Expiry_In_Days : constant Boolean :=
+        Stabbypossum_HTTP_Parameters.Get (P, "expiry_unit") /= "hours";
+      Amount, Maximum, Expiry : Natural := 0;
       Per : Stabbypossum_Remote_Policy.Period;
 
       function Parse (Text : String; Value : out Natural) return Boolean is
@@ -2685,12 +2704,14 @@ package body Stabbypossum_UI is
       Why := Null_Unbounded_String;
       if (Latency_Text /= "" and then not Parse (Latency_Text, Amount))
         or else (Maximum_Text /= "" and then not Parse (Maximum_Text, Maximum))
+        or else (Expiry_Text /= "" and then not Parse (Expiry_Text, Expiry))
         or else Amount > (if In_Days then 30 else 30 * 24)
+        or else Expiry > (if Expiry_In_Days then 30 else 30 * 24)
         or else Maximum > Stabbypossum_Remote_Policy.Max_Count
       then
          Why := To_Unbounded_String
-           ("Latency and maximum are whole numbers: the latency at most "
-            & "30 days, the maximum at most 65535.");
+           ("Latency, maximum and expiry are whole numbers: the latency "
+            & "and the expiry at most 30 days, the maximum at most 65535.");
          return False;
       end if;
       if Maximum_Text = "" then
@@ -2705,7 +2726,12 @@ package body Stabbypossum_UI is
       Values :=
         (Latency => Amount * (if In_Days then Day else Hour),
          Maximum => Maximum,
-         Per     => Per);
+         Per     => Per,
+         --  Left empty: a day, or nothing when nothing passes.
+         Expiry  =>
+           (if Expiry_Text = ""
+            then Stabbypossum_Remote_Policy.Default_Expiry (Maximum)
+            else Expiry * (if Expiry_In_Days then Day else Hour)));
       return True;
    end Policy_Limit;
 
@@ -3107,22 +3133,29 @@ package body Stabbypossum_UI is
          return Back ("That did not work; the log says why.");
    end Save_Policy;
 
-   --  A rule as words: "10 days", "96 hours"; "10 / week", or 0.
+   --  A rule as words: "10 days", "96 hours"; "10 / week", or 0; and how
+   --  long a payload may wait in rate, or a dash where nothing waits.
    function Policy_Limit_Text
      (Values : Stabbypossum_Remote_Policy.Limit) return String
    is
       Day  : constant := Stabbypossum_Policy_Reasons.Day;
       Hour : constant := Stabbypossum_Policy_Reasons.Hour;
+
+      function Span (Seconds : Natural) return String is
+        (if Seconds mod Day = 0
+         then Policy_Number (Seconds / Day)
+           & (if Seconds = Day then " day" else " days")
+         else Policy_Number (Seconds / Hour)
+           & (if Seconds = Hour then " hour" else " hours"));
    begin
       return
-        "<td>"
-        & (if Values.Latency mod Day = 0
-           then Policy_Number (Values.Latency / Day) & " days"
-           else Policy_Number (Values.Latency / Hour) & " hours")
+        "<td>" & Span (Values.Latency)
         & "</td><td>"
         & (if Values.Maximum = 0 then "0"
            else Policy_Number (Values.Maximum) & " / "
              & Stabbypossum_Remote_Policy_Rows.Period_Name (Values.Per))
+        & "</td><td>"
+        & (if Values.Maximum = 0 then "&mdash;" else Span (Values.Expiry))
         & "</td>";
    end Policy_Limit_Text;
 
@@ -3141,7 +3174,8 @@ package body Stabbypossum_UI is
       end loop;
       return
         "<table class=""ui compact celled table xeno-builtin-flags"">"
-        & "<thead><tr><th>Name</th><th>Latency</th><th>Maximum</th></tr>"
+        & "<thead><tr><th>Name</th><th>Latency</th><th>Maximum</th>"
+        & "<th>Expires after</th></tr>"
         & "</thead><tbody>" & To_String (Lines) & "</tbody></table>";
    end Builtin_Flags_Table;
 
@@ -3172,6 +3206,7 @@ package body Stabbypossum_UI is
             & "<td>" & Name & "</td>"
             & "<td>" & Policy_Latency_Field (Item.Values, False, Form)
             & "</td><td>" & Policy_Maximum_Field (Item.Values, False, Form)
+            & "</td><td>" & Policy_Expiry_Field (Item.Values, False, Form)
             & "</td><td class=""collapsing"">"
             & "<form id=""" & Id & """ method=""post"" action=""" & Action
             & """>"
@@ -3238,6 +3273,9 @@ package body Stabbypossum_UI is
               & "</div><div class=""field""><label>Maximum</label>"
               & Policy_Maximum_Field
                   (Stabbypossum_Remote_Policy.No_Penalty, True, "")
+              & "</div><div class=""field""><label>Expires after</label>"
+              & Policy_Expiry_Field
+                  (Stabbypossum_Remote_Policy.No_Penalty, True, "")
               & "</div>"
               & "<div class=""field""><label>&nbsp;</label>"
               & "<button class=""ui primary button"" type=""submit"">"
@@ -3254,7 +3292,8 @@ package body Stabbypossum_UI is
                  then "<div class=""ui small message"">No flags added.</div>"
                  else "<table class=""ui compact celled table "
                    & "xeno-flag-table""><thead><tr><th>Name</th>"
-                   & "<th>Latency</th><th>Maximum</th><th></th></tr>"
+                   & "<th>Latency</th><th>Maximum</th><th>Expires after</th>"
+                   & "<th></th></tr>"
                    & "</thead><tbody>" & To_String (Lines)
                    & "</tbody></table>")
               & "</div>"

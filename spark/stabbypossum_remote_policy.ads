@@ -25,15 +25,27 @@ is
         when Per_Week  => 7 * 24 * 60 * 60,
         when Per_Month => 30 * 24 * 60 * 60);
 
+   --  How long a payload may wait in rate once its latency is over,
+   --  unless the rule says otherwise: a day, or nothing when nothing
+   --  passes anyway.
+   Default_Expiry_Seconds : constant := 24 * 60 * 60;
+
+   function Default_Expiry (Maximum : Message_Count) return Latency_Seconds
+   is (if Maximum = 0 then 0 else Default_Expiry_Seconds);
+
    type Limit is record
       Latency : Latency_Seconds := 0;
       Maximum : Message_Count   := Max_Count;
       Per     : Period          := Per_Day;
+      --  The longest wait in rate, after the latency.  Past it the
+      --  payload has expired and goes to terminal.
+      Expiry  : Latency_Seconds := Default_Expiry_Seconds;
    end record;
 
    --  What a resurrected row holds: no wait, and a maximum nobody reaches.
    No_Penalty : constant Limit :=
-     (Latency => 0, Maximum => Max_Count, Per => Per_Day);
+     (Latency => 0, Maximum => Max_Count, Per => Per_Day,
+      Expiry => Default_Expiry_Seconds);
 
    --  Wide enough for a maximum times the seconds of a month.
    type Wide is range 0 .. 2 ** 48;
@@ -49,6 +61,7 @@ is
        Global => null,
        Post =>
          Harsher'Result.Latency = Natural'Max (A.Latency, B.Latency)
+         and then Harsher'Result.Expiry = Natural'Min (A.Expiry, B.Expiry)
          and then
            (if Rate_Below (A, B)
             then Harsher'Result.Maximum = A.Maximum
@@ -66,7 +79,7 @@ is
          (if Rule.Maximum = 0
           then For_Instance'Result =
                  (Latency => Max_Latency_Seconds, Maximum => 0,
-                  Per => Rule.Per)
+                  Per => Rule.Per, Expiry => 0)
           else For_Instance'Result = Rule);
 
    --  A maximum of 0 is a block: the follows between the two sides go.
@@ -110,10 +123,6 @@ is
             elsif Rule.Maximum < Max_Count then Queue_For_Rate
             else Pass);
 
-   --  How long a payload may wait in rate once its latency is over.
-   --  Past this it has expired: the risk of sending more than the
-   --  maximum, and it goes to terminal.
-   Max_Rate_Wait_Seconds : constant := Max_Latency_Seconds;
 
    --  What rate does with a payload whose hour has come.  Over is true
    --  when any rule on it has no room left in its window.
@@ -126,7 +135,7 @@ is
        Post =>
          At_Rate'Result =
            (if Is_Block (Rule) then Stop
-            elsif Waited >= Rule.Latency + Max_Rate_Wait_Seconds then Stop
+            elsif Waited >= Rule.Latency + Rule.Expiry then Stop
             elsif Over then Hold
             else Pass);
 
