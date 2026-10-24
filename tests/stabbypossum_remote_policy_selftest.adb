@@ -134,6 +134,26 @@ begin
                               Over => True) = Hold,
           "rate stops what waited past latency and expiry");
 
+   --  An instance row and an account row: the instance's numbers hold,
+   --  but a block on the account always does.
+   declare
+      Flood : constant Limit :=
+        (Latency => 4 * Reasons.Day, Maximum => 7, Per => Per_Day,
+         Expiry => Default_Expiry_Seconds);
+      Block : constant Limit := Reasons.Weights (Reasons.Client_Block);
+   begin
+      Check (Prevailing (True, Flood, True, Trolling) = Flood,
+             "the instance's numbers hold over a lighter account row");
+      Check (Prevailing (True, Trolling, True, Spam) = Trolling,
+             "the instance's numbers hold over a harsher account row");
+      Check (Is_Block (Prevailing (True, Flood, True, Block)),
+             "a block on the account holds under a lighter instance row");
+      Check (Prevailing (False, Flood, True, Spam) = Spam
+               and then Prevailing (True, Flood, False, Spam) = Flood
+               and then Prevailing (False, Flood, False, Spam) = No_Penalty,
+             "one row alone, or none");
+   end;
+
    --  A flag the administrator added: its numbers reach the row, read
    --  from the instance's folder or from the user's.
    declare

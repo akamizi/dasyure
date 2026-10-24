@@ -102,6 +102,15 @@ package body Stabbypossum_Remote_Policy_Gate is
       return Result;
    end Going_Out;
 
+   --  The account's row counts where its instance has none, or where it
+   --  is a block; otherwise the instance's numbers hold, and the
+   --  account's counter is not asked either.
+   function Prevailing_Party (Item : Party) return Party is
+     (if Item.Instance.Present and then Item.Account.Present
+        and then not Is_Block (Item.Account.Rule)
+      then (Item with delta Account => (others => <>))
+      else Item);
+
    function Who
      (Config     : Stabbypossum_Server_Config.Server_Config;
       Kind       : Helpers.Job_Kind;
@@ -148,18 +157,17 @@ package body Stabbypossum_Remote_Policy_Gate is
                   else String_Field (Data, "inbox")));
          end;
       end if;
-      return Result;
+      return Prevailing_Party (Result);
    end Who;
 
    function Combined (Item : Party) return Limit is
-      Rule : Limit := No_Penalty;
+      Rule : Limit :=
+        Prevailing
+          (Has_Instance => Item.Instance.Present,
+           Instance     => Item.Instance.Rule,
+           Has_Account  => Item.Account.Present,
+           Account      => Item.Account.Rule);
    begin
-      if Item.Instance.Present then
-         Rule := Harsher (Rule, Item.Instance.Rule);
-      end if;
-      if Item.Account.Present then
-         Rule := Harsher (Rule, Item.Account.Rule);
-      end if;
       Rule.Latency := Natural'Min
         (Max_Latency_Seconds, Natural'Max (Rule.Latency, Item.Extra));
       return Rule;
@@ -230,7 +238,7 @@ package body Stabbypossum_Remote_Policy_Gate is
       if not With_Instance then
          Item.Instance := (others => <>);
       end if;
-      return Combined (Item);
+      return Combined (Prevailing_Party (Item));
    exception
       when others =>
          --  Kept back rather than let through unasked: the spool asks

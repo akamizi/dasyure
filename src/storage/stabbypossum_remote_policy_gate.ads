@@ -16,6 +16,9 @@
 --                                 same rules as coming in, counted on
 --                                 counters of their own
 --
+--  When both an instance row and an account row apply, the instance's
+--  numbers hold; the account's row counts only if it is a block.
+--
 --  The instance is asked once, on the payload as it arrived: the copies
 --  made from it for each reader have already waited for it.
 with Stabbypossum_JSON;

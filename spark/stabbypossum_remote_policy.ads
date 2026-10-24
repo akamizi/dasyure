@@ -71,6 +71,30 @@ is
          and then not Rate_Below (A, Harsher'Result)
          and then not Rate_Below (B, Harsher'Result);
 
+   --  A maximum of 0 is a block: the follows between the two sides go.
+   function Is_Block (Rule : Limit) return Boolean is (Rule.Maximum = 0);
+
+   --  The row on the instance and the reader's row on the account, when
+   --  a message falls under both: the instance's numbers hold, but a
+   --  block on the account always does.
+   function Prevailing
+     (Has_Instance : Boolean;
+      Instance     : Limit;
+      Has_Account  : Boolean;
+      Account      : Limit) return Limit
+     with
+       Global => null,
+       Post =>
+         Prevailing'Result =
+           (if Has_Instance and then Has_Account and then Is_Block (Account)
+            then Harsher (Instance, Account)
+            elsif Has_Instance then Instance
+            elsif Has_Account then Account
+            else No_Penalty)
+         and then
+           (if Has_Account and then Is_Block (Account)
+            then Is_Block (Prevailing'Result));
+
    --  On an instance, a maximum of 0 and the longest wait go together.
    function For_Instance (Rule : Limit) return Limit
      with
@@ -81,9 +105,6 @@ is
                  (Latency => Max_Latency_Seconds, Maximum => 0,
                   Per => Rule.Per, Expiry => 0)
           else For_Instance'Result = Rule);
-
-   --  A maximum of 0 is a block: the follows between the two sides go.
-   function Is_Block (Rule : Limit) return Boolean is (Rule.Maximum = 0);
 
    --  Received is how many messages from them arrived in the window;
    --  one more would be over the maximum, and goes to terminal.

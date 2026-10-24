@@ -39,7 +39,7 @@ The maximum is one number and one period: hour, day, week or month.
 for its turn. Past it the message goes to terminal. It is a day unless
 the flag says otherwise, and nothing when the maximum is 0, since then
 nothing waits. The admin sets it on the Flags page, at most 30 days.
-When two rules meet, the shorter expiry wins.
+When two rules meet, see below.
 
 ## The pages
 
@@ -157,12 +157,13 @@ built-in ones.
 ## When two rules meet
 
 A message can fall under the rule on its author and the rule on the
-author's instance. Each number is taken on its own, and the harsher one
-wins:
+author's instance. Then the instance's rule holds: its latency, its
+maximum and its expiry. The author's rule counts only if it is a block,
+a maximum of 0: a block on the account always holds, whatever the
+instance's rule says.
 
-- the longer latency;
-- the lower maximum, with both compared over the same period. For
-  example, 10 / week is lower than 3 / day.
+The Bayesian score on an instance still holds only where it is harsher
+than the latency.
 
 ## Clients
 

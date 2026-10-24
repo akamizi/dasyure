@@ -10,6 +10,22 @@ is
               Expiry  => Natural'Min (A.Expiry, B.Expiry));
    end Harsher;
 
+   function Prevailing
+     (Has_Instance : Boolean;
+      Instance     : Limit;
+      Has_Account  : Boolean;
+      Account      : Limit) return Limit is
+   begin
+      if Has_Instance and then Has_Account and then Is_Block (Account) then
+         return Harsher (Instance, Account);
+      elsif Has_Instance then
+         return Instance;
+      elsif Has_Account then
+         return Account;
+      end if;
+      return No_Penalty;
+   end Prevailing;
+
    function For_Instance (Rule : Limit) return Limit is
    begin
       if Rule.Maximum = 0 then
