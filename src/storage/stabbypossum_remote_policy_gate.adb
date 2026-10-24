@@ -395,10 +395,16 @@ package body Stabbypossum_Remote_Policy_Gate is
          Note (Item.Account, Account_Kept);
       end if;
       declare
+         --  Asked again when there is room, or when it expires if that
+         --  comes first: then it goes to terminal, and rate empties
+         --  itself without a sweep of its own.
+         Expires_At : constant Natural :=
+           Seconds (Created_Us) + Rule.Latency + Rule.Expiry;
          --  The spool files rate by the minute.  A time inside the
          --  minute the payload is filed under names that same folder,
          --  and a move onto itself fails: it waits for the next minute.
-         Wake : constant Natural := Natural'Max (Room_At, Now + 1);
+         Wake : constant Natural :=
+           Natural'Max (Natural'Min (Room_At, Expires_At), Now + 1);
       begin
          return (Action   => Action,
                  Until_Us => Long_Long_Integer ((Wake + 59) / 60 * 60)

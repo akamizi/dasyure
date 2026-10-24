@@ -1132,6 +1132,20 @@ def remote_policy(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     counts = xeno.data / "policy-count"
     counts.mkdir(parents=True, exist_ok=True)
     (counts / hashlib.md5(f"user {UID} {edge}".encode()).hexdigest()).write_text(f"{room - 86400}\n")
+    # A sender whose day is already full and whose expiry is a minute:
+    # its message is asked again when it expires, not when room comes
+    # back tomorrow, and goes to terminal.  Checked after the edge case,
+    # which waits anyway.
+    stub.add_actor("stale")
+    stale = stub.actor_id("stale")
+    policy_row(xeno, stale, {"reason": "Spam", "latency": 0, "maximum": 1, "period": "day", "expiry": 60})
+    (counts / hashlib.md5(f"user {UID} {stale}".encode()).hexdigest()).write_text(f"{int(time.time())}\n")
+    stag = f"stale-{time.time_ns()}"
+    code, _ = stub.deliver("stale", inbox, direct("stale", f"stale {stag}", stag))
+    if code not in (200, 202):
+        raise AssertionError(f"stale delivery: {code}")
+    stale_sent = time.time()
+
     etag = f"edge-{time.time_ns()}"
     code, _ = stub.deliver("edge", inbox, direct("edge", f"edge {etag}", etag))
     if code not in (200, 202):
@@ -1141,6 +1155,11 @@ def remote_policy(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         time.sleep(1)
     if spool_files_with(xeno, "rate", etag):
         raise AssertionError("a message whose window freed did not leave rate")
+    deadline = stale_sent + 200
+    while time.time() < deadline and not spool_files_with(xeno, "terminal", stag):
+        time.sleep(1)
+    if not spool_files_with(xeno, "terminal", stag) or spool_files_with(xeno, "rate", stag):
+        raise AssertionError("a message past its expiry was not stopped from rate")
     loops = xeno.log().count('"context":"spool.rate","info":"move-failed"')
     if loops:
         raise AssertionError(f"rate moved a message onto its own minute: {loops} failed moves")
