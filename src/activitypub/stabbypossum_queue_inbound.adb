@@ -222,6 +222,48 @@ separate (Stabbypossum_Queue)
             Projection      => Projection);
       end Publish_Upsert;
 
+      --  A boost by someone the reader follows goes to Home as theirs: the
+      --  booster's account, the boosted post inside it, under the id of
+      --  the Announce.  Two people boosting one post are two entries, and
+      --  the post itself is not shown as if its author were followed.
+      function Publish_Reblog_Upsert
+        (Announce      : Stabbypossum_JSON.Value;
+         Status_Object : Stabbypossum_JSON.Value) return Boolean
+      is
+         ID : constant String := String_Field (Announce, "id");
+         Target : constant Stabbypossum_Local_Delivery.Delivery_Target :=
+           Stabbypossum_Local_Delivery.User_Target
+             (User, Stabbypossum_Local_Delivery.Home_Timeline);
+         Entry_Key : Unbounded_String;
+         Projection : Stabbypossum_JSON.Value;
+      begin
+         if not Has_User or else ID = "" then
+            return True;
+         elsif not Resolve_Local_Key (Target, ID, True, Entry_Key) then
+            return False;
+         end if;
+         Projection := Stabbypossum_Status_Projection.Build_Remote_Reblog
+           (Config, Announce,
+            Stabbypossum_Status_Projection.Timeline.For_Timeline
+              (Config, User, Status_Object));
+         if Stabbypossum_JSON.Kind (Projection) /= Stabbypossum_JSON.Object_Value then
+            return False;
+         end if;
+         return Stabbypossum_Queue_Publisher.Publish_Local_Delivery
+           (Base            => To_String (Config.Basedir),
+            UID             => To_String (User.UID),
+            Parent_Job_ID   => Parent_Job_ID,
+            Timeline        => Stabbypossum_Local_Delivery.Home_Timeline,
+            Operation       => Stabbypossum_Local_Delivery.Upsert_Operation,
+            Entry_Key       => To_String (Entry_Key),
+            Mutation_Key    => Parent_Order_Key,
+            Entry_ID        => ID,
+            Object_ID       => ID,
+            Revision        => Stabbypossum_Status_Projection.Revision (Projection),
+            Projection_Type => Stabbypossum_Local_Delivery.Status_Projection,
+            Projection      => Projection);
+      end Publish_Reblog_Upsert;
+
       --  Where a status goes.  A community's message is not Home's: the
       --  post that opens a thread in a community this reader follows goes
       --  to the groups timeline, and a comment -- or anything from a
@@ -1882,6 +1924,12 @@ separate (Stabbypossum_Queue)
                   Stabbypossum_Counter_Delivery.Handle_Of (Config, Actor))
                then
                   return Transient_Error;
+               --  The boost's own entry in Home goes with it.
+               elsif not Publish_Timeline_Delete
+                 (User, Object_ID (Object), False,
+                  Stabbypossum_Local_Delivery.Home_Timeline)
+               then
+                  return Transient_Error;
                end if;
             end;
          end if;
@@ -2675,7 +2723,15 @@ separate (Stabbypossum_Queue)
                                (Config, Effective_Target, Actor, False)
                            then
                               return Transient_Error;
-                           elsif not Publish_Content_Upsert (Announced, Actor) then
+                           elsif (if Actor /= Relay_Actor
+                                    and then not From_Group
+                                    and then not Is_Message_Mine
+                                      (User, Effective_Target)
+                                  then not Publish_Reblog_Upsert
+                                         (Message, Announced)
+                                  else not Publish_Content_Upsert
+                                         (Announced, Actor))
+                           then
                               return Transient_Error;
                            elsif Actor /= Relay_Actor
                              and then not Group_Relays

@@ -634,6 +634,48 @@ def unfetched_author(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     raise AssertionError(f"nobody asked for the actor {carol} after it was shown")
 
 
+def boost_shows_booster(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """A boost by someone followed shows in Home as theirs, the boosted
+    post inside it: it used to show as a post of its author, somebody
+    not followed, with nothing saying who brought it.  Taking the boost
+    back takes it out of Home."""
+    stub.add_actor("dave")
+    marker = f"boosted-{time.time_ns()}"
+    note = stub.note("dave", f"by dave {marker}", ident=marker)
+    boost = stub.activity("alice", "Announce", note["id"], ident=f"{marker}-boost")
+    code, _ = stub.deliver("alice", xeno.inbox, boost)
+    if code not in (200, 202):
+        raise AssertionError(f"boost delivery: {code}")
+
+    def shown() -> list:
+        status, home = xeno.api("GET", "/api/v1/timelines/home?limit=80", token)
+        return [item for item in (home if status == 200 else [])
+                if marker in ((item.get("reblog") or item).get("content") or "")]
+
+    deadline = time.monotonic() + 30
+    items = []
+    while time.monotonic() < deadline and not items:
+        items = shown()
+        time.sleep(0.5)
+    if not items:
+        raise AssertionError("the boost never reached Home")
+    alice = stub.actor_id("alice")
+    if len(items) != 1 or (items[0].get("account") or {}).get("uri") != alice \
+            or not items[0].get("reblog") \
+            or (items[0]["reblog"].get("account") or {}).get("uri") != stub.actor_id("dave"):
+        raise AssertionError(f"a boost shows as its author's post, not as alice's boost: {items!r}")
+
+    code, _ = stub.deliver("alice", xeno.inbox,
+                           stub.activity("alice", "Undo", boost, ident=f"{marker}-unboost"))
+    if code not in (200, 202):
+        raise AssertionError(f"undo delivery: {code}")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and shown():
+        time.sleep(0.5)
+    if shown():
+        raise AssertionError("a boost taken back is still in Home")
+
+
 def unfetchable_boost(xeno: Stabbypossum, stub: PeerStub) -> None:
     """A boost of a Bluesky post bridged by Bridgy names an object at
     bsky.brid.gy/convert/ap/at://..., which we never fetch.  It used to be
@@ -2844,6 +2886,8 @@ def main() -> int:
 
             unfetched_author(xeno, stub, cookie)
             phase("a post and an author never fetched both open")
+            boost_shows_booster(xeno, stub, cookie)
+            phase("a boost by someone followed shows in Home as theirs, and goes when taken back")
 
             unfetchable_boost(xeno, stub)
             phase("a boost of an object we never fetch is let go")

@@ -31,6 +31,15 @@ package Stabbypossum_Status_Projection is
       Announce : Stabbypossum_JSON.Value;
       Target   : Stabbypossum_JSON.Value) return Stabbypossum_JSON.Value;
 
+   --  A remote Announce as a status of its own: the booster's account,
+   --  the boosted post's projection inside it as the reblog.  The outer
+   --  identity is the Announce, so its Undo takes the boost out and
+   --  leaves the post alone.
+   function Build_Remote_Reblog
+     (Config    : Stabbypossum_Server_Config.Server_Config;
+      Announce  : Stabbypossum_JSON.Value;
+      Reblogged : Stabbypossum_JSON.Value) return Stabbypossum_JSON.Value;
+
    function Build_Remote_Account
      (Config   : Stabbypossum_Server_Config.Server_Config;
       Actor_ID : String) return Stabbypossum_JSON.Value;

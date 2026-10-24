@@ -980,6 +980,34 @@ package body Stabbypossum_Status_Projection is
             String_Field (Announce, "id"));
    end Build_Local_Reblog;
 
+   function Build_Remote_Reblog
+     (Config    : Stabbypossum_Server_Config.Server_Config;
+      Announce  : Stabbypossum_JSON.Value;
+      Reblogged : Stabbypossum_JSON.Value) return Stabbypossum_JSON.Value
+   is
+      Result : Stabbypossum_JSON.Value := Build_Remote (Config, Announce);
+   begin
+      if Stabbypossum_JSON.Kind (Result) /= Stabbypossum_JSON.Object_Value
+        or else Stabbypossum_JSON.Kind (Reblogged)
+                  /= Stabbypossum_JSON.Object_Value
+      then
+         return Reject
+           ("Build_Remote_Reblog",
+            (if Stabbypossum_JSON.Kind (Result) /= Stabbypossum_JSON.Object_Value
+             then "announce-projection-null"
+             else "reblogged-projection-null"),
+            String_Field (Announce, "id"));
+      end if;
+      Stabbypossum_JSON.Set_Field (Result, "reblog", Reblogged);
+      return Result;
+   exception
+      when Error : others =>
+         return Reject
+           ("Build_Remote_Reblog",
+            "exception-" & Ada.Exceptions.Exception_Name (Error),
+            String_Field (Announce, "id"));
+   end Build_Remote_Reblog;
+
    function Build_Remote
      (Config   : Stabbypossum_Server_Config.Server_Config;
       Object   : Stabbypossum_JSON.Value) return Stabbypossum_JSON.Value
