@@ -6,7 +6,10 @@ is
    pragma Pure;
    use type Stabbypossum_FS_Helpers.Path_Probe_Status;
 
-   Worker_Idle_Sleep_Seconds : constant Natural := 3;
+   --  An idle folder thread is woken by the step that puts work in its
+   --  folder; this is only the net under a lost wake, and every look at
+   --  an empty folder reads every partition's shards over NFS.
+   Worker_Idle_Sleep_Seconds : constant Natural := 30;
    --  Ceiling for the configured retry count.  The delay between two
    --  attempts is the Fibonacci number of the attempt times
    --  queue_retry_minutes, so a handful of extra attempts buys days: at

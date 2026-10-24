@@ -1074,10 +1074,10 @@ procedure Stabbypossum is
             State : Stabbypossum_Sanitizer_Session.Session;
             Cycle_Status : Stabbypossum_Sanitizer_Session.Cycle_Status;
             Result : Stabbypossum_Spool_Sanitizer.Sanitizer_Result;
-            --  An empty spool is polled less and less often (0.1 s doubling
-            --  up to 1 s); the first job after a quiet spell waits at most a
-            --  second, and an idle instance stops opening directories ten
-            --  times a second.
+            --  An empty folder is looked at less and less often (0.1 s
+            --  doubling up to 30 s).  Work that lands in it wakes the thread
+            --  at once; the look is only the net under a lost wake, and each
+            --  one reads every partition's shards over NFS.
             Idle_Sleep : Duration := 0.1;
          begin
             accept Start;
@@ -1115,7 +1115,7 @@ procedure Stabbypossum is
                     Stabbypossum_Sanitizer_Session.Sanitizer_Idle
                   then
                      Stabbypossum_Spool_Wakeup.Wait (Stabbypossum_Spool_Helpers.V2_Ingress, Idle_Sleep);
-                     Idle_Sleep := Duration'Min (1.0, Idle_Sleep * 2);
+                     Idle_Sleep := Duration'Min (30.0, Idle_Sleep * 2);
                   else
                      Idle_Sleep := 0.1;
                   end if;
@@ -1163,10 +1163,10 @@ procedure Stabbypossum is
             State : Stabbypossum_Sanitizer_Session.Session;
             Cycle_Status : Stabbypossum_Sanitizer_Session.Cycle_Status;
             Result : Stabbypossum_Spool_Validator.Validator_Result;
-            --  An empty spool is polled less and less often (0.1 s doubling
-            --  up to 1 s); the first job after a quiet spell waits at most a
-            --  second, and an idle instance stops opening directories ten
-            --  times a second.
+            --  An empty folder is looked at less and less often (0.1 s
+            --  doubling up to 30 s).  Work that lands in it wakes the thread
+            --  at once; the look is only the net under a lost wake, and each
+            --  one reads every partition's shards over NFS.
             Idle_Sleep : Duration := 0.1;
          begin
             accept Start;
@@ -1204,7 +1204,7 @@ procedure Stabbypossum is
                     Stabbypossum_Sanitizer_Session.Sanitizer_Idle
                   then
                      Stabbypossum_Spool_Wakeup.Wait (Stabbypossum_Spool_Helpers.V2_Validation, Idle_Sleep);
-                     Idle_Sleep := Duration'Min (1.0, Idle_Sleep * 2);
+                     Idle_Sleep := Duration'Min (30.0, Idle_Sleep * 2);
                   else
                      Idle_Sleep := 0.1;
                   end if;
@@ -1345,7 +1345,7 @@ procedure Stabbypossum is
                   then
                      Stabbypossum_Spool_Wakeup.Wait
                        (Stabbypossum_Spool_Helpers.V2_Tmp, Idle_Sleep);
-                     Idle_Sleep := Duration'Min (1.0, Idle_Sleep * 2);
+                     Idle_Sleep := Duration'Min (30.0, Idle_Sleep * 2);
                   else
                      Idle_Sleep := 0.1;
                   end if;
