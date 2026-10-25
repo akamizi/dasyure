@@ -3131,6 +3131,8 @@ def main() -> int:
             bare = [line for line in library if not line.startswith("{")]
             if bare:
                 policy_failures.append(f"libmicrohttpd wrote bare lines: {bare[:2]!r}")
+            if "is not the first option" in xeno.log():
+                policy_failures.append("libmicrohttpd: the logger is not its first option")
             phase(f"library messages: {len(library)} as XULF, {len(bare)} bare")
 
             failures = list(policy_failures)

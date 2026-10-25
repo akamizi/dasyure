@@ -295,6 +295,8 @@ void *xeno_mhd_start(unsigned short *port, dispatch_fn dispatch, admission_fn ad
         { MHD_OPTION_END, 0, NULL }
     };
     server->daemon = MHD_start_daemon(flags, requested_port, NULL, NULL, receive, server,
+        /* First, or the library warns that some messages escape it. */
+        MHD_OPTION_EXTERNAL_LOGGER, library_message, NULL,
         MHD_OPTION_ARRAY, bind_options,
         /* This option means REUSEPORT, not the REUSEADDR used for restart. */
         MHD_OPTION_LISTENING_ADDRESS_REUSE, (unsigned int)0,
@@ -303,7 +305,6 @@ void *xeno_mhd_start(unsigned short *port, dispatch_fn dispatch, admission_fn ad
         MHD_OPTION_CONNECTION_TIMEOUT, (unsigned int)10,
         MHD_OPTION_URI_LOG_CALLBACK, capture_target, server,
         MHD_OPTION_NOTIFY_COMPLETED, completed, server,
-        MHD_OPTION_EXTERNAL_LOGGER, library_message, NULL,
         MHD_OPTION_END);
     if (addresses) freeaddrinfo(addresses);
     if (!server->daemon) {
