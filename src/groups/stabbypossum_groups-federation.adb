@@ -688,9 +688,10 @@ package body Stabbypossum_Groups.Federation is
    end Community_Of;
 
    function Communities_Of
-     (Port      : Stabbypossum_Groups.Port.Instance'Class;
-      Object    : Value;
-      Announcer : String := "") return Value
+     (Port         : Stabbypossum_Groups.Port.Instance'Class;
+      Object       : Value;
+      Announcer    : String := "";
+      Only_Relayed : Boolean := False) return Value
    is
       Most   : constant := 3;
       Found  : Value := Create_Array;
@@ -707,7 +708,8 @@ package body Stabbypossum_Groups.Federation is
                return;
             end if;
          end loop;
-         if Port.Stored_Object (ID, Actor)
+         if Port.Is_Following (ID)
+           and then Port.Stored_Object (ID, Actor)
            and then String_Field (Actor, "id") = ID
            and then String_Field (Actor, "type") = "Group"
          then
@@ -738,7 +740,14 @@ package body Stabbypossum_Groups.Federation is
          end if;
       end Consider_All;
    begin
+      --  Nobody reads the federated timeline, and nobody follows a thing.
+      if Port.Reader_UID = "" then
+         return Found;
+      end if;
       Consider (Announcer);
+      if Only_Relayed then
+         return Found;
+      end if;
       Consider_All (Object_Field (Object, "audience"), "");
       Consider_All (Object_Field (Object, "to"), "");
       Consider_All (Object_Field (Object, "cc"), "");

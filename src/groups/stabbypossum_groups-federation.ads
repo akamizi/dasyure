@@ -56,14 +56,18 @@ package Stabbypossum_Groups.Federation is
       Object    : Value;
       Announcer : String := "") return String;
 
-   --  For the web UI's "via": the stored Groups a message is tied to --
-   --  its announcer, its audience, those it is addressed to or mentions
-   --  -- in that order, without repeats nor its author, at most three
-   --  (two are shown, a third only adds "...").  An array of actor ids.
+   --  For the web UI's "via": the Groups the reader follows that a
+   --  message is in -- its announcer, its audience, those it is addressed
+   --  to or mentions -- in that order, without repeats nor its author, at
+   --  most three (two are shown, a third only adds "...").  An array of
+   --  actor ids, none without a reader.  Only_Relayed keeps the announcer alone: a message that
+   --  is not public is in a community only if the community relayed it,
+   --  naming one is no proof (Lemmy refuses what is not public).
    function Communities_Of
-     (Port      : Stabbypossum_Groups.Port.Instance'Class;
-      Object    : Value;
-      Announcer : String := "") return Value;
+     (Port         : Stabbypossum_Groups.Port.Instance'Class;
+      Object       : Value;
+      Announcer    : String := "";
+      Only_Relayed : Boolean := False) return Value;
 
    --  A community relays every vote, edit and deletion made in it, the
    --  activity embedded in an Announce.  That is no post: its id names

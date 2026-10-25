@@ -11,8 +11,9 @@ package body Stabbypossum_Status_Projection.Timeline is
    use type Stabbypossum_JSON.Value_Kind;
 
    --  For the web UI only: "via @group@host, ..." beside the author, the
-   --  communities a post is tied to as the reader's store knows them;
-   --  clients ignore the field.
+   --  communities the reader follows that the post is in; clients ignore
+   --  the field.  A post that is neither public nor unlisted is in one
+   --  only when it relayed the post.
    function With_Communities
      (Config     : Stabbypossum_Server_Config.Server_Config;
       Reader     : Stabbypossum_Storage.User;
@@ -23,7 +24,10 @@ package body Stabbypossum_Status_Projection.Timeline is
       Communities : constant Stabbypossum_JSON.Value :=
         Stabbypossum_Groups.Federation.Communities_Of
           (Stabbypossum_Group_Port.For_Reader (Config, Reader),
-           Object, Announcer);
+           Object, Announcer,
+           Only_Relayed =>
+             Stabbypossum_Queue_Common.String_Field (Projection, "visibility")
+               not in "public" | "unlisted");
       Handles : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Array;
       Result  : Stabbypossum_JSON.Value := Projection;
    begin

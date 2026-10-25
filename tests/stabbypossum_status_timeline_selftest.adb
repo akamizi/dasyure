@@ -1,14 +1,16 @@
 --  Every remote status reaches a timeline through For_Timeline: the
 --  author is read first, so a post fetched from a group's outbox shows
 --  its author's name and not the last segment of the author's URL, and
---  the communities it is tied to are named.  An author nobody can read
---  is no error: the status still shows.
+--  the communities it is in are named: only those the reader follows,
+--  and for a post that is not public only one that relayed it.  An
+--  author nobody can read is no error: the status still shows.
 --
 --  A status that quotes another shows the quoted post as the store holds
 --  it, or says why not; a quote written here carries the quote's three
 --  names, a Link tag and the "RE:" line once, however often it is made.
 
 with Ada.Command_Line;
+with Ada.Directories;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Ada.Text_IO;
 
@@ -41,6 +43,7 @@ procedure Stabbypossum_Status_Timeline_Selftest is
    Nobody : Stabbypossum_Storage.User;
 
    Group  : constant String := "https://forum.example/category/2";
+   Other  : constant String := "https://forum.example/category/3";
    Author : constant String := "https://forum.example/uid/16";
 
    procedure Store (ID : String; JSON : String) is
@@ -67,6 +70,10 @@ begin
    Config.Basedir := To_Unbounded_String (Ada.Command_Line.Argument (1));
    Config.Baseurl := To_Unbounded_String ("https://local.example");
    Reader.UID := To_Unbounded_String ("alice");
+   Reader.Basedir := To_Unbounded_String
+     (Ada.Directories.Compose (Ada.Command_Line.Argument (1), "alice"));
+   Ada.Directories.Create_Path
+     (Ada.Directories.Compose (To_String (Reader.Basedir), "following"));
 
    Store (Group,
           "{""id"":""" & Group & """,""type"":""Group"","
@@ -76,6 +83,13 @@ begin
           "{""id"":""" & Author & """,""type"":""Person"","
           & """preferredUsername"":""blackgun"","
           & """inbox"":""" & Author & "/inbox""}");
+   Store (Other,
+          "{""id"":""" & Other & """,""type"":""Group"","
+          & """preferredUsername"":""offtopic"","
+          & """inbox"":""" & Other & "/inbox""}");
+   Check (Stabbypossum_Storage.Add_Following
+            (Config, Reader, Group, Read ("{""type"":""Accept""}")),
+          "alice follows the community");
 
    Known := Read
      ("{""id"":""https://forum.example/post/1"",""type"":""Note"","
@@ -94,6 +108,38 @@ begin
             (Element (Get (Result, "instance_community"), 1))
               = "@general@forum.example",
           "known author: via the community");
+
+   --  A post that is not public is in a community only if the community
+   --  relayed it: naming it is no proof.  One the reader does not follow
+   --  is never named.
+   declare
+      Direct : constant Value := Read
+        ("{""id"":""https://forum.example/post/2"",""type"":""Note"","
+         & """attributedTo"":""" & Author & ""","
+         & """to"":[""https://local.example/alice"",""" & Group & """],"
+         & """content"":""psst"",""published"":""2026-10-15T10:00:00Z""}");
+      Elsewhere : constant Value := Read
+        ("{""id"":""https://forum.example/post/3"",""type"":""Note"","
+         & """attributedTo"":""" & Author & ""","
+         & """audience"":""" & Other & ""","
+         & """to"":[""https://www.w3.org/ns/activitystreams#Public"","""
+         & Other & """],"
+         & """content"":""hi"",""published"":""2026-10-15T10:00:00Z""}");
+   begin
+      Result := Stabbypossum_Status_Projection.Timeline.For_Timeline
+        (Config, Reader, Direct);
+      Check (not Has_Field (Result, "instance_community"),
+             "direct, only addressed: no community");
+      Result := Stabbypossum_Status_Projection.Timeline.For_Timeline
+        (Config, Reader, Direct, Group);
+      Check (Has_Field (Result, "instance_community")
+             and then Length (Value'(Get (Result, "instance_community"))) = 1,
+             "direct, relayed: via the community");
+      Result := Stabbypossum_Status_Projection.Timeline.For_Timeline
+        (Config, Reader, Elsewhere);
+      Check (not Has_Field (Result, "instance_community"),
+             "public, a community not followed: no community");
+   end;
 
    --  Nobody reads the federated timeline: the fetch goes unsigned, and
    --  the host does not exist.
