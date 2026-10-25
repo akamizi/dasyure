@@ -48,6 +48,7 @@ with Stabbypossum_PEM_Helpers;
 with Stabbypossum_Queue;
 with Stabbypossum_Account_Import_Helpers;
 with Stabbypossum_Instance_Policy_Helpers;
+with Stabbypossum_Flag_Notice;
 with Stabbypossum_Policy_Flags;
 with Stabbypossum_Policy_Reasons;
 with Stabbypossum_Remote_Policy;
@@ -2761,6 +2762,14 @@ package body Stabbypossum_UI is
       Count : Natural := 0;
       Added : constant Flag_Names.Vector := Added_Flags (Config);
 
+      --  Whether the flag is told to whoever it falls on, chosen each
+      --  time a flag is set; ticked unless taken off.
+      function Notify_Box (Form : String) return String is
+        ("<label class=""xeno-policy-notify""><input type=""checkbox"""
+         & " name=""notify"" value=""1"" checked" & Form & "> "
+         & (if Instance then "Report to their admin" else "Tell them")
+         & "</label>");
+
       procedure Visit (Item : Rows.Row) is
          Target : constant String := HTML_String (To_String (Item.Target));
          Id     : constant String := "xeno-policy-row-" & Policy_Number (Count);
@@ -2789,6 +2798,7 @@ package body Stabbypossum_UI is
                else "")
             & "</td><td>"
             & Policy_Reason_Menu (To_String (Item.Reason), Form, Added)
+            & " " & Notify_Box (Form)
             & "</td><td class=""collapsing"">"
             & "<form id=""" & Id & """ method=""post"" action=""" & Action
             & """ class=""xeno-policy-change"">"
@@ -2855,6 +2865,8 @@ package body Stabbypossum_UI is
               & "<div class=""field""><label>Flag</label>"
               & Policy_Reason_Menu ("", "", Added)
               & "</div>"
+              & "<div class=""field""><label>&nbsp;</label>"
+              & Notify_Box ("") & "</div>"
               & "<div class=""field""><label>&nbsp;</label>"
               & "<button class=""ui primary button"" type=""submit"">"
               & "Add</button></div></div>"
@@ -3113,6 +3125,42 @@ package body Stabbypossum_UI is
          if Rows.Is_Block (Item, Instance) then
             Stabbypossum_Remote_Policy_Follows.Sever
               (Config, (if Instance then "" else To_String (User.UID)), Item);
+         end if;
+         --  Told to whoever it falls on, when asked: a new flag, or another
+         --  flag than before; a flag the code set is never told.
+         if Stabbypossum_HTTP_Parameters.Get (P, "notify") = "1"
+           and then (not Found or else Old.Reason /= Item.Reason)
+         then
+            declare
+               Rule : constant Stabbypossum_Remote_Policy.Limit :=
+                 Rows.Effective (Item, Instance);
+               Flag : constant String := To_String (Item.Reason);
+            begin
+               --  Sent from a task of its own: a remote slow to answer
+               --  never holds the page.  The log says how it went.
+               if not Instance then
+                  Stabbypossum_Flag_Notice.Tell_Account_Later
+                    (Config, User, To_String (Target), Flag, Rule);
+                  return Back
+                    ("Saved the row for " & To_String (Target)
+                     & ". They are being told.");
+               end if;
+               Stabbypossum_Flag_Notice.Report_Instance_Later
+                 (Config,
+                  --  The address typed, port and all, when there is one.
+                  Address =>
+                    (if Action = "add"
+                       and then Ada.Strings.Fixed.Index (Typed, "://") > 0
+                     then Typed else To_String (Target)),
+                  Host    => To_String (Target),
+                  Flag    => Flag,
+                  Rule    => Rule);
+               return Back
+                 ("Saved the row for " & To_String (Target)
+                  & ". A report to their admin is on its way; an instance"
+                  & " with neither an instance actor nor an admin becomes"
+                  & " Not ActivityPub.");
+            end;
          end if;
          return Back ("Saved the row for " & To_String (Target) & ".");
       end;

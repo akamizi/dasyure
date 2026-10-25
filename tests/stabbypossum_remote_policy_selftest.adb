@@ -3,10 +3,12 @@
 --  reason unless somebody set them.
 
 with Ada.Command_Line;
+with Ada.Strings.Fixed;
 with Ada.Directories;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Ada.Text_IO;
 
+with Stabbypossum_Flag_Notice;
 with Stabbypossum_FS;
 with Stabbypossum_Policy_Flags;
 with Stabbypossum_Policy_Reasons;
@@ -133,6 +135,37 @@ begin
                               Waited => 2 * Reasons.Hour - 1,
                               Over => True) = Hold,
           "rate stops what waited past latency and expiry");
+
+   --  What a flag means, as the flagged side is told.
+   declare
+      package N renames Stabbypossum_Flag_Notice;
+      Troll : constant String :=
+        N.Account_Text ("@t@e.org", "@u@here", "here", "Trolling", Trolling);
+      Blocked : constant String :=
+        N.Account_Text ("@t@e.org", "@u@here", "here", "Client Block",
+                        Reasons.Weights (Reasons.Client_Block));
+      Rate_Only : constant String :=
+        N.Instance_Text ("here", "e.org", "Flood",
+                         (Latency => 0, Maximum => 7, Per => Per_Day,
+                          Expiry => 0));
+      function Has (Text, Part : String) return Boolean is
+        (Ada.Strings.Fixed.Index (Text, Part) > 0);
+   begin
+      Check (Has (Troll, "@t@e.org This is an automatic notice from @u@here.")
+               and then Has (Troll, "flagged your account as ""Trolling""")
+               and then Has (Troll, "waits 4 days")
+               and then Has (Troll, "at most 3 of your messages a day")
+               and then Has (Troll, "within 1 day is dropped"),
+             "the account notice says who, which flag and what it means");
+      Check (Has (Blocked, "nothing you send me reaches me anymore")
+               and then not Has (Blocked, "waits"),
+             "a block is told as a block");
+      Check (Has (Rate_Only, "flagged the whole instance e.org as ""Flood""")
+               and then not Has (Rate_Only, "waits")
+               and then Has (Rate_Only, "dropped at once")
+               and then Has (Rate_Only, "not a request for action"),
+             "the report leaves out what the rule does not do");
+   end;
 
    --  An instance row and an account row: the instance's numbers hold,
    --  but a block on the account always does.

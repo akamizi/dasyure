@@ -165,6 +165,81 @@ instance's rule says.
 The Bayesian score on an instance still holds only where it is harsher
 than the latency.
 
+## Telling the other side
+
+Status: agreed 2026-10-25, not built yet.
+
+A flag set by hand can be told to whoever it falls on. Whether it is
+told is chosen at the moment of flagging, by a check box on the page,
+ticked by default. There is no setting per flag.
+
+**A remote account flagged by a local user.** On "Flag remote users",
+next to the menu, a box "Tell them". When it is ticked, the local user
+sends the flagged account one direct message, from the user's own
+account. With a maximum above 0:
+
+> @someone@example.org This is an automatic notice from
+> @uriel@x.keinpfusch.net. I have flagged your account as "Trolling".
+> On x.keinpfusch.net this means: what you send me waits 4 days before
+> it reaches me, and what I send you waits as long; at most 3 of your
+> messages a day reach me, the others wait their turn; a message that
+> cannot get through within 1 day is dropped. Nothing is refused: it is
+> slowed down. This concerns only you and me.
+
+With a maximum of 0:
+
+> @someone@example.org This is an automatic notice from
+> @uriel@x.keinpfusch.net. I have flagged your account as "Harassment".
+> On x.keinpfusch.net this means that nothing you send me reaches me
+> anymore, and nothing of mine reaches you. The follows between us have
+> been removed. This concerns only you and me.
+
+**A remote instance flagged by the admin.** On "Flag remote
+instances", a box "Report to their admin". When it is ticked, a
+report goes to that instance: a `Flag` activity, the same that
+Mastodon sends when a report is forwarded. It is sent by the
+instance's own actor, the local `relay` account; if there is none, by
+the admin's account. This is the only case in which we send a report.
+With a maximum above 0:
+
+> Automatic report from x.keinpfusch.net. Its administrator has flagged
+> the whole instance example.org as "Flood". From now on, what your
+> users send to ours waits 4 days, at most 7 messages a day get
+> through, and a message that cannot get through within 1 day is
+> dropped. The same holds for what we send to you. This is a notice,
+> not a request for action.
+
+With a maximum of 0:
+
+> Automatic report from x.keinpfusch.net. Its administrator has flagged
+> the whole instance example.org as "Spam". From now on nothing from
+> your instance reaches ours, and nothing of ours reaches yours. The
+> follows between our users have been removed. This is a notice, not a
+> request for action.
+
+No contact is given. The texts are in English; translations come
+later.
+
+The `Flag` has to name at least one account of theirs, or Mastodon and
+the others drop it. It names, in this order: their instance actor, as
+the protocol finds it; or else the admin their nodeinfo names
+(`metadata.staffAccounts`). An instance that has neither does not
+speak ActivityPub as it should: no report is sent, and its row becomes
+"Not ActivityPub", a built-in flag that blocks it entirely (30 days, a
+maximum of 0).
+
+**Delivery.** Each message is sent once, straight away. If the other
+side does not take it, it is not retried, and the log says so.
+
+**When.** Only for a flag set by hand: added, or changed to another
+flag, once per change. Rows the code writes (Antisocial from a refused
+delivery, Unresponsive, conversions, Client Block and Client Mute from
+a client app) never send anything. Removing a flag sends nothing.
+
+**A maximum of 0.** These messages go even when the flag is a block:
+they are sent once, at the moment of flagging, and are the only
+exception to "nothing reaches a blocked side".
+
 ## Clients
 
 Mastodon clients still send block and mute through the API. A block

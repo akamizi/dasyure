@@ -140,6 +140,12 @@ class PeerStub:
             self.actors[name]["endpoints"] = {"sharedInbox": f"{self.base}/inbox"}
         return actor
 
+    def add_instance_actor(self) -> str:
+        """The server's own actor, an Application, as Mastodon has one."""
+        actor = self.add_actor("instance")
+        self.actors["instance"]["type"] = "Application"
+        return actor
+
     def actor_id(self, name: str) -> str:
         return f"{self.base}/actors/{name}"
 
@@ -256,9 +262,14 @@ class PeerStub:
                                "href": self.actor_id(name)}]}
             return 404, "application/json", {}
         if path == "/.well-known/nodeinfo":
-            return 200, "application/json", {"links": [
+            links = [
                 {"rel": "http://nodeinfo.diaspora.software/ns/schema/2.0", "href": f"{base}/nodeinfo/2.0"},
-                {"rel": "http://nodeinfo.diaspora.software/ns/schema/2.1", "href": f"{base}/nodeinfo/2.1"}]}
+                {"rel": "http://nodeinfo.diaspora.software/ns/schema/2.1", "href": f"{base}/nodeinfo/2.1"}]
+            # The instance actor, where FEP-2677 says to look for it.
+            if "instance" in self.actors:
+                links.append({"rel": "https://www.w3.org/ns/activitystreams#Application",
+                              "href": self.actor_id("instance")})
+            return 200, "application/json", {"links": links}
         if path in ("/nodeinfo/2.0", "/nodeinfo/2.1"):
             version = path.rsplit("/", 1)[1]
             return 200, "application/json", {

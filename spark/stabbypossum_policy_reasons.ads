@@ -29,7 +29,10 @@ is
       Client_Mute,
       --  An account that leaves our Follow unanswered, or an instance
       --  whose probe failed.
-      Unresponsive);
+      Unresponsive,
+      --  An instance with neither an instance actor nor an admin to name
+      --  in a report: it does not speak ActivityPub as it should.
+      Not_ActivityPub);
 
    Hour : constant := 60 * 60;
    Day  : constant := 24 * Hour;
@@ -48,7 +51,8 @@ is
       Boost_Spam      => (15 * Day, 3, Per_Day, Day),
       Client_Block    => (30 * Day, 0, Per_Day, 0),
       Client_Mute     => (30 * Day, 0, Per_Day, 0),
-      Unresponsive    => (7 * Day, 10, Per_Day, Day));
+      Unresponsive    => (7 * Day, 10, Per_Day, Day),
+      Not_ActivityPub => (30 * Day, 0, Per_Day, 0));
 
    --  The name a row is stored and shown with.
    function Name (Item : Reason) return String is
@@ -64,7 +68,8 @@ is
         when Boost_Spam      => "Boost Spam",
         when Client_Block    => "Client Block",
         when Client_Mute     => "Client Mute",
-        when Unresponsive    => "Unresponsive");
+        when Unresponsive    => "Unresponsive",
+        when Not_ActivityPub => "Not ActivityPub");
 
    --  The name rows were stored with until 2026-10-22.
    function Old_Name (Item : Reason) return String is
@@ -80,7 +85,8 @@ is
         when Boost_Spam      => "limited",
         when Client_Block    => "client block",
         when Client_Mute     => "client mute",
-        when Unresponsive    => "unanswered follow");
+        when Unresponsive    => "unanswered follow",
+        when Not_ActivityPub => "not activitypub");
 
    --  The names rows were stored with until 2026-10-22, still read with
    --  the new one.  Unresponsive also takes in the failed probe, a flag

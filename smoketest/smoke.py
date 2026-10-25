@@ -1003,6 +1003,62 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
     if row(instances, "limited.example") is not None:
         raise AssertionError("an instance row removed by hand is still there")
 
+    # A flag set by hand, told to whoever it falls on.  A flagged account
+    # gets a direct message from the user who flagged it, a block too.
+    stub.add_actor("told")
+    told = stub.actor_id("told")
+
+    def notices(word: str) -> list:
+        return [r for r in stub.received("Create", actor=xeno.actor)
+                if r["activity"].get("to") == [told]
+                and word in json.dumps(r["activity"].get("object", {}))]
+
+    status, text = send("remote-users", {"action": "add", "target": told, "reason": "Trolling", "notify": "1"})
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline and not notices('flagged your account as &quot;Trolling&quot;'):
+        time.sleep(0.5)
+    if not notices('flagged your account as &quot;Trolling&quot;') or "They are being told." not in text:
+        raise AssertionError(f"a flagged account was not told: {status}")
+    send("remote-users", {"action": "change", "target": told, "reason": "Client Block", "notify": "1"})
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline and not notices("nothing you send me reaches me anymore"):
+        time.sleep(0.5)
+    if not notices("nothing you send me reaches me anymore"):
+        raise AssertionError("a blocked account was not told, though the notice is the one exception")
+    before = len(stub.received("Create", actor=xeno.actor))
+    send("remote-users", {"action": "change", "target": told, "reason": "Client Block", "notify": "1"})
+    send("remote-users", {"action": "remove", "target": told})
+    time.sleep(2)
+    if len(stub.received("Create", actor=xeno.actor)) != before:
+        raise AssertionError("the same flag again, or its removal, sent a notice")
+
+    # A flagged instance's admin gets a report naming its instance actor.
+    stub.add_instance_actor()
+    status, text = send("remote-instances", {"action": "add", "target": f"https://{stub.authority}",
+                                             "reason": "Spam", "notify": "1"})
+    def reports() -> list:
+        return [r for r in stub.received("Flag")
+                if r["activity"].get("object") == [stub.actor_id("instance")]
+                and 'flagged the whole instance' in (r["activity"].get("content") or "")]
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not reports():
+        time.sleep(0.5)
+    if not reports() or "A report to their admin is on its way" not in text:
+        raise AssertionError(f"a flagged instance's admin got no report: {status} {text[-400:]!r}")
+    send("remote-instances", {"action": "remove", "target": stub.authority_host})
+    if row(instances, stub.authority_host) is not None:
+        raise AssertionError("the stub's instance row was not removed")
+    # One with neither an instance actor nor an admin is Not ActivityPub.
+    status, text = send("remote-instances", {"action": "add", "target": "silent.example",
+                                             "reason": "Spam", "notify": "1"})
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline and (row(instances, "silent.example") or {}).get("reason") != "Not ActivityPub":
+        time.sleep(1)
+    if (row(instances, "silent.example") or {}).get("reason") != "Not ActivityPub":
+        raise AssertionError(f"an instance with nobody to report to is not Not ActivityPub: "
+                             f"{row(instances, 'silent.example')!r}")
+    send("remote-instances", {"action": "remove", "target": "silent.example"})
+
     plain = f"policyplain{time.time_ns() % 100000}"
     status, answer = send("users", {"action": "create", "uid": plain})
     found = re.search(r"The password is (\S+) --", answer)
