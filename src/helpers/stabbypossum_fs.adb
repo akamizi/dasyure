@@ -1009,6 +1009,14 @@ package body Stabbypossum_FS is
         (Path : String; Name : String; Kind : Filesystem_Entry_Kind))
       return Boolean
    is
+      function Folder_Exists (Path : String) return Boolean is
+      begin
+         return Ada.Directories.Exists (Path);
+      exception
+         when others =>
+            return True;
+      end Folder_Exists;
+
       Search    : Ada.Directories.Search_Type;
       Ent       : Ada.Directories.Directory_Entry_Type;
       Searching : Boolean := False;
@@ -1039,6 +1047,17 @@ package body Stabbypossum_FS is
                then
                   Ada.Directories.End_Search (Search);
                   Searching := False;
+                  Stabbypossum_Log.Warn_XULF
+                    (Context => "fs.io",
+                     Event   => "list-entries-failed",
+                     Reason  => "unsafe-entry-name",
+                     File    => "src/helpers/stabbypossum_fs.adb",
+                     Line    => 1040,
+                     Site    => "xulf-5b1e7c3a-9d24-4f6b-8a0e-2c7d9f13b648",
+                     Extra   =>
+                       Stabbypossum_Log.Field ("folder", Root)
+                       & Stabbypossum_Log.Field ("retry", "true"),
+                     Required_Fields => "folder,retry");
                   return False;
                end if;
 
@@ -1063,9 +1082,29 @@ package body Stabbypossum_FS is
          if Searching then
             Ada.Directories.End_Search (Search);
          end if;
-         Log_Retry
-           ("list-entries-failed", Root, 1,
-            Ada.Exceptions.Exception_Name (Error));
+         --  A folder that is not there is an answer, not a failure; any
+         --  other cause is shown, so a listing cut short says why.
+         if Folder_Exists (Root) then
+            Stabbypossum_Log.Warn_XULF
+              (Context => "fs.io",
+               Event   => "list-entries-failed",
+               Reason  => "io-error",
+               File    => "src/helpers/stabbypossum_fs.adb",
+               Line    => 1066,
+               Site    => "xulf-8e4a2d6f-1c37-4b95-9f0a-6d2b8e5c7a14",
+               Extra   =>
+                 Stabbypossum_Log.Field ("folder", Root)
+                 & Stabbypossum_Log.Field
+                   ("error", Ada.Exceptions.Exception_Name (Error))
+                 & Stabbypossum_Log.Field
+                   ("message", Ada.Exceptions.Exception_Message (Error))
+                 & Stabbypossum_Log.Field ("retry", "true"),
+               Required_Fields => "folder,error,message,retry");
+         else
+            Log_Retry
+              ("list-entries-failed", Root, 1,
+               Ada.Exceptions.Exception_Name (Error));
+         end if;
          return False;
    end Scan_Immediate_Entries_Under;
 
