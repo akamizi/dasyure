@@ -1,3 +1,4 @@
+with Ada.Containers.Indefinite_Vectors;
 with Ada.Task_Identification;
 with Ada.Exceptions;
 with Ada.IO_Exceptions;
@@ -5,6 +6,7 @@ with Ada.Streams;
 with Ada.Streams.Stream_IO;
 with Ada.Text_IO;
 
+with GNAT.Directory_Operations;
 with GNAT.OS_Lib;
 
 with Interfaces.C;
@@ -25,6 +27,7 @@ package body Stabbypossum_FS is
    use type Interfaces.C.int;
    use type Interfaces.C.Strings.chars_ptr;
    use type Stabbypossum_FS_Helpers.Atomic_Replace_Outcome;
+   use type Stabbypossum_FS_Helpers.Filesystem_Entry_Kind;
    use type Stabbypossum_FS_Helpers.Path_Probe_Status;
 
    package C renames Interfaces.C;
@@ -958,45 +961,81 @@ package body Stabbypossum_FS is
       null;
    end Map_Immediate_Subdirectories_Under;
 
+   package Name_Vectors is new Ada.Containers.Indefinite_Vectors
+     (Index_Type => Positive, Element_Type => String);
+
+   --  The names in Root, as readdir gives them.  Ada.Directories reads
+   --  an entry's kind and, apart, its time; an entry renamed away in
+   --  between -- a spool's tmp file is, all the time -- failed the whole
+   --  listing with Name_Error.  Here only names are read, and each kind
+   --  after.  Raises when Root cannot be read.
+   function Read_Names (Root : String) return Name_Vectors.Vector is
+      Dir    : GNAT.Directory_Operations.Dir_Type;
+      Buffer : String (1 .. 1024);
+      Last   : Natural;
+      Names  : Name_Vectors.Vector;
+   begin
+      GNAT.Directory_Operations.Open (Dir, Root);
+      begin
+         loop
+            GNAT.Directory_Operations.Read (Dir, Buffer, Last);
+            exit when Last = 0;
+            if Buffer (1 .. Last) /= "." and then Buffer (1 .. Last) /= ".." then
+               Names.Append (Buffer (1 .. Last));
+            end if;
+         end loop;
+      exception
+         when others =>
+            GNAT.Directory_Operations.Close (Dir);
+            raise;
+      end;
+      GNAT.Directory_Operations.Close (Dir);
+      return Names;
+   end Read_Names;
+
+   --  The kind of Path now.  Gone is True when it was removed or renamed
+   --  since its name was read: it is not there, and is no failure.
+   procedure Read_Kind
+     (Path : String;
+      Kind : out Filesystem_Entry_Kind;
+      Gone : out Boolean) is
+   begin
+      Gone := False;
+      if GNAT.OS_Lib.Is_Directory (Path) then
+         Kind := Stabbypossum_FS_Helpers.Entry_Directory;
+      elsif GNAT.OS_Lib.Is_Regular_File (Path) then
+         Kind := Stabbypossum_FS_Helpers.Entry_Ordinary_File;
+      else
+         Kind := Stabbypossum_FS_Helpers.Entry_Special_File;
+         Gone := not GNAT.OS_Lib.Is_Symbolic_Link (Path)
+           and then not Ada.Directories.Exists (Path);
+      end if;
+   end Read_Kind;
+
    function Scan_Immediate_Subdirectories_Under
      (Root    : String;
       Process : not null access procedure (Path : String)) return Boolean
    is
-      Search : Ada.Directories.Search_Type;
-      Ent    : Ada.Directories.Directory_Entry_Type;
-      Searching : Boolean := False;
    begin
       if not Check_Path ("list-directories", Root, Root) then
          return False;
       end if;
 
-      Ada.Directories.Start_Search
-        (Search,
-         Root,
-         "*",
-         Filter =>
-           [Ada.Directories.Ordinary_File => False,
-            Ada.Directories.Directory    => True,
-            Ada.Directories.Special_File => False]);
-      Searching := True;
-      while Ada.Directories.More_Entries (Search) loop
-         Ada.Directories.Get_Next_Entry (Search, Ent);
+      for Name of Read_Names (Root) loop
          declare
-            Name : constant String := Ada.Directories.Simple_Name (Ent);
+            Path : constant String := Ada.Directories.Compose (Root, Name);
+            Kind : Filesystem_Entry_Kind;
+            Gone : Boolean;
          begin
-            if Name /= "." and then Name /= ".." then
-               Process (Ada.Directories.Full_Name (Ent));
+            Read_Kind (Path, Kind, Gone);
+            if not Gone and then Kind = Stabbypossum_FS_Helpers.Entry_Directory then
+               Process (Path);
             end if;
          end;
       end loop;
-      Ada.Directories.End_Search (Search);
-      Searching := False;
       return True;
    exception
       when Error : others =>
-         if Searching then
-            Ada.Directories.End_Search (Search);
-         end if;
          Log_Retry
            ("list-directories-failed", Root, 1,
             Ada.Exceptions.Exception_Name (Error));
@@ -1016,72 +1055,44 @@ package body Stabbypossum_FS is
          when others =>
             return True;
       end Folder_Exists;
-
-      Search    : Ada.Directories.Search_Type;
-      Ent       : Ada.Directories.Directory_Entry_Type;
-      Searching : Boolean := False;
    begin
       if not Check_Path ("list-entries", Root, Root) then
          return False;
       end if;
 
-      Ada.Directories.Start_Search
-        (Search, Root, "*", Filter => [others => True]);
-      Searching := True;
-      while Ada.Directories.More_Entries (Search) loop
-         Ada.Directories.Get_Next_Entry (Search, Ent);
-         declare
-            Name : constant String := Ada.Directories.Simple_Name (Ent);
-            Kind : constant Filesystem_Entry_Kind :=
-              (case Ada.Directories.Kind (Ent) is
-                  when Ada.Directories.Ordinary_File =>
-                    Stabbypossum_FS_Helpers.Entry_Ordinary_File,
-                  when Ada.Directories.Directory =>
-                    Stabbypossum_FS_Helpers.Entry_Directory,
-                  when Ada.Directories.Special_File =>
-                    Stabbypossum_FS_Helpers.Entry_Special_File);
-         begin
-            if Name /= "." and then Name /= ".." then
-               if not Stabbypossum_FS_Helpers.Is_Safe_Immediate_Entry_Name
-                 (Name)
-               then
-                  Ada.Directories.End_Search (Search);
-                  Searching := False;
-                  Stabbypossum_Log.Warn_XULF
-                    (Context => "fs.io",
-                     Event   => "list-entries-failed",
-                     Reason  => "unsafe-entry-name",
-                     File    => "src/helpers/stabbypossum_fs.adb",
-                     Line    => 1040,
-                     Site    => "xulf-5b1e7c3a-9d24-4f6b-8a0e-2c7d9f13b648",
-                     Extra   =>
-                       Stabbypossum_Log.Field ("folder", Root)
-                       & Stabbypossum_Log.Field ("retry", "true"),
-                     Required_Fields => "folder,retry");
-                  return False;
-               end if;
+      for Name of Read_Names (Root) loop
+         if not Stabbypossum_FS_Helpers.Is_Safe_Immediate_Entry_Name (Name) then
+            Stabbypossum_Log.Warn_XULF
+              (Context => "fs.io",
+               Event   => "list-entries-failed",
+               Reason  => "unsafe-entry-name",
+               File    => "src/helpers/stabbypossum_fs.adb",
+               Line    => 1040,
+               Site    => "xulf-5b1e7c3a-9d24-4f6b-8a0e-2c7d9f13b648",
+               Extra   =>
+                 Stabbypossum_Log.Field ("folder", Root)
+                 & Stabbypossum_Log.Field ("retry", "true"),
+               Required_Fields => "folder,retry");
+            return False;
+         end if;
 
-               declare
-                  Path : constant String := Ada.Directories.Full_Name (Ent);
-               begin
-                  if not Check_Path ("list-entry", Root, Path) then
-                     Ada.Directories.End_Search (Search);
-                     Searching := False;
-                     return False;
-                  end if;
-                  Process (Path, Name, Kind);
-               end;
+         declare
+            Path : constant String := Ada.Directories.Compose (Root, Name);
+            Kind : Filesystem_Entry_Kind;
+            Gone : Boolean;
+         begin
+            if not Check_Path ("list-entry", Root, Path) then
+               return False;
+            end if;
+            Read_Kind (Path, Kind, Gone);
+            if not Gone then
+               Process (Path, Name, Kind);
             end if;
          end;
       end loop;
-      Ada.Directories.End_Search (Search);
-      Searching := False;
       return True;
    exception
       when Error : others =>
-         if Searching then
-            Ada.Directories.End_Search (Search);
-         end if;
          --  A folder that is not there is an answer, not a failure; any
          --  other cause is shown, so a listing cut short says why.
          if Folder_Exists (Root) then
@@ -1123,82 +1134,52 @@ package body Stabbypossum_FS is
      (Root    : String;
       Process : not null access procedure (Path : String)) return Boolean
    is
-      Search    : Ada.Directories.Search_Type;
-      Ent       : Ada.Directories.Directory_Entry_Type;
-      Searching : Boolean := False;
    begin
       if not Check_Path ("list-files", Root, Root) then
          return False;
       end if;
 
-      Ada.Directories.Start_Search
-        (Search,
-         Root,
-         "*",
-         Filter => [others => True]);
-      Searching := True;
-      while Ada.Directories.More_Entries (Search) loop
-         Ada.Directories.Get_Next_Entry (Search, Ent);
+      for Name of Read_Names (Root) loop
          declare
-            Name : constant String := Ada.Directories.Simple_Name (Ent);
-            Kind : constant Stabbypossum_FS_Helpers.Filesystem_Entry_Kind :=
-              (case Ada.Directories.Kind (Ent) is
-                  when Ada.Directories.Ordinary_File =>
-                    Stabbypossum_FS_Helpers.Entry_Ordinary_File,
-                  when Ada.Directories.Directory =>
-                    Stabbypossum_FS_Helpers.Entry_Directory,
-                  when Ada.Directories.Special_File =>
-                    Stabbypossum_FS_Helpers.Entry_Special_File);
-            Decision : constant
-              Stabbypossum_FS_Helpers.Directory_Entry_Decision :=
-                Stabbypossum_FS_Helpers.Classify_Immediate_Entry (Name, Kind);
+            Path : constant String := Ada.Directories.Compose (Root, Name);
+            Kind : Filesystem_Entry_Kind;
+            Gone : Boolean;
          begin
-            case Decision is
-               when Stabbypossum_FS_Helpers.Accept_Ordinary_File =>
-                  declare
-                     Path : constant String :=
-                       Ada.Directories.Full_Name (Ent);
-                  begin
+            Read_Kind (Path, Kind, Gone);
+            if not Gone then
+               case Stabbypossum_FS_Helpers.Classify_Immediate_Entry (Name, Kind) is
+                  when Stabbypossum_FS_Helpers.Accept_Ordinary_File =>
                      if not Check_Path ("list-file-entry", Root, Path) then
-                        Ada.Directories.End_Search (Search);
-                        Searching := False;
                         return False;
                      end if;
                      Process (Path);
-                  end;
-               when Stabbypossum_FS_Helpers.Skip_Dot_Entry
-                  | Stabbypossum_FS_Helpers.Skip_Non_File =>
-                  null;
-               when Stabbypossum_FS_Helpers.Reject_Unsafe_Name =>
-                  Stabbypossum_Log.Error_XULF
-                    (Context => "fs.enumerator",
-                     Event   => "entry-rejected",
-                     Reason  => "unsafe-immediate-entry-name",
-                     File    => "src/helpers/stabbypossum_fs.adb",
-                     Line    => 965,
-                     Site    => "xulf-553493af-4ae6-4bad-8820-13ec80cf4a14",
-                     Extra   =>
-                       Stabbypossum_Log.Field ("operation", "list-files")
-                       & Stabbypossum_Log.Field ("root", Root)
-                       & Stabbypossum_Log.Field ("entry-name", Name)
-                       & Stabbypossum_Log.Field ("accepted", "false")
-                       & Stabbypossum_Log.Field ("retry", "false"),
-                     Required_Fields =>
-                       "operation,root,entry-name,accepted,retry");
-                  Ada.Directories.End_Search (Search);
-                  Searching := False;
-                  return False;
-            end case;
+                  when Stabbypossum_FS_Helpers.Skip_Dot_Entry
+                     | Stabbypossum_FS_Helpers.Skip_Non_File =>
+                     null;
+                  when Stabbypossum_FS_Helpers.Reject_Unsafe_Name =>
+                     Stabbypossum_Log.Error_XULF
+                       (Context => "fs.enumerator",
+                        Event   => "entry-rejected",
+                        Reason  => "unsafe-immediate-entry-name",
+                        File    => "src/helpers/stabbypossum_fs.adb",
+                        Line    => 965,
+                        Site    => "xulf-553493af-4ae6-4bad-8820-13ec80cf4a14",
+                        Extra   =>
+                          Stabbypossum_Log.Field ("operation", "list-files")
+                          & Stabbypossum_Log.Field ("root", Root)
+                          & Stabbypossum_Log.Field ("entry-name", Name)
+                          & Stabbypossum_Log.Field ("accepted", "false")
+                          & Stabbypossum_Log.Field ("retry", "false"),
+                        Required_Fields =>
+                          "operation,root,entry-name,accepted,retry");
+                     return False;
+               end case;
+            end if;
          end;
       end loop;
-      Ada.Directories.End_Search (Search);
-      Searching := False;
       return True;
    exception
       when Error : others =>
-         if Searching then
-            Ada.Directories.End_Search (Search);
-         end if;
          Log_Retry
            ("list-files-failed", Root, 1,
             Ada.Exceptions.Exception_Name (Error));
