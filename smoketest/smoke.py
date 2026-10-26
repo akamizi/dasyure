@@ -1048,6 +1048,21 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
     send("remote-instances", {"action": "remove", "target": stub.authority_host})
     if row(instances, stub.authority_host) is not None:
         raise AssertionError("the stub's instance row was not removed")
+    # One that is there but busy, 503 to everything, said nothing about who
+    # is there: the report is not sent, and the flag stays as set.
+    stub.busy = True
+    try:
+        send("remote-instances", {"action": "add", "target": f"https://{stub.authority}",
+                                  "reason": "Spam", "notify": "1"})
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and "their-server-did-not-answer" not in xeno.log():
+            time.sleep(0.5)
+        busy_row = row(instances, stub.authority_host) or {}
+        if "their-server-did-not-answer" not in xeno.log() or busy_row.get("reason") != "Spam":
+            raise AssertionError(f"a busy instance was taken for one with nobody to report to: {busy_row!r}")
+    finally:
+        stub.busy = False
+    send("remote-instances", {"action": "remove", "target": stub.authority_host})
     # One with neither an instance actor nor an admin is Not ActivityPub.
     status, text = send("remote-instances", {"action": "add", "target": "silent.example",
                                              "reason": "Spam", "notify": "1"})

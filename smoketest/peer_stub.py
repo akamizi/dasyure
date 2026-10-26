@@ -84,6 +84,8 @@ class PeerStub:
         self.authority = f"{authority_host}:{self.port}"
         self.base = f"http://{self.authority}"
         self.authority_host = authority_host
+        # A server that is there but answers every GET with 503.
+        self.busy = False
         self.keys = tempfile.TemporaryDirectory(prefix="peer-stub-key-")
         self.private_key = Path(self.keys.name) / "key.pem"
         subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt",
@@ -338,7 +340,9 @@ class PeerStub:
 
             def do_GET(self):
                 parts = urlsplit(self.path)
-                status, content_type, payload = stub._route(parts.path, parse_qs(parts.query))
+                status, content_type, payload = (
+                    (503, "text/plain", "Temporarily unavailable.") if stub.busy
+                    else stub._route(parts.path, parse_qs(parts.query)))
                 with stub.lock:
                     stub.served.append({"t": time.time(), "method": "GET", "path": self.path,
                                         "status": status,

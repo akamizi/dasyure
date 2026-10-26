@@ -162,14 +162,20 @@ package body Stabbypossum_Flag_Notice is
    procedure Log
      (Event, Reason, Target : String;
       Status                : Integer := 0;
-      Error                 : Boolean := False)
+      Error                 : Boolean := False;
+      Warn                  : Boolean := False)
    is
       Extra : constant String :=
         Stabbypossum_Log.Field ("target", Target)
         & Stabbypossum_Log.Field ("status", Status)
         & Stabbypossum_Log.Field ("retry", "false");
    begin
-      if Error then
+      if Warn then
+         Stabbypossum_Log.Warn_XULF
+           (Context => "flag.notice", Event => Event, Reason => Reason,
+            File => Here_File, Line => 3, Extra => Extra,
+            Required_Fields => "target,status,retry");
+      elsif Error then
          Stabbypossum_Log.Error_XULF
            (Context => "flag.notice", Event => Event, Reason => Reason,
             File => Here_File, Line => 1, Extra => Extra,
@@ -279,20 +285,35 @@ package body Stabbypossum_Flag_Notice is
 
    --  Someone of theirs a report can name: the instance actor, by the
    --  nodeinfo link FEP-2677 gives it, by WebFinger acct:host@host, or at
-   --  /actor; else the first of the staff their nodeinfo names.
+   --  /actor; else the first of the staff their nodeinfo names.  Unsure
+   --  is True when some answer was 429, 5xx or a timeout: a server that is
+   --  there but busy said nothing about who is there, and an empty result
+   --  is then no proof that nobody is.  No answer at all is one: nobody.
    function Find_Target
      (Config : Stabbypossum_Server_Config.Server_Config;
       Signer : Stabbypossum_Storage.User;
-      Base   : String) return String
+      Base   : String;
+      Unsure : out Boolean) return String
    is
       Host : constant String := Host_Of (Base);
       Data : Stabbypossum_JSON.Value;
       Node_Links : Stabbypossum_JSON.Value := Create_Array;
 
+      procedure Note (Status : Integer) is
+      begin
+         Unsure := Unsure or else Status = 429 or else Status >= 500;
+      end Note;
+
       function Answers (Actor : String) return Boolean is
-        (Actor /= ""
-         and then Stabbypossum_S2S_HTTP.Actor_Request (Config, Signer, Actor, Data)
-                    in 200 .. 299);
+         Status : Integer;
+      begin
+         if Actor = "" then
+            return False;
+         end if;
+         Status := Stabbypossum_S2S_HTTP.Actor_Request (Config, Signer, Actor, Data);
+         Note (Status);
+         return Status in 200 .. 299;
+      end Answers;
 
       Reached : Boolean := False;
 
@@ -304,6 +325,7 @@ package body Stabbypossum_Flag_Notice is
       begin
          Value := Create_Null;
          Reached := Reached or else Result.Status > 0;
+         Note (Result.Status);
          if Result.Status not in 200 .. 299 then
             return False;
          end if;
@@ -316,6 +338,7 @@ package body Stabbypossum_Flag_Notice is
 
       Discovery : Stabbypossum_JSON.Value;
    begin
+      Unsure := False;
       if Fetch (Base & "/.well-known/nodeinfo", Discovery)
         and then Kind (Field (Discovery, "links")) = Array_Value
       then
@@ -341,11 +364,12 @@ package body Stabbypossum_Flag_Notice is
       declare
          Found  : Stabbypossum_Storage.Text;
          WF_UID : Stabbypossum_Storage.Text;
+         Status : constant Integer :=
+           Stabbypossum_S2S_HTTP.Webfinger_Request_Signed
+             (Config, Signer, Host & "@" & Host, Found, WF_UID);
       begin
-         if Stabbypossum_S2S_HTTP.Webfinger_Request_Signed
-             (Config, Signer, Host & "@" & Host, Found, WF_UID) in 200 .. 299
-           and then Answers (To_String (Found))
-         then
+         Note (Status);
+         if Status in 200 .. 299 and then Answers (To_String (Found)) then
             return To_String (Found);
          end if;
       end;
@@ -384,6 +408,7 @@ package body Stabbypossum_Flag_Notice is
       return "";
    exception
       when others =>
+         Unsure := True;
          return "";
    end Find_Target;
 
@@ -404,11 +429,18 @@ package body Stabbypossum_Flag_Notice is
       end if;
       declare
          Base   : constant String := Base_For (Host);
-         Target : constant String := Find_Target (Config, Signer, Base);
+         Unsure : Boolean;
+         Target : constant String := Find_Target (Config, Signer, Base, Unsure);
          Flag_Activity : Stabbypossum_JSON.Value := Create_Object;
          Objects : Stabbypossum_JSON.Value := Create_Array;
       begin
-         if Target = "" then
+         if Target = "" and then Unsure then
+            --  Their server is busy, which is theirs to mend, as a 5xx
+            --  is on any delivery: a warning, and the flag stays as set.
+            Log ("not-delivered", "their-server-did-not-answer", Host,
+                 Warn => True);
+            return Not_Delivered;
+         elsif Target = "" then
             Log ("no-target", "no-instance-actor-nor-admin", Host);
             return No_Target;
          end if;
