@@ -222,6 +222,22 @@ begin
       Check (not Has_Field (Note, "quote"), "msg quote: no id, no quote");
    end;
 
+   --  A reaction a remote delivers twice is taken twice: the second copy
+   --  finds the first and is done.
+   declare
+      Reaction : constant Value := Read
+        ("{""id"":""https://forum.example/activities/r1"","
+         & """type"":""EmojiReact"",""actor"":""" & Author & ""","
+         & """object"":""https://forum.example/post/1"",""content"":""x""}");
+   begin
+      Check (Stabbypossum_Storage.Add_Emoji_React
+               (Config, "https://forum.example/post/1", Reaction),
+             "emoji reaction: taken");
+      Check (Stabbypossum_Storage.Add_Emoji_React
+               (Config, "https://forum.example/post/1", Reaction),
+             "emoji reaction: taken again");
+   end;
+
    if Failures = 0 then
       Ada.Text_IO.Put_Line ("status timeline selftest ok");
    else

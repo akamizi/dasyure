@@ -5038,7 +5038,10 @@ package body Stabbypossum_Storage is
          return False;
       end if;
 
-      return Add_Object (Config, Reaction_ID, Reaction)
+      --  A reaction delivered twice is taken once: the second copy finds
+      --  the first stored and is done, not refused until it runs out.
+      return (Object_Exists (Config, Reaction_ID)
+              or else Add_Object (Config, Reaction_ID, Reaction))
         and then Append_Index
           (Path (Path'First .. Path'Last - 5) & "_e.idx", Reaction_ID);
    end Add_Emoji_React;
