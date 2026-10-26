@@ -2611,6 +2611,16 @@ def main() -> int:
         try:
             xeno.start()
             phase("stabbypossum, tls fixture and stub up")
+            # Minute buckets emptied long ago are taken away while the
+            # server runs, not only at its next start: each one left was
+            # listed again, with its sixteen shards, on every pass.
+            gone_by = []
+            for minutes in (30, 31, 32):
+                bucket = xeno.data / "spool" / "p-g" / "rate" / time.strftime(
+                    "%Y%m%dT%H%MZ", time.gmtime(time.time() - minutes * 60))
+                for shard in "0123456789ABCDEF":
+                    (bucket / shard).mkdir(parents=True, exist_ok=True)
+                gone_by.append(bucket)
 
             cookie = xeno.oauth_token()
             status, me = xeno.api("GET", "/api/v1/accounts/verify_credentials", cookie)
@@ -3094,6 +3104,9 @@ def main() -> int:
             # and the cases above need theirs.
             phase("instance policy: reciprocal block")
             policy_failures = []
+            left = [bucket.name for bucket in gone_by if bucket.exists()]
+            if left:
+                policy_failures.append(f"empty minute buckets of long ago were not taken away: {left}")
             peer_host = stub.authority_host
             peer_digest = hashlib.md5(peer_host.encode()).hexdigest()
             table = xeno.data / "policy"

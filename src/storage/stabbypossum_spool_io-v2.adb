@@ -1206,20 +1206,70 @@ package body Stabbypossum_Spool_IO.V2 is
          end if;
       end Add_Shard;
 
+      --  A minute bucket emptied two minutes ago or more is taken away:
+      --  nothing is moved into a minute gone by, and each one left was
+      --  listed again, with its sixteen shards, every time this folder
+      --  was.  An rmdir takes only an empty directory, so a control that
+      --  did arrive keeps its bucket.
+      Gone_By : constant String :=
+        (if Minute and then Now_Us > 120_000_000
+         then Minute_Bucket (Now_Us - 120_000_000) else "");
+
+      procedure Remove_Empty_Bucket (Path : String) is
+         Mutation : Stabbypossum_FS.Mutation_Status;
+
+         procedure Remove (Directory : String) is
+         begin
+            Stabbypossum_FS.Durable_Delete_Empty_Spool_Path_Under
+              (Base, Directory, Mutation);
+            if Mutation not in Stabbypossum_FS.Mutation_Succeeded
+              | Stabbypossum_FS.Source_Missing
+              | Stabbypossum_FS.Directory_Not_Empty
+            then
+               Stabbypossum_Log.Warn_XULF
+                 (Context => "spool-v2.io", Event => "bucket-not-removed",
+                  Reason => Stabbypossum_FS.Mutation_Status'Image (Mutation),
+                  File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+                  Site => "xulf-6c2e9a14-3b7d-4f58-a1e0-9d4b7c2f8e36",
+                  Extra => Stabbypossum_Log.Field ("folder", Directory)
+                    & Stabbypossum_Log.Field ("retry", "true"),
+                  Required_Fields => "folder,retry");
+            end if;
+         end Remove;
+      begin
+         for Shard of String'("0123456789ABCDEF") loop
+            Remove (Join (Path, [Shard]));
+         end loop;
+         Remove (Path);
+      end Remove_Empty_Bucket;
+
       --  A bucket names the minute or month its controls fall due, so a
       --  later one holds nothing that is due yet.
       procedure Add_Bucket
         (Path : String;
          Name : String;
-         Kind : Stabbypossum_FS.Filesystem_Entry_Kind) is
+         Kind : Stabbypossum_FS.Filesystem_Entry_Kind)
+      is
+         Found_Before : constant Ada.Containers.Count_Type := Controls.Length;
+         Was_Complete : constant Boolean := Complete;
       begin
          if Kind = Stabbypossum_FS_Helpers.Entry_Directory
            and then Name'Length = Now_Bucket'Length
            and then Name <= Now_Bucket
-           and then not Stabbypossum_FS.Scan_Immediate_Entries_Under
-             (Path, Add_Shard'Access)
          then
-            Complete := False;
+            Complete := True;
+            if not Stabbypossum_FS.Scan_Immediate_Entries_Under
+              (Path, Add_Shard'Access)
+            then
+               Complete := False;
+            elsif Complete
+              and then Gone_By /= ""
+              and then Name < Gone_By
+              and then Controls.Length = Found_Before
+            then
+               Remove_Empty_Bucket (Path);
+            end if;
+            Complete := Was_Complete and then Complete;
          end if;
       end Add_Bucket;
 
