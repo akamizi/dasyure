@@ -438,6 +438,74 @@ package body Stabbypossum_S2S_HTTP is
       end Remember;
    end Public_Verdict_Cache;
 
+   --  A host that timed out a moment ago would time out again: for a
+   --  minute every request to it fails at once, as that timeout did,
+   --  instead of waiting it out once more.  One fetch can ask the same
+   --  host many times over -- a key, an actor, its collections, a chain
+   --  of replies -- and a dead host cost a timeout each.  Only a timeout
+   --  is kept, not a refusal, which is quick; any answer clears the host.
+   --  Memory only, and no sanction: the dead-instance register is apart.
+   Recent_Timeout_TTL : constant Duration := 60.0;
+   Recent_Timeout_Slots : constant := 128;
+   type Recent_Timeout is record
+      Host    : Ada.Strings.Unbounded.Unbounded_String;
+      Expires : Ada.Calendar.Time;
+   end record;
+   type Recent_Timeout_Array is array (1 .. Recent_Timeout_Slots) of Recent_Timeout;
+
+   protected Recent_Timeouts is
+      function Holding (Host : String) return Boolean;
+      procedure Note (Host : String);
+      procedure Forget (Host : String);
+   private
+      Slots : Recent_Timeout_Array;
+      Next  : Positive := 1;
+   end Recent_Timeouts;
+
+   protected body Recent_Timeouts is
+      function Holding (Host : String) return Boolean is
+         Now : constant Ada.Calendar.Time := Ada.Calendar.Clock;
+      begin
+         if Host = "" then
+            return False;
+         end if;
+         for Slot of Slots loop
+            if Ada.Strings.Unbounded.To_String (Slot.Host) = Host
+              and then Slot.Expires > Now
+            then
+               return True;
+            end if;
+         end loop;
+         return False;
+      end Holding;
+
+      procedure Note (Host : String) is
+      begin
+         if Host = "" then
+            return;
+         end if;
+         for Slot of Slots loop
+            if Ada.Strings.Unbounded.To_String (Slot.Host) = Host then
+               Slot.Expires := Ada.Calendar.Clock + Recent_Timeout_TTL;
+               return;
+            end if;
+         end loop;
+         Slots (Next) :=
+           (Host    => Ada.Strings.Unbounded.To_Unbounded_String (Host),
+            Expires => Ada.Calendar.Clock + Recent_Timeout_TTL);
+         Next := (if Next = Recent_Timeout_Slots then 1 else Next + 1);
+      end Note;
+
+      procedure Forget (Host : String) is
+      begin
+         for Slot of Slots loop
+            if Ada.Strings.Unbounded.To_String (Slot.Host) = Host then
+               Slot.Host := Ada.Strings.Unbounded.Null_Unbounded_String;
+            end if;
+         end loop;
+      end Forget;
+   end Recent_Timeouts;
+
    --  A name that does not resolve is not a dangerous name.  Both used
    --  to answer False and be logged as "unsafe-outbound-url", retry
    --  false: on 2026-10-01 a DNS server that refused every query made
@@ -628,6 +696,22 @@ package body Stabbypossum_S2S_HTTP is
       Counted : constant Boolean := Is_ActivityPub_Operation (Operation);
    begin
       if not Outbound_URL_Allowed (URL, Operation) then return (others => <>); end if;
+      if Recent_Timeouts.Holding (Stabbypossum_URL_Helpers.Hostname_From_URL (URL)) then
+         Stabbypossum_Remote_Failure.Note
+           ("timeout", Stabbypossum_URL_Helpers.Hostname_From_URL (URL));
+         Stabbypossum_Log.Debug_XULF
+           (Context => "s2s.http", Event => "held-back",
+            Reason => "timed-out-a-moment-ago",
+            Site => "xulf-9b3e6c21-4d7a-4f85-b0e2-7a1c5d8f3e64",
+            File => "src/activitypub/stabbypossum_s2s_http.adb", Line => 1,
+            Extra => Stabbypossum_Log.Field ("operation", Operation)
+              & Stabbypossum_Log.Field ("url", URL)
+              & Stabbypossum_Log.Field ("retry", "true"));
+         return (Fetched => True, Raw_Status => 408,
+                 Content_Type => To_Unbounded_String ("text/plain"),
+                 Body_Text => To_Unbounded_String (Method & " Timeout"),
+                 Actual_Length => Method'Length + 8, others => <>);
+      end if;
       declare
          Raw : constant Native_HTTP_Fetch.Outcome := Native_HTTP_Fetch.Fetch
            (URL, (if Method = "POST" then Native_HTTP_Client.Post
@@ -646,6 +730,7 @@ package body Stabbypossum_S2S_HTTP is
                  & Stabbypossum_Log.Field ("retry", "false"));
             return (Rebind_Blocked => True, others => <>);
          elsif Raw.Status = Native_HTTP_Client.Timed_Out then
+            Recent_Timeouts.Note (Stabbypossum_URL_Helpers.Hostname_From_URL (URL));
             Stabbypossum_Remote_Failure.Note
               ("timeout", Stabbypossum_URL_Helpers.Hostname_From_URL (URL));
             if Counted then
@@ -699,6 +784,7 @@ package body Stabbypossum_S2S_HTTP is
             --  is there.
             Stabbypossum_Dead_Instances.Record_Answer (URL);
          end if;
+         Recent_Timeouts.Forget (Stabbypossum_URL_Helpers.Hostname_From_URL (URL));
          return
            (Rebind_Blocked => False, Fetched => True,
             Raw_Status => Raw.HTTP_Status,
@@ -1951,12 +2037,22 @@ package body Stabbypossum_S2S_HTTP is
       if Last_Modified /= "" then
          Stabbypossum_HTTP_Fields.Add (Headers, "if-modified-since", Last_Modified);
       end if;
+      if Recent_Timeouts.Holding (Stabbypossum_URL_Helpers.Hostname_From_URL (URL)) then
+         Stabbypossum_Remote_Failure.Note
+           ("feed-unreachable", Stabbypossum_URL_Helpers.Hostname_From_URL (URL));
+         return;
+      end if;
       declare
          Raw : constant Native_HTTP_Fetch.Outcome := Native_HTTP_Fetch.Fetch
            (URL, Native_HTTP_Client.Get, Headers, "", "", Milliseconds, 0,
             Allow_Test_Loopback => Loopback_Outbound_Allowed, Sink => Connection'Access);
          use type Native_HTTP_Client.Result;
       begin
+         if Raw.Status = Native_HTTP_Client.Timed_Out then
+            Recent_Timeouts.Note (Stabbypossum_URL_Helpers.Hostname_From_URL (URL));
+         elsif Raw.Status = Native_HTTP_Client.OK then
+            Recent_Timeouts.Forget (Stabbypossum_URL_Helpers.Hostname_From_URL (URL));
+         end if;
          if Raw.Status /= Native_HTTP_Client.OK then
             if Raw.Status in Native_HTTP_Client.Timed_Out
                            | Native_HTTP_Client.TLS_Error
