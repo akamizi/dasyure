@@ -29,7 +29,7 @@ Also, it is fun.
 
 ## Current Status
 
-Current version: `Stabbypossum/1.0.0+ka-bar`.
+Current version: `Stabbypossum/1.1.0+karambit`.
 
 Stabbypossum runs live instances and is the software behind the author's own.
 

@@ -1,3 +1,4 @@
+with Ada.Calendar;
 with Ada.Directories;
 with Ada.Containers.Indefinite_Vectors;
 with Ada.Characters.Handling;
@@ -46,6 +47,7 @@ with Stabbypossum_Version;
 with Stabbypossum_Webfinger_Aliases;
 
 package body Stabbypossum_ActivityPub is
+   use type Ada.Calendar.Time;
    use Ada.Strings.Unbounded;
    use Stabbypossum_String_Helpers;
    use type Ada.Streams.Stream_Element_Offset;
@@ -1690,9 +1692,18 @@ package body Stabbypossum_ActivityPub is
       return ActivityPub_Not_Found;
    end Handle_Get;
 
-   function Handle_Post
+   --  Where the answer to one delivery spent its time.
+   type Inbox_Times is record
+      Signature_Start : Ada.Calendar.Time := Ada.Calendar.Clock;
+      Spool_Start     : Ada.Calendar.Time := Ada.Calendar.Clock;
+      Signature       : Duration := 0.0;
+      Spool           : Duration := 0.0;
+   end record;
+
+   function Handle_Post_Timed
      (Request : Stabbypossum_HTTP_Request.Data;
-      Config  : Stabbypossum_Server_Config.Server_Config)
+      Config  : Stabbypossum_Server_Config.Server_Config;
+      Times   : in out Inbox_Times)
       return Stabbypossum_HTTP_Response.Data
    is
       UID          : Unbounded_String;
@@ -2159,6 +2170,7 @@ package body Stabbypossum_ActivityPub is
               (Stabbypossum_HTTP_Messages.S401, "bad digest" & ASCII.LF, "text/plain");
          end if;
 
+         Times.Signature_Start := Ada.Calendar.Clock;
          declare
             Request_Data : constant Stabbypossum_JSON.Value :=
               Stabbypossum_HTTP_In_Boundary.ActivityPub_Request_Snapshot
@@ -2175,6 +2187,7 @@ package body Stabbypossum_ActivityPub is
                      (if To_String (Rest) = "inbox"
                       then To_String (UID) else ""));
          begin
+            Times.Signature := Ada.Calendar.Clock - Times.Signature_Start;
             if Verification = Stabbypossum_S2S_HTTP.Signature_Transient then
                return Stabbypossum_HTTP_Response.Acknowledge
                  (Stabbypossum_HTTP_Messages.S503,
@@ -2418,6 +2431,7 @@ package body Stabbypossum_ActivityPub is
                      Durable_Request : constant Stabbypossum_JSON.Value :=
                        Stabbypossum_HTTP_In_Boundary
                          .Durable_ActivityPub_Request_Snapshot (Request);
+                     Spool_Start : constant Ada.Calendar.Time := Ada.Calendar.Clock;
                   begin
                      Stabbypossum_Queue_Publisher.Publish_Verified_Input
                        (Base            => To_String (Config.Basedir),
@@ -2429,6 +2443,7 @@ package body Stabbypossum_ActivityPub is
                         Activity_ID     => Message_String_Field
                           (Message, "id"),
                         Status          => Published);
+                     Times.Spool := Ada.Calendar.Clock - Spool_Start;
                      if not Durable_Input_Accepted (Published) then
                         return Durable_Input_Response
                           (Published, "text/html; charset=utf-8");
@@ -2578,6 +2593,7 @@ package body Stabbypossum_ActivityPub is
             "no applicable destination" & ASCII.LF,
             "text/plain");
       else
+         Times.Spool_Start := Ada.Calendar.Clock;
          Stabbypossum_Queue_Publisher.Publish_Verified_Input
            (Base            => To_String (Config.Basedir),
             UID             =>
@@ -2588,6 +2604,7 @@ package body Stabbypossum_ActivityPub is
             Verified_Key_ID => To_String (Verified_Key_ID),
             Activity_ID     => Message_String_Field (Message, "id"),
             Status          => Published);
+         Times.Spool := Ada.Calendar.Clock - Times.Spool_Start;
       end if;
 
       if Durable_Input_Accepted (Published) then
@@ -2618,5 +2635,46 @@ package body Stabbypossum_ActivityPub is
       end if;
       return Durable_Input_Response (Published, "application/activity+json");
       end;
+   end Handle_Post_Timed;
+
+   --  A delivery whose sender waited long for our answer is told, with
+   --  where the time went: a sender that gives up resends what we had
+   --  already taken, and that is the duplicates on the statistics page.
+   Slow_Inbox : constant Duration := 5.0;
+
+   function Handle_Post
+     (Request : Stabbypossum_HTTP_Request.Data;
+      Config  : Stabbypossum_Server_Config.Server_Config)
+      return Stabbypossum_HTTP_Response.Data
+   is
+      Start : constant Ada.Calendar.Time := Ada.Calendar.Clock;
+      Times : Inbox_Times;
+      Reply : constant Stabbypossum_HTTP_Response.Data :=
+        Handle_Post_Timed (Request, Config, Times);
+      Took  : constant Duration := Ada.Calendar.Clock - Start;
+
+      function Seconds (Value : Duration) return String is
+        (Ada.Strings.Fixed.Trim (Duration'Image (Value), Ada.Strings.Both));
+   begin
+      if Took > Slow_Inbox then
+         Stabbypossum_Log.Warn_XULF
+           (Context => "activitypub.post",
+            Event   => "slow-answer",
+            Reason  => "inbox-took-long",
+            File    => "src/activitypub/stabbypossum_activitypub.adb",
+            Line    => 1,
+            Site    => "xulf-2d7f4b18-9a63-4e05-8c1b-6e3a9d5f2c47",
+            Extra   =>
+              Stabbypossum_Log.Field ("request-path", Stabbypossum_HTTP_Request.URI (Request))
+              & Stabbypossum_Log.Field ("seconds", Seconds (Took))
+              & Stabbypossum_Log.Field ("signature-seconds", Seconds (Times.Signature))
+              & Stabbypossum_Log.Field ("spool-seconds", Seconds (Times.Spool))
+              & Stabbypossum_Log.Field
+                ("other-seconds", Seconds (Took - Times.Signature - Times.Spool))
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields =>
+              "request-path,seconds,signature-seconds,spool-seconds,other-seconds,retry");
+      end if;
+      return Reply;
    end Handle_Post;
 end Stabbypossum_ActivityPub;

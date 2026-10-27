@@ -18,6 +18,7 @@ with Interfaces.C;
 with System;
 
 with Stabbypossum_Dead_Instances;
+with Stabbypossum_Fetch_Pool;
 with Stabbypossum_FS;
 with Stabbypossum_Webfinger;
 with Stabbypossum_Actor;
@@ -2296,15 +2297,33 @@ package body Stabbypossum_S2S_HTTP is
              = Stabbypossum_JSON.Integer_Value;
       end Numeric_Field;
 
-      procedure Fetch_Count
-        (URL_Field   : String;
-         Count_Field : String)
-      is
-         URL : constant String := String_Field (Result, URL_Field);
+      pragma Unreferenced (Throttle);
+
+      --  The three counts are asked at once: each request answers into a
+      --  slot of its own, and the fields are set one after the other once
+      --  all have come back.  Throttle, a pause between the three, went
+      --  with them going one at a time.
+      type Slot is record
+         URL   : Ada.Strings.Unbounded.Unbounded_String;
+         Count : Integer := 0;
+         Found : Boolean := False;
+      end record;
+      Slots : array (1 .. 3) of Slot;
+
+      function Name_Of (Index : Positive) return String is
+        (case Index is
+           when 1 => "followers", when 2 => "following", when others => "outbox");
+      function Count_Of (Index : Positive) return String is
+        (case Index is
+           when 1 => "followers_count", when 2 => "following_count",
+           when others => "statuses_count");
+
+      procedure Fetch_Count (Index : Positive) is
+         URL : constant String := To_String (Slots (Index).URL);
          Collection : Stabbypossum_JSON.Value;
          Status : Integer;
       begin
-         if URL = "" or else Numeric_Field (Count_Field) then
+         if URL = "" then
             return;
          end if;
 
@@ -2316,11 +2335,8 @@ package body Stabbypossum_S2S_HTTP is
            and then Stabbypossum_JSON.Kind (Stabbypossum_JSON.Field (Collection, "totalItems")) =
              Stabbypossum_JSON.Integer_Value
          then
-            Stabbypossum_JSON.Set_Field (Result, Count_Field, Integer_Field (Collection, "totalItems"));
-         end if;
-
-         if Throttle then
-            delay 0.1;
+            Slots (Index).Count := Integer_Field (Collection, "totalItems");
+            Slots (Index).Found := True;
          end if;
       exception
          when others =>
@@ -2331,9 +2347,19 @@ package body Stabbypossum_S2S_HTTP is
          return Result;
       end if;
 
-      Fetch_Count ("followers", "followers_count");
-      Fetch_Count ("following", "following_count");
-      Fetch_Count ("outbox", "statuses_count");
+      for Index in Slots'Range loop
+         if not Numeric_Field (Count_Of (Index)) then
+            Slots (Index).URL :=
+              To_Unbounded_String (String_Field (Result, Name_Of (Index)));
+         end if;
+      end loop;
+      Stabbypossum_Fetch_Pool.Run_All (Slots'Length, Fetch_Count'Access);
+      for Index in Slots'Range loop
+         if Slots (Index).Found then
+            Stabbypossum_JSON.Set_Field
+              (Result, Count_Of (Index), Slots (Index).Count);
+         end if;
+      end loop;
       return Result;
    end Actor_Get_Collections;
 
