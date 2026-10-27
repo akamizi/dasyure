@@ -5,6 +5,13 @@
 #include <string.h>
 #include <stdlib.h>
 
+/* The longest a connection may take to open, whatever the transfer's own
+   deadline: a remote that does not answer is given up on, not waited for. */
+#define CONNECT_TIMEOUT_MS 10000
+/* Once the connection is open and the request sent, the longest the first
+   byte of the answer may take; after it, the transfer's own deadline. */
+#define FIRST_BYTE_TIMEOUT_US 5000000
+
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 static CURLcode initialized;
 /* One share object for the whole process: with SSL sessions shared, libcurl
@@ -54,6 +61,7 @@ struct output {
     char *bytes; size_t used, capacity, headers; int overflow;
     char *header_bytes; size_t header_capacity;
     int streaming, paused, headers_done; long status;
+    CURL *easy; int answered;
 };
 static size_t write_body(char *data, size_t size, size_t count, void *opaque) {
     struct output *out = opaque;
@@ -65,6 +73,7 @@ static size_t write_body(char *data, size_t size, size_t count, void *opaque) {
     }
     memcpy(out->bytes + out->used, data, length);
     out->used += length;
+    out->answered = 1;
     return length;
 }
 static size_t read_header(char *data, size_t size, size_t count, void *opaque) {
@@ -74,6 +83,7 @@ static size_t read_header(char *data, size_t size, size_t count, void *opaque) {
     if (length > out->header_capacity - out->headers) { out->overflow = 1; return 0; }
     memcpy(out->header_bytes + out->headers, data, length);
     out->headers += length;
+    out->answered = 1;
     if (length > 5 && memcmp(data, "HTTP/", 5) == 0) {
         const char *space = memchr(data, ' ', length);
         if (space && (size_t)(data + length - space) >= 4)
@@ -82,6 +92,23 @@ static size_t read_header(char *data, size_t size, size_t count, void *opaque) {
     if (length == 2 && data[0] == '\r' && data[1] == '\n' && out->status >= 200)
         out->headers_done = 1;
     return length;
+}
+
+/* A server that took the connection and the request, then says nothing,
+   is given up on five seconds after the request went out.  The clock runs
+   only once the body is sent, so a slow upload is not taken for silence. */
+static int watch_first_byte(void *opaque, curl_off_t dltotal, curl_off_t dlnow,
+                            curl_off_t ultotal, curl_off_t ulnow) {
+    struct output *out = opaque;
+    curl_off_t started = 0, now = 0;
+    (void)dltotal; (void)dlnow;
+    if (out->answered || !out->easy) return 0;
+    if (ultotal > 0 && ulnow < ultotal) return 0;
+    if (curl_easy_getinfo(out->easy, CURLINFO_PRETRANSFER_TIME_T, &started) != CURLE_OK
+        || started == 0)
+        return 0;  /* still connecting: the connect timeout rules */
+    if (curl_easy_getinfo(out->easy, CURLINFO_TOTAL_TIME_T, &now) != CURLE_OK) return 0;
+    return now - started > FIRST_BYTE_TIMEOUT_US;
 }
 
 struct stream {
@@ -95,7 +122,7 @@ struct stream {
 };
 static int result_code(CURLcode code, int overflow) {
     if (overflow) return 3;
-    if (code == CURLE_OPERATION_TIMEDOUT) return 1;
+    if (code == CURLE_OPERATION_TIMEDOUT || code == CURLE_ABORTED_BY_CALLBACK) return 1;
     if (code == CURLE_PEER_FAILED_VERIFICATION || code == CURLE_SSL_CONNECT_ERROR
         || code == CURLE_SSL_CACERT_BADFILE) return 2;
     return code == CURLE_OK ? 0 : 4;
@@ -219,7 +246,11 @@ int xeno_http_request(const char *host, const char *target, const char *ip,
     SET(CURLOPT_FOLLOWLOCATION, 0L);
     SET(CURLOPT_PATH_AS_IS, 1L);
     SET(CURLOPT_NOSIGNAL, 1L);
-    SET(CURLOPT_CONNECTTIMEOUT_MS, (long)timeout);
+    /* A host that never answers costs ten seconds at most: with no
+       deadline given, connecting waited on the kernel's own retries, two
+       minutes and more, and held the folder's one thread that long. */
+    SET(CURLOPT_CONNECTTIMEOUT_MS,
+        (long)(timeout > 0 && timeout < CONNECT_TIMEOUT_MS ? timeout : CONNECT_TIMEOUT_MS));
     SET(CURLOPT_TIMEOUT_MS, (long)timeout);
     SET(CURLOPT_SSL_VERIFYPEER, 1L);
     SET(CURLOPT_SSL_VERIFYHOST, 2L);
@@ -229,6 +260,10 @@ int xeno_http_request(const char *host, const char *target, const char *ip,
     SET(CURLOPT_WRITEDATA, out);
     SET(CURLOPT_HEADERFUNCTION, read_header);
     SET(CURLOPT_HEADERDATA, out);
+    out->easy = curl;
+    SET(CURLOPT_XFERINFOFUNCTION, watch_first_byte);
+    SET(CURLOPT_XFERINFODATA, out);
+    SET(CURLOPT_NOPROGRESS, 0L);
     if (verb == 1) SET(CURLOPT_NOBODY, 1L);
     else if (verb == 2) {
         SET(CURLOPT_POST, 1L);
