@@ -655,6 +655,21 @@ is
        Post =>
          V2_State_Uses_Generation'Result = False;
 
+   --  The folders whose files count against the limit on how much may
+   --  wait at the door: what has come in and is not yet checked.  Not
+   --  tarpit nor rate: there this instance holds a sender back on
+   --  purpose, for days, and counted there the limit was reached by the
+   --  held messages alone -- and from then every delivery, from anyone,
+   --  was turned away.  Counting them also read every minute bucket of
+   --  tarpit on each delivery, seconds on the shared disk.
+   function V2_Counts_For_Admission (State : V2_Spool_State) return Boolean is
+     (State in V2_Tmp | V2_Ingress | V2_Validation)
+     with
+       Global => null,
+       Post =>
+         (if State in V2_Tarpit | V2_Rate
+          then not V2_Counts_For_Admission'Result);
+
    function V2_State_Uses_Minute_Bucket
      (State : V2_Spool_State) return Boolean
      with

@@ -995,9 +995,9 @@ package body Stabbypossum_Spool_IO.V2 is
             Required_Fields => "logical-id,retry");
    end Register_Logical_Publication;
 
-   --  How many files wait in the entry folders -- tmp, tarpit, ingress
-   --  and validation -- of every partition under Base, read off the disk.  It
-   --  stops counting once the limit is reached.
+   --  How many files wait in the entry folders -- tmp, ingress and
+   --  validation, see V2_Counts_For_Admission -- of every partition under
+   --  Base, read off the disk.  It stops counting once the limit is reached.
    function Entry_Files (Base : String) return Natural is
       Limit : constant Natural :=
         Stabbypossum_Sanitization_Helpers.Max_Global_Acquired_Files;
@@ -1041,7 +1041,9 @@ package body Stabbypossum_Spool_IO.V2 is
                declare
                   Root : constant String := Join (Path, State_Name (State));
                begin
-                  if Ada.Directories.Exists (Root) then
+                  if Stabbypossum_Spool_Helpers.V2_Counts_For_Admission (State)
+                    and then Ada.Directories.Exists (Root)
+                  then
                      --  generation, bucket, shard: at most three levels
                      Walk (Root, 3);
                   end if;
