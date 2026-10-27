@@ -61,7 +61,8 @@ ARG STABBYPOSSUM_BUILD=local
 ENV DEBIAN_FRONTEND=noninteractive \
     STABBYPOSSUM_BASEDIR=/var/lib/stabbypossum/data \
     STABBYPOSSUM_CONFIG=/var/lib/stabbypossum/data/server.json \
-    STABBYPOSSUM_BUILD=${STABBYPOSSUM_BUILD}
+    STABBYPOSSUM_BUILD=${STABBYPOSSUM_BUILD} \
+    RES_OPTIONS="timeout:2 attempts:1"
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
@@ -96,7 +97,8 @@ ARG STABBYPOSSUM_BUILD=local
 
 ENV STABBYPOSSUM_BASEDIR=/var/lib/stabbypossum/data \
     STABBYPOSSUM_CONFIG=/var/lib/stabbypossum/data/server.json \
-    STABBYPOSSUM_BUILD=${STABBYPOSSUM_BUILD}
+    STABBYPOSSUM_BUILD=${STABBYPOSSUM_BUILD} \
+    RES_OPTIONS="timeout:2 attempts:1"
 
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /src/bin/stabbypossum /usr/local/bin/stabbypossum

@@ -1731,7 +1731,7 @@ separate (Stabbypossum_Queue)
                begin
                if Ntfy_Server /= "" then
                Result := Stabbypossum_S2S_HTTP.Plain_Post_Text
-                 (Ntfy_Server, Ntfy_Message, Ntfy_Token);
+                 (Ntfy_Server, Ntfy_Message, Ntfy_Token, Timeout => 6.0);
 
                if Result.Status < 200 or else Result.Status > 299 then
                   Outcome := Stabbypossum_Spool_Helpers.Transient_Error;

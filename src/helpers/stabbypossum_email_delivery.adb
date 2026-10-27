@@ -106,7 +106,7 @@ package body Stabbypossum_Email_Delivery is
             declare
                Userpass : constant String :=
                  SMTP_Username & ":" & SMTP_Password;
-               Args : Argument_List (1 .. 12) := [others => null];
+               Args : Argument_List (1 .. 16) := [others => null];
             begin
                if not Stabbypossum_FS.Write_Secret_File_Under
                  (Temp_Root, Secret_File,
@@ -130,6 +130,10 @@ package body Stabbypossum_Email_Delivery is
                Args (10) := new String'(Secret_File);
                Args (11) := new String'("--silent");
                Args (12) := new String'("--show-error");
+               Args (13) := new String'("--connect-timeout");
+               Args (14) := new String'("10");
+               Args (15) := new String'("--max-time");
+               Args (16) := new String'("30");
                Status := Spawn ("/usr/bin/curl", Args);
                Free_Arguments (Args);
             exception
@@ -139,7 +143,7 @@ package body Stabbypossum_Email_Delivery is
             end;
          else
             declare
-               Args : Argument_List (1 .. 10) := [others => null];
+               Args : Argument_List (1 .. 14) := [others => null];
             begin
                Args (1) := new String'("--url");
                Args (2) := new String'(SMTP_URL);
@@ -151,6 +155,10 @@ package body Stabbypossum_Email_Delivery is
                Args (8) := new String'(Temp);
                Args (9) := new String'("--silent");
                Args (10) := new String'("--show-error");
+               Args (11) := new String'("--connect-timeout");
+               Args (12) := new String'("10");
+               Args (13) := new String'("--max-time");
+               Args (14) := new String'("30");
                Status := Spawn ("/usr/bin/curl", Args);
                Free_Arguments (Args);
             exception

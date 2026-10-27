@@ -2155,9 +2155,10 @@ package body Stabbypossum_S2S_HTTP is
    begin
       Data := Stabbypossum_JSON.Create_Null;
 
-      if Result.Status = 0
-        or else (Result.Status >= 500 and then Result.Status <= 599)
-      then
+      --  An error of the server's own is asked again unsigned.  A timeout
+      --  (599) or no answer at all (0) is not: a host that did not answer
+      --  the first time would only be waited on a second time.
+      if Result.Status >= 500 and then Result.Status <= 598 then
          Result := Unsigned_GET (URL);
       end if;
 

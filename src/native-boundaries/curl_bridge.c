@@ -11,6 +11,12 @@
 /* Once the connection is open and the request sent, the longest the first
    byte of the answer may take; after it, the transfer's own deadline. */
 #define FIRST_BYTE_TIMEOUT_US 5000000
+/* The longest a whole request may take when its caller names no limit. */
+#define DEFAULT_TOTAL_MS 20000
+/* Slower than this for as long, a transfer is given up on: about 1 KB in
+   10 s, a remote that trickles rather than one that is merely far. */
+#define LOW_SPEED_BYTES 102L
+#define LOW_SPEED_SECONDS 10L
 
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 static CURLcode initialized;
@@ -251,7 +257,12 @@ int xeno_http_request(const char *host, const char *target, const char *ip,
        minutes and more, and held the folder's one thread that long. */
     SET(CURLOPT_CONNECTTIMEOUT_MS,
         (long)(timeout > 0 && timeout < CONNECT_TIMEOUT_MS ? timeout : CONNECT_TIMEOUT_MS));
-    SET(CURLOPT_TIMEOUT_MS, (long)timeout);
+    SET(CURLOPT_TIMEOUT_MS, (long)(timeout > 0 ? timeout : DEFAULT_TOTAL_MS));
+    /* Not on a stream: its reader pauses the transfer while it parses. */
+    if (!s) {
+        SET(CURLOPT_LOW_SPEED_LIMIT, LOW_SPEED_BYTES);
+        SET(CURLOPT_LOW_SPEED_TIME, LOW_SPEED_SECONDS);
+    }
     SET(CURLOPT_SSL_VERIFYPEER, 1L);
     SET(CURLOPT_SSL_VERIFYHOST, 2L);
     if (share) SET(CURLOPT_SHARE, share);
