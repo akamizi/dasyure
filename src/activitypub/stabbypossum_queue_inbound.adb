@@ -1730,8 +1730,12 @@ separate (Stabbypossum_Queue)
                        Stabbypossum_S2S_HTTP.Actor_Request
                          (Config, User, Actor, Actor_Object);
                   begin
+                     --  Actor_Request stores what it fetched: the second
+                     --  write found the file there and failed, and every
+                     --  Follow from someone new waited for its retry.
                      if Actor_Status >= 200 and then Actor_Status <= 299
                        and then Stabbypossum_JSON.Kind (Actor_Object) = Stabbypossum_JSON.Object_Value
+                       and then not Stabbypossum_Storage.Object_Exists (Config, Actor)
                        and then not Stabbypossum_Storage.Add_Object
                          (Config, Actor, Actor_Object)
                      then
@@ -2073,7 +2077,14 @@ separate (Stabbypossum_Queue)
                                  then String_Field (Object, "quoteUrl")
                                  else String_Field (Object, "_misskey_quote"));
                            begin
+                              --  A quoted post already stored is not asked
+                              --  for again: the copy of this Create for the
+                              --  federated timeline stored it, and the next
+                              --  copy found the file there and failed, retry
+                              --  after retry, until it was given up.
                               if Quoted_ID'Length >= 8
+                                and then not Stabbypossum_Storage.Object_Exists
+                                  (Config, Quoted_ID)
                                 and then
                                   (Quoted_ID
                                      (Quoted_ID'First .. Quoted_ID'First + 7)
@@ -2091,8 +2102,10 @@ separate (Stabbypossum_Queue)
                                         (Config, User, Quoted_ID, Quoted_Post);
                                  begin
                                     if Status >= 200 and then Status <= 299 then
-                                       if not Stabbypossum_Storage.Add_Object
-                                         (Config, Quoted_ID, Quoted_Post)
+                                       if not Stabbypossum_Storage.Object_Exists
+                                         (Config, Quoted_ID)
+                                         and then not Stabbypossum_Storage.Add_Object
+                                           (Config, Quoted_ID, Quoted_Post)
                                        then
                                           return Transient_Error;
                                        end if;

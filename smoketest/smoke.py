@@ -375,6 +375,27 @@ def quotes(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     shown = quote.get("quoted_status") or {}
     if quote.get("state") != "accepted" or f"quoted {marker}" not in shown.get("content", ""):
         raise AssertionError(f"Home does not show the quoted post: {quote!r}")
+    # A second post quoting the same one finds it stored: it is taken at
+    # once, not refused by the store and retried until given up.
+    again = stub.note("alice", f"hi {name} quoting again {marker}", ident=f"{marker}-again")
+    again["quote"] = quoted["id"]
+    again["tag"] = [{"type": "Mention", "href": xeno.actor, "name": name}]
+    again["to"] = [PUBLIC, xeno.actor]
+    code, _ = stub.deliver("alice", xeno.inbox,
+                           stub.activity("alice", "Create", again, ident=f"{marker}-again-create",
+                                         to=[PUBLIC, xeno.actor]))
+    if code not in (200, 202):
+        raise AssertionError(f"second quoting note delivery: {code}")
+    deadline = time.monotonic() + 30
+    found = False
+    while time.monotonic() < deadline and not found:
+        status, home = xeno.api("GET", "/api/v1/timelines/home?limit=80", token)
+        found = any(f"quoting again {marker}" in item.get("content", "")
+                    for item in (home if status == 200 else []))
+        if not found:
+            time.sleep(0.5)
+    if not found:
+        raise AssertionError("a second post quoting a stored post never reached Home")
 
     status, mine = xeno.api("POST", "/api/v1/statuses", token,
                             urllib.parse.urlencode({"status": f"original {marker}", "visibility": "public"}))
