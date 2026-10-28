@@ -448,6 +448,10 @@ separate (Stabbypossum_Queue)
 
       Stabbypossum_JSON.Set_Field (Msg, "attributedTo", To_String (User.Actor));
       Msg := Stabbypossum_JSON.With_Field (Msg, "summary", Stabbypossum_JSON.Create (""));
+      Formatted_Content :=
+        To_Unbounded_String
+          (With_Group_Footer
+             (Config, To_String (Formatted_Content), To_String (Reply_Audience)));
       Stabbypossum_JSON.Set_Field (Msg, "content", To_String (Formatted_Content));
       Stabbypossum_JSON.Set_Field (Msg, "context", To_String (Context));
       Stabbypossum_JSON.Set_Field (Msg, "url", ID);

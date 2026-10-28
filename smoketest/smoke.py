@@ -1527,6 +1527,9 @@ def group_post(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     # comment, and refuses a post that has it with a 400.
     if "inReplyTo" in obj:
         raise AssertionError(f"a new post carries inReplyTo: {obj.get('inReplyTo')!r}")
+    # The text names the community already: no cc line on top.
+    if "<small>cc:" in obj.get("content", ""):
+        raise AssertionError(f"a post that mentions its community got a cc line: {obj.get('content')!r}")
     # Lemmy reads language as {identifier, name}; the bare "it" Mastodon
     # clients read made it refuse the whole post with a 400.
     if "language" in obj and not isinstance(obj["language"], dict):
@@ -1744,6 +1747,11 @@ def group_timeline(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     mentioned = {tag.get("href") for tag in obj.get("tag", []) if tag.get("type") == "Mention"}
     if forum not in mentioned:
         raise AssertionError(f"the reply does not mention the community: {obj.get('tag')!r}")
+    # The text names the community too, in a cc line at the end: a reply
+    # to it from software that drops the audience still mentions it.
+    footer = f'<p><small>cc: <span class="h-card"><a href="{forum}"'
+    if obj.get("content", "").count(footer) != 1:
+        raise AssertionError(f"the reply has no cc line for its community: {obj.get('content')!r}")
     status, _ = xeno.api("PUT", f"/api/v1/statuses/{answer['id']}", token,
                          urllib.parse.urlencode({"status": f"answer {rtag} edited"}))
     if status != 200:
@@ -1760,6 +1768,9 @@ def group_timeline(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
             if tag.get("type") == "Mention"}
     if not mentioned <= kept:
         raise AssertionError(f"the edit dropped the reply's mentions: {sorted(mentioned - kept)!r}")
+    edited = edits[-1]["activity"].get("object", {}).get("content", "")
+    if edited.count(footer) != 1:
+        raise AssertionError(f"the edit lost or doubled the cc line: {edited!r}")
 
     # The community hands the reply to its members with an Announce, as it
     # does every comment.  The reader's own message in a community stays in
@@ -1798,7 +1809,8 @@ def group_timeline(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
 def group_menu_post(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """The web UI's Group menu lists the groups the reader follows; a post
     sent with one chosen is that group's, as a titled public Page, with no
-    address in its text, whatever visibility was asked.  A group the reader
+    address in the text written but a cc line at its end, whatever
+    visibility was asked.  A group the reader
     does not follow is refused."""
     forum = stub.actor_id("forum")
     status, _, _ = http_json("GET", f"{xeno.base}/api/v1/stabbypossum/groups/followed",
@@ -1828,8 +1840,12 @@ def group_menu_post(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
             or forum not in obj.get("to", []) or PUBLIC not in obj.get("to", [])):
         raise AssertionError(f"not a public titled Page for the group: {obj.get('type')!r} {obj.get('name')!r} "
                              f"{obj.get('audience')!r} {obj.get('to')!r}")
-    if "@forum" in obj.get("content", ""):
-        raise AssertionError(f"the group's address is in the text: {obj.get('content')!r}")
+    # The text the reader wrote carries no address; the group is named
+    # once, in the cc line at the end.
+    footer = f'<p><small>cc: <span class="h-card"><a href="{forum}"'
+    content = obj.get("content", "")
+    if content.count(footer) != 1 or "@forum" in content.split(footer)[0]:
+        raise AssertionError(f"the group's address is not only in one cc line: {content!r}")
     body = urllib.parse.urlencode({"status": f"Nope {tag}", "stabbypossum_group": stub.actor_id("nogroup")})
     status, _ = xeno.api("POST", "/api/v1/statuses", token, body)
     if status != 422:

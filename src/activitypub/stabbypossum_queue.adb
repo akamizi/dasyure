@@ -1910,6 +1910,30 @@ package body Stabbypossum_Queue is
         and then String_Field (Cached, "id") = Href;
    end Is_Stored_Group;
 
+   --  A post in a group names the group in its text: the audience is a
+   --  field most software drops, and a reply from there that names no
+   --  one but the author left the group's thread.  The mention is a line
+   --  at the end, small; a text that already links the group gets none.
+   function With_Group_Footer
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      HTML   : String;
+      Group  : String) return String
+   is
+      Escaped : constant String := Stabbypossum_Markdown_Render.HTML_Escape (Group);
+   begin
+      if Group = ""
+        or else Ada.Strings.Fixed.Index (HTML, "href=""" & Escaped & """") > 0
+      then
+         return HTML;
+      end if;
+      return HTML
+        & "<p><small>cc: <span class=""h-card""><a href=""" & Escaped
+        & """ class=""u-url mention"">"
+        & Stabbypossum_Markdown_Render.HTML_Escape
+            (Stabbypossum_Counter_Delivery.Handle_Of (Config, Group))
+        & "</a></span></small></p>";
+   end With_Group_Footer;
+
    function Msg_Note
      (Config      : Stabbypossum_Server_Config.Server_Config;
       User        : Stabbypossum_Storage.User;
@@ -2200,7 +2224,11 @@ package body Stabbypossum_Queue is
       Result : Stabbypossum_JSON.Value := Object;
       Fresh : constant Stabbypossum_JSON.Value :=
         Msg_Note (Config, User, Content, "public", "", "", "", "");
-      Fresh_Content : constant String := String_Field (Fresh, "content");
+      --  The edit keeps the group the post is in, and its line.
+      Fresh_Content : constant String :=
+        With_Group_Footer
+          (Config, String_Field (Fresh, "content"),
+           String_Field (Object, "audience"));
 
       procedure Update_Content_Map is
          Map : Stabbypossum_JSON.Value := Object_Field (Result, "contentMap");
