@@ -109,6 +109,13 @@ package Stabbypossum_FS is
    function Scan_Immediate_Files_Under
      (Root    : String;
       Process : not null access procedure (Path : String)) return Boolean;
+   --  The names in Root as readdir gives them, without a stat each: for
+   --  folders whose entries are files by construction, such as a timeline
+   --  Maildir's, where reading thousands of names must not cost thousands
+   --  of NFS round trips.  False when the listing did not complete.
+   function Scan_Names_Under
+     (Root    : String;
+      Process : not null access procedure (Name : String)) return Boolean;
    --  Byte-preserving read for images and other non-text assets.  The
    --  returned String is an octet container; no decoding is performed.
    function Read_Raw_File_Under (Root, Path : String) return String;
@@ -229,6 +236,11 @@ package Stabbypossum_FS is
    function Durable_Delete_Storage_File_Under
      (Root, Path : String) return Boolean;
    function Durable_Rename_Under
+     (Root, Source, Target : String) return Boolean;
+   --  The same rename for ordinary storage, never replacing Target: a
+   --  timeline Maildir moves a copy from tmp/ into its state folder, or
+   --  from one state folder into another, by this one step.
+   function Durable_Rename_Storage_Under
      (Root, Source, Target : String) return Boolean;
    function Create_Path_Under (Root, Path : String) return Boolean;
    function Durable_Create_Path_Under

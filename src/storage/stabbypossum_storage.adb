@@ -35,7 +35,6 @@ with Stabbypossum_Purge_Helpers;
 with Stabbypossum_Queue_Worker_Helpers;
 with Stabbypossum_Remote_Policy_Rows;
 with Stabbypossum_Signing_Keystore;
-with Stabbypossum_Spool_Helpers;
 with Stabbypossum_String_Helpers;
 with Stabbypossum_Timeline_Helpers;
 with Stabbypossum_URL_Helpers;
@@ -6135,53 +6134,6 @@ package body Stabbypossum_Storage is
          return False;
    end Publish_Purge_Delete;
 
-   --  How old an entry is: the earlier of its post's date and the moment
-   --  it came into the timeline.  A post dated in the future does not make
-   --  an entry live longer; an old post fetched today goes as old.  The
-   --  days a user keeps posts are counted on our side from whichever came
-   --  first, held in tarpit or rate included.
-   function Entry_Reference_Time
-     (Entry_Key, Created_At : String;
-      Known                 : out Boolean) return Ada.Calendar.Time
-   is
-      Epoch : constant Ada.Calendar.Time :=
-        Ada.Calendar.Time_Of (1970, 1, 1, 0.0);
-      Metadata : constant Stabbypossum_Spool_Helpers.V2_Queue_ID_Metadata :=
-        Stabbypossum_Spool_Helpers.Parse_V2_Queue_ID (Entry_Key);
-      Entered : Ada.Calendar.Time := Epoch;
-      Posted  : Ada.Calendar.Time := Epoch;
-      Has_Entered, Has_Posted : Boolean := False;
-   begin
-      if Metadata.Valid then
-         Entered := Epoch
-           + Duration (Metadata.Timestamp_Us / 1_000_000)
-           + Duration (Metadata.Timestamp_Us mod 1_000_000) / 1_000_000.0;
-         Has_Entered := True;
-      end if;
-      if Created_At'Length >= 19 then
-         begin
-            declare
-               Stamp : String := Created_At (Created_At'First .. Created_At'First + 18);
-            begin
-               Stamp (Stamp'First + 10) := ' ';
-               Posted := Ada.Calendar.Formatting.Value (Stamp, Time_Zone => 0);
-               Has_Posted := True;
-            end;
-         exception
-            when others =>
-               Has_Posted := False;
-         end;
-      end if;
-      Known := Has_Entered or else Has_Posted;
-      if Has_Entered and then Has_Posted then
-         return (if Posted < Entered then Posted else Entered);
-      elsif Has_Posted then
-         return Posted;
-      else
-         return Entered;
-      end if;
-   end Entry_Reference_Time;
-
    procedure Purge_Local_Delivery_Target
      (Config   : Stabbypossum_Server_Config.Server_Config;
       Target   : Stabbypossum_Local_Delivery.Delivery_Target;
@@ -6215,26 +6167,17 @@ package body Stabbypossum_Storage is
             Required_Fields => "timeline,uid,object-id,retry");
       end Log_Failure;
 
-      --  Every entry the timeline holds, shown in its pages or not: what
-      --  is kept is what is stored, and the pages had dropped thousands
-      --  of entries the purge then never saw.
-      procedure Consider
-        (Object_ID, Entry_Key, Created_At : String; Live : Boolean)
-      is
+      --  An expired entry, as its name says: the earlier of its post's
+      --  date and its arrival is before the cutoff.
+      procedure Consider (Object_ID : String) is
          Is_Local : constant Boolean := Is_Config_Local_ID (Config, Object_ID);
-         Known    : Boolean;
-         Since    : Ada.Calendar.Time;
       begin
-         if not Live or else Object_ID = ""
-           or else (case Locality is
-                      when Purge_All_Objects => False,
-                      when Purge_Local_Only => not Is_Local,
-                      when Purge_Remote_Only => Is_Local)
+         if Object_ID /= ""
+           and then (case Locality is
+                       when Purge_All_Objects => True,
+                       when Purge_Local_Only => Is_Local,
+                       when Purge_Remote_Only => not Is_Local)
          then
-            return;
-         end if;
-         Since := Entry_Reference_Time (Entry_Key, Created_At, Known);
-         if Known and then Since < Cutoff then
             Expired.Include (Object_ID);
          end if;
       end Consider;
@@ -6246,7 +6189,8 @@ package body Stabbypossum_Storage is
       end if;
       Cutoff := Ada.Calendar.Clock - Duration (Days * 24 * 3600);
 
-      Stabbypossum_Local_Delivery.Scan_State (Target, Consider'Access, Scanned);
+      Stabbypossum_Local_Delivery.Scan_Expired
+        (Target, Cutoff, Consider'Access, Scanned);
       if not Scanned then
          --  What was read is still purged: an unreadable record does not
          --  keep the readable ones past their days.

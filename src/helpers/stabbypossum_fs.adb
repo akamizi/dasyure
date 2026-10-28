@@ -1020,6 +1020,26 @@ package body Stabbypossum_FS is
       end if;
    end Read_Kind;
 
+   function Scan_Names_Under
+     (Root    : String;
+      Process : not null access procedure (Name : String)) return Boolean
+   is
+   begin
+      if not Check_Path ("list-names", Root, Root) then
+         return False;
+      end if;
+      for Name of Read_Names (Root) loop
+         Process (Name);
+      end loop;
+      return True;
+   exception
+      when Error : others =>
+         Log_Retry
+           ("list-names-failed", Root, 1,
+            Ada.Exceptions.Exception_Name (Error));
+         return False;
+   end Scan_Names_Under;
+
    function Scan_Immediate_Subdirectories_Under
      (Root    : String;
       Process : not null access procedure (Path : String)) return Boolean
@@ -2649,6 +2669,43 @@ package body Stabbypossum_FS is
             Ada.Exceptions.Exception_Name (Error));
          return False;
    end Durable_Delete_Storage_File_Under;
+
+   function Durable_Rename_Storage_Under
+     (Root, Source, Target : String) return Boolean
+   is
+      Source_Parent : constant String :=
+        Ada.Directories.Containing_Directory (Source);
+      Target_Parent : constant String :=
+        Ada.Directories.Containing_Directory (Target);
+   begin
+      if not Check_Pair ("rename-storage-durable", Root, Source, Target)
+        or else not Check_Path ("rename-storage-durable-source-parent", Root,
+                                Source_Parent)
+        or else not Check_Path ("rename-storage-durable-target-parent", Root,
+                                Target_Parent)
+      then
+         return False;
+      end if;
+      --  Ada.Directories.Rename refuses an existing Target: a copy is
+      --  never replaced in place, only placed beside and the old removed.
+      Ada.Directories.Rename (Source, Target);
+      if not Sync_Native_Path (Target)
+        or else not Sync_Native_Path (Source_Parent)
+        or else
+          (Source_Parent /= Target_Parent
+           and then not Sync_Native_Path (Target_Parent))
+      then
+         Log_Retry ("rename-storage-durable-sync-failed", Target, 1, "fsync");
+         return False;
+      end if;
+      return True;
+   exception
+      when Error : others =>
+         Log_Retry
+           ("rename-storage-durable-failed", Source, 1,
+            Ada.Exceptions.Exception_Name (Error));
+         return False;
+   end Durable_Rename_Storage_Under;
 
    function Durable_Rename_Under
      (Root, Source, Target : String) return Boolean

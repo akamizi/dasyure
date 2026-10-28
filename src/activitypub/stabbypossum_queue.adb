@@ -6029,6 +6029,35 @@ package body Stabbypossum_Queue is
             Required_Fields => "uid,folder,retry");
       end Invalidate_Current;
    begin
+      --  A timeline still moving from the earlier store takes no job: they
+      --  wait here, in their order, until its Maildir is ready.
+      if Is_Local
+        and then Folder in Stabbypossum_Spool_Helpers.V2_Local
+      then
+         declare
+            use Stabbypossum_Spool_Helpers;
+            Target : constant Stabbypossum_Local_Delivery.Delivery_Target :=
+              (case Timeline is
+                  when V2_Local_Federated =>
+                    Stabbypossum_Local_Delivery.Federated_Target (Config),
+                  when V2_Local_Home =>
+                    Stabbypossum_Local_Delivery.User_Target
+                      (User, Stabbypossum_Local_Delivery.Home_Timeline),
+                  when V2_Local_Notifications =>
+                    Stabbypossum_Local_Delivery.User_Target
+                      (User, Stabbypossum_Local_Delivery.Notifications_Timeline),
+                  when V2_Local_Groups =>
+                    Stabbypossum_Local_Delivery.User_Target
+                      (User, Stabbypossum_Local_Delivery.Groups_Timeline),
+                  when V2_Local_Authored =>
+                    Stabbypossum_Local_Delivery.User_Target
+                      (User, Stabbypossum_Local_Delivery.Authored_Timeline));
+         begin
+            if not Stabbypossum_Local_Delivery.Ready (Target) then
+               return 0;
+            end if;
+         end;
+      end if;
       --  The queue is opened from the disk on every pass; nothing of it
       --  is kept between passes.
       declare

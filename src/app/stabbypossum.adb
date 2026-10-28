@@ -26,6 +26,7 @@ with Stabbypossum_Stats;
 with Stabbypossum_Durable_Spool.V2;
 with Stabbypossum_Emoji_Content;
 with Stabbypossum_FS;
+with Stabbypossum_Local_Delivery;
 with Stabbypossum_HTTP;
 with Stabbypossum_Log;
 with Stabbypossum_Misc_Format_Helpers;
@@ -443,6 +444,12 @@ procedure Stabbypossum is
          entry Start;
       end Local_Worker;
 
+      --  Moves each timeline from the earlier store into its Maildir, one
+      --  at a time, the newest posts first; doc/timeline-maildir.md.
+      task Migration_Worker is
+         entry Start;
+      end Migration_Worker;
+
       procedure Run_Work_Folder
         (Folder  : Stabbypossum_Spool_Helpers.V2_Worker_Folder;
          Context : String)
@@ -556,6 +563,69 @@ procedure Stabbypossum is
          Run_Work_Folder (Stabbypossum_Spool_Helpers.V2_Local, "spool.local");
       end Local_Worker;
 
+      task body Migration_Worker is
+         User_Root : constant String :=
+           Ada.Directories.Compose
+             (Ada.Strings.Unbounded.To_String (Config.Basedir), "user");
+         Pending : Boolean := True;
+
+         procedure Migrate (Target : Stabbypossum_Local_Delivery.Delivery_Target) is
+            Copies   : Natural;
+            Complete : Boolean;
+         begin
+            Stabbypossum_Local_Delivery.Migrate (Target, Copies, Complete);
+            Pending := Pending or else not Complete;
+         end Migrate;
+
+         procedure Migrate_User (Path : String) is
+            User : Stabbypossum_Storage.User;
+         begin
+            if Stabbypossum_Storage.Open_User
+              (Config, Ada.Directories.Simple_Name (Path), User)
+            then
+               Migrate (Stabbypossum_Local_Delivery.User_Target
+                          (User, Stabbypossum_Local_Delivery.Home_Timeline));
+               Migrate (Stabbypossum_Local_Delivery.User_Target
+                          (User, Stabbypossum_Local_Delivery.Notifications_Timeline));
+               Migrate (Stabbypossum_Local_Delivery.User_Target
+                          (User, Stabbypossum_Local_Delivery.Groups_Timeline));
+               Migrate (Stabbypossum_Local_Delivery.User_Target
+                          (User, Stabbypossum_Local_Delivery.Authored_Timeline));
+            end if;
+         end Migrate_User;
+      begin
+         accept Start;
+         while Pending loop
+            begin
+               Pending := False;
+               Migrate (Stabbypossum_Local_Delivery.Federated_Target (Config));
+               if not Stabbypossum_FS.Scan_Immediate_Subdirectories_Under
+                 (User_Root, Migrate_User'Access)
+               then
+                  Pending := True;
+               end if;
+            exception
+               when Error : others =>
+                  Pending := True;
+                  Stabbypossum_Log.Error_XULF
+                    (Context => "local.delivery.migration",
+                     Event   => "pass-failed",
+                     Reason  => "exception",
+                     File    => "src/app/stabbypossum.adb",
+                     Line    => 1,
+                     Site    => "xulf-c2f84a6e-9d13-4b57-8e0a-5f3b7d1c9a24",
+                     Extra   =>
+                       Stabbypossum_Log.Field
+                         ("exception", Ada.Exceptions.Exception_Name (Error))
+                       & Stabbypossum_Log.Field ("retry", "true"),
+                     Required_Fields => "exception,retry");
+            end;
+            if Pending then
+               delay 60.0;
+            end if;
+         end loop;
+      end Migration_Worker;
+
 
    begin
       Stabbypossum_Log.Initialize (Config.Debug);
@@ -584,6 +654,7 @@ procedure Stabbypossum is
               & Stabbypossum_Log.Field ("retry", "true"));
       end if;
 
+      Migration_Worker.Start;
       Ready_Worker.Start;
       Egress_Worker.Start;
       Local_Worker.Start;

@@ -1,3 +1,4 @@
+with Ada.Calendar;
 with Ada.Strings.Unbounded;
 
 with Stabbypossum_JSON;
@@ -43,7 +44,6 @@ package Stabbypossum_Local_Delivery is
    type Delivery_Target is private;
    type Timeline_Mutation is private;
    type Timeline_Cursor is private;
-   type Journal_Cursor is private;
 
    Max_Window_Items : constant Positive :=
      Stabbypossum_Local_Delivery_Helpers.Max_Window_Items;
@@ -72,22 +72,6 @@ package Stabbypossum_Local_Delivery is
       Timeline_Corrupt,
       Timeline_IO_Error);
 
-   type Read_Status is
-     (Page_Read,
-      Page_Not_Found,
-      Read_Invalid_Target,
-      Read_Invalid_Page_ID,
-      Read_Corrupt,
-      Read_IO_Error);
-
-   type Validation_Status is
-     (Timeline_Valid,
-      Timeline_Empty,
-      Validation_Invalid_Target,
-      Validation_Corrupt,
-      Validation_IO_Error,
-      Validation_Bound_Exceeded);
-
    type Cursor_Status is
      (Cursor_Ready,
       Cursor_Invalid_Target,
@@ -111,23 +95,6 @@ package Stabbypossum_Local_Delivery is
       Clear_Invalid_Target,
       Clear_Corrupt,
       Clear_IO_Error);
-
-   type Recovery_Status is
-     (Recovery_Ready,
-      Recovery_Empty,
-      Recovery_Invalid_Target,
-      Recovery_Corrupt,
-      Recovery_IO_Error,
-      Recovery_Bound_Exceeded);
-
-   type Journal_Replay_Status is
-     (Journal_Replayed,
-      Journal_Empty,
-      Journal_Invalid_Target,
-      Journal_Invalid_Cursor,
-      Journal_Invalid_Limit,
-      Journal_Replay_Corrupt,
-      Journal_Replay_IO_Error);
 
    type Journal_Recovery_Status is
      (Journal_Recovery_Ready,
@@ -206,23 +173,6 @@ package Stabbypossum_Local_Delivery is
       Mutation : Timeline_Mutation;
       Status   : out Apply_Status);
 
-   --  Finish at most one already durable target intent. This is also used by
-   --  background migration, whose direct Apply has no spool parent to replay.
-   procedure Resume_Pending
-     (Target : Delivery_Target;
-      Status : out Apply_Status);
-
-   procedure Read_Head
-     (Target : Delivery_Target;
-      Page   : out Stabbypossum_JSON.Value;
-      Status : out Read_Status);
-
-   procedure Read_Page
-     (Target  : Delivery_Target;
-      Page_ID : String;
-      Page    : out Stabbypossum_JSON.Value;
-      Status  : out Read_Status);
-
    --  Cursors are opaque domain values.  The wire representation is signed
    --  with HMAC-SHA256 before its bounded JSON payload is parsed and is bound
    --  to the exact owner/timeline target.  Callers obtain Secret from the
@@ -243,9 +193,9 @@ package Stabbypossum_Local_Delivery is
       Wire   : out Ada.Strings.Unbounded.Unbounded_String;
       Status : out Cursor_Status);
 
-   --  Return consumer-ready projections only.  Tombstones and notifications
-   --  at or below the durable clear watermark are omitted.  The read is
-   --  bounded to the minimum page count for Limit plus one adjacent page.
+   --  Return consumer-ready projections only, newest first.  Tombstones and
+   --  cleared notifications are omitted; only the files returned are
+   --  opened.
    procedure Read_Window
      (Target      : Delivery_Target;
       Cursor      : Timeline_Cursor;
@@ -257,8 +207,7 @@ package Stabbypossum_Local_Delivery is
       Generation  : out Natural;
       Status      : out Window_Status);
 
-   --  Notification clearing advances one durable watermark through the same
-   --  per-root mutation gate.  It never rewrites or removes timeline pages.
+   --  Clearing renames the notifications from new/ into cur/.
    procedure Clear_Notifications
      (Target : Delivery_Target;
       Status : out Notification_Clear_Status);
@@ -272,39 +221,35 @@ package Stabbypossum_Local_Delivery is
       Identity        : out Ada.Strings.Unbounded.Unbounded_String;
       Status          : out Window_Status);
 
-   --  Reapply one bounded chronological window from the immutable durable
-   --  mutation journal through the ordinary Apply path.  This is the replay
-   --  primitive used to rebuild missing materialized pages; a restart may
-   --  safely begin again at First_Journal_Cursor because Apply is idempotent.
-   function First_Journal_Cursor
-     (Target : Delivery_Target) return Journal_Cursor;
-
-   procedure Replay_Journal
-     (Target      : Delivery_Target;
-      Cursor      : Journal_Cursor;
-      Limit       : Positive;
-      Next_Cursor : out Journal_Cursor;
-      Has_More    : out Boolean;
-      Processed   : out Natural;
-      Status      : out Journal_Replay_Status);
-
-   --  Validate the complete immutable journal and reconstruct the disposable
-   --  per-target entry-key map.  Startup must call this before publishers or
-   --  delete producers are enabled.
+   --  Ready once the timeline's Maildir can be used: a timeline moving from
+   --  the earlier store is not, until its migration has finished.  Record
+   --  Count is 0; Journal_Recovery_IO_Error means "not yet, try again".
    procedure Recover_Journal
      (Target       : Delivery_Target;
       Record_Count : out Natural;
       Status       : out Journal_Recovery_Status);
 
-   --  Every entry the target holds, shown in its pages or not, one Process
-   --  call each: its object, its entry key -- when it came into the
-   --  timeline -- whether it is live, and its post's created_at, "" when
-   --  it has none.  Complete is False when the journal could not be
-   --  recovered or a record could not be read.
-   procedure Scan_State
+   --  The objects of every live entry whose earlier date, its post's or
+   --  its arrival here, is before Cutoff; names are read, and only the
+   --  expired copies opened.  Tombstones older than a week are removed.
+   --  Complete is False when the timeline could not be read whole.
+   procedure Scan_Expired
      (Target   : Delivery_Target;
-      Process  : not null access procedure
-        (Object_ID, Entry_Key, Created_At : String; Live : Boolean);
+      Cutoff   : Ada.Calendar.Time;
+      Process  : not null access procedure (Object_ID : String);
+      Complete : out Boolean);
+
+   --  False while the timeline migrates from the earlier store: its local
+   --  jobs wait in the spool, in their order.
+   function Ready (Target : Delivery_Target) return Boolean;
+
+   --  Copy a timeline from the earlier store (journal, state, pages) into
+   --  its Maildir, newest first; doc/timeline-maildir.md.  The earlier
+   --  files are read and never changed.  A migration cut short goes on
+   --  where it stopped.  Complete is False when it has to be run again.
+   procedure Migrate
+     (Target   : Delivery_Target;
+      Copies   : out Natural;
       Complete : out Boolean);
 
    --  Resolve the stable entry key without scanning timeline pages.  Entry_ID
@@ -378,33 +323,12 @@ package Stabbypossum_Local_Delivery is
       Live      : out Boolean;
       Status    : out Entry_Key_Lookup_Status);
 
-   --  O(1) live projection count derived from the durable target journal.
-   --  Recover_Journal reconstructs it at startup; publication updates it
-   --  idempotently before materialization, so GET never scans page chains.
+   --  The live entries, counted from the names in the timeline.
    procedure Live_Count
      (Target : Delivery_Target;
       Count  : out Natural;
       Status : out Live_Count_Status);
 
-   --  Full, bounded, read-only audit of the chain rooted at head.json.
-   --  This procedure never repairs, compacts or republishes a page.
-   procedure Validate_Timeline
-     (Target      : Delivery_Target;
-      Page_Count  : out Natural;
-      Entry_Count : out Natural;
-      Status      : out Validation_Status);
-
-   --  Startup recovery is serialized with timeline mutation.  It validates
-   --  the complete reachable chain and classifies every immediate file in
-   --  the root/pages namespaces.  Only recognized .tmp artifacts and an
-   --  archive byte-identical to the current head are removed; ambiguous
-   --  unreferenced pages fail closed.
-   procedure Recover_Timeline
-     (Target            : Delivery_Target;
-      Page_Count        : out Natural;
-      Entry_Count       : out Natural;
-      Artifacts_Removed : out Natural;
-      Status            : out Recovery_Status);
 
 private
    subtype Text is Ada.Strings.Unbounded.Unbounded_String;
@@ -443,10 +367,4 @@ private
       Valid           : Boolean := False;
    end record;
 
-   type Journal_Cursor is record
-      Target_Timeline : Timeline_Kind := Federated_Timeline;
-      Target_Owner    : Text;
-      After_Record    : Text;
-      Valid           : Boolean := False;
-   end record;
 end Stabbypossum_Local_Delivery;

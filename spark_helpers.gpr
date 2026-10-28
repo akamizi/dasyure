@@ -12,7 +12,6 @@ project Spark_Helpers is
       "stabbypossum_requested_content_helpers.adb",
       "stabbypossum_local_delivery_emission_helpers.ads",
       "stabbypossum_local_delivery_emission_helpers.adb",
-      "stabbypossum_local_delivery_state_helpers.adb",
       "stabbypossum_url_helpers.ads",
       "stabbypossum_url_helpers.adb",
       "stabbypossum_webfinger_alias_helpers.ads",

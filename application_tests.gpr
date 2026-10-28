@@ -16,12 +16,9 @@ project Application_Tests extends "stabbypossum.gpr" is
       "stabbypossum_spool_v2_envelope_selftest.adb",
       "stabbypossum_spool_v2_envelope_boundary_selftest.adb",
       "stabbypossum_local_delivery_publisher_selftest.adb",
-      "stabbypossum_local_delivery_phase_three_selftest.adb",
-      "stabbypossum_local_delivery_window_selftest.adb",
       "stabbypossum_spool_v2_phase_five_selftest.adb",
       "stabbypossum_spool_v2_remote_defer_selftest.adb",
       "stabbypossum_spool_v2_heal_selftest.adb",
-      "stabbypossum_local_delivery_state_selftest.adb",
       "stabbypossum_email_delivery_selftest.adb",
       "stabbypossum_native_config_selftest.adb",
       "stabbypossum_rsa_verification_selftest.adb",
@@ -39,7 +36,6 @@ project Application_Tests extends "stabbypossum.gpr" is
       "stabbypossum_instance_reputation_selftest.adb",
       "stabbypossum_instance_sweep_selftest.adb",
       "stabbypossum_dead_instances_selftest.adb",
-      "stabbypossum_counter_drop_selftest.adb",
       "stabbypossum_purge_skeleton_selftest.adb",
       "stabbypossum_keystore_contention_selftest.adb",
       "stabbypossum_purge_helpers_selftest.adb",
@@ -49,7 +45,8 @@ project Application_Tests extends "stabbypossum.gpr" is
        "stabbypossum_fetch_pool_selftest.adb",
        "stabbypossum_spool_admission_selftest.adb",
        "stabbypossum_timeline_purge_selftest.adb",
-       "stabbypossum_spool_turn_selftest.adb");
+       "stabbypossum_spool_turn_selftest.adb",
+       "stabbypossum_maildir_selftest.adb");
    package Compiler is
       for Default_Switches ("Ada") use
         ("-gnat2022", "-gnata", "-gnatVa", "-g", "-O2");
