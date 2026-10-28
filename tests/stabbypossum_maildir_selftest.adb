@@ -520,6 +520,17 @@ begin
              "the cleared one in cur/, the other in new/");
       Check (Ada.Directories.Exists (Dir & "/local-delivery-state-v1/home/entries"),
              "the earlier store is left as it was");
+      --  A timeline whose earlier store holds nothing is ready after its
+      --  migration all the same.
+      declare
+         Authored : constant Delivery_Target := User_Target (Carol, Authored_Timeline);
+      begin
+         Ada.Directories.Create_Path (Dir & "/local-delivery-state-v1/authored");
+         Check (not Ready (Authored), "an empty earlier store waits too");
+         Migrate (Authored, Copied, Complete);
+         Check (Complete and then Copied = 0 and then Ready (Authored),
+                "and is ready once migrated, with nothing to copy");
+      end;
    end;
 
    if Failures = 0 then

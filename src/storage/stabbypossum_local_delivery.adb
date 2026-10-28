@@ -2035,6 +2035,12 @@ package body Stabbypossum_Local_Delivery is
 
       if Failed then
          Log_Migration (Target, "stopped", "copies-not-written", Copies, True);
+      --  The Maildir exists even with nothing in it: an earlier store with
+      --  no Maildir beside it is one not yet migrated.
+      elsif not Stabbypossum_FS.Durable_Create_Storage_Path_Under
+        (Root, Maildir_Root (Target))
+      then
+         Log_Migration (Target, "stopped", "maildir-not-created", Copies, True);
       elsif not Marker_Removed then
          Log_Migration (Target, "stopped", "marker-not-removed", Copies, True);
       else
