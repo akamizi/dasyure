@@ -29,7 +29,7 @@ Also, it is fun.
 
 ## Current Status
 
-Current version: `Stabbypossum/1.2.0+higonokami`.
+Current version: `Stabbypossum/1.2.0+nakiri`.
 
 Stabbypossum runs live instances and is the software behind the author's own.
 

@@ -6002,6 +6002,8 @@ package body Stabbypossum_Queue is
       use type Stabbypossum_Spool_Helpers.Completion_Disposition;
       Queue : Stabbypossum_Durable_Spool.V2.Queue_Handle;
       Count : Natural := 0;
+      Partition_Turn : constant := 16;
+      Taken : Natural := 0;
       Retry_Max : constant Natural :=
         Stabbypossum_Queue_Worker_Helpers.Effective_Output_Retry_Max
           (Config.Queue_Retry_Max);
@@ -6063,6 +6065,17 @@ package body Stabbypossum_Queue is
       Stages :
       for Stage in Folder .. Folder loop
          loop
+            --  One worker walks every partition of its folder: a turn
+            --  takes a few jobs from each, not all of one.  Draining one
+            --  first, four thousand purge deletes in one Home held every
+            --  other timeline of the instance for hours.  What is left
+            --  waits for the next pass, in its order, and the worker does
+            --  not sleep on it: a turn of dispatches alone counts none.
+            if Taken = Partition_Turn then
+               Count := Count + 1;
+               exit Stages;
+            end if;
+            Taken := Taken + 1;
             declare
                Claim_Status : Stabbypossum_Durable_Spool.V2.Business_Claim_Status;
                Job : Stabbypossum_Durable_Spool.V2.Claimed_Job;
