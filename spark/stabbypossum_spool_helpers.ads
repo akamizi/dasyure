@@ -176,13 +176,16 @@ is
       V2_Tarpit_Revalidate,
       V2_Tarpit_Elapsed,
       --  The sender has a maximum.  validation queues the payload in
-      --  rate; rate lets it go to ready when the window has room, gives
-      --  it a later hour when it has not, and stops it in terminal when
-      --  the maximum has become 0 while it waited.
+      --  rate as it arrives; rate counts it when the window has room and
+      --  lets it go -- to ready, or to tarpit when it has a latency
+      --  still to wait out, Rate_Counted -- gives it a later hour when
+      --  the window has none, and stops it in terminal when it has
+      --  waited past its expiry or the maximum has become 0.
       V2_Validate_Rate,
       V2_Rate_Released,
       V2_Rate_Wait,
       V2_Rate_Refused,
+      V2_Rate_Counted,
       --  The four timed folders each have one promotion, and it is the
       --  whole of what their job does: the clock, and nothing else.
       V2_Schedule_Due,

@@ -1239,6 +1239,39 @@ def remote_policy(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     if spool_files_with(xeno, "rate", f"{tag}-1"):
         raise AssertionError("the first message of a one-a-day sender is still in rate")
 
+    # The maximum first, the latency after: a sender with both is counted
+    # in rate as its message arrives, and the message then waits out its
+    # latency in tarpit, marked as counted.  One whose window is already
+    # full waits in rate, not for the length of its latency in tarpit.
+    stub.add_actor("patient")
+    stub.add_actor("crowded")
+    patient = stub.actor_id("patient")
+    crowded = stub.actor_id("crowded")
+    policy_row(xeno, patient, {"reason": "Spam", "latency": 3600, "maximum": 5, "period": "day"})
+    policy_row(xeno, crowded, {"reason": "Spam", "latency": 3600, "maximum": 1, "period": "day"})
+    full = xeno.data / "policy-count"
+    full.mkdir(parents=True, exist_ok=True)
+    (full / hashlib.md5(f"user {UID} {crowded}".encode()).hexdigest()).write_text(f"{int(time.time())}\n")
+    ptag = f"patient-{time.time_ns()}"
+    ctag = f"crowded-{time.time_ns()}"
+    for name, mark in (("patient", ptag), ("crowded", ctag)):
+        code, _ = stub.deliver(name, inbox, direct(name, f"{name} {mark}", mark))
+        if code not in (200, 202):
+            raise AssertionError(f"{name} delivery: {code}")
+    deadline = time.monotonic() + 30
+    held = []
+    while time.monotonic() < deadline and not held:
+        held = [f for f in spool_files_with(xeno, "tarpit", ptag)
+                if '"counted":true' in f.read_text().replace(" ", "")]
+        time.sleep(0.5)
+    if not held:
+        raise AssertionError("a counted message does not wait out its latency in tarpit, marked")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not spool_files_with(xeno, "rate", ctag):
+        time.sleep(0.5)
+    if not spool_files_with(xeno, "rate", ctag) or spool_files_with(xeno, "tarpit", ctag):
+        raise AssertionError("a message whose window is full did not wait in rate before its latency")
+
     btag = f"blocked-{time.time_ns()}"
     code, _ = stub.deliver("blocked", inbox, direct("blocked", f"stopped {btag}", btag))
     if code not in (200, 202):

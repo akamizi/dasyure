@@ -4,6 +4,7 @@ with Ada.Exceptions;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 
 with Stabbypossum_FS;
+with Stabbypossum_JSON;
 with Stabbypossum_FS_Helpers;
 with Stabbypossum_Log;
 with Stabbypossum_Spool_Helpers;
@@ -478,6 +479,61 @@ package body Stabbypossum_Sanitizer_Session is
                               | Stabbypossum_Remote_Policy.Queue_For_Rate =>
                               Reason :=
                                 Stabbypossum_Spool_Helpers.V2_Rate_Released;
+                              --  Counted, its latency not over yet: it
+                              --  waits that out in tarpit, marked, so
+                              --  validation lets it pass then without
+                              --  counting it a second time.
+                              if Verdict.Until_Us > Long_Long_Integer (Now_Us) then
+                                 declare
+                                    Data    : Stabbypossum_JSON.Value :=
+                                      Stabbypossum_Spool_Envelope.V2.Data (Envelope);
+                                    Payload : Unbounded_String;
+                                    Encoded : Stabbypossum_Spool_Envelope.V2.Envelope_Status;
+                                    Marked  : IO.Transition_Status;
+                                 begin
+                                    Stabbypossum_Remote_Policy_Gate.Mark_Counted (Data);
+                                    Stabbypossum_Spool_Envelope.V2.Encode_Canonical
+                                      (State                 => Stabbypossum_Spool_Helpers.V2_Tarpit,
+                                       Queue_ID              => IO.Queue_ID (Job),
+                                       Logical_ID            => Stabbypossum_Spool_Envelope.V2.Logical_ID (Envelope),
+                                       Scope                 => Stabbypossum_Spool_Envelope.V2.Scope (Envelope),
+                                       Kind                  => Stabbypossum_Spool_Envelope.V2.Kind (Envelope),
+                                       UID                   => Stabbypossum_Spool_Envelope.V2.UID (Envelope),
+                                       Source                => Stabbypossum_Spool_Envelope.V2.Source (Envelope),
+                                       Verified_Key_ID       => Stabbypossum_Spool_Envelope.V2.Verified_Key_ID (Envelope),
+                                       Created_Us            => Stabbypossum_Spool_Envelope.V2.Created_Us (Envelope),
+                                       Due_Us                => Stabbypossum_Spool_Envelope.V2.Due_Us (Envelope),
+                                       Retry_Count           => Stabbypossum_Spool_Envelope.V2.Retry_Count (Envelope),
+                                       Sanitization_Attempts => Stabbypossum_Spool_Envelope.V2.Sanitization_Attempts (Envelope),
+                                       Last_Result           => Stabbypossum_Spool_Envelope.V2.Last_Result (Envelope),
+                                       Data                  => Data,
+                                       Payload               => Payload,
+                                       Status                => Encoded);
+                                    Marked := IO.Transition_Invalid;
+                                    if Encoded = Stabbypossum_Spool_Envelope.V2.Envelope_OK then
+                                       IO.Replace_Claimed
+                                         (Partition, Job, To_String (Payload), Marked);
+                                    end if;
+                                    if Marked /= IO.Transition_Succeeded then
+                                       --  It still waits its latency;
+                                       --  unmarked, validation sends it
+                                       --  to rate once more after.
+                                       Stabbypossum_Log.Error_XULF
+                                         (Context => "spool.rate",
+                                          Event   => "mark-not-written",
+                                          Reason  => IO.Transition_Status'Image (Marked),
+                                          File    => "src/storage/stabbypossum_sanitizer_session.adb",
+                                          Line    => 2,
+                                          Site    => "xulf-4f8a2c63-1d97-4e5b-b0a3-6c2e9d7f1a58",
+                                          Extra   =>
+                                            Stabbypossum_Log.Field ("queue-id", IO.Queue_ID (Job))
+                                            & Stabbypossum_Log.Field ("retry", "true"),
+                                          Required_Fields => "queue-id,retry");
+                                    end if;
+                                 end;
+                                 Reason := Stabbypossum_Spool_Helpers.V2_Rate_Counted;
+                                 Due := IO.V2_Timestamp (Verdict.Until_Us);
+                              end if;
                            when Stabbypossum_Remote_Policy.Hold =>
                               Reason :=
                                 Stabbypossum_Spool_Helpers.V2_Rate_Wait;

@@ -380,34 +380,64 @@ package body Stabbypossum_Spool_Validator is
 
          --  The verdict is written into the payload only when the
          --  payload is canonical.  Re-encoding a raw one as canonical
-         --  would throw away the body ingress still has to clean.
+         --  would throw away the body ingress still has to clean.  Only
+         --  an input carries the verdict -- the other kinds have no such
+         --  field -- and any kind going to rate carries the hour it came
+         --  there: past its expiry in rate it goes to terminal.
          if Status = Envelope.Envelope_OK and then not Raw_Form then
-            Stabbypossum_JSON.Set_Field (Data_Copy, "validation", Verdict);
-            Envelope.Encode_Canonical
-              (State                 => (if Rejected then Stabbypossum_Spool_Helpers.V2_Terminal
-                                         else Stabbypossum_Spool_Helpers.V2_Ready),
-               Queue_ID              => IO.Queue_ID (Job),
-               Logical_ID            => Envelope.Logical_ID (Decoded),
-               Scope                 => Envelope.Scope (Decoded),
-               Kind                  => Envelope.Kind (Decoded),
-               UID                   => Envelope.UID (Decoded),
-               Source                => Envelope.Source (Decoded),
-               Verified_Key_ID       => Envelope.Verified_Key_ID (Decoded),
-               Created_Us            => Envelope.Created_Us (Decoded),
-               Due_Us                => Envelope.Due_Us (Decoded),
-               Retry_Count           => Envelope.Retry_Count (Decoded),
-               Sanitization_Attempts => Envelope.Sanitization_Attempts (Decoded),
-               Last_Result           => Envelope.Last_Result (Decoded),
-               Data                  => Data_Copy,
-               Payload               => Payload,
-               Status                => Encoded);
-            if Encoded = Envelope.Envelope_OK then
-               IO.Replace_Claimed (Partition, Job, To_String (Payload), Move);
-               if Move /= IO.Transition_Succeeded then
-                  --  The verdict is informational; the job still moves on.
-                  Log (False, "verdict-not-recorded", Common);
+            declare
+               Input : constant Boolean :=
+                 Envelope.Kind (Decoded) = Stabbypossum_Spool_Envelope_Helpers.Input_Job;
+               To_Rate : constant Boolean :=
+                 not Rejected
+                 and then Policy.Action = Stabbypossum_Remote_Policy.Queue_For_Rate;
+            begin
+               if Input then
+                  Stabbypossum_JSON.Set_Field (Data_Copy, "validation", Verdict);
                end if;
-            end if;
+               if To_Rate then
+                  Stabbypossum_Remote_Policy_Gate.Mark_Rate_Since
+                    (Data_Copy, Long_Long_Integer (Now_Us));
+               end if;
+               if Input or else To_Rate then
+                  Envelope.Encode_Canonical
+                    (State                 => (if Rejected then Stabbypossum_Spool_Helpers.V2_Terminal
+                                               else Stabbypossum_Spool_Helpers.V2_Ready),
+                     Queue_ID              => IO.Queue_ID (Job),
+                     Logical_ID            => Envelope.Logical_ID (Decoded),
+                     Scope                 => Envelope.Scope (Decoded),
+                     Kind                  => Envelope.Kind (Decoded),
+                     UID                   => Envelope.UID (Decoded),
+                     Source                => Envelope.Source (Decoded),
+                     Verified_Key_ID       => Envelope.Verified_Key_ID (Decoded),
+                     Created_Us            => Envelope.Created_Us (Decoded),
+                     Due_Us                => Envelope.Due_Us (Decoded),
+                     Retry_Count           => Envelope.Retry_Count (Decoded),
+                     Sanitization_Attempts => Envelope.Sanitization_Attempts (Decoded),
+                     Last_Result           => Envelope.Last_Result (Decoded),
+                     Data                  => Data_Copy,
+                     Payload               => Payload,
+                     Status                => Encoded);
+                  if Encoded = Envelope.Envelope_OK then
+                     IO.Replace_Claimed (Partition, Job, To_String (Payload), Move);
+                  end if;
+                  if Encoded /= Envelope.Envelope_OK
+                    or else Move /= IO.Transition_Succeeded
+                  then
+                     --  The verdict is informational, and without the hour
+                     --  rate reckons the expiry from the end of the
+                     --  latency, as it did before: the job still moves on.
+                     Log (False, "verdict-not-recorded",
+                          Common
+                          & Stabbypossum_Log.Field
+                            ("encoded", Envelope.Envelope_Status'Image (Encoded))
+                          & Stabbypossum_Log.Field
+                            ("moved",
+                             (if Encoded = Envelope.Envelope_OK
+                              then IO.Transition_Status'Image (Move) else "n/a")));
+                  end if;
+               end if;
+            end;
          end if;
 
          --  delta(validation, sigma), four cases:

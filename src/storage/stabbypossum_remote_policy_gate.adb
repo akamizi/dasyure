@@ -16,6 +16,7 @@ package body Stabbypossum_Remote_Policy_Gate is
 
    use Ada.Strings.Unbounded;
    use Stabbypossum_JSON;
+   use type Stabbypossum_JSON.Value_Kind;
    use Stabbypossum_Remote_Policy;
    use type Stabbypossum_Spool_Envelope_Helpers.Job_Kind;
    use type Stabbypossum_Spool_Envelope_Helpers.Envelope_Source;
@@ -197,6 +198,46 @@ package body Stabbypossum_Remote_Policy_Gate is
          Required_Fields => "stage,applied,retry");
    end Log_Gate_Failure;
 
+   function Rate_Mark (Data : Value) return Value is
+     (Object_Field (Data, "rate"));
+
+   function Rate_Counted (Data : Value) return Boolean is
+     (Boolean_Field (Rate_Mark (Data), "counted"));
+
+   --  0 when the payload carries no mark.
+   function Rate_Since_Us (Data : Value) return Long_Long_Integer is
+      Text : constant String := String_Field (Rate_Mark (Data), "since_us");
+   begin
+      return (if Text = "" then 0 else Long_Long_Integer'Value (Text));
+   exception
+      when Constraint_Error =>
+         return 0;
+   end Rate_Since_Us;
+
+   procedure Set_Mark (Data : in out Value; Name : String; Field : Value) is
+      Mark : Value :=
+        (if Kind (Rate_Mark (Data)) = Object_Value then Rate_Mark (Data)
+         else Create_Object);
+   begin
+      Set_Field (Mark, Name, Field);
+      Set_Field (Data, "rate", Mark);
+   end Set_Mark;
+
+   procedure Mark_Rate_Since (Data : in out Value; Now_Us : Long_Long_Integer) is
+   begin
+      if Rate_Since_Us (Data) = 0 then
+         Set_Mark
+           (Data, "since_us",
+            Create (Ada.Strings.Fixed.Trim
+                      (Long_Long_Integer'Image (Now_Us), Ada.Strings.Both)));
+      end if;
+   end Mark_Rate_Since;
+
+   procedure Mark_Counted (Data : in out Value) is
+   begin
+      Set_Mark (Data, "counted", Create (True));
+   end Mark_Counted;
+
    function At_Validation
      (Config     : Stabbypossum_Server_Config.Server_Config;
       Kind       : Stabbypossum_Spool_Envelope_Helpers.Job_Kind;
@@ -212,7 +253,7 @@ package body Stabbypossum_Remote_Policy_Gate is
         Who (Config, Kind, Source, UID, Key_ID, Data);
       Rule   : constant Limit := Combined (Item);
       Action : constant Gate_Action :=
-        At_Validation (Rule, Is_Social (Data), Waited);
+        At_Validation (Rule, Is_Social (Data), Waited, Rate_Counted (Data));
    begin
       return (Action   => Action,
               Until_Us => Created_Us + Long_Long_Integer (Rule.Latency) * Micro);
@@ -343,10 +384,18 @@ package body Stabbypossum_Remote_Policy_Gate is
    is
       Base   : constant String := To_String (Config.Basedir);
       Now    : constant Natural := Seconds (Now_Us);
-      Waited : constant Natural := Seconds (Now_Us - Created_Us);
       Item   : constant Party :=
         Who (Config, Kind, Source, UID, Key_ID, Data);
       Rule   : constant Limit := Combined (Item);
+      --  When it came to rate: the mark validation left, or for a payload
+      --  from before the mark, the end of its latency, which it waited
+      --  out before rate saw it.
+      Since_Us : constant Long_Long_Integer :=
+        (if Rate_Since_Us (Data) > 0 then Rate_Since_Us (Data)
+         else Created_Us + Long_Long_Integer (Rule.Latency) * Micro);
+      In_Rate : constant Natural := Seconds (Now_Us - Since_Us);
+      Latency_Over_Us : constant Long_Long_Integer :=
+        Created_Us + Long_Long_Integer (Rule.Latency) * Micro;
       Over   : Boolean := False;
       --  The second at which every full window has room again.
       Room_At : Natural := Now;
@@ -397,7 +446,7 @@ package body Stabbypossum_Remote_Policy_Gate is
    begin
       Ask (Item.Instance, Instance_Kept);
       Ask (Item.Account, Account_Kept);
-      Action := At_Rate (Rule, Waited, Over);
+      Action := At_Rate (Rule, In_Rate, Over);
       if Action = Pass then
          Note (Item.Instance, Instance_Kept);
          Note (Item.Account, Account_Kept);
@@ -406,14 +455,17 @@ package body Stabbypossum_Remote_Policy_Gate is
          --  Asked again when there is room, or when it expires if that
          --  comes first: then it goes to terminal, and rate empties
          --  itself without a sweep of its own.
-         Expires_At : constant Natural :=
-           Seconds (Created_Us) + Rule.Latency + Rule.Expiry;
+         Expires_At : constant Natural := Seconds (Since_Us) + Rule.Expiry;
          --  The spool files rate by the minute.  A time inside the
          --  minute the payload is filed under names that same folder,
          --  and a move onto itself fails: it waits for the next minute.
          Wake : constant Natural :=
            Natural'Max (Natural'Min (Room_At, Expires_At), Now + 1);
       begin
+         if Action = Pass then
+            --  Counted: what is left of its latency is waited in tarpit.
+            return (Action => Pass, Until_Us => Latency_Over_Us);
+         end if;
          return (Action   => Action,
                  Until_Us => Long_Long_Integer ((Wake + 59) / 60 * 60)
                                * Micro);

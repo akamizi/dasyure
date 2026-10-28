@@ -112,17 +112,25 @@ package body Stabbypossum_FS is
       Target : String;
       Error  : out Integer) return Boolean;
 
-   function Sync_Native_Path (Path : String) return Boolean is
+   --  Quiet_If_Missing: a file that is not there is the caller's to
+   --  judge, and is not logged.
+   function Sync_Native_Path
+     (Path : String; Quiet_If_Missing : Boolean := False) return Boolean
+   is
       Native_Path : C_Strings.chars_ptr := C_Strings.New_String (Path);
       FD          : C.int;
       Sync_Result : C.int;
       Close_Result : C.int;
       Sync_Error : Integer := 0;
+      Open_Error : Integer := 0;
    begin
       FD := C_Open (Native_Path, Read_Only_Flag);
+      Open_Error := (if FD < 0 then GNAT.OS_Lib.Errno else 0);
       C_Strings.Free (Native_Path);
 
-      if FD < 0 then
+      if FD < 0 and then Quiet_If_Missing and then Open_Error = Error_No_Entry then
+         return False;
+      elsif FD < 0 then
          Stabbypossum_Log.Error_XULF
            (Context => "fs.sync", Event => "open-failed",
             Reason => "native-open-error",
@@ -130,7 +138,7 @@ package body Stabbypossum_FS is
             Site => "xulf-d86e24a3-cf7c-468a-b78e-d8201ef480c5",
             Extra => Stabbypossum_Log.Field ("action", "open-for-sync")
               & Stabbypossum_Log.Field ("target", Path)
-              & Stabbypossum_Log.Field ("errno", GNAT.OS_Lib.Errno)
+              & Stabbypossum_Log.Field ("errno", Open_Error)
               & Stabbypossum_Log.Field ("retry", "true"),
             Required_Fields => "action,target,errno,retry");
          return False;
@@ -3399,11 +3407,18 @@ package body Stabbypossum_FS is
       end if;
       Renamed := True;
 
+      --  Renamed into a folder whose own thread may take the file at once:
+      --  gone from the target by the time it is synced is that thread
+      --  having moved it on, which is this step done, not undone.  Its
+      --  content was synced when it was written, and the folders' syncs
+      --  below are what make the rename itself last.  Taken for a failed
+      --  rename, it was rolled back and redone, the step logged as lost.
       if Stabbypossum_FS_Test_Hooks.Trip
         (Stabbypossum_FS_Test_Hooks.After_Rename)
         or else Stabbypossum_FS_Test_Hooks.Trip
           (Stabbypossum_FS_Test_Hooks.Before_File_Sync)
-        or else not Sync_Native_Path (Target)
+        or else not (Sync_Native_Path (Target, Quiet_If_Missing => True)
+                     or else Probe_Path_Under (Root, Target) = Probe_Missing)
         or else Stabbypossum_FS_Test_Hooks.Trip
           (Stabbypossum_FS_Test_Hooks.After_File_Sync)
         or else Stabbypossum_FS_Test_Hooks.Trip

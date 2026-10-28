@@ -126,37 +126,57 @@ is
    type Gate_Action is (Pass, Hold, Queue_For_Rate, Stop);
 
    --  What validation does with a cleaned payload.  Waited is how long
-   --  it has been in the spool.  The rules are the same both ways, for
-   --  what comes to us and for what we send: a maximum of 0 lets nothing
-   --  through, the social graph included, and the maximum counts in each
-   --  direction.  Nothing else is stopped: it waits.
+   --  it has been in the spool; Counted is true when rate has already
+   --  counted it, so its place in the window is taken.  The rules are
+   --  the same both ways, for what comes to us and for what we send: a
+   --  maximum of 0 lets nothing through, the social graph included, and
+   --  the maximum counts in each direction.
+   --
+   --  The maximum is asked first, the latency after: a payload goes to
+   --  rate as it arrives, is counted there if its window has room, and
+   --  only then waits out its latency in tarpit.  The other way round
+   --  held weeks of messages that rate would throw away once it saw
+   --  them.  A payload rate has counted passes when its latency is over,
+   --  and is not counted again; a block that came while it waited still
+   --  stops it.
    function At_Validation
      (Rule    : Limit;
       Social  : Boolean;
-      Waited  : Natural) return Gate_Action
+      Waited  : Natural;
+      Counted : Boolean) return Gate_Action
      with
        Global => null,
        Post =>
          At_Validation'Result =
            (if Is_Block (Rule) then Stop
             elsif Social then Pass
-            elsif Waited < Rule.Latency then Hold
+            elsif Counted then (if Waited < Rule.Latency then Hold else Pass)
             elsif Rule.Maximum < Max_Count then Queue_For_Rate
-            else Pass);
+            elsif Waited < Rule.Latency then Hold
+            else Pass)
+         --  Nothing is counted twice, and nothing under a maximum passes
+         --  uncounted.
+         and then (if Counted then At_Validation'Result /= Queue_For_Rate)
+         and then
+           (if not Counted and then not Social and then not Is_Block (Rule)
+              and then Rule.Maximum < Max_Count
+            then At_Validation'Result = Queue_For_Rate);
 
-
-   --  What rate does with a payload whose hour has come.  Over is true
-   --  when any rule on it has no room left in its window.
+   --  What rate does with a payload whose hour has come.  In_Rate is how
+   --  long it has waited in rate for room: past the rule's expiry it
+   --  goes to terminal.  Over is true when any rule on it has no room
+   --  left in its window.  Pass counts it; its latency, if any is left,
+   --  it waits out after, in tarpit.
    function At_Rate
-     (Rule   : Limit;
-      Waited : Natural;
-      Over   : Boolean) return Gate_Action
+     (Rule    : Limit;
+      In_Rate : Natural;
+      Over    : Boolean) return Gate_Action
      with
        Global => null,
        Post =>
          At_Rate'Result =
            (if Is_Block (Rule) then Stop
-            elsif Waited >= Rule.Latency + Rule.Expiry then Stop
+            elsif In_Rate >= Rule.Expiry then Stop
             elsif Over then Hold
             else Pass);
 

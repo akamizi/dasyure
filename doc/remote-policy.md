@@ -35,8 +35,8 @@ there and on the way back.
 
 The maximum is one number and one period: hour, day, week or month.
 
-**Expiry** is how long a message may wait in rate, after its latency,
-for its turn. Past it the message goes to terminal. It is a day unless
+**Expiry** is how long a message may wait in rate for its turn. Past
+it the message goes to terminal. It is a day unless
 the flag says otherwise, and nothing when the maximum is 0, since then
 nothing waits. The admin sets it on the Flags page, at most 30 days.
 When two rules meet, see below.
@@ -279,18 +279,29 @@ the failure is logged at ERR. The next pass tries again.
 ## Counting and timing
 
 What comes from someone with a row, and what goes to them, goes
-through two queues, both folders of the spool:
+through two queues, both folders of the spool, the maximum first:
 
-1. **tarpit**: the message waits the latency, counted from the moment
-   it entered the spool;
-2. **rate**: from here at most the maximum leaves per window, per
-   sender coming in and per receiver going out, oldest first. The others wait their turn; nothing is thrown
-   away. The window slides and ends now: the last hour, 24 hours,
-   7 days or 30 days.
+1. **rate**: the message comes here as it arrives. At most the maximum
+   is let on per window, per sender coming in and per receiver going
+   out, oldest first; a message let on is counted. The others wait
+   their turn, for at most the expiry. The window slides and ends now:
+   the last hour, 24 hours, 7 days or 30 days.
+2. **tarpit**: a counted message waits out what is left of its
+   latency, counted from the moment it entered the spool, and then
+   goes on. It is marked as counted, so it is not counted twice.
+
+The maximum comes first so that what the maximum will never let on is
+not kept for the length of a latency, which can be weeks, only to be
+thrown away when it reaches rate. A message held in tarpit before this
+order was the rule carries no mark, and when its latency is over it
+goes through rate as it used to.
+
+A row with a latency and no maximum only holds the message in tarpit.
 
 A maximum of 0 is the exception: nothing passes, and the message goes
-straight to terminal. A message that waited in rate past its expiry
-goes there too.
+straight to terminal; a block that comes while a counted message waits
+in tarpit stops it too. A message that waited in rate past its expiry
+goes to terminal as well.
 
 The queues have no limit of their own.
 

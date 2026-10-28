@@ -627,7 +627,8 @@ is
         when V2_Publish_Untrusted
            | V2_Tarpit_Elapsed
            | V2_Recover_To_Ingress => V2_Ingress,
-        when V2_Validate_Tarpit => V2_Tarpit,
+        when V2_Validate_Tarpit
+           | V2_Rate_Counted => V2_Tarpit,
         when V2_Tarpit_Revalidate => V2_Validation,
         when V2_Validate_Rate
            | V2_Rate_Wait => V2_Rate,
@@ -673,7 +674,8 @@ is
            | V2_Tarpit_Revalidate => From_State = V2_Tarpit,
         when V2_Rate_Released
            | V2_Rate_Wait
-           | V2_Rate_Refused => From_State = V2_Rate,
+           | V2_Rate_Refused
+           | V2_Rate_Counted => From_State = V2_Rate,
         when V2_Schedule_Due    => From_State = V2_Scheduling,
         when V2_Deferred_Due
            | V2_Deferred_Work_Due => From_State = V2_Deferred,

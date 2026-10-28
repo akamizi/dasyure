@@ -432,13 +432,15 @@ package body Stabbypossum_Spool_Envelope.V2 is
          case Kind is
             when Stabbypossum_Spool_Envelope_Helpers.Input_Job =>
                Name_OK := Name = "message" or else Name = "req"
-                 or else Name = "validation";  -- added by the validation stage
+                 or else Name = "validation"  -- added by the validation stage
+                 or else Name = "rate";  -- and by rate, see the policy gate
             when Stabbypossum_Spool_Envelope_Helpers.Output_Job =>
                Name_OK :=
                  Name = "message" or else Name = "p_status"
                  or else Name = "no_retry" or else Name = "inbox"
                  or else Name = "keyid" or else Name = "target_actor"
-                 or else Name = "broadcast";
+                 or else Name = "broadcast"
+                 or else Name = "rate";  -- added by rate, see the policy gate
             when Stabbypossum_Spool_Envelope_Helpers.Message_Job
                | Stabbypossum_Spool_Envelope_Helpers.Notify_Webhook_Job =>
                Name_OK := Name = "message";
@@ -493,10 +495,12 @@ package body Stabbypossum_Spool_Envelope.V2 is
 
       case Kind is
          when Stabbypossum_Spool_Envelope_Helpers.Input_Job =>
-            return Count in 2 .. 3;
+            --  message and req, plus "validation" and "rate" when set.
+            return Count in 2 .. 4;
          when Stabbypossum_Spool_Envelope_Helpers.Output_Job =>
-            --  Five fields, plus "target_actor" and "broadcast" when set.
-            return Count in 5 .. 7;
+            --  Five fields, plus "target_actor", "broadcast" and "rate"
+            --  when set.
+            return Count in 5 .. 8;
          when Stabbypossum_Spool_Envelope_Helpers.Message_Job
             | Stabbypossum_Spool_Envelope_Helpers.Actor_Refresh_Job
             | Stabbypossum_Spool_Envelope_Helpers.Verify_Links_Job
@@ -688,6 +692,9 @@ package body Stabbypossum_Spool_Envelope.V2 is
               and then
                 (not Has_Field (Data, "validation")
                  or else Stabbypossum_JSON.Kind (Field (Data, "validation")) = Object_Value)
+              and then
+                (not Has_Field (Data, "rate")
+                 or else Stabbypossum_JSON.Kind (Field (Data, "rate")) = Object_Value)
               and then Request_Valid
                 (Field (Data, "req"), String_Field (Field (Data, "req"),
                                                  "content-type"));
@@ -699,6 +706,9 @@ package body Stabbypossum_Spool_Envelope.V2 is
               and then
                 (not Has_Field (Data, "broadcast")
                  or else Is_Boolean_Field (Data, "broadcast"))
+              and then
+                (not Has_Field (Data, "rate")
+                 or else Stabbypossum_JSON.Kind (Field (Data, "rate")) = Object_Value)
               and then Is_String_Field (Data, "inbox")
               and then Safe_URL (String_Field (Data, "inbox"))
               and then Is_String_Field (Data, "keyid")

@@ -129,12 +129,42 @@ begin
           "the shorter expiry wins");
    Check (At_Rate ((Latency => Reasons.Hour, Maximum => 5, Per => Per_Day,
                     Expiry => Reasons.Hour),
-                   Waited => 2 * Reasons.Hour, Over => True) = Stop
+                   In_Rate => Reasons.Hour, Over => True) = Stop
             and then At_Rate ((Latency => Reasons.Hour, Maximum => 5,
                                Per => Per_Day, Expiry => Reasons.Hour),
-                              Waited => 2 * Reasons.Hour - 1,
+                              In_Rate => Reasons.Hour - 1,
                               Over => True) = Hold,
-          "rate stops what waited past latency and expiry");
+          "rate stops what waited in it past its expiry");
+
+   --  The maximum first, the latency after: a payload under a maximum
+   --  goes to rate as it arrives, latency or not; once counted it waits
+   --  out its latency and then passes, and is not sent to rate again.
+   declare
+      Flagged : constant Limit :=
+        (Latency => 14 * Reasons.Day, Maximum => 1, Per => Per_Week,
+         Expiry => Reasons.Day);
+   begin
+      Check (At_Validation (Flagged, Social => False, Waited => 0,
+                            Counted => False) = Queue_For_Rate,
+             "under a maximum, to rate at once, before its latency");
+      Check (At_Validation (Flagged, Social => False, Waited => Reasons.Day,
+                            Counted => True) = Hold,
+             "counted, its latency not over: held");
+      Check (At_Validation (Flagged, Social => False,
+                            Waited => 14 * Reasons.Day, Counted => True) = Pass,
+             "counted, its latency over: passes, not to rate again");
+      Check (At_Validation ((Flagged with delta Maximum => 0), Social => False,
+                            Waited => 14 * Reasons.Day, Counted => True) = Stop,
+             "counted, then blocked while it waited: stopped");
+      Check (At_Validation ((Flagged with delta Maximum => Max_Count),
+                            Social => False, Waited => 0,
+                            Counted => False) = Hold,
+             "no maximum: only the latency holds it");
+      Check (At_Rate (Flagged, In_Rate => Reasons.Day - 1, Over => True) = Hold
+               and then At_Rate (Flagged, In_Rate => Reasons.Day,
+                                 Over => True) = Stop,
+             "its window full: waits a day in rate, not fifteen");
+   end;
 
    --  What a flag means, as the flagged side is told.
    declare

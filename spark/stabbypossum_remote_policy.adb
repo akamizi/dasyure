@@ -43,28 +43,31 @@ is
    function At_Validation
      (Rule    : Limit;
       Social  : Boolean;
-      Waited  : Natural) return Gate_Action is
+      Waited  : Natural;
+      Counted : Boolean) return Gate_Action is
    begin
       if Is_Block (Rule) then
          return Stop;
       elsif Social then
          return Pass;
-      elsif Waited < Rule.Latency then
-         return Hold;
+      elsif Counted then
+         return (if Waited < Rule.Latency then Hold else Pass);
       elsif Rule.Maximum < Max_Count then
          return Queue_For_Rate;
+      elsif Waited < Rule.Latency then
+         return Hold;
       end if;
       return Pass;
    end At_Validation;
 
    function At_Rate
-     (Rule   : Limit;
-      Waited : Natural;
-      Over   : Boolean) return Gate_Action is
+     (Rule    : Limit;
+      In_Rate : Natural;
+      Over    : Boolean) return Gate_Action is
    begin
       if Is_Block (Rule) then
          return Stop;
-      elsif Waited >= Rule.Latency + Rule.Expiry then
+      elsif In_Rate >= Rule.Expiry then
          return Stop;
       elsif Over then
          return Hold;

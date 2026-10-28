@@ -35,6 +35,16 @@ package Stabbypossum_Remote_Policy_Gate is
       Until_Us : Long_Long_Integer := 0;
    end record;
 
+   --  What rate leaves in a payload, under "rate": since_us, when it
+   --  first came to rate, and counted, once rate has counted it in its
+   --  window.  A payload from before these existed has neither: it has
+   --  waited out its latency already, and its time in rate is reckoned
+   --  from there.
+   function Rate_Counted (Data : Stabbypossum_JSON.Value) return Boolean;
+   procedure Mark_Rate_Since
+     (Data : in out Stabbypossum_JSON.Value; Now_Us : Long_Long_Integer);
+   procedure Mark_Counted (Data : in out Stabbypossum_JSON.Value);
+
    function At_Validation
      (Config     : Stabbypossum_Server_Config.Server_Config;
       Kind       : Stabbypossum_Spool_Envelope_Helpers.Job_Kind;
@@ -54,8 +64,9 @@ package Stabbypossum_Remote_Policy_Gate is
       Actor         : String;
       With_Instance : Boolean := True) return Stabbypossum_Remote_Policy.Limit;
 
-   --  Pass means it goes now, and it has been counted.  Only the rate
-   --  worker calls this, and it is one task: the counts have one
+   --  Pass means it has been counted and goes on: to tarpit until
+   --  Until_Us when its latency is not over yet, else to ready.  Only the
+   --  rate worker calls this, and it is one task: the counts have one
    --  writer.
    function At_Rate
      (Config     : Stabbypossum_Server_Config.Server_Config;
