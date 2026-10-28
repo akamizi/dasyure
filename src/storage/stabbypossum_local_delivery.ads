@@ -296,6 +296,17 @@ package Stabbypossum_Local_Delivery is
       Record_Count : out Natural;
       Status       : out Journal_Recovery_Status);
 
+   --  Every entry the target holds, shown in its pages or not, one Process
+   --  call each: its object, its entry key -- when it came into the
+   --  timeline -- whether it is live, and its post's created_at, "" when
+   --  it has none.  Complete is False when the journal could not be
+   --  recovered or a record could not be read.
+   procedure Scan_State
+     (Target   : Delivery_Target;
+      Process  : not null access procedure
+        (Object_ID, Entry_Key, Created_At : String; Live : Boolean);
+      Complete : out Boolean);
+
    --  Resolve the stable entry key without scanning timeline pages.  Entry_ID
    --  is preferred; Object_ID is accepted for delete commands that carry only
    --  the canonical object identity.  If both are supplied they must identify

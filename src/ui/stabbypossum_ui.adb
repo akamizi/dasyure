@@ -4313,7 +4313,9 @@ package body Stabbypossum_UI is
         & "<div class=""field""><label>Maximum days to keep posts</label>"
         & "<input type=""number"" name=""purge_days"" value=""" & Purge
         & """>"
-        & "<div class=""hint"">Use 0 to keep the server default.</div></div>";
+        & "<div class=""hint"">Counted from the post's date, or from when it "
+        & "reached this server if that came first. "
+        & "Use 0 to keep the server default.</div></div>";
 
       Group_Display : constant String :=
         "<h3 class=""ui dividing header"">"

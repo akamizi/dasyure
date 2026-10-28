@@ -113,6 +113,18 @@ package Stabbypossum_Local_Delivery_State is
       Value        : out Target_Metadata;
       Status       : out Read_Status);
 
+   --  Every latest point record of the target, one Process call each:
+   --  its identities, its entry key, whether it is live, and the
+   --  created_at of its projection ("" when it has none).  Status is
+   --  State_Found once the whole folder was read; a record that does not
+   --  read is not passed on, and the scan says so.  The purge walks this,
+   --  not the pages: what is kept is what is here, shown or not.
+   procedure Scan_Entries
+     (Target  : State_Target;
+      Process : not null access procedure
+        (Metadata : Entry_Metadata; Created_At : String);
+      Status  : out Read_Status);
+
    procedure Read_Pending
      (Target : State_Target;
       Value  : out Stabbypossum_JSON.Value;

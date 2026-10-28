@@ -805,6 +805,69 @@ package body Stabbypossum_Local_Delivery_State is
          then State_Written else State_Write_IO_Error);
    end Write_Target_Metadata;
 
+   procedure Scan_Entries
+     (Target  : State_Target;
+      Process : not null access procedure
+        (Metadata : Entry_Metadata; Created_At : String);
+      Status  : out Read_Status)
+   is
+      Root : constant String := Entries_Root (Target);
+      Unread : Boolean := False;
+
+      procedure Inspect_File (Path : String) is
+         State_Document : Stabbypossum_JSON.Value;
+         Metadata : Entry_Metadata;
+         Read_Result : Read_Status;
+      begin
+         Read_JSON
+           (Target, Path, Max_State_Record_Bytes, State_Document, Read_Result);
+         if Read_Result /= State_Found
+           or else not Metadata_From_Record (State_Document, Metadata)
+         then
+            Unread := True;
+            return;
+         end if;
+         Process
+           (Metadata,
+            Stabbypossum_JSON.String_Field
+              (Stabbypossum_JSON.Object_Field
+                 (Stabbypossum_JSON.Object_Field (State_Document, "mutation"),
+                  "projection"),
+               "created_at"));
+      exception
+         when others =>
+            Unread := True;
+      end Inspect_File;
+   begin
+      if not Target.Valid then
+         Status := State_Invalid_Target;
+         return;
+      end if;
+      case Stabbypossum_FS.Probe_Path_Under
+        (To_String (Target.Storage_Root), Root)
+      is
+         when Stabbypossum_FS.Probe_Missing =>
+            Status := State_Found;
+            return;
+         when Stabbypossum_FS.Probe_Indeterminate =>
+            Status := State_IO_Error;
+            return;
+         when Stabbypossum_FS.Probe_Present =>
+            null;
+      end case;
+      if not Stabbypossum_FS.Scan_Immediate_Files_Under
+        (Root, Inspect_File'Access)
+        or else Unread
+      then
+         Status := State_IO_Error;
+      else
+         Status := State_Found;
+      end if;
+   exception
+      when others =>
+         Status := State_IO_Error;
+   end Scan_Entries;
+
    procedure Rebuild_Target_Metadata
      (Target       : State_Target;
       Record_Count : out Natural;

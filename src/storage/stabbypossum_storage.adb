@@ -2,6 +2,7 @@ with Stabbypossum_Legacy_Fields;
 with Ada.Characters.Handling;
 with Ada.Calendar;
 with Ada.Calendar.Formatting;
+with Ada.Containers.Indefinite_Ordered_Sets;
 with Ada.Containers.Vectors;
 with Ada.Directories;
 with Ada.Numerics.Discrete_Random;
@@ -34,6 +35,7 @@ with Stabbypossum_Purge_Helpers;
 with Stabbypossum_Queue_Worker_Helpers;
 with Stabbypossum_Remote_Policy_Rows;
 with Stabbypossum_Signing_Keystore;
+with Stabbypossum_Spool_Helpers;
 with Stabbypossum_String_Helpers;
 with Stabbypossum_Timeline_Helpers;
 with Stabbypossum_URL_Helpers;
@@ -6133,6 +6135,53 @@ package body Stabbypossum_Storage is
          return False;
    end Publish_Purge_Delete;
 
+   --  How old an entry is: the earlier of its post's date and the moment
+   --  it came into the timeline.  A post dated in the future does not make
+   --  an entry live longer; an old post fetched today goes as old.  The
+   --  days a user keeps posts are counted on our side from whichever came
+   --  first, held in tarpit or rate included.
+   function Entry_Reference_Time
+     (Entry_Key, Created_At : String;
+      Known                 : out Boolean) return Ada.Calendar.Time
+   is
+      Epoch : constant Ada.Calendar.Time :=
+        Ada.Calendar.Time_Of (1970, 1, 1, 0.0);
+      Metadata : constant Stabbypossum_Spool_Helpers.V2_Queue_ID_Metadata :=
+        Stabbypossum_Spool_Helpers.Parse_V2_Queue_ID (Entry_Key);
+      Entered : Ada.Calendar.Time := Epoch;
+      Posted  : Ada.Calendar.Time := Epoch;
+      Has_Entered, Has_Posted : Boolean := False;
+   begin
+      if Metadata.Valid then
+         Entered := Epoch
+           + Duration (Metadata.Timestamp_Us / 1_000_000)
+           + Duration (Metadata.Timestamp_Us mod 1_000_000) / 1_000_000.0;
+         Has_Entered := True;
+      end if;
+      if Created_At'Length >= 19 then
+         begin
+            declare
+               Stamp : String := Created_At (Created_At'First .. Created_At'First + 18);
+            begin
+               Stamp (Stamp'First + 10) := ' ';
+               Posted := Ada.Calendar.Formatting.Value (Stamp, Time_Zone => 0);
+               Has_Posted := True;
+            end;
+         exception
+            when others =>
+               Has_Posted := False;
+         end;
+      end if;
+      Known := Has_Entered or else Has_Posted;
+      if Has_Entered and then Has_Posted then
+         return (if Posted < Entered then Posted else Entered);
+      elsif Has_Posted then
+         return Posted;
+      else
+         return Entered;
+      end if;
+   end Entry_Reference_Time;
+
    procedure Purge_Local_Delivery_Target
      (Config   : Stabbypossum_Server_Config.Server_Config;
       Target   : Stabbypossum_Local_Delivery.Delivery_Target;
@@ -6144,12 +6193,10 @@ package body Stabbypossum_Storage is
       Complete : out Boolean)
    is
       use Stabbypossum_JSON;
-      use type Stabbypossum_Local_Delivery_Purge.Membership_Age_Status;
-      use type Stabbypossum_Local_Timeline_Query.Query_Status;
-      IDs : Stabbypossum_JSON.Value;
-      More : Boolean := False;
-      Query : Stabbypossum_Local_Timeline_Query.Query_Status;
-      Cutoff : Ada.Calendar.Time;
+      package ID_Sets is new Ada.Containers.Indefinite_Ordered_Sets (String);
+      Expired : ID_Sets.Set;
+      Scanned : Boolean;
+      Cutoff  : Ada.Calendar.Time;
 
       procedure Log_Failure (Reason, ID : String) is
       begin
@@ -6167,6 +6214,30 @@ package body Stabbypossum_Storage is
               & Stabbypossum_Log.Field ("retry", "true"),
             Required_Fields => "timeline,uid,object-id,retry");
       end Log_Failure;
+
+      --  Every entry the timeline holds, shown in its pages or not: what
+      --  is kept is what is stored, and the pages had dropped thousands
+      --  of entries the purge then never saw.
+      procedure Consider
+        (Object_ID, Entry_Key, Created_At : String; Live : Boolean)
+      is
+         Is_Local : constant Boolean := Is_Config_Local_ID (Config, Object_ID);
+         Known    : Boolean;
+         Since    : Ada.Calendar.Time;
+      begin
+         if not Live or else Object_ID = ""
+           or else (case Locality is
+                      when Purge_All_Objects => False,
+                      when Purge_Local_Only => not Is_Local,
+                      when Purge_Remote_Only => Is_Local)
+         then
+            return;
+         end if;
+         Since := Entry_Reference_Time (Entry_Key, Created_At, Known);
+         if Known and then Since < Cutoff then
+            Expired.Include (Object_ID);
+         end if;
+      end Consider;
    begin
       Deleted := Stabbypossum_JSON.Create_Array;
       Complete := True;
@@ -6175,109 +6246,24 @@ package body Stabbypossum_Storage is
       end if;
       Cutoff := Ada.Calendar.Clock - Duration (Days * 24 * 3600);
 
-      --  Read_URIs walks opaque cursors internally.  A clean truncation at
-      --  the explicit 100k safety bound aborts before publishing any
-      --  tombstone; a bounded prefix is never mistaken for the full set.
-      Stabbypossum_Local_Timeline_Query.Read_URIs
-        (Target    => Target,
-         Max_Items => Stabbypossum_Local_Timeline_Query.Max_Query_Items,
-         URIs      => IDs,
-         Has_More  => More,
-         Status    => Query);
-      if Query not in Stabbypossum_Local_Timeline_Query.Query_Read
-        | Stabbypossum_Local_Timeline_Query.Query_Empty
-        or else More
-      then
+      Stabbypossum_Local_Delivery.Scan_State (Target, Consider'Access, Scanned);
+      if not Scanned then
+         --  What was read is still purged: an unreadable record does not
+         --  keep the readable ones past their days.
          Complete := False;
-         Log_Failure
-           ((if More then "complete-scan-bound-exceeded"
-             else "complete-scan-failed"), "n/a");
-         return;
+         Log_Failure ("state-scan-incomplete", "n/a");
       end if;
 
-      for Index in 1 .. Length (IDs) loop
-         declare
-            Item : constant Stabbypossum_JSON.Value := Get (IDs, Index);
-            ID : constant String :=
-              (if Stabbypossum_JSON.Kind (Item)
-                = Stabbypossum_JSON.String_Value then String'(Stabbypossum_JSON.Get
-                (Item)) else "");
-            Is_Local : constant Boolean := Is_Config_Local_ID (Config, ID);
-            Selected : constant Boolean :=
-              ID /= ""
-              and then
-                (case Locality is
-                   when Purge_All_Objects => True,
-                   when Purge_Local_Only => Is_Local,
-                   when Purge_Remote_Only => not Is_Local);
-            Path : constant String :=
-              (if ID = "" then "" else Object_Path (Config, ID));
-            Age : Stabbypossum_Purge_Helpers.Age_Probe :=
-              Stabbypossum_Purge_Helpers.Age_Fresh;
-         begin
-            if not Selected then
-               null;
-            else
-               case Stabbypossum_FS.Probe_Path_Under
-                 (To_String (Config.Basedir), Path)
-               is
-                  when Stabbypossum_FS.Probe_Missing =>
-                     Age := Stabbypossum_Purge_Helpers.Age_Expired;
-                  when Stabbypossum_FS.Probe_Indeterminate =>
-                     Age := Stabbypossum_Purge_Helpers.Age_Indeterminate;
-                  when Stabbypossum_FS.Probe_Present =>
-                     begin
-                        declare
-                           Membership_Age :
-                             Stabbypossum_Local_Delivery_Purge
-                               .Membership_Age_Status;
-                        begin
-                           Stabbypossum_Local_Delivery_Purge
-                             .Probe_Membership_Age
-                               (Target, ID, Cutoff, Membership_Age);
-                           Age :=
-                             (case Membership_Age is
-                                when Stabbypossum_Local_Delivery_Purge
-                                  .Membership_Fresh =>
-                                   Stabbypossum_Purge_Helpers.Age_Fresh,
-                                when Stabbypossum_Local_Delivery_Purge
-                                  .Membership_Expired =>
-                                   Stabbypossum_Purge_Helpers.Age_Expired,
-                                when Stabbypossum_Local_Delivery_Purge
-                                  .Membership_Absent |
-                                     Stabbypossum_Local_Delivery_Purge
-                                       .Membership_Age_Indeterminate =>
-                                   Stabbypossum_Purge_Helpers
-                                     .Age_Indeterminate);
-                        end;
-                     exception
-                        when others =>
-                           Age := Stabbypossum_Purge_Helpers.Age_Indeterminate;
-                     end;
-               end case;
-
-               case Stabbypossum_Purge_Helpers.Decide_Membership (Age) is
-                  when Stabbypossum_Purge_Helpers.Keep_Membership =>
-                     null;
-                  when Stabbypossum_Purge_Helpers.Abort_Purge =>
-                     Complete := False;
-                     Log_Failure ("object-age-probe-indeterminate", ID);
-                  when Stabbypossum_Purge_Helpers.Delete_Membership =>
-                     if Publish_Purge_Delete
-                       (Config, Target, UID, Timeline, ID)
-                     then
-                        Append (Deleted, Create (ID));
-                     else
-                        Complete := False;
-                        Log_Failure ("delete-publication-failed", ID);
-                     end if;
-               end case;
-            end if;
-         end;
+      for ID of Expired loop
+         if Publish_Purge_Delete (Config, Target, UID, Timeline, ID) then
+            Append (Deleted, Create (ID));
+         else
+            Complete := False;
+            Log_Failure ("delete-publication-failed", ID);
+         end if;
       end loop;
    exception
       when others =>
-         Deleted := Stabbypossum_JSON.Create_Array;
          Complete := False;
          Log_Failure ("target-purge-exception", "n/a");
    end Purge_Local_Delivery_Target;

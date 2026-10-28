@@ -4032,6 +4032,49 @@ package body Stabbypossum_Local_Delivery is
          Status := Entry_Key_Journal_IO_Error;
    end Find_Entry_State;
 
+   procedure Scan_State
+     (Target   : Delivery_Target;
+      Process  : not null access procedure
+        (Object_ID, Entry_Key, Created_At : String; Live : Boolean);
+      Complete : out Boolean)
+   is
+      Active   : Stabbypossum_Local_Delivery_State.Activation_Status;
+      Records  : Natural;
+      Recovery : Journal_Recovery_Status;
+      Read     : Stabbypossum_Local_Delivery_State.Read_Status;
+      use type Stabbypossum_Local_Delivery_State.Read_Status;
+
+      procedure Pass_On
+        (Metadata : Stabbypossum_Local_Delivery_State.Entry_Metadata;
+         Created_At : String) is
+      begin
+         Process
+           (To_String (Metadata.Object_ID), To_String (Metadata.Entry_Key),
+            Created_At,
+            Live => Metadata.Operation /= Delete_Operation);
+      end Pass_On;
+   begin
+      Complete := False;
+      if not Is_Valid (Target) then
+         return;
+      end if;
+      Stabbypossum_Local_Delivery_State.Activation (State_Target (Target), Active);
+      if Active = Stabbypossum_Local_Delivery_State.State_Not_Active then
+         Recover_Journal (Target, Records, Recovery);
+         if Recovery not in Journal_Recovery_Ready | Journal_Recovery_Empty then
+            return;
+         end if;
+      elsif Active /= Stabbypossum_Local_Delivery_State.State_Active then
+         return;
+      end if;
+      Stabbypossum_Local_Delivery_State.Scan_Entries
+        (State_Target (Target), Pass_On'Access, Read);
+      Complete := Read = Stabbypossum_Local_Delivery_State.State_Found;
+   exception
+      when others =>
+         Complete := False;
+   end Scan_State;
+
    procedure Find_Entry_Identity
      (Target    : Delivery_Target;
       Object_ID : String;
