@@ -518,8 +518,13 @@ begin
       Check (Count_In (Copies (Carol, "notifications"), Stabbypossum_Maildir.Cur_State) = 1
              and then Count_In (Copies (Carol, "notifications"), Stabbypossum_Maildir.New_State) = 1,
              "the cleared one in cur/, the other in new/");
-      Check (Ada.Directories.Exists (Dir & "/local-delivery-state-v1/home/entries"),
-             "the earlier store is left as it was");
+      Check (not Ada.Directories.Exists (Dir & "/local-delivery-state-v1/home")
+             and then not Ada.Directories.Exists (Dir & "/timeline-v1/home")
+             and then Ada.Directories.Exists (Dir & "/user.json"),
+             "the earlier store of a ready timeline is removed, nothing else");
+      Check (not Ada.Directories.Exists (Dir & "/timeline-v1")
+             and then not Ada.Directories.Exists (Dir & "/local-delivery-state-v1"),
+             "and its parent folders once empty");
       --  A timeline whose earlier store holds nothing is ready after its
       --  migration all the same.
       declare

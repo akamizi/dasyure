@@ -138,9 +138,10 @@ delivery for that entry removes the older.
 ## Migration from the earlier store
 
 The migration runs at start-up, in the background, one timeline at a
-time. It never changes or removes the earlier files: going back to the
-previous build reads them as they were. They are removed in a later
-version, once the new store has been confirmed in production.
+time. It reads the earlier files and never changes them. Once a
+timeline's Maildir is ready, its earlier folders are removed, and then
+their parents, once nothing else is in them. Since 1.3.1 a build before
+1.3.0 finds no store: there is no going back past that version.
 
 For one timeline:
 
@@ -161,6 +162,10 @@ For one timeline:
    stopped. Notifications at or below the earlier clear watermark go to
    `cur`, the rest to `new`.
 5. Remove `maildir-v1/<timeline>.migrating/`. The timeline is now ready.
+6. Remove the timeline's folders in `local-delivery-state-v1`,
+   `local-delivery-journal-v1`, `local-delivery-reservations-v1` and
+   `timeline-v1`. A folder that cannot be removed is logged as an error,
+   and the next start-up tries again.
 
 While a timeline migrates:
 

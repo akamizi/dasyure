@@ -1702,6 +1702,60 @@ package body Stabbypossum_Local_Delivery is
       end if;
    end Log_Migration;
 
+   --  The earlier store of a timeline whose Maildir is ready: its four
+   --  folders, then their parents once nothing else is in them.  From here
+   --  a build before 1.3.0 would find no store.  False when a folder could
+   --  not be removed; the next start-up tries again.
+   function Retire_Legacy (Target : Delivery_Target) return Boolean is
+      Root : constant String := Storage_Root (Target);
+      Removed : Boolean := True;
+
+      procedure Retire (Store : String) is
+         Parent : constant String := Ada.Directories.Compose (Root, Store);
+         Folder : constant String :=
+           Ada.Directories.Compose (Parent, Timeline_Name (Target.Timeline));
+      begin
+         case Stabbypossum_FS.Probe_Path_Under (Root, Folder) is
+            when Stabbypossum_FS.Probe_Missing =>
+               null;
+            when Stabbypossum_FS.Probe_Indeterminate =>
+               Removed := False;
+            when Stabbypossum_FS.Probe_Present =>
+               Stabbypossum_FS.Delete_Tree (Folder);
+               if Stabbypossum_FS.Probe_Path_Under (Root, Folder)
+                 /= Stabbypossum_FS.Probe_Missing
+               then
+                  Removed := False;
+                  return;
+               end if;
+         end case;
+         --  The parent holds the other timelines until they are retired.
+         begin
+            Stabbypossum_FS.Delete_Directory (Parent);
+         exception
+            when others =>
+               null;
+         end;
+      exception
+         when others =>
+            Removed := False;
+      end Retire;
+   begin
+      if not Legacy_Present (Target) then
+         return True;
+      end if;
+      Retire ("local-delivery-state-v1");
+      Retire ("local-delivery-journal-v1");
+      Retire ("local-delivery-reservations-v1");
+      Retire ("timeline-v1");
+      if Removed then
+         Log_Migration (Target, "earlier-store-removed", "maildir-ready", 0);
+      else
+         Log_Migration (Target, "earlier-store-kept", "not-removed", 0, True);
+      end if;
+      return Removed;
+   end Retire_Legacy;
+
    procedure Migrate
      (Target   : Delivery_Target;
       Copies   : out Natural;
@@ -1933,10 +1987,15 @@ package body Stabbypossum_Local_Delivery is
         and then Stabbypossum_FS.Probe_Path_Under (Root, Maildir_Root (Target))
           /= Stabbypossum_FS.Probe_Missing
       then
-         Complete := True;
+         Complete := Retire_Legacy (Target);
          return;
       elsif not Legacy_Present (Target) then
-         Complete := True;
+         --  No earlier store: nothing to migrate, and a marker left by a
+         --  run that had already retired it marks nothing.
+         Complete :=
+           Stabbypossum_FS.Probe_Path_Under (Root, Migrating_Marker (Target))
+             = Stabbypossum_FS.Probe_Missing
+           or else Marker_Removed;
          return;
       elsif not Stabbypossum_FS.Durable_Create_Storage_Path_Under
         (Root, Migrating_Marker (Target))
@@ -2044,8 +2103,8 @@ package body Stabbypossum_Local_Delivery is
       elsif not Marker_Removed then
          Log_Migration (Target, "stopped", "marker-not-removed", Copies, True);
       else
-         Complete := True;
          Log_Migration (Target, "finished", "timeline-ready", Copies);
+         Complete := Retire_Legacy (Target);
       end if;
    exception
       when Error : others =>

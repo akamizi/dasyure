@@ -6396,10 +6396,7 @@ package body Stabbypossum_Storage is
          elsif not Stabbypossum_FS.Exists_Under
              (To_String (Config.Basedir), Ada.Directories.Compose (Path, "user.json"))
            and then not Stabbypossum_FS.Exists_Under
-             (To_String (Config.Basedir), Ada.Directories.Compose (Path, "timeline-v1"))
-           and then not Stabbypossum_FS.Exists_Under
-             (To_String (Config.Basedir),
-              Ada.Directories.Compose (Path, "local-delivery-state-v1"))
+             (To_String (Config.Basedir), Ada.Directories.Compose (Path, "maildir-v1"))
          then
             --  A folder with no account and no timeline is not a user: it
             --  holds no reference, and must not keep every object alive.

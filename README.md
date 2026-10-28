@@ -29,7 +29,7 @@ Also, it is fun.
 
 ## Current Status
 
-Current version: `Stabbypossum/1.3.0+kukri`.
+Current version: `Stabbypossum/1.3.1+kukri`.
 
 Stabbypossum runs live instances and is the software behind the author's own.
 

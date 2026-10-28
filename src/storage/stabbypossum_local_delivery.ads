@@ -244,9 +244,10 @@ package Stabbypossum_Local_Delivery is
    function Ready (Target : Delivery_Target) return Boolean;
 
    --  Copy a timeline from the earlier store (journal, state, pages) into
-   --  its Maildir, newest first; doc/timeline-maildir.md.  The earlier
-   --  files are read and never changed.  A migration cut short goes on
-   --  where it stopped.  Complete is False when it has to be run again.
+   --  its Maildir, newest first; doc/timeline-maildir.md.  A migration cut
+   --  short goes on where it stopped.  Once the Maildir is ready the
+   --  earlier store is removed.  Complete is False when it has to be run
+   --  again.
    procedure Migrate
      (Target   : Delivery_Target;
       Copies   : out Natural;
