@@ -316,6 +316,10 @@ class PeerStub:
             if path.startswith(prefix):
                 doc = maker(path[len(prefix):])
                 return (200, "application/activity+json", doc) if doc else (404, "application/json", {})
+        if path.startswith("/emoji/") and path.endswith(".png"):
+            # A 1x1 PNG, the same for every name: an emoji to cache.
+            return 200, "image/png", base64.b64decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==")
         if path.startswith("/objects/") or f"{base}{path}" in self.objects:
             doc = self.objects.get(f"{base}{path}")
             # Served standalone, an object is a JSON-LD document: GTS drops
@@ -331,7 +335,9 @@ class PeerStub:
             protocol_version = "HTTP/1.1"
 
             def _send(self, status: int, content_type: str, payload):
-                body = payload.encode() if isinstance(payload, str) else json.dumps(payload).encode()
+                body = (payload if isinstance(payload, bytes)
+                        else payload.encode() if isinstance(payload, str)
+                        else json.dumps(payload).encode())
                 self.send_response(status)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(body)))

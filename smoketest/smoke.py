@@ -195,10 +195,12 @@ def s2s_step(xeno: Stabbypossum, stub: PeerStub, name: str, activity: dict, stat
 BEARER = {"Authorization": "Bearer ${__P(token)}"}
 
 
-def home_contains(marker: str, status: int = 200) -> dict:
+def home_contains(marker: str, status: int = 200, present: bool = True) -> dict:
+    """The marker is (or is not) in Home.  A text check on the body, not
+    jq: jq takes the response as one argument, and eighty entries of Home
+    pass the 128 KB Linux allows one argument."""
     return {"path": "/api/v1/timelines/home?limit=80", "accept": "application/json", "status": status,
-            "headers": BEARER,
-            "json_check": f'[$response[] | .content] | any(contains("{marker}"))'}
+            "headers": BEARER, ("body_contains" if present else "body_excludes"): [marker]}
 
 
 ACCOUNT = {"id": ""}  # the local user's account id, set once Stabbypossum is up
@@ -339,6 +341,39 @@ def markdown_mention(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     # does for every other piece of content.
     if "mailto:" in content or f'<a href="{xeno.actor}">{name}</a>' not in content:
         raise AssertionError(f"the Markdown mention is not linked to its actor: {content!r}")
+
+def remote_emoji(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """A post from elsewhere with three custom emoji: the three are
+    fetched together and each is cached here, in the registry and in the
+    post the federated timeline shows, pointing at the local copy."""
+    marker = f"emoji{time.time_ns()}"
+    names = [f":{marker}{n}:" for n in "abc"]
+    note = stub.note("alice", f"hi {' '.join(names)}", ident=marker)
+    note["tag"] = [{"type": "Emoji", "name": name, "id": f"{stub.base}/emoji/{name[1:-1]}",
+                    "icon": {"type": "Image", "mediaType": "image/png",
+                             "url": f"{stub.base}/emoji/{name[1:-1]}.png"}} for name in names]
+    code, _ = stub.deliver("alice", xeno.inbox,
+                           stub.activity("alice", "Create", note, ident=f"{marker}-create"))
+    if code not in (200, 202):
+        raise AssertionError(f"emoji note delivery: {code}")
+    deadline = time.monotonic() + 30
+    entry = None
+    while time.monotonic() < deadline and entry is None:
+        status, public = xeno.api("GET", "/api/v1/timelines/public?limit=80", token)
+        entry = next((item for item in (public if status == 200 else [])
+                      if marker in item.get("content", "")), None)
+        if entry is None:
+            time.sleep(0.5)
+    if entry is None:
+        raise AssertionError("the emoji note never reached the federated timeline")
+    shown = {e.get("shortcode"): e.get("url", "") for e in entry.get("emojis") or []}
+    registry = json.loads((xeno.data / "remote-emojis.json").read_text())
+    for name in names:
+        if "/emoji/remote-emoji-" not in shown.get(name[1:-1], ""):
+            raise AssertionError(f"{name} is not shown from the local copy: {shown!r}")
+        if name not in registry:
+            raise AssertionError(f"{name} is not in the registry")
+
 
 def quotes(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """A post that quotes another, both ways and with no permission asked.
@@ -2139,8 +2174,8 @@ def blocked_actor_cases(xeno: Stabbypossum, stub: PeerStub, name: str, label: st
         s2s_step(xeno, stub, name, stub.activity(name, "Follow", xeno.actor, ident=f"{label}-follow-{ts}", to=[xeno.actor], cc=[]),
                  status=addressed),
         pause,
-        home_contains(f"{label}-post-{ts}") | {"json_check": f'[$response[] | .content] | any(contains("{label}-post-{ts}")) | not'},
-        home_contains(f"{label}-mention-{ts}") | {"json_check": f'[$response[] | .content] | any(contains("{label}-mention-{ts}")) | not'},
+        home_contains(f"{label}-post-{ts}", present=False),
+        home_contains(f"{label}-mention-{ts}", present=False),
         home_entry(target_uri, ".[0].favourites_count == 0 and .[0].reblogs_count == 0 and .[0].replies_count == 0"),
         no_notification_from(name, already),
     ]}
@@ -2178,8 +2213,7 @@ def build_cases(xeno: Stabbypossum, stub: PeerStub, local_uris: list, local_id: 
             pause,
             s2s_step(xeno, stub, "alice", stub.activity("alice", "Delete",
                      {"id": gone["id"], "type": "Tombstone"}, ident=f"delete-{ts}")),
-            {"pause_ms": settle * 2}, login, home_contains(f"smoke-delete-{ts}", status=200) | {
-                "json_check": f'[$response[] | .content] | any(contains("smoke-delete-{ts}")) | not'}],
+            {"pause_ms": settle * 2}, login, home_contains(f"smoke-delete-{ts}", present=False)],
         # A notification is keyed by the Create that caused it, not by the
         # status it shows; the Delete of that status must still take it
         # away, or it stays for good pointing at a post that answers 404.
@@ -3031,6 +3065,9 @@ def main() -> int:
 
             markdown_mention(xeno, stub, cookie)
             phase("a Markdown mention is linked, not a mailto")
+
+            remote_emoji(xeno, stub, cookie)
+            phase("the custom emoji of a post are fetched together and each cached here")
 
             quotes(xeno, stub, cookie)
             phase("a quote shows the quoted post, and one written here goes to followers only")

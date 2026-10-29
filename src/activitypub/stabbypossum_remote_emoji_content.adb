@@ -5,6 +5,7 @@ with Ada.Exceptions;
 with Ada.Strings.Unbounded;
 with GNAT.MD5;
 with Stabbypossum_Content_Type_Helpers;
+with Stabbypossum_Fetch_Pool;
 with Stabbypossum_FS;
 with Stabbypossum_Log;
 with Stabbypossum_Remote_Emoji_Helpers;
@@ -164,14 +165,22 @@ package body Stabbypossum_Remote_Emoji_Content is
       return Write_Remote_Emoji_Registry (Config, Data);
    end Remember_Remote_Emoji;
 
-   function Cache_Remote_Emoji
+   function Fetch_Remote_Emoji
+     (Remote_URL : String) return Stabbypossum_S2S_HTTP.HTTP_Result is
+   begin
+      return Stabbypossum_S2S_HTTP.Plain_Get_Remote_Emoji (Remote_URL, 6.0);
+   end Fetch_Remote_Emoji;
+
+   --  The policy check, the cache file and the registry for an emoji
+   --  already fetched: the registry is one file, so this part runs one
+   --  emoji at a time even when the fetches ran together.
+   function Store_Remote_Emoji
      (Config     : Stabbypossum_Server_Config.Server_Config;
       Tag_Name   : String;
-      Remote_URL : String) return String
+      Remote_URL : String;
+      Result     : Stabbypossum_S2S_HTTP.HTTP_Result) return String
    is
       use Stabbypossum_Remote_Emoji_Helpers;
-      Result : constant Stabbypossum_S2S_HTTP.HTTP_Result :=
-        Stabbypossum_S2S_HTTP.Plain_Get_Remote_Emoji (Remote_URL, 6.0);
       Content_Type : constant String := To_String (Result.Content_Type);
       Payload_Text : constant String := To_String (Result.Payload);
       Check : constant Remote_Emoji_Check_Result :=
@@ -280,17 +289,44 @@ package body Stabbypossum_Remote_Emoji_Content is
               & "content-type,response-bytes,retry");
          return Local_URL;
       end;
+   end Store_Remote_Emoji;
+
+   function Cache_Remote_Emoji
+     (Config     : Stabbypossum_Server_Config.Server_Config;
+      Tag_Name   : String;
+      Remote_URL : String) return String is
+   begin
+      return Store_Remote_Emoji
+        (Config, Tag_Name, Remote_URL, Fetch_Remote_Emoji (Remote_URL));
    end Cache_Remote_Emoji;
 
    function Import_Remote_Emoji_Tags
      (Config : Stabbypossum_Server_Config.Server_Config;
       Object : Stabbypossum_JSON.Value) return Stabbypossum_JSON.Value
    is
+      use Stabbypossum_Remote_Emoji_Helpers;
+
+      --  A tag to fetch: picked first, fetched with the others in the
+      --  pool, then stored and written back one at a time, in order.
+      type Slot is record
+         Tag_Index  : Positive := 1;
+         Tag_Name   : Unbounded_String;
+         Remote_URL : Unbounded_String;
+         Result     : Stabbypossum_S2S_HTTP.HTTP_Result;
+      end record;
+      Slots : array (1 .. Max_Remote_Emoji_Tags_Per_Object) of Slot;
+      Picked : Natural := 0;
+
+      procedure Fetch (Index : Positive) is
+      begin
+         Slots (Index).Result :=
+           Fetch_Remote_Emoji (To_String (Slots (Index).Remote_URL));
+      end Fetch;
+
       Result : Stabbypossum_JSON.Value := Object;
       Tags   : Stabbypossum_JSON.Value;
       New_Tags : Stabbypossum_JSON.Value := Create_Array;
       Changed : Boolean := False;
-      Fetches_Started : Natural := 0;
    begin
       if Stabbypossum_JSON.Kind (Result) /= Stabbypossum_JSON.Object_Value
         or else not Stabbypossum_JSON.Has_Field (Result, "tag")
@@ -303,31 +339,26 @@ package body Stabbypossum_Remote_Emoji_Content is
       Tags := Stabbypossum_JSON.Get (Stabbypossum_JSON.Field (Result, "tag"));
       for Index in 1 .. Length (Tags) loop
          declare
-            Tag       : Stabbypossum_JSON.Value := Get (Tags, Index);
-            Icon      : Stabbypossum_JSON.Value;
+            Tag       : constant Stabbypossum_JSON.Value := Get (Tags, Index);
             Tag_Name  : constant String := Stabbypossum_JSON.String_Field (Tag, "name");
          begin
             if Stabbypossum_JSON.Kind (Tag) = Stabbypossum_JSON.Object_Value
               and then Stabbypossum_JSON.String_Field (Tag, "type") = "Emoji"
-              and then
-                Stabbypossum_Remote_Emoji_Helpers.Is_Remote_Emoji_Tag_Name
-                  (Tag_Name)
+              and then Is_Remote_Emoji_Tag_Name (Tag_Name)
               and then Stabbypossum_JSON.Has_Field (Tag, "icon")
               and then Stabbypossum_JSON.Kind (Stabbypossum_JSON.Field (Tag, "icon"))
                 = Stabbypossum_JSON.Object_Value
             then
-               Icon := Stabbypossum_JSON.Field (Tag, "icon");
                declare
-                  Remote_URL : constant String := Stabbypossum_JSON.String_Field (Icon, "url");
+                  Remote_URL : constant String :=
+                    Stabbypossum_JSON.String_Field
+                      (Stabbypossum_JSON.Field (Tag, "icon"), "url");
                begin
                   if Remote_URL /= ""
                     and then not Stabbypossum_String_Helpers.Starts_With
                       (Remote_URL, To_String (Config.Baseurl))
                   then
-                     if Fetches_Started
-                       >= Stabbypossum_Remote_Emoji_Helpers
-                            .Max_Remote_Emoji_Tags_Per_Object
-                     then
+                     if Picked >= Max_Remote_Emoji_Tags_Per_Object then
                         Stabbypossum_Log.Debug_XULF
                           (Context => "remote_emoji.import",
                            Event   => "tag-limit-reached",
@@ -342,35 +373,62 @@ package body Stabbypossum_Remote_Emoji_Content is
                              & Stabbypossum_Log.Field ("emoji-name", Tag_Name)
                              & Stabbypossum_Log.Field ("remote-url", Remote_URL)
                              & Stabbypossum_Log.Field
-                               ("limit",
-                                Stabbypossum_Remote_Emoji_Helpers
-                                  .Max_Remote_Emoji_Tags_Per_Object)
+                               ("limit", Max_Remote_Emoji_Tags_Per_Object)
                              & Stabbypossum_Log.Field ("retry", "false"),
                            Required_Fields =>
                              "action,emoji-name,remote-url,limit,retry");
                      else
-                        Fetches_Started := Fetches_Started + 1;
-                        declare
-                           Local_URL : constant String :=
-                             Cache_Remote_Emoji
-                               (Config, Tag_Name, Remote_URL);
-                        begin
-                           if Local_URL /= "" then
-                              Stabbypossum_JSON.Set_Field (Icon, "url", Local_URL);
-                              Stabbypossum_JSON.Set_Field (Icon, "mediaType", Media_Type (Local_URL));
-                              Stabbypossum_JSON.Set_Field (Tag, "id", Local_URL);
-                              Stabbypossum_JSON.Set_Field (Tag, "icon", Icon);
-                              Changed := True;
-                           end if;
-                        end;
+                        Picked := Picked + 1;
+                        Slots (Picked) :=
+                          (Tag_Index  => Index,
+                           Tag_Name   => To_Unbounded_String (Tag_Name),
+                           Remote_URL => To_Unbounded_String (Remote_URL),
+                           Result     => <>);
                      end if;
                   end if;
                end;
             end if;
-
-            Append (New_Tags, Tag);
          end;
       end loop;
+
+      if Picked = 0 then
+         return Result;
+      end if;
+
+      Stabbypossum_Fetch_Pool.Run_All (Picked, Fetch'Access);
+
+      declare
+         Next : Positive := 1;
+      begin
+         for Index in 1 .. Length (Tags) loop
+            declare
+               Tag : Stabbypossum_JSON.Value := Get (Tags, Index);
+            begin
+               if Next <= Picked and then Slots (Next).Tag_Index = Index then
+                  declare
+                     Local_URL : constant String :=
+                       Store_Remote_Emoji
+                         (Config,
+                          To_String (Slots (Next).Tag_Name),
+                          To_String (Slots (Next).Remote_URL),
+                          Slots (Next).Result);
+                     Icon : Stabbypossum_JSON.Value :=
+                       Stabbypossum_JSON.Field (Tag, "icon");
+                  begin
+                     if Local_URL /= "" then
+                        Stabbypossum_JSON.Set_Field (Icon, "url", Local_URL);
+                        Stabbypossum_JSON.Set_Field (Icon, "mediaType", Media_Type (Local_URL));
+                        Stabbypossum_JSON.Set_Field (Tag, "id", Local_URL);
+                        Stabbypossum_JSON.Set_Field (Tag, "icon", Icon);
+                        Changed := True;
+                     end if;
+                  end;
+                  Next := Next + 1;
+               end if;
+               Append (New_Tags, Tag);
+            end;
+         end loop;
+      end;
 
       if Changed then
          Stabbypossum_JSON.Set_Field (Result, "tag", New_Tags);

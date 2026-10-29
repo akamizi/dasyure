@@ -29,7 +29,7 @@ Also, it is fun.
 
 ## Current Status
 
-Current version: `Stabbypossum/1.4.0+tanto`.
+Current version: `Stabbypossum/1.4.1+tanto`.
 
 Stabbypossum runs live instances and is the software behind the author's own.
 
