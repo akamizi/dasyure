@@ -693,39 +693,6 @@ package body Stabbypossum_FS is
       end loop;
    end Delete_Directory;
 
-   procedure Delete_Tree (Path : String) is
-      Locked : Boolean := False;
-   begin
-      if not Check_Path ("delete-tree", Parent_Root (Path), Path) then
-         raise Ada.Directories.Name_Error with "path outside filesystem root";
-      end if;
-
-      for Attempt in 1 .. IO_Attempts loop
-         begin
-            if not Try_Acquire (Operation => "delete-tree") then
-               raise Program_Error with "filesystem mutex acquire timeout";
-            end if;
-            Locked := True;
-            Ada.Directories.Delete_Tree (Path);
-            Release;
-            Locked := False;
-            return;
-         exception
-            when Error : others =>
-               if Locked then
-                  Release;
-                  Locked := False;
-               end if;
-               Log_Retry
-                 ("delete-tree", Path, Attempt,
-                  Ada.Exceptions.Exception_Name (Error));
-               if Attempt = IO_Attempts then
-                  raise;
-               end if;
-               delay IO_Retry_Delay;
-         end;
-      end loop;
-   end Delete_Tree;
 
    procedure Rename (Source, Target : String) is
       Locked : Boolean := False;
@@ -1019,6 +986,90 @@ package body Stabbypossum_FS is
            and then not Ada.Directories.Exists (Path);
       end if;
    end Read_Kind;
+
+   --  Holds the storage lock for one unlink at a time, never for the whole
+   --  tree: thirty thousand files removed under one hold made every other
+   --  write wait past its timeout.  Children go before their folder; an
+   --  entry removed by someone else meanwhile is already gone.
+   procedure Delete_Tree (Path : String) is
+      procedure Remove_Entry (Entry_Path : String; Is_Directory : Boolean) is
+      begin
+         if not Try_Acquire (Operation => "delete-tree") then
+            raise Program_Error with "filesystem mutex acquire timeout";
+         end if;
+         begin
+            if Is_Directory then
+               Ada.Directories.Delete_Directory (Entry_Path);
+            elsif not GNAT.OS_Lib.Is_Regular_File (Entry_Path)
+              and then not GNAT.OS_Lib.Is_Symbolic_Link (Entry_Path)
+              and then not Ada.Directories.Exists (Entry_Path)
+            then
+               null;
+            else
+               declare
+                  Unlinked : Boolean;
+               begin
+                  GNAT.OS_Lib.Delete_File (Entry_Path, Unlinked);
+                  if not Unlinked and then GNAT.OS_Lib.Is_Regular_File (Entry_Path) then
+                     raise Ada.Directories.Use_Error with "unlink failed";
+                  end if;
+               end;
+            end if;
+            Release;
+         exception
+            when others =>
+               Release;
+               raise;
+         end;
+      end Remove_Entry;
+
+      procedure Walk (Folder : String) is
+      begin
+         for Name of Read_Names (Folder) loop
+            declare
+               Child : constant String := Ada.Directories.Compose (Folder, Name);
+               Kind  : Filesystem_Entry_Kind;
+               Gone  : Boolean;
+            begin
+               Read_Kind (Child, Kind, Gone);
+               if Gone then
+                  null;
+               elsif Kind = Stabbypossum_FS_Helpers.Entry_Directory
+                 and then not GNAT.OS_Lib.Is_Symbolic_Link (Child)
+               then
+                  Walk (Child);
+               else
+                  Remove_Entry (Child, Is_Directory => False);
+               end if;
+            end;
+         end loop;
+         Remove_Entry (Folder, Is_Directory => True);
+      end Walk;
+   begin
+      if not Check_Path ("delete-tree", Parent_Root (Path), Path) then
+         raise Ada.Directories.Name_Error with "path outside filesystem root";
+      elsif not GNAT.OS_Lib.Is_Directory (Path) then
+         raise Ada.Directories.Name_Error with "not a directory: " & Path;
+      end if;
+
+      for Attempt in 1 .. IO_Attempts loop
+         begin
+            if GNAT.OS_Lib.Is_Directory (Path) then
+               Walk (Path);
+            end if;
+            return;
+         exception
+            when Error : others =>
+               Log_Retry
+                 ("delete-tree", Path, Attempt,
+                  Ada.Exceptions.Exception_Name (Error));
+               if Attempt = IO_Attempts then
+                  raise;
+               end if;
+               delay IO_Retry_Delay;
+         end;
+      end loop;
+   end Delete_Tree;
 
    function Scan_Names_Under
      (Root    : String;

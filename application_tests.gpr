@@ -46,7 +46,8 @@ project Application_Tests extends "stabbypossum.gpr" is
        "stabbypossum_spool_admission_selftest.adb",
        "stabbypossum_timeline_purge_selftest.adb",
        "stabbypossum_spool_turn_selftest.adb",
-       "stabbypossum_maildir_selftest.adb");
+       "stabbypossum_maildir_selftest.adb",
+       "stabbypossum_delete_tree_selftest.adb");
    package Compiler is
       for Default_Switches ("Ada") use
         ("-gnat2022", "-gnata", "-gnatVa", "-g", "-O2");
