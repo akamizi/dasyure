@@ -96,7 +96,9 @@ are left to wait the longest.
 The UI draws a `✔` coloured by CSS next to the date of the user's own
 posts and boosts, and the title, shown on hover or a long press, gives
 the counts in words: "sent to 12, waiting in rate 2, failed 1". It asks
-again while the colour is not green or red, at most once a minute.
+when the page draws the post, and again once a day while a copy still
+waits in `sending`, `rate`, `tarpit` or `retry`; nothing else asks the
+server.
 
 ## Removal
 

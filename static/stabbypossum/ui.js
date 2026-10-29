@@ -788,9 +788,9 @@ const deliveryWords = [
 ];
 
 // One check mark, coloured by where the copies of the post went to the
-// remote inboxes; the counts are in its title.  Asked again once a
-// minute while it may still change; a post with no remote copies has
-// none and shows nothing.
+// remote inboxes; the counts are in its title.  Asked when the post is
+// drawn, then once a day while a copy still waits; a post with no
+// remote copies has none and shows nothing.
 function deliveryMark(statusId) {
   const mark = node("span", "xeno-receipt", "\u2714\uFE0E");
   mark.hidden = true;
@@ -810,8 +810,8 @@ function deliveryMark(statusId) {
       .map(([key, words]) => `${words} ${counts[key]}`)
       .join(", ");
     mark.hidden = false;
-    if (counts.colour !== "green" && counts.colour !== "red") {
-      window.setTimeout(ask, 60000);
+    if (counts.sending + counts.rate + counts.tarpit + counts.retry > 0) {
+      window.setTimeout(ask, 86400000);
     }
   };
   ask();
