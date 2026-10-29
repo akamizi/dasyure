@@ -778,6 +778,46 @@ function quoteBlock(quote) {
   return box;
 }
 
+const deliveryWords = [
+  ["sent", "sent to"],
+  ["rate", "waiting in rate"],
+  ["tarpit", "in tarpit"],
+  ["retry", "retrying"],
+  ["sending", "sending"],
+  ["failed", "failed"]
+];
+
+// One check mark, coloured by where the copies of the post went to the
+// remote inboxes; the counts are in its title.  Asked again once a
+// minute while it may still change; a post with no remote copies has
+// none and shows nothing.
+function deliveryMark(statusId) {
+  const mark = node("span", "xeno-receipt", "\u2714\uFE0E");
+  mark.hidden = true;
+  const ask = async () => {
+    if (!mark.isConnected && mark.dataset.asked) return;
+    mark.dataset.asked = "1";
+    let counts;
+    try {
+      counts = await api(`/api/v1/statuses/${encodeURIComponent(statusId)}/deliveries`);
+    } catch (_) {
+      return;
+    }
+    if (!counts || !counts.colour) return;
+    mark.className = `xeno-receipt xeno-receipt-${counts.colour}`;
+    mark.title = deliveryWords
+      .filter(([key]) => counts[key] > 0)
+      .map(([key, words]) => `${words} ${counts[key]}`)
+      .join(", ");
+    mark.hidden = false;
+    if (counts.colour !== "green" && counts.colour !== "red") {
+      window.setTimeout(ask, 60000);
+    }
+  };
+  ask();
+  return mark;
+}
+
 function renderStatus(inputStatus, depth = 0) {
     const boostedBy = inputStatus.reblog ? inputStatus.account : null;
     const status = inputStatus.reblog || inputStatus;
@@ -820,7 +860,13 @@ function renderStatus(inputStatus, depth = 0) {
     const time = node("a", "xeno-time", formatDate(status.created_at));
     time.href = statusHref(status);
     time.title = status.created_at || "";
-    header.append(authorLink, identity, time);
+    const when = node("span", "xeno-when");
+    // A post or a boost of one's own carries the mark of its deliveries,
+    // asked under the id it is shown with: the boost's own for a boost.
+    const sentByMe = boostedBy ? isOwnAccount(boostedBy) : isOwnAccount(status.account);
+    if (sentByMe) when.append(deliveryMark(inputStatus.id));
+    when.append(time);
+    header.append(authorLink, identity, when);
     article.append(header);
 
     const quoted = quoteBlock(status.quote);

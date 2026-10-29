@@ -26,6 +26,7 @@ with Stabbypossum_Form_Boundary;
 with Stabbypossum_Form_Helpers;
 with Stabbypossum_Feeds;
 with Stabbypossum_Dead_Instances;
+with Stabbypossum_Delivery_Receipts;
 with Stabbypossum_FS;
 with Stabbypossum_HTTP_In_Boundary;
 with Stabbypossum_HTTP_In_Helpers;
@@ -3091,6 +3092,8 @@ package body Stabbypossum_MastoAPI is
                  (Stabbypossum_HTTP_Messages.S404, "" & ASCII.LF, "application/json");
             end if;
 
+            Stabbypossum_Delivery_Receipts.Remove
+              (To_String (Config.Basedir), Auth_UID, GNAT.MD5.Digest (ID));
             return Stabbypossum_HTTP_Response.Build ("application/json", Payload);
          end;
       end;
@@ -3845,6 +3848,26 @@ package body Stabbypossum_MastoAPI is
       if not Stabbypossum_Storage.Open_User (Config, Auth_UID, User) then
          return Stabbypossum_HTTP_Response.Acknowledge
            (Stabbypossum_HTTP_Messages.S401, "" & ASCII.LF, "application/json");
+      end if;
+
+      --  Where the copies of one's own post went: the receipts are in the
+      --  author's folder, so nobody else's are ever read.  The web UI
+      --  asks; no client does.
+      if Op = "deliveries" then
+         declare
+            Found  : Boolean;
+            Counts : constant Stabbypossum_Delivery_Receipts.State_Counts :=
+              Stabbypossum_Delivery_Receipts.Count
+                (To_String (Config.Basedir), Auth_UID, MD5, Found);
+         begin
+            if not Found then
+               return Stabbypossum_HTTP_Response.Acknowledge
+                 (Stabbypossum_HTTP_Messages.S404, "" & ASCII.LF, "application/json");
+            end if;
+            return Stabbypossum_HTTP_Response.Build
+              ("application/json",
+               Stabbypossum_Delivery_Receipts.Deliveries_JSON (Counts));
+         end;
       end if;
 
       --  Canonical data wins for point reads and editing.  A pre-v2 remote

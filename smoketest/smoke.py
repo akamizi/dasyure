@@ -1372,34 +1372,49 @@ def remote_policy(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     policy_row(xeno, deaf, {"reason": "Client Block"})
     policy_row(xeno, listener, {"reason": "Spam", "latency": 0, "maximum": 1, "period": "day"})
 
-    def to(name: str, text: str) -> None:
+    def to(name: str, text: str) -> str:
         body = urllib.parse.urlencode({"status": f"@{name}@{stub.authority} {text}", "visibility": "direct"})
-        status, _ = xeno.api("POST", "/api/v1/statuses", token, body)
+        status, posted = xeno.api("POST", "/api/v1/statuses", token, body)
         if status != 200:
             raise AssertionError(f"a post to {name}: {status}")
+        return posted["id"]
+
+    # The check mark of the web UI: its colour says where the copies went.
+    def mark_turns(status_id: str, colour: str) -> None:
+        deadline = time.monotonic() + 30
+        answer = None
+        while time.monotonic() < deadline:
+            code, answer = xeno.api("GET", f"/api/v1/statuses/{status_id}/deliveries", token)
+            if code == 200 and isinstance(answer, dict) and answer.get("colour") == colour:
+                return
+            time.sleep(0.5)
+        raise AssertionError(f"the delivery mark is not {colour}: {answer}")
 
     def got(tag: str) -> bool:
         return any(tag in json.dumps(item.get("activity", {})) for item in stub.received("Create"))
 
     otag = f"out-{time.time_ns()}"
-    to("deaf", f"never {otag}-deaf")
-    to("listener", f"first {otag}-1")
+    deaf_post = to("deaf", f"never {otag}-deaf")
+    first_post = to("listener", f"first {otag}-1")
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline and not got(f"{otag}-1"):
         time.sleep(0.5)
     if not got(f"{otag}-1"):
         raise AssertionError("the first post to a one-a-day account did not go out")
-    to("listener", f"second {otag}-2")
+    mark_turns(first_post, "green")
+    second_post = to("listener", f"second {otag}-2")
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline and not spool_files_with(xeno, "rate", f"{otag}-2"):
         time.sleep(0.5)
     if not spool_files_with(xeno, "rate", f"{otag}-2") or got(f"{otag}-2"):
         raise AssertionError("the second post to a one-a-day account did not wait in rate")
+    mark_turns(second_post, "purple")
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline and not stopped_going_out(xeno, deaf, "Create"):
         time.sleep(0.5)
     if not stopped_going_out(xeno, deaf, "Create") or got(f"{otag}-deaf"):
         raise AssertionError("a post to a blocked account was not stopped")
+    mark_turns(deaf_post, "red")
 
 
 def graph_repair(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:

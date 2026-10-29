@@ -791,6 +791,25 @@ body.xeno-landing {
   white-space: nowrap;
 }
 
+.xeno-when {
+  white-space: nowrap;
+}
+
+.xeno-receipt {
+  margin-right: .35rem;
+  font-size: .85rem;
+  font-weight: 700;
+  cursor: help;
+}
+
+.xeno-receipt-green { color: #1e8e3e; }
+.xeno-receipt-yellow { color: #c99a00; }
+.xeno-receipt-purple { color: #8e44ad; }
+.xeno-receipt-orange { color: #e67e22; }
+.xeno-receipt-blue { color: #2a6fdb; }
+.xeno-receipt-grey { color: #999; }
+.xeno-receipt-red { color: #d0312d; }
+
 .xeno-content {
   margin: .65rem 0 0 3.75rem;
   overflow-wrap: anywhere;
@@ -1534,7 +1553,7 @@ button.xeno-reaction {
     --xeno-avatar-size: 2.6rem;
   }
 
-  .xeno-time {
+  .xeno-when {
     grid-column: 2;
   }
 

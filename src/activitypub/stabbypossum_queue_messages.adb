@@ -1,6 +1,7 @@
 with Stabbypossum_Legacy_Fields;
 with Stabbypossum_JSON;
 with Stabbypossum_Counter_Delivery;
+with Stabbypossum_Delivery_Receipts;
 with Stabbypossum_Remote_Policy;
 with Stabbypossum_Remote_Policy_Gate;
 separate (Stabbypossum_Queue)
@@ -797,6 +798,14 @@ separate (Stabbypossum_Queue)
                   else Stabbypossum_S2S_HTTP.Get_Actor_Inbox
                          (Config, User, Actor, Shared => not Own));
             begin
+               --  A copy that goes nowhere did not reach its reader: its
+               --  receipt, under the actor since there is no inbox, says so.
+               if Blocked or else Inbox = "" then
+                  Stabbypossum_Delivery_Receipts.Note
+                    (To_String (Config.Basedir), To_String (User.UID),
+                     Stabbypossum_Delivery_Receipts.Post_ID (Message), Actor,
+                     Stabbypossum_Delivery_Receipts.Failed);
+               end if;
                if Blocked then
                   Stabbypossum_Log.Info_XULF
                     (Context => "remote.policy",

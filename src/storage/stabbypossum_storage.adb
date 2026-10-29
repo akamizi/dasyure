@@ -18,6 +18,7 @@ with Stabbypossum_Queue_Publisher;
 with Stabbypossum_Escaping_Helpers;
 with Stabbypossum_Email_Delivery;
 with Stabbypossum_Dead_Instances;
+with Stabbypossum_Delivery_Receipts;
 with Stabbypossum_FS;
 with Stabbypossum_Greeting_Helpers;
 with Stabbypossum_Keystore;
@@ -5821,7 +5822,14 @@ package body Stabbypossum_Storage is
          return True;
       elsif Stabbypossum_Dead_Instances.Is_Dead (Inbox) then
          --  Nothing is queued for an instance that is not there, and one
-         --  line a day says so.
+         --  line a day says so.  The post did not reach it, and its
+         --  receipt says so.
+         if not Broadcast then
+            Stabbypossum_Delivery_Receipts.Note
+              (To_String (Config.Basedir), To_String (User.UID),
+               Stabbypossum_Delivery_Receipts.Post_ID (Message), Inbox,
+               Stabbypossum_Delivery_Receipts.Failed);
+         end if;
          if Stabbypossum_Dead_Instances.Should_Log_Drop (Inbox) then
             Stabbypossum_Log.Warn_XULF
               (Context => "storage.queue",
@@ -7015,6 +7023,12 @@ package body Stabbypossum_Storage is
          Complete => Blog_Complete);
       Complete := Complete and Home_Complete
         and Authored_Complete and Blog_Complete;
+
+      --  The receipts of a post go with the days its author keeps it.
+      if Pub_Days > 0 then
+         Stabbypossum_Delivery_Receipts.Expire
+           (To_String (Config.Basedir), To_String (User.UID), Pub_Days);
+      end if;
 
       --  A locally-authored status is one semantic object represented in
       --  several views.  Once local retention expires, publish tombstones

@@ -7,6 +7,7 @@ with Ada.Directories;
 with Ada.Exceptions;
 with GNAT.Source_Info;
 
+with Stabbypossum_Delivery_Receipts;
 with Stabbypossum_JSON;
 
 with Stabbypossum_FS;
@@ -486,6 +487,9 @@ package body Stabbypossum_Spool_IO.V2 is
               Valid => True);
       Outcome := Control_Published;
       Announce (Partition, Stabbypossum_Spool_Helpers.V2_Tmp);
+      Stabbypossum_Delivery_Receipts.Follow
+        (To_String (Partition.Base), Stabbypossum_Spool_Helpers.V2_Tmp,
+         Queue_ID, Value);
    exception
       when Failure : others =>
          Log_Failure (Ada.Exceptions.Exception_Name (Failure));
@@ -538,6 +542,9 @@ package body Stabbypossum_Spool_IO.V2 is
          --  Wake the thread of the folder the payload just landed in,
          --  not the one it came from.
          Announce (Partition, Target);
+         Stabbypossum_Delivery_Receipts.Follow
+           (To_String (Partition.Base), Target, To_String (Job.Queue_ID),
+            To_String (Job.Payload_Data));
          return True;
       end if;
       if Status = Stabbypossum_FS.Ambiguous_Result then
@@ -1572,6 +1579,8 @@ package body Stabbypossum_Spool_IO.V2 is
       Job.Payload_Data := To_Unbounded_String (Payload);
       Status := Transition_Succeeded;
       Announce (Partition, Target);
+      Stabbypossum_Delivery_Receipts.Follow
+        (Base, Target, To_String (Job.Queue_ID), Payload);
    exception
       when others =>
          Invalidate_Runtime (Partition, GNAT.Source_Info.Source_Location);
