@@ -1340,6 +1340,13 @@ package body Stabbypossum_Local_Delivery is
       end if;
    end Recover_Journal;
 
+   --  The worker of a timeline replaces a copy by placing the new
+   --  version and then removing the old one, so a reader that listed
+   --  before the removal may find the name it read already gone.  It
+   --  lists again, as a Maildir reader does; past these attempts the
+   --  copy is unreadable for real.
+   Listing_Attempts : constant := 3;
+
    --  The copy Entry_ID or, without one, Object_ID names; its index in
    --  List, 0 when there is none.  Status is set unless found.
    procedure Locate
@@ -1407,21 +1414,25 @@ package body Stabbypossum_Local_Delivery is
    begin
       Entry_Key := Null_Unbounded_String;
       Bound_Object := Null_Unbounded_String;
-      Locate (Target, Entry_ID, Object_ID, List, Position, Status);
-      if Status = Entry_Key_Found then
-         declare
-            C : constant Maildir.Copy := List.Copies (Position);
-            Opened : Boolean;
-            Item : constant Stabbypossum_JSON.Value := Item_Of (Target, C, Opened);
-         begin
-            if not Opened then
+      for Attempt in 1 .. Listing_Attempts loop
+         Locate (Target, Entry_ID, Object_ID, List, Position, Status);
+         exit when Status /= Entry_Key_Found
+           and then Status /= Entry_Key_Journal_IO_Error;
+         if Status = Entry_Key_Found then
+            declare
+               C : constant Maildir.Copy := List.Copies (Position);
+               Opened : Boolean;
+               Item : constant Stabbypossum_JSON.Value := Item_Of (Target, C, Opened);
+            begin
+               if Opened then
+                  Entry_Key := C.Name.Arrival;
+                  Bound_Object := To_Unbounded_String (String_Field (Item, "object_id"));
+                  return;
+               end if;
                Status := Entry_Key_Journal_IO_Error;
-               return;
-            end if;
-            Entry_Key := C.Name.Arrival;
-            Bound_Object := To_Unbounded_String (String_Field (Item, "object_id"));
-         end;
-      end if;
+            end;
+         end if;
+      end loop;
    end Find_Entry_Key;
 
    procedure Find_Entry_Key
@@ -1557,22 +1568,26 @@ package body Stabbypossum_Local_Delivery is
             else Entry_Key_Invalid_Target);
          return;
       end if;
-      Locate (Target, "", Object_ID, List, Position, Status);
-      if Status = Entry_Key_Found then
-         declare
-            C : constant Maildir.Copy := List.Copies (Position);
-            Opened : Boolean;
-            Item : constant Stabbypossum_JSON.Value := Item_Of (Target, C, Opened);
-         begin
-            if not Opened then
+      for Attempt in 1 .. Listing_Attempts loop
+         Locate (Target, "", Object_ID, List, Position, Status);
+         exit when Status /= Entry_Key_Found
+           and then Status /= Entry_Key_Journal_IO_Error;
+         if Status = Entry_Key_Found then
+            declare
+               C : constant Maildir.Copy := List.Copies (Position);
+               Opened : Boolean;
+               Item : constant Stabbypossum_JSON.Value := Item_Of (Target, C, Opened);
+            begin
+               if Opened then
+                  Entry_ID := To_Unbounded_String (String_Field (Item, "entry_id"));
+                  Entry_Key := C.Name.Arrival;
+                  Live := C.State /= Maildir.Gone_State;
+                  return;
+               end if;
                Status := Entry_Key_Journal_IO_Error;
-               return;
-            end if;
-            Entry_ID := To_Unbounded_String (String_Field (Item, "entry_id"));
-            Entry_Key := C.Name.Arrival;
-            Live := C.State /= Maildir.Gone_State;
-         end;
-      end if;
+            end;
+         end if;
+      end loop;
    end Find_Entry_Identity;
 
    procedure Live_Count
