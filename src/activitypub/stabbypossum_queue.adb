@@ -8,6 +8,7 @@ with Ada.Strings.Unbounded;
 with GNAT.MD5;
 with GNAT.Regpat;
 
+with Stabbypossum_Fetch_Pool;
 with Stabbypossum_Account_Block_Helpers;
 with Stabbypossum_ActivityPub_Helpers;
 with Stabbypossum_Timeline_Helpers;
@@ -4718,6 +4719,26 @@ package body Stabbypossum_Queue is
       Trusted_Internal_Evidence : Boolean) return Boolean
    is separate;
 
+   --  The arrival of the Taken-th entry one job puts in a timeline: a
+   --  timeline holds one entry per arrival, so a job that brings several
+   --  gives each its own, Taken microseconds before its own, the first
+   --  taken -- the newest of a collection -- the latest.
+   function Item_Order_Key
+     (Parent_Order_Key : String;
+      Taken            : Natural) return String
+   is
+      use Stabbypossum_Spool_Helpers;
+      Parent : constant V2_Queue_ID_Metadata :=
+        Parse_V2_Queue_ID (Parent_Order_Key);
+   begin
+      if not Parent.Valid or else Parent.Timestamp_Us < Long_Long_Integer (Taken)
+      then
+         return Parent_Order_Key;
+      end if;
+      return V2_Queue_ID
+        (Parent.Timestamp_Us - Long_Long_Integer (Taken), Parent.Sequence);
+   end Item_Order_Key;
+
    function Collect_Outbox
      (Config : Stabbypossum_Server_Config.Server_Config;
       User   : Stabbypossum_Storage.User;
@@ -4730,9 +4751,16 @@ package body Stabbypossum_Queue is
       Outbox       : Stabbypossum_JSON.Value;
       Status       : Integer;
       Max_Posts    : Natural := 4;
+      Taken        : Natural := 0;
       Complete     : Boolean := True;
 
-      procedure Collect_Item (Value : Stabbypossum_JSON.Value) is
+      --  Value is the item as the outbox has it; a link was fetched
+      --  already, into Fetched with its Fetch_Status.
+      procedure Collect_Item
+        (Value        : Stabbypossum_JSON.Value;
+         Fetched      : Stabbypossum_JSON.Value;
+         Fetch_Status : Integer)
+      is
          Post : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Null;
       begin
          if Max_Posts = 0 then
@@ -4740,16 +4768,10 @@ package body Stabbypossum_Queue is
          end if;
 
          if Stabbypossum_JSON.Kind (Value) = Stabbypossum_JSON.String_Value then
-            declare
-               URL : constant String := String'(Stabbypossum_JSON.Get (Value));
-               Item_Status : constant Integer :=
-                 Stabbypossum_S2S_HTTP.ActivityPub_Request
-                   (Config, User, URL, Post);
-            begin
-               if Item_Status < 200 or else Item_Status > 299 then
-                  return;
-               end if;
-            end;
+            if Fetch_Status < 200 or else Fetch_Status > 299 then
+               return;
+            end if;
+            Post := Fetched;
          elsif Stabbypossum_JSON.Kind (Value) = Stabbypossum_JSON.Object_Value then
             Post := Value;
          else
@@ -4832,7 +4854,7 @@ package body Stabbypossum_Queue is
                       (Config, User, Stabbypossum_Local_Delivery.Home_Timeline,
                        ID, ID, Projection,
                        Stabbypossum_Local_Delivery.Status_Projection,
-                       Parent_Job_ID, Parent_Order_Key)
+                       Parent_Job_ID, Item_Order_Key (Parent_Order_Key, Taken))
                   then
                      Complete := False;
                   end if;
@@ -4840,6 +4862,7 @@ package body Stabbypossum_Queue is
             end;
 
             Max_Posts := Max_Posts - 1;
+            Taken := Taken + 1;
          end;
       end Collect_Item;
 
@@ -4932,12 +4955,13 @@ package body Stabbypossum_Queue is
                    (Config, User, Stabbypossum_Local_Delivery.Groups_Timeline,
                     ID, ID, Projection,
                     Stabbypossum_Local_Delivery.Status_Projection,
-                    Parent_Job_ID, Parent_Order_Key)
+                    Parent_Job_ID, Item_Order_Key (Parent_Order_Key, Taken))
                then
                   Complete := False;
                end if;
             end;
             Max_Posts := Max_Posts - 1;
+            Taken := Taken + 1;
          end;
       end Collect_Group_Item;
 
@@ -5026,14 +5050,66 @@ package body Stabbypossum_Queue is
          if Stabbypossum_JSON.Kind (Items) = Stabbypossum_JSON.Array_Value then
             declare
                Arr : constant Stabbypossum_JSON.Value := Stabbypossum_JSON.Get (Items);
+               First : Positive := 1;
             begin
-               for Index in 1 .. Length (Arr) loop
-                  if Is_Group then
+               if Is_Group then
+                  for Index in 1 .. Length (Arr) loop
                      Collect_Group_Item (Get (Arr, Index));
-                  else
-                     Collect_Item (Get (Arr, Index));
-                  end if;
-                  exit when Max_Posts = 0;
+                     exit when Max_Posts = 0;
+                  end loop;
+               end if;
+               --  A person's items, a window at a time as wide as the
+               --  posts still wanted: the links in it are fetched
+               --  together, then each item is taken in order.
+               while not Is_Group and then Max_Posts > 0
+                 and then First <= Length (Arr)
+               loop
+                  declare
+                     Last : constant Positive :=
+                       Natural'Min
+                         (Length (Arr),
+                          First - 1
+                          + Natural'Min
+                              (Max_Posts, Stabbypossum_Fetch_Pool.Max_Parallel));
+                     Window : constant Natural := Last - First + 1;
+                     Links : array (1 .. Window) of Unbounded_String;
+                     Fetched : array (1 .. Window) of Stabbypossum_JSON.Value :=
+                       [others => Stabbypossum_JSON.Create_Null];
+                     Fetch_Status : array (1 .. Window) of Integer :=
+                       [others => 0];
+
+                     procedure Fetch (Slot : Positive) is
+                     begin
+                        if Length (Links (Slot)) > 0 then
+                           Fetch_Status (Slot) :=
+                             Stabbypossum_S2S_HTTP.ActivityPub_Request
+                               (Config, User, To_String (Links (Slot)),
+                                Fetched (Slot));
+                        end if;
+                     end Fetch;
+                  begin
+                     for Slot in 1 .. Window loop
+                        declare
+                           Item : constant Stabbypossum_JSON.Value :=
+                             Get (Arr, First + Slot - 1);
+                        begin
+                           if Stabbypossum_JSON.Kind (Item) =
+                             Stabbypossum_JSON.String_Value
+                           then
+                              Links (Slot) := To_Unbounded_String
+                                (String'(Stabbypossum_JSON.Get (Item)));
+                           end if;
+                        end;
+                     end loop;
+                     Stabbypossum_Fetch_Pool.Run_All (Window, Fetch'Access);
+                     for Slot in 1 .. Window loop
+                        Collect_Item
+                          (Get (Arr, First + Slot - 1),
+                           Fetched (Slot), Fetch_Status (Slot));
+                        exit when Max_Posts = 0;
+                     end loop;
+                     First := Last + 1;
+                  end;
                end loop;
             end;
          end if;
@@ -5051,27 +5127,24 @@ package body Stabbypossum_Queue is
       use Stabbypossum_JSON;
       Object : Stabbypossum_JSON.Value;
       Complete : Boolean := True;
+      Taken : Natural := 0;
 
-      procedure Collect_Item (Value : Stabbypossum_JSON.Value) is
+      --  Value is the item as the collection has it; a link was read
+      --  from the store or fetched already, into Fetched with its
+      --  Fetch_Status.
+      procedure Collect_Item
+        (Value        : Stabbypossum_JSON.Value;
+         Fetched      : Stabbypossum_JSON.Value;
+         Fetch_Status : Integer)
+      is
          Reply : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Null;
       begin
          if Stabbypossum_JSON.Kind (Value) = Stabbypossum_JSON.String_Value then
-            declare
-               Reply_ID : constant String := String'(Stabbypossum_JSON.Get (Value));
-               Status : Integer;
-            begin
-               if not Stabbypossum_Storage.Get_Object
-                 (Config, Reply_ID, Reply)
-               then
-                  Status := Stabbypossum_S2S_HTTP.ActivityPub_Request
-                    (Config, User, Reply_ID, Reply);
-
-                  if Status < 200 or else Status > 299 then
-                     Complete := False;
-                     return;
-                  end if;
-               end if;
-            end;
+            if Fetch_Status < 200 or else Fetch_Status > 299 then
+               Complete := False;
+               return;
+            end if;
+            Reply := Fetched;
          elsif Stabbypossum_JSON.Kind (Value) = Stabbypossum_JSON.Object_Value then
             Reply := Value;
          else
@@ -5155,7 +5228,7 @@ package body Stabbypossum_Queue is
                       (Config, User, Stabbypossum_Local_Delivery.Home_Timeline,
                        Reply_ID, Reply_ID, Projection,
                        Stabbypossum_Local_Delivery.Status_Projection,
-                       Parent_Job_ID, Parent_Order_Key)
+                       Parent_Job_ID, Item_Order_Key (Parent_Order_Key, Taken))
                   then
                      Complete := False;
                      Stabbypossum_Log.Error_XULF
@@ -5174,18 +5247,57 @@ package body Stabbypossum_Queue is
                           & Stabbypossum_Log.Field ("retry", "true"));
                   end if;
                end;
+               Taken := Taken + 1;
             end;
          end;
       end Collect_Item;
 
+      --  The links not in the store are fetched together, up to eight at
+      --  once; then each item is taken in order.
       procedure Collect_Items (Items : Stabbypossum_JSON.Value) is
       begin
          if Stabbypossum_JSON.Kind (Items) = Stabbypossum_JSON.Array_Value then
             declare
                Arr : constant Stabbypossum_JSON.Value := Stabbypossum_JSON.Get (Items);
+               Links : array (1 .. Length (Arr)) of Unbounded_String;
+               Fetched : array (1 .. Length (Arr)) of Stabbypossum_JSON.Value :=
+                 [others => Stabbypossum_JSON.Create_Null];
+               Fetch_Status : array (1 .. Length (Arr)) of Integer :=
+                 [others => 0];
+
+               procedure Fetch (Index : Positive) is
+               begin
+                  if Length (Links (Index)) > 0 then
+                     Fetch_Status (Index) :=
+                       Stabbypossum_S2S_HTTP.ActivityPub_Request
+                         (Config, User, To_String (Links (Index)),
+                          Fetched (Index));
+                  end if;
+               end Fetch;
             begin
                for Index in 1 .. Length (Arr) loop
-                  Collect_Item (Get (Arr, Index));
+                  declare
+                     Item : constant Stabbypossum_JSON.Value := Get (Arr, Index);
+                  begin
+                     if Stabbypossum_JSON.Kind (Item) =
+                       Stabbypossum_JSON.String_Value
+                     then
+                        if Stabbypossum_Storage.Get_Object
+                          (Config, String'(Stabbypossum_JSON.Get (Item)),
+                           Fetched (Index))
+                        then
+                           Fetch_Status (Index) := 200;
+                        else
+                           Links (Index) := To_Unbounded_String
+                             (String'(Stabbypossum_JSON.Get (Item)));
+                        end if;
+                     end if;
+                  end;
+               end loop;
+               Stabbypossum_Fetch_Pool.Run_All (Length (Arr), Fetch'Access);
+               for Index in 1 .. Length (Arr) loop
+                  Collect_Item
+                    (Get (Arr, Index), Fetched (Index), Fetch_Status (Index));
                end loop;
             end;
          end if;

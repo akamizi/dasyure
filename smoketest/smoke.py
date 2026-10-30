@@ -845,6 +845,41 @@ def groups_page(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError("the group is still listed after Unsubscribe")
 
 
+def outbox_on_follow(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """Following a person brings their last four posts from their outbox
+    to Home.  Three of them are links, as some servers list them, and are
+    fetched together; the fourth is embedded."""
+    name = f"writer{time.time_ns()}"
+    stub.add_actor(name)
+    markers = [f"{name}-post{n}" for n in range(4)]
+    items: list = []
+    for n, marker in enumerate(markers):
+        note = stub.note(name, f"from the outbox {marker}", ident=marker)
+        create = stub.activity(name, "Create", note, ident=f"{marker}-create")
+        if n < 3:
+            stub.add_object(create)
+            items.append(create["id"])
+        else:
+            items.append(create)
+    stub.outboxes[name] = items
+    status, found = xeno.api("GET", f"/api/v2/search?q={name}@{stub.authority}&type=accounts&resolve=true", token)
+    if status != 200 or not found.get("accounts"):
+        raise AssertionError(f"cannot resolve {name}: {status} {found!r}")
+    status, _ = xeno.api("POST", f"/api/v1/accounts/{found['accounts'][0]['id']}/follow", token)
+    if status != 200:
+        raise AssertionError(f"follow {name}: {status}")
+
+    def missing() -> list[str]:
+        status, home = xeno.api("GET", "/api/v1/timelines/home?limit=80", token)
+        text = json.dumps(home) if status == 200 else ""
+        return [marker for marker in markers if marker not in text]
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and missing():
+        time.sleep(0.5)
+    if missing():
+        raise AssertionError(f"posts of the outbox never reached Home: {missing()}")
+
+
 def unanswered_follow(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """A Follow nobody answers for three days puts a row "unanswered
     follow" on the user's table: what that account sends the user waits
@@ -2422,9 +2457,11 @@ def corpus_sessions(xeno: Stabbypossum, stub: PeerStub, targets: dict, settle: i
                 steps += [{"pause_ms": settle * 2}, home_contains(marker.group(0))]
             elif kind == "Delete":
                 deleted = obj if isinstance(obj, str) else (obj or {}).get("id", "")
+                # By the text, not jq: see home_contains.  The server
+                # writes compact JSON and leaves "/" unescaped.
                 steps += [{"pause_ms": settle * 2}, {"path": "/api/v1/timelines/home?limit=80", "accept": "application/json",
-                                  "status": 200, "headers": BEARER, "json_args": {"uri": deleted},
-                                  "json_check": "[$response[] | select(.uri == $uri)] | length == 0"}]
+                                  "status": 200, "headers": BEARER,
+                                  "body_excludes": [f'"uri":"{deleted}"']}]
             sessions[f"corpus_{peer}_{index:02d}_{kind.lower()}"] = steps
     return sessions
 
@@ -3051,6 +3088,8 @@ def main() -> int:
             lemmy_reads(xeno, stub)
             phase("everything sent to a community reads as Lemmy 0.19.11 reads it")
 
+            outbox_on_follow(xeno, stub, cookie)
+            phase("following a person brings the last posts of their outbox, links fetched together")
             unanswered_follow(xeno, stub, cookie)
             phase("a follow unanswered for three days puts the account in the tarpit")
             remote_policy(xeno, stub, cookie)
