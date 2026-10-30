@@ -2,6 +2,7 @@ with Stabbypossum_Legacy_Fields;
 with Stabbypossum_JSON;
 with Stabbypossum_Counter_Delivery;
 with Stabbypossum_Delivery_Receipts;
+with Stabbypossum_Fetch_Pool;
 with Stabbypossum_Remote_Policy;
 with Stabbypossum_Remote_Policy_Gate;
 separate (Stabbypossum_Queue)
@@ -780,139 +781,175 @@ separate (Stabbypossum_Queue)
          Enqueue_Inbox (To_String (Config.Baseurl) & "/shared-inbox");
       end if;
 
-      for Actor of Recipients loop
-         if not Is_Local_URL (Config, Actor) then
-            declare
-               use type Stabbypossum_Remote_Policy.Limit;
-               Rule : constant Stabbypossum_Remote_Policy.Limit :=
-                 Stabbypossum_Remote_Policy_Gate.Outbound_Rule
-                   (Config, To_String (User.UID), Actor,
-                    With_Instance => False);
-               Blocked : constant Boolean :=
-                 Stabbypossum_Remote_Policy.Is_Block (Rule);
-               Own : constant Boolean :=
-                 not Blocked
-                 and then Rule /= Stabbypossum_Remote_Policy.No_Penalty;
-               Inbox : constant String :=
-                 (if Blocked then ""
-                  else Stabbypossum_S2S_HTTP.Get_Actor_Inbox
-                         (Config, User, Actor, Shared => not Own));
-            begin
-               --  A copy that goes nowhere did not reach its reader: its
-               --  receipt, under the actor since there is no inbox, says so.
-               if Blocked or else Inbox = "" then
-                  Stabbypossum_Delivery_Receipts.Note
-                    (To_String (Config.Basedir), To_String (User.UID),
-                     Stabbypossum_Delivery_Receipts.Post_ID (Message), Actor,
-                     Stabbypossum_Delivery_Receipts.Failed);
-               end if;
-               if Blocked then
-                  Stabbypossum_Log.Info_XULF
-                    (Context => "remote.policy",
-                     Event   => "stopped",
-                     Reason  => "blocked",
-                     File    => "src/activitypub/stabbypossum_queue_messages.adb",
-                     Line    => 1,
-                     Site    => "xulf-19ea8e9e-4695-42af-a66d-7d545d17b7ab",
-                     Extra   =>
-                       Stabbypossum_Log.Field ("uid", To_String (User.UID))
-                       & Stabbypossum_Log.Field ("actor", Actor)
-                       & Stabbypossum_Log.Field ("message-type", Type_Name)
-                       & Stabbypossum_Log.Field ("retry", "false"),
-                     Required_Fields => "uid,actor,message-type,retry");
-               elsif Inbox = "" then
-                  Stabbypossum_Log.Debug_XULF
-                    (Context => "queue.fanout",
-                     Event   => "recipient-skipped",
-                     Reason  => "no-inbox",
-                     File    => "src/activitypub/stabbypossum_queue_messages.adb",
-                     Line    => 4505,
-                     Site    => "xulf-bcede8f7-bf60-4f4f-a320-f5f37bcdd1e4",
-                     Extra   =>
-                       Stabbypossum_Log.Field ("action", "skip-recipient")
-                       & Stabbypossum_Log.Field ("uid", To_String (User.UID))
-                       & Stabbypossum_Log.Field ("actor", To_String (User.Actor))
-                       & Stabbypossum_Log.Field ("activity-type", Type_Name)
-                       & Stabbypossum_Log.Field ("activity-id", Object_ID (Message))
-                       & Stabbypossum_Log.Field ("recipient-actor", Actor)
-                       & Stabbypossum_Log.Field ("recipient-local", "false")
-                       & Stabbypossum_Log.Field ("resolved-inbox", "n/a")
-                       & Stabbypossum_Log.Field ("retry", "false"),
-                     Required_Fields =>
-                       "action,uid,actor,activity-type,activity-id,"
-                       & "recipient-actor,recipient-local,resolved-inbox,"
-                       & "retry");
-               else
-                  Stabbypossum_Log.Debug_XULF
-                    (Context => "queue.fanout",
-                     Event   => "recipient-resolved",
-                     Reason  => "recipient-resolved",
-                     File    => "src/activitypub/stabbypossum_queue_messages.adb",
-                     Line    => 4526,
-                     Site    => "xulf-bbc6808f-4c8d-4f52-ba9d-73b9f9fe8b33",
-                     Extra   =>
-                       Stabbypossum_Log.Field ("action", "enqueue-recipient")
-                       & Stabbypossum_Log.Field ("uid", To_String (User.UID))
-                       & Stabbypossum_Log.Field ("actor", To_String (User.Actor))
-                       & Stabbypossum_Log.Field ("activity-type", Type_Name)
-                       & Stabbypossum_Log.Field ("activity-id", Object_ID (Message))
-                       & Stabbypossum_Log.Field ("recipient-actor", Actor)
-                       & Stabbypossum_Log.Field ("recipient-local", "false")
-                       & Stabbypossum_Log.Field ("resolved-inbox", Inbox)
-                       & Stabbypossum_Log.Field ("retry", "false"),
-                     Required_Fields =>
-                       "action,uid,actor,activity-type,activity-id,"
-                       & "recipient-actor,recipient-local,resolved-inbox,"
-                       & "retry");
-               end if;
+      declare
+         --  The inbox of every remote recipient, asked for together: each
+         --  may be a fetch of its actor.  The rule comes first, one at a
+         --  time: a blocked recipient is not asked, and one with a rule of
+         --  its own is asked for its own inbox, not the shared one.
+         type Recipient_Slot is record
+            Remote  : Boolean := False;
+            Blocked : Boolean := False;
+            Own     : Boolean := False;
+            Inbox   : Unbounded_String;
+         end record;
+         Slots : array (1 .. Natural (Recipients.Length)) of Recipient_Slot;
 
-               if Blocked or else Inbox = "" then
-                  null;
-               elsif Own then
-                  if not Own_Actors.Contains (Actor) then
-                     Own_Actors.Append (Actor);
-                     Own_Inboxes.Append (Inbox);
-                  end if;
-               else
-                  Enqueue_Inbox (Inbox);
-               end if;
-            end;
-         else
-            --  The local shared-inbox round trip exists only to apply an
-            --  activity to another local recipient.  Sending every C2S
-            --  Create back to ourselves creates a guaranteed 422 for
-            --  remote-only direct messages: the deterministic inbound
-            --  router correctly finds no local destination, and the
-            --  durable output control would consequently be quarantined.
-            if Stabbypossum_Local_Delivery_Emission_Helpers
-              .Local_Shared_Inbox_Required
-                (Activity_Is_Create => Type_Name = "Create",
-                 Activity_Is_Delete => Type_Name = "Delete")
-            then
-               Enqueue_Inbox (To_String (Config.Baseurl) & "/shared-inbox");
+         procedure Ask_Inbox (Index : Positive) is
+         begin
+            if Slots (Index).Remote and then not Slots (Index).Blocked then
+               Slots (Index).Inbox := To_Unbounded_String
+                 (Stabbypossum_S2S_HTTP.Get_Actor_Inbox
+                    (Config, User, Recipients (Index),
+                     Shared => not Slots (Index).Own));
             end if;
-            Stabbypossum_Log.Debug_XULF
-              (Context => "queue.fanout",
-               Event   => "recipient-skipped",
-               Reason  => "local-recipient",
-               File    => "src/activitypub/stabbypossum_queue_messages.adb",
-               Line    => 4551,
-               Site    => "xulf-e7ef9c2c-02e1-475d-9471-a109259a5e81",
-               Extra   =>
-                 Stabbypossum_Log.Field ("action", "skip-recipient")
-                 & Stabbypossum_Log.Field ("uid", To_String (User.UID))
-                 & Stabbypossum_Log.Field ("actor", To_String (User.Actor))
-                 & Stabbypossum_Log.Field ("activity-type", Type_Name)
-                 & Stabbypossum_Log.Field ("activity-id", Object_ID (Message))
-                 & Stabbypossum_Log.Field ("recipient-actor", Actor)
-                 & Stabbypossum_Log.Field ("recipient-local", "true")
-                 & Stabbypossum_Log.Field ("resolved-inbox", "n/a")
-                 & Stabbypossum_Log.Field ("retry", "false"),
-               Required_Fields =>
-                 "action,uid,actor,activity-type,activity-id,"
-                 & "recipient-actor,recipient-local,resolved-inbox,retry");
-         end if;
-      end loop;
+         end Ask_Inbox;
+
+         Next : Natural := 0;
+      begin
+         for Index in Slots'Range loop
+            if not Is_Local_URL (Config, Recipients (Index)) then
+               declare
+                  use type Stabbypossum_Remote_Policy.Limit;
+                  Rule : constant Stabbypossum_Remote_Policy.Limit :=
+                    Stabbypossum_Remote_Policy_Gate.Outbound_Rule
+                      (Config, To_String (User.UID), Recipients (Index),
+                       With_Instance => False);
+               begin
+                  Slots (Index).Remote := True;
+                  Slots (Index).Blocked :=
+                    Stabbypossum_Remote_Policy.Is_Block (Rule);
+                  Slots (Index).Own :=
+                    not Slots (Index).Blocked
+                    and then Rule /= Stabbypossum_Remote_Policy.No_Penalty;
+               end;
+            end if;
+         end loop;
+         Stabbypossum_Fetch_Pool.Run_All (Slots'Length, Ask_Inbox'Access);
+
+         for Actor of Recipients loop
+            Next := Next + 1;
+            if Slots (Next).Remote then
+               declare
+                  Blocked : constant Boolean := Slots (Next).Blocked;
+                  Own : constant Boolean := Slots (Next).Own;
+                  Inbox : constant String := To_String (Slots (Next).Inbox);
+               begin
+                  --  A copy that goes nowhere did not reach its reader: its
+                  --  receipt, under the actor since there is no inbox, says so.
+                  if Blocked or else Inbox = "" then
+                     Stabbypossum_Delivery_Receipts.Note
+                       (To_String (Config.Basedir), To_String (User.UID),
+                        Stabbypossum_Delivery_Receipts.Post_ID (Message), Actor,
+                        Stabbypossum_Delivery_Receipts.Failed);
+                  end if;
+                  if Blocked then
+                     Stabbypossum_Log.Info_XULF
+                       (Context => "remote.policy",
+                        Event   => "stopped",
+                        Reason  => "blocked",
+                        File    => "src/activitypub/stabbypossum_queue_messages.adb",
+                        Line    => 1,
+                        Site    => "xulf-19ea8e9e-4695-42af-a66d-7d545d17b7ab",
+                        Extra   =>
+                          Stabbypossum_Log.Field ("uid", To_String (User.UID))
+                          & Stabbypossum_Log.Field ("actor", Actor)
+                          & Stabbypossum_Log.Field ("message-type", Type_Name)
+                          & Stabbypossum_Log.Field ("retry", "false"),
+                        Required_Fields => "uid,actor,message-type,retry");
+                  elsif Inbox = "" then
+                     Stabbypossum_Log.Debug_XULF
+                       (Context => "queue.fanout",
+                        Event   => "recipient-skipped",
+                        Reason  => "no-inbox",
+                        File    => "src/activitypub/stabbypossum_queue_messages.adb",
+                        Line    => 4505,
+                        Site    => "xulf-bcede8f7-bf60-4f4f-a320-f5f37bcdd1e4",
+                        Extra   =>
+                          Stabbypossum_Log.Field ("action", "skip-recipient")
+                          & Stabbypossum_Log.Field ("uid", To_String (User.UID))
+                          & Stabbypossum_Log.Field ("actor", To_String (User.Actor))
+                          & Stabbypossum_Log.Field ("activity-type", Type_Name)
+                          & Stabbypossum_Log.Field ("activity-id", Object_ID (Message))
+                          & Stabbypossum_Log.Field ("recipient-actor", Actor)
+                          & Stabbypossum_Log.Field ("recipient-local", "false")
+                          & Stabbypossum_Log.Field ("resolved-inbox", "n/a")
+                          & Stabbypossum_Log.Field ("retry", "false"),
+                        Required_Fields =>
+                          "action,uid,actor,activity-type,activity-id,"
+                          & "recipient-actor,recipient-local,resolved-inbox,"
+                          & "retry");
+                  else
+                     Stabbypossum_Log.Debug_XULF
+                       (Context => "queue.fanout",
+                        Event   => "recipient-resolved",
+                        Reason  => "recipient-resolved",
+                        File    => "src/activitypub/stabbypossum_queue_messages.adb",
+                        Line    => 4526,
+                        Site    => "xulf-bbc6808f-4c8d-4f52-ba9d-73b9f9fe8b33",
+                        Extra   =>
+                          Stabbypossum_Log.Field ("action", "enqueue-recipient")
+                          & Stabbypossum_Log.Field ("uid", To_String (User.UID))
+                          & Stabbypossum_Log.Field ("actor", To_String (User.Actor))
+                          & Stabbypossum_Log.Field ("activity-type", Type_Name)
+                          & Stabbypossum_Log.Field ("activity-id", Object_ID (Message))
+                          & Stabbypossum_Log.Field ("recipient-actor", Actor)
+                          & Stabbypossum_Log.Field ("recipient-local", "false")
+                          & Stabbypossum_Log.Field ("resolved-inbox", Inbox)
+                          & Stabbypossum_Log.Field ("retry", "false"),
+                        Required_Fields =>
+                          "action,uid,actor,activity-type,activity-id,"
+                          & "recipient-actor,recipient-local,resolved-inbox,"
+                          & "retry");
+                  end if;
+
+                  if Blocked or else Inbox = "" then
+                     null;
+                  elsif Own then
+                     if not Own_Actors.Contains (Actor) then
+                        Own_Actors.Append (Actor);
+                        Own_Inboxes.Append (Inbox);
+                     end if;
+                  else
+                     Enqueue_Inbox (Inbox);
+                  end if;
+               end;
+            else
+               --  The local shared-inbox round trip exists only to apply an
+               --  activity to another local recipient.  Sending every C2S
+               --  Create back to ourselves creates a guaranteed 422 for
+               --  remote-only direct messages: the deterministic inbound
+               --  router correctly finds no local destination, and the
+               --  durable output control would consequently be quarantined.
+               if Stabbypossum_Local_Delivery_Emission_Helpers
+                 .Local_Shared_Inbox_Required
+                   (Activity_Is_Create => Type_Name = "Create",
+                    Activity_Is_Delete => Type_Name = "Delete")
+               then
+                  Enqueue_Inbox (To_String (Config.Baseurl) & "/shared-inbox");
+               end if;
+               Stabbypossum_Log.Debug_XULF
+                 (Context => "queue.fanout",
+                  Event   => "recipient-skipped",
+                  Reason  => "local-recipient",
+                  File    => "src/activitypub/stabbypossum_queue_messages.adb",
+                  Line    => 4551,
+                  Site    => "xulf-e7ef9c2c-02e1-475d-9471-a109259a5e81",
+                  Extra   =>
+                    Stabbypossum_Log.Field ("action", "skip-recipient")
+                    & Stabbypossum_Log.Field ("uid", To_String (User.UID))
+                    & Stabbypossum_Log.Field ("actor", To_String (User.Actor))
+                    & Stabbypossum_Log.Field ("activity-type", Type_Name)
+                    & Stabbypossum_Log.Field ("activity-id", Object_ID (Message))
+                    & Stabbypossum_Log.Field ("recipient-actor", Actor)
+                    & Stabbypossum_Log.Field ("recipient-local", "true")
+                    & Stabbypossum_Log.Field ("resolved-inbox", "n/a")
+                    & Stabbypossum_Log.Field ("retry", "false"),
+                  Required_Fields =>
+                    "action,uid,actor,activity-type,activity-id,"
+                    & "recipient-actor,recipient-local,resolved-inbox,retry");
+            end if;
+         end loop;
+      end;
 
       if Matches (Type_Name, "Create|Update")
         and then Is_Public (Message)
