@@ -614,7 +614,7 @@ separate (Stabbypossum_Queue)
             end if;
 
             --  A mutation that did not land says which status stopped it:
-            --  a retry or a quarantine is visible at the production level.
+            --  a retry as a warning, a quarantine as an error.
             declare
                Reason : constant String :=
                  (if Decode_State /= Stabbypossum_Local_Delivery.Decode_OK
@@ -652,8 +652,20 @@ separate (Stabbypossum_Queue)
                      Site    => "xulf-a29f137a-34c0-46ad-a4b4-f917f4763a67",
                      Extra   => Extra,
                      Required_Fields => Required);
-               else
+               elsif Outcome = Stabbypossum_Spool_Helpers.Transient_Error then
                   Stabbypossum_Log.Warn_XULF
+                    (Context => "local-delivery.worker",
+                     Event   => "mutation-result",
+                     Reason  => Reason,
+                     File    => "src/activitypub/stabbypossum_queue_worker.adb",
+                     Line    => 1,
+                     Site    => "xulf-a29f137a-34c0-46ad-a4b4-f917f4763a67",
+                     Extra   => Extra,
+                     Required_Fields => Required);
+               else
+                  --  A quarantined mutation is a copy the reader never
+                  --  gets: an error, not a warning.
+                  Stabbypossum_Log.Error_XULF
                     (Context => "local-delivery.worker",
                      Event   => "mutation-result",
                      Reason  => Reason,
