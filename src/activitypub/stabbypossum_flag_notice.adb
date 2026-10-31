@@ -286,7 +286,7 @@ package body Stabbypossum_Flag_Notice is
    --  Someone of theirs a report can name: the instance actor, by the
    --  nodeinfo link FEP-2677 gives it, by WebFinger acct:host@host, or at
    --  /actor; else the first of the staff their nodeinfo names.  Unsure
-   --  is True when some answer was 429, 5xx or a timeout: a server that is
+   --  is True when some answer was 408, 429 or 5xx: a server that is
    --  there but busy said nothing about who is there, and an empty result
    --  is then no proof that nobody is.  No answer at all is one: nobody.
    function Find_Target
@@ -299,9 +299,10 @@ package body Stabbypossum_Flag_Notice is
       Data : Stabbypossum_JSON.Value;
       Node_Links : Stabbypossum_JSON.Value := Create_Array;
 
+      --  A timeout comes back as 408, whether theirs or ours.
       procedure Note (Status : Integer) is
       begin
-         Unsure := Unsure or else Status = 429 or else Status >= 500;
+         Unsure := Unsure or else Status in 408 | 429 or else Status >= 500;
       end Note;
 
       function Answers (Actor : String) return Boolean is

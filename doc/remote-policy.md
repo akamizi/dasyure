@@ -228,6 +228,13 @@ speak ActivityPub as it should: no report is sent, and its row becomes
 "Not ActivityPub", a built-in flag that blocks it entirely (30 days, a
 maximum of 0).
 
+A server that is there but busy is not one with nobody to report to.
+When the search finds no account and some answer on the way was a 429,
+a 5xx or a timeout, the busy server said nothing about who is there:
+no report is sent, the log says so as a warning, and the row stays as
+the admin set it, never "Not ActivityPub". Only a search where every
+answer was a real one, and none named an account, counts as nobody.
+
 **Delivery.** Each message is sent once, straight away. If the other
 side does not take it, it is not retried, and the log says so.
 
