@@ -5,6 +5,7 @@ with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Stabbypossum_JSON; use Stabbypossum_JSON;
 
 with Stabbypossum_Escaping_Helpers;
+with Stabbypossum_Fetch_Pool;
 with Stabbypossum_Instance_Policy_Helpers;
 with Stabbypossum_JSON_Boundary;
 with Stabbypossum_JSON_Helpers;
@@ -455,40 +456,66 @@ package body Stabbypossum_Instance_Policy_Probe is
       Report.Domain_Blocks := Domain_Blocks_Probe
         (Remote_Base, Identity_Hosts);
       if not Restricted (Report.Domain_Blocks) then
-         for Identity of Identities loop
-            declare
-               Observation : constant
-                 Stabbypossum_Instance_Policy_Helpers.Probe_Observation :=
-                   Lookup_One
-                     (Remote_Base, Identity, To_String (Canonical_Actor));
+         --  The lookups of every identity are asked together, and so are
+         --  the searches after them; each answer is then merged in order,
+         --  stopping at the first restriction as when they were asked one
+         --  at a time.
+         declare
+            Count : constant Natural := Natural (Identities.Length);
+            Accounts : array (1 .. Count) of Unbounded_String;
+            Lookups, Searches : array (1 .. Count) of
+              Stabbypossum_Instance_Policy_Helpers.Probe_Observation :=
+                [others => Stabbypossum_Instance_Policy_Helpers.Probe_Unknown];
+            Wanted : array (1 .. Count) of Boolean := [others => False];
+            Actor : constant String := To_String (Canonical_Actor);
+
+            procedure Look (Index : Positive) is
             begin
+               Lookups (Index) :=
+                 Lookup_One (Remote_Base, To_String (Accounts (Index)), Actor);
+            end Look;
+
+            procedure Search (Index : Positive) is
+            begin
+               if Wanted (Index) then
+                  Searches (Index) :=
+                    Search_One (Remote_Base, To_String (Accounts (Index)));
+               end if;
+            end Search;
+         begin
+            for Index in 1 .. Count loop
+               Accounts (Index) := To_Unbounded_String (Identities (Index));
+            end loop;
+            Stabbypossum_Fetch_Pool.Run_All (Count, Look'Access);
+            for Index in 1 .. Count loop
                Report.Account_Lookup :=
                  Stabbypossum_Instance_Policy_Helpers.Merge_Account_Observation
-                   (Report.Account_Lookup, Observation);
+                   (Report.Account_Lookup, Lookups (Index));
                Probes.Append
-                 (Identity_Probe'(Account => To_Unbounded_String (Identity),
-                   Lookup  => Observation));
+                 (Identity_Probe'(Account => Accounts (Index),
+                   Lookup  => Lookups (Index)));
                exit when Restricted (Report.Account_Lookup);
-            end;
-         end loop;
-
-         if not Restricted (Report.Account_Lookup) then
-            for Probe of Probes loop
-               if Probe.Lookup not in
-                 Stabbypossum_Instance_Policy_Helpers.Probe_Clear
-                 | Stabbypossum_Instance_Policy_Helpers.Probe_Limited
-                 | Stabbypossum_Instance_Policy_Helpers.Probe_Suspended
-               then
-                  Report.Account_Search :=
-                    Stabbypossum_Instance_Policy_Helpers
-                      .Merge_Account_Observation
-                        (Report.Account_Search,
-                         Search_One
-                           (Remote_Base, To_String (Probe.Account)));
-                  exit when Restricted (Report.Account_Search);
-               end if;
             end loop;
-         end if;
+
+            if not Restricted (Report.Account_Lookup) then
+               for Index in 1 .. Natural (Probes.Length) loop
+                  Wanted (Index) := Probes (Index).Lookup not in
+                    Stabbypossum_Instance_Policy_Helpers.Probe_Clear
+                    | Stabbypossum_Instance_Policy_Helpers.Probe_Limited
+                    | Stabbypossum_Instance_Policy_Helpers.Probe_Suspended;
+               end loop;
+               Stabbypossum_Fetch_Pool.Run_All (Count, Search'Access);
+               for Index in 1 .. Count loop
+                  if Wanted (Index) then
+                     Report.Account_Search :=
+                       Stabbypossum_Instance_Policy_Helpers
+                         .Merge_Account_Observation
+                           (Report.Account_Search, Searches (Index));
+                     exit when Restricted (Report.Account_Search);
+                  end if;
+               end loop;
+            end if;
+         end;
       end if;
 
       if Stabbypossum_Instance_Policy_Helpers.Decide (Report)
