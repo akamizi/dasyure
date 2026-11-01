@@ -342,6 +342,40 @@ def markdown_mention(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     if "mailto:" in content or f'<a href="{xeno.actor}">{name}</a>' not in content:
         raise AssertionError(f"the Markdown mention is not linked to its actor: {content!r}")
 
+def status_search(xeno: Stabbypossum, token: str) -> None:
+    """Search reads post names newest first and matches words, not a
+    regex: words in any order, "c++" as written, a missing word finds
+    nothing, and offset pages on through the matches."""
+    marker = f"srch{time.time_ns()}"
+    for text in (f"alpha {marker} c++ first", f"{marker} beta second"):
+        body = urllib.parse.urlencode({"status": text, "visibility": "public"})
+        status, posted = xeno.api("POST", "/api/v1/statuses", token, body)
+        if status != 200 or not isinstance(posted, dict):
+            raise AssertionError(f"search post: {status} {posted!r}")
+
+    def found(query: str, **args: str) -> list[str]:
+        params = urllib.parse.urlencode({"q": query, "type": "statuses", **args})
+        status, answer = xeno.api("GET", f"/api/v2/search?{params}", token)
+        if status != 200 or not isinstance(answer, dict):
+            raise AssertionError(f"search {query!r}: {status} {answer!r}")
+        return [item.get("content", "") for item in answer.get("statuses", [])]
+
+    deadline = time.monotonic() + 30
+    while len(found(marker)) < 2:
+        if time.monotonic() > deadline:
+            raise AssertionError(f"search never found both posts: {found(marker)!r}")
+        time.sleep(0.5)
+    checks = [
+        (found(f"FIRST {marker}"), ["first"]),
+        (found(f"c++ {marker}"), ["first"]),
+        (found(f"{marker} nowhere"), []),
+        (found(marker, limit="1"), ["second"]),
+        (found(marker, limit="1", offset="1"), ["first"]),
+    ]
+    for got, want in checks:
+        if len(got) != len(want) or any(w not in g for g, w in zip(got, want)):
+            raise AssertionError(f"search answered {got!r}, expected posts with {want!r}")
+
 def remote_emoji(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """A post from elsewhere with three custom emoji: the three are
     fetched together and each is cached here, in the registry and in the
@@ -3110,6 +3144,9 @@ def main() -> int:
 
             markdown_mention(xeno, stub, cookie)
             phase("a Markdown mention is linked, not a mailto")
+
+            status_search(xeno, cookie)
+            phase("search finds posts by their words, newest first, and pages on")
 
             remote_emoji(xeno, stub, cookie)
             phase("the custom emoji of a post are fetched together and each cached here")

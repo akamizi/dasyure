@@ -509,11 +509,17 @@ package Stabbypossum_Storage is
       User   : Stabbypossum_Storage.User;
       Max    : Natural := 256) return Stabbypossum_JSON.Value;
 
+   --  The posts of the user's Home and of the federated timeline whose
+   --  text holds every word of Query, or whose id or url is Query, as
+   --  object MD5s, newest first: at most Show (0, no limit), after the
+   --  first Skip.  Only the newest posts are read, as many as fit in a
+   --  few seconds.
    function Content_Search
      (Config : Stabbypossum_Server_Config.Server_Config;
       User   : Stabbypossum_Storage.User;
-      Regex  : String;
-      Show   : Natural := 0) return Stabbypossum_JSON.Value;
+      Query  : String;
+      Show   : Natural := 0;
+      Skip   : Natural := 0) return Stabbypossum_JSON.Value;
 
    function Top_Ten
      (Config : Stabbypossum_Server_Config.Server_Config;

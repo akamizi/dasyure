@@ -330,6 +330,20 @@ package Stabbypossum_Local_Delivery is
       Count  : out Natural;
       Status : out Live_Count_Status);
 
+   type Live_Name is record
+      Arrival    : Ada.Strings.Unbounded.Unbounded_String;
+      Object_MD5 : Ada.Strings.Unbounded.Unbounded_String;
+   end record;
+
+   type Live_Name_Array is array (Positive range <>) of Live_Name;
+
+   --  The live entries newest first, read from the names alone: when each
+   --  arrived and the MD5 of its object.  No copy is opened.  None, and
+   --  Complete False, when the timeline could not be read whole.
+   function Live_Names
+     (Target   : Delivery_Target;
+      Complete : out Boolean) return Live_Name_Array;
+
 
 private
    subtype Text is Ada.Strings.Unbounded.Unbounded_String;

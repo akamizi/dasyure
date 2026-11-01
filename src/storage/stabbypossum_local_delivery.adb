@@ -1618,6 +1618,38 @@ package body Stabbypossum_Local_Delivery is
          Status := Live_Count_Journal_IO_Error;
    end Live_Count;
 
+   function Live_Names
+     (Target   : Delivery_Target;
+      Complete : out Boolean) return Live_Name_Array
+   is
+      List : Maildir.Listing;
+   begin
+      Complete := False;
+      if not Is_Valid (Target) or else not Ready (Target) then
+         return [];
+      end if;
+      List := Read_Listing (Target, Include_Gone => False);
+      if not List.Complete then
+         return [];
+      end if;
+      declare
+         Order  : constant Index_Array := Live_Order (List);
+         Result : Live_Name_Array (1 .. Order'Length);
+      begin
+         for Index in Order'Range loop
+            Result (Index - Order'First + 1) :=
+              (Arrival    => List.Copies (Order (Index)).Name.Arrival,
+               Object_MD5 => List.Copies (Order (Index)).Name.Object_MD5);
+         end loop;
+         Complete := True;
+         return Result;
+      end;
+   exception
+      when others =>
+         Complete := False;
+         return [];
+   end Live_Names;
+
    procedure Scan_Expired
      (Target   : Delivery_Target;
       Cutoff   : Ada.Calendar.Time;

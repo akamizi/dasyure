@@ -4836,6 +4836,20 @@ package body Stabbypossum_MastoAPI is
       Resolve : constant Boolean :=
         Lower (Stabbypossum_HTTP_Request.Parameter (Request, "resolve"))
           in "true" | "1";
+      --  A number a client sent, or Default when it sent none or not one.
+      function Number (Text : String; Default : Natural) return Natural is
+      begin
+         return (if Text = "" then Default else Natural'Value (Text));
+      exception
+         when others =>
+            return Default;
+      end Number;
+
+      Limit : constant Natural :=
+        Natural'Min
+          (Number (Stabbypossum_HTTP_Request.Parameter (Request, "limit"), 20),
+           40);
+      Skip : constant Natural := Number (Offset, 0);
       User   : Stabbypossum_Storage.User;
       Accounts : Unbounded_String := To_Unbounded_String ("[");
       Statuses : Unbounded_String := To_Unbounded_String ("[");
@@ -4981,7 +4995,10 @@ package body Stabbypossum_MastoAPI is
 
       procedure Add_Status_Search is
          Matches : constant Stabbypossum_JSON.Value :=
-           Stabbypossum_Storage.Content_Search (Config, User, Q, 40);
+           Stabbypossum_Storage.Content_Search
+             (Config, User, Q,
+              Show => (if Limit = 0 then 20 else Limit),
+              Skip => Skip);
          First : Boolean := True;
       begin
          for Index in 1 .. Length (Matches) loop
@@ -5016,7 +5033,9 @@ package body Stabbypossum_MastoAPI is
          return "{""accounts"":[],""statuses"":[],""hashtags"":[]}";
       end if;
 
-      if Offset = "" or else Offset = "0" then
+      --  Accounts and hashtags are one page; the posts go on, the
+      --  next page after the matches already shown.
+      if Skip = 0 then
          Try_Fetch_URL;
 
          if Q /= "" then
@@ -5027,11 +5046,11 @@ package body Stabbypossum_MastoAPI is
             if Kind = "" or else Kind = "hashtags" then
                Add_Hashtag_Search;
             end if;
-
-            if Kind = "" or else Kind = "statuses" then
-               Add_Status_Search;
-            end if;
          end if;
+      end if;
+
+      if Q /= "" and then (Kind = "" or else Kind = "statuses") then
+         Add_Status_Search;
       end if;
 
       Append (Accounts, "]");

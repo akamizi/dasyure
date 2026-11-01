@@ -2,20 +2,22 @@ with Stabbypossum_Legacy_Fields;
 with Ada.Characters.Handling;
 with Ada.Calendar;
 with Ada.Calendar.Formatting;
+with Ada.Containers.Indefinite_Hashed_Sets;
 with Ada.Containers.Indefinite_Ordered_Sets;
 with Ada.Containers.Vectors;
 with Ada.Directories;
 with Ada.Numerics.Discrete_Random;
 with Ada.Strings;
 with Ada.Strings.Fixed;
+with Ada.Strings.Hash;
 
 with GNAT.MD5;
-with GNAT.Regpat;
 with GNAT.SHA256;
 
 with Stabbypossum_Password_Hash;
 with Stabbypossum_Queue_Publisher;
 with Stabbypossum_Escaping_Helpers;
+with Stabbypossum_Fetch_Pool;
 with Stabbypossum_Email_Delivery;
 with Stabbypossum_Dead_Instances;
 with Stabbypossum_Delivery_Receipts;
@@ -4260,30 +4262,29 @@ package body Stabbypossum_Storage is
    function Content_Search
      (Config : Stabbypossum_Server_Config.Server_Config;
       User   : Stabbypossum_Storage.User;
-      Regex  : String;
-      Show   : Natural := 0) return Stabbypossum_JSON.Value
+      Query  : String;
+      Show   : Natural := 0;
+      Skip   : Natural := 0) return Stabbypossum_JSON.Value
    is
       use Stabbypossum_JSON;
 
-      type Candidate is record
-         Ref   : Unbounded_String;
-         Mtime : Ada.Calendar.Time;
-      end record;
+      --  A search reads the newest posts and stops at whichever comes
+      --  first: the matches asked for, these many posts, or this long.
+      --  What lies beyond is not searched; the next page searches the
+      --  same posts.
+      Max_Read : constant := 5_000;
+      Max_Time : constant Duration := 2.0;
+      Batch    : constant := 32;
 
-      package Candidate_Vectors is new Ada.Containers.Vectors
-        (Positive, Candidate);
+      package MD5_Sets is new Ada.Containers.Indefinite_Hashed_Sets
+        (Element_Type        => String,
+         Hash                => Ada.Strings.Hash,
+         Equivalent_Elements => "=");
 
-      Candidates : Candidate_Vectors.Vector;
-      Result     : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Array;
-
-      function Candidate_Path (Ref : String) return String is
-      begin
-         if Is_Hex_MD5 (Ref) then
-            return Object_Path_By_MD5 (Config, Lower (Ref));
-         else
-            return Object_Path (Config, Ref);
-         end if;
-      end Candidate_Path;
+      Result  : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Array;
+      Exact   : constant String :=
+        Ada.Strings.Fixed.Trim (Query, Ada.Strings.Both);
+      Started : constant Ada.Calendar.Time := Ada.Calendar.Clock;
 
       function Matches_Type (Value : String) return Boolean is
       begin
@@ -4292,23 +4293,6 @@ package body Stabbypossum_Storage is
            or else Value = "Audio" or else Value = "Event"
            or else Value = "Question";
       end Matches_Type;
-
-      function Contains_Result (MD5 : String) return Boolean is
-      begin
-         for Index in 1 .. Length (Result) loop
-            declare
-               Item : constant Stabbypossum_JSON.Value := Get (Result, Index);
-            begin
-               if Stabbypossum_JSON.Kind (Item) = Stabbypossum_JSON.String_Value
-                 and then String'(Stabbypossum_JSON.Get (Item)) = MD5
-               then
-                  return True;
-               end if;
-            end;
-         end loop;
-
-         return False;
-      end Contains_Result;
 
       function Atto (Object : Stabbypossum_JSON.Value) return String is
          Actor : constant String := String_Field (Object, "attributedTo");
@@ -4391,132 +4375,149 @@ package body Stabbypossum_Storage is
          return Lower (Strip_HTML (To_String (Text)));
       end Search_Text;
 
-      procedure Add_Timeline
-        (Target : Stabbypossum_Local_Delivery.Delivery_Target)
-      is
-         IDs : Stabbypossum_JSON.Value;
-         More : Boolean;
-         Status : Stabbypossum_Local_Timeline_Query.Query_Status;
-      begin
-         Stabbypossum_Local_Timeline_Query.Read_URIs
-           (Target    => Target,
-            Max_Items => Stabbypossum_Local_Timeline_Query.Max_Query_Items,
-            URIs      => IDs,
-            Has_More  => More,
-            Status    => Status);
-         if Status not in Stabbypossum_Local_Timeline_Query.Query_Read
-           | Stabbypossum_Local_Timeline_Query.Query_Empty
-         then
-            return;
-         end if;
+      function Is_Blank (C : Character) return Boolean is
+        (C in ' ' | ASCII.HT | ASCII.LF | ASCII.CR);
 
-         for Cursor in 1 .. Length (IDs) loop
+      --  The query, lower case.  A query is words, not a pattern, so
+      --  "c++" is three characters to find.  A constant: the tasks of
+      --  the pool read it at once.
+      Words : constant String := Lower (Exact);
+
+      --  Every word of the query, anywhere in the text.
+      function Has_Words (Object : Stabbypossum_JSON.Value) return Boolean is
+         Text  : constant String := Search_Text (Object);
+         First : Natural := 0;
+      begin
+         for Index in Words'Range loop
+            if Is_Blank (Words (Index)) then
+               if First /= 0 then
+                  if Ada.Strings.Fixed.Index
+                       (Text, Words (First .. Index - 1)) = 0
+                  then
+                     return False;
+                  end if;
+                  First := 0;
+               end if;
+            elsif First = 0 then
+               First := Index;
+            end if;
+         end loop;
+         return First = 0
+           or else Ada.Strings.Fixed.Index
+                     (Text, Words (First .. Words'Last)) /= 0;
+      end Has_Words;
+
+      Home_Complete, Federated_Complete : Boolean;
+      Home : constant Stabbypossum_Local_Delivery.Live_Name_Array :=
+        Stabbypossum_Local_Delivery.Live_Names
+          (Stabbypossum_Local_Delivery.User_Target
+             (User, Stabbypossum_Local_Delivery.Home_Timeline),
+           Home_Complete);
+      Federated : constant Stabbypossum_Local_Delivery.Live_Name_Array :=
+        Stabbypossum_Local_Delivery.Live_Names
+          (Stabbypossum_Local_Delivery.Federated_Target (Config),
+           Federated_Complete);
+      Next_Home      : Positive := Home'First;
+      Next_Federated : Positive := Federated'First;
+      Seen    : MD5_Sets.Set;
+      Read    : Natural := 0;
+      Found   : Natural := 0;
+      Done    : Boolean := False;
+
+      --  The next post of the two timelines, newest first, each once.
+      function Next_MD5 return String is
+      begin
+         loop
             declare
-               Item : constant Stabbypossum_JSON.Value := Get (IDs, Cursor);
-               Ref : constant String :=
-                 (if Stabbypossum_JSON.Kind (Item) = Stabbypossum_JSON.String_Value
-                  then String'(Stabbypossum_JSON.Get (Item)) else "");
-               Path : constant String := Candidate_Path (Ref);
+               Take_Home : constant Boolean :=
+                 Next_Home <= Home'Last
+                 and then (Next_Federated > Federated'Last
+                           or else Home (Next_Home).Arrival
+                             >= Federated (Next_Federated).Arrival);
+               MD5 : Unbounded_String;
             begin
-               if Ref /= "" and then Stabbypossum_FS.Exists (Path) then
-                  Candidates.Append
-                    (Candidate'
-                       (To_Unbounded_String (Ref),
-                        Stabbypossum_FS.Modification_Time (Path)));
+               if Take_Home then
+                  MD5 := Home (Next_Home).Object_MD5;
+                  Next_Home := Next_Home + 1;
+               elsif Next_Federated <= Federated'Last then
+                  MD5 := Federated (Next_Federated).Object_MD5;
+                  Next_Federated := Next_Federated + 1;
+               else
+                  return "";
+               end if;
+               if not Seen.Contains (To_String (MD5)) then
+                  Seen.Insert (To_String (MD5));
+                  return Lower (To_String (MD5));
                end if;
             end;
          end loop;
-      exception
-         when others =>
-            null;
-      end Add_Timeline;
-
-      function Read_Candidate
-        (Ref    : String;
-         Object : out Stabbypossum_JSON.Value;
-         ID     : out Unbounded_String;
-         MD5    : out Unbounded_String) return Boolean
-      is
-      begin
-         Object := Stabbypossum_JSON.Create_Null;
-         ID := Null_Unbounded_String;
-         MD5 := Null_Unbounded_String;
-
-         if Is_Hex_MD5 (Ref) then
-            if not Get_Object_By_MD5 (Config, Lower (Ref), Object) then
-               return False;
-            end if;
-         elsif not Get_Object (Config, Ref, Object) then
-            return False;
-         end if;
-
-         ID := To_Unbounded_String (String_Field (Object, "id"));
-         if To_String (ID) = "" then
-            return False;
-         end if;
-
-         MD5 := To_Unbounded_String (MD5_Hex (To_String (ID)));
-         return True;
-      end Read_Candidate;
-
-      procedure Add_Match (MD5 : String; Shown : in out Natural) is
-      begin
-         if not Contains_Result (MD5) then
-            Append (Result, Create (MD5));
-            Shown := Shown + 1;
-         end if;
-      end Add_Match;
-
-      Lower_Regex : constant String := Lower (Regex);
-      Matcher     : constant GNAT.Regpat.Pattern_Matcher :=
-        GNAT.Regpat.Compile (Lower_Regex);
-      Shown       : Natural := 0;
+      end Next_MD5;
    begin
-      if Regex = "" then
+      if Exact = "" then
          return Result;
       end if;
 
-      Add_Timeline
-        (Stabbypossum_Local_Delivery.User_Target
-           (User, Stabbypossum_Local_Delivery.Home_Timeline));
-      Add_Timeline (Stabbypossum_Local_Delivery.Federated_Target (Config));
-
-      while not Candidates.Is_Empty loop
-         exit when Show /= 0 and then Shown >= Show;
-
+      while not Done loop
          declare
-            Newest : Positive := 1;
-            Newest_Time : Ada.Calendar.Time := Candidates.Element (1).Mtime;
+            MD5s    : array (1 .. Batch) of Unbounded_String;
+            Matched : array (1 .. Batch) of Boolean := [others => False];
+            Count   : Natural := 0;
+
+            --  One slot each, from any task of the pool.
+            procedure Look (Index : Positive) is
+               Object : Stabbypossum_JSON.Value;
+            begin
+               if Get_Object_By_MD5 (Config, To_String (MD5s (Index)), Object)
+                 and then Matches_Type (String_Field (Object, "type", "-"))
+               then
+                  declare
+                     ID : constant String := String_Field (Object, "id");
+                  begin
+                     Matched (Index) :=
+                       ID /= ""
+                       and then not Is_Hidden (User, ID)
+                       and then (ID = Exact
+                                 or else String_Field (Object, "url") = Exact
+                                 or else Has_Words (Object));
+                  end;
+               end if;
+            exception
+               when others =>
+                  Matched (Index) := False;
+            end Look;
          begin
-            for Index in 2 .. Natural (Candidates.Length) loop
-               if Candidates.Element (Index).Mtime > Newest_Time then
-                  Newest := Index;
-                  Newest_Time := Candidates.Element (Index).Mtime;
+            while Count < Batch
+              and then Read + Count < Max_Read
+            loop
+               declare
+                  MD5 : constant String := Next_MD5;
+               begin
+                  exit when MD5 = "";
+                  Count := Count + 1;
+                  MD5s (Count) := To_Unbounded_String (MD5);
+               end;
+            end loop;
+            exit when Count = 0;
+
+            Stabbypossum_Fetch_Pool.Run_All (Count, Look'Access);
+            Read := Read + Count;
+
+            for Index in 1 .. Count loop
+               if Matched (Index) then
+                  Found := Found + 1;
+                  if Found > Skip then
+                     Append (Result, Create (To_String (MD5s (Index))));
+                     if Show /= 0 and then Length (Result) >= Show then
+                        Done := True;
+                        exit;
+                     end if;
+                  end if;
                end if;
             end loop;
 
-            declare
-               Ref : constant String :=
-                 To_String (Candidates.Element (Newest).Ref);
-               Object : Stabbypossum_JSON.Value;
-               ID     : Unbounded_String;
-               MD5    : Unbounded_String;
-            begin
-               Candidates.Delete (Newest);
-
-               if Read_Candidate (Ref, Object, ID, MD5)
-                 and then Matches_Type (String_Field (Object, "type", "-"))
-                 and then not Is_Hidden (User, To_String (ID))
-               then
-                  if To_String (ID) = Regex then
-                     Add_Match (To_String (MD5), Shown);
-                  elsif String_Field (Object, "url") = Regex then
-                     Add_Match (To_String (MD5), Shown);
-                  elsif GNAT.Regpat.Match (Matcher, Search_Text (Object)) then
-                     Add_Match (To_String (MD5), Shown);
-                  end if;
-               end if;
-            end;
+            Done := Done
+              or else Read >= Max_Read
+              or else Ada.Calendar.Clock - Started >= Max_Time;
          end;
       end loop;
 
