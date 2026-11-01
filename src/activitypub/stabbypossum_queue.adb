@@ -1,8 +1,10 @@
 with Ada.Directories;
 with Ada.Characters.Handling;
+with Ada.Containers.Indefinite_Hashed_Sets;
 with Ada.Containers.Indefinite_Vectors;
 with Ada.Exceptions;
 with Ada.Strings.Fixed;
+with Ada.Strings.Hash;
 with Ada.Strings.Unbounded;
 
 with GNAT.MD5;
@@ -6097,6 +6099,128 @@ package body Stabbypossum_Queue is
       Outcome  : out Stabbypossum_Spool_Helpers.Job_Result)
    is separate;
 
+   --  How the one thread that writes the timelines keeps up, an hour at
+   --  a time: whether a pool of them, one per timeline, is worth having.
+   --  The federated timeline is kept apart from the users' ones, since a
+   --  pool would not split it.  The hour is written by the first job
+   --  after it ends; an hour without jobs writes nothing.
+   type Local_Timing_Kind is (Federated_Timing, User_Timing);
+
+   type Local_Timing_Counts is record
+      Jobs        : Natural := 0;
+      Wait_Max_S  : Natural := 0;
+      Run_Total_Ms : Natural := 0;
+      Run_Max_Ms  : Natural := 0;
+   end record;
+
+   type Local_Timing_Hour is array (Local_Timing_Kind) of Local_Timing_Counts;
+
+   package Partition_Sets is new Ada.Containers.Indefinite_Hashed_Sets
+     (Element_Type        => String,
+      Hash                => Ada.Strings.Hash,
+      Equivalent_Elements => "=");
+
+   protected Local_Timing is
+      procedure Note
+        (Kind      : Local_Timing_Kind;
+         Partition : String;
+         Wait_S    : Natural;
+         Run_Ms    : Natural;
+         Ended     : out Boolean;
+         Hour      : out Local_Timing_Hour;
+         User_Partitions : out Natural);
+   private
+      Started    : Ada.Calendar.Time := Ada.Calendar.Clock;
+      Counts     : Local_Timing_Hour;
+      Partitions : Partition_Sets.Set;
+   end Local_Timing;
+
+   protected body Local_Timing is
+      procedure Note
+        (Kind      : Local_Timing_Kind;
+         Partition : String;
+         Wait_S    : Natural;
+         Run_Ms    : Natural;
+         Ended     : out Boolean;
+         Hour      : out Local_Timing_Hour;
+         User_Partitions : out Natural)
+      is
+         Now : constant Ada.Calendar.Time := Ada.Calendar.Clock;
+      begin
+         Ended := Now - Started >= 3_600.0;
+         Hour := Counts;
+         User_Partitions := Natural (Partitions.Length);
+         if Ended then
+            Started := Now;
+            Counts := [others => <>];
+            Partitions.Clear;
+         end if;
+         declare
+            C : Local_Timing_Counts renames Counts (Kind);
+         begin
+            C.Jobs := C.Jobs + 1;
+            C.Wait_Max_S := Natural'Max (C.Wait_Max_S, Wait_S);
+            C.Run_Total_Ms :=
+              (if C.Run_Total_Ms > Natural'Last - Run_Ms then Natural'Last
+               else C.Run_Total_Ms + Run_Ms);
+            C.Run_Max_Ms := Natural'Max (C.Run_Max_Ms, Run_Ms);
+         end;
+         if Kind = User_Timing then
+            Partitions.Include (Partition);
+         end if;
+      end Note;
+   end Local_Timing;
+
+   procedure Note_Local_Timing
+     (Kind      : Local_Timing_Kind;
+      Partition : String;
+      Queue_ID  : String;
+      Run       : Duration)
+   is
+      Arrival : constant Stabbypossum_Spool_Helpers.V2_Queue_ID_Metadata :=
+        Stabbypossum_Spool_Helpers.Parse_V2_Queue_ID (Queue_ID);
+      Now_Us : constant Long_Long_Integer :=
+        Long_Long_Integer
+          (Stabbypossum_Durable_Spool.V2.Current_Unix_Microseconds);
+      Wait_S : constant Natural :=
+        (if not Arrival.Valid or else Arrival.Timestamp_Us >= Now_Us then 0
+         else Natural (Long_Long_Integer'Min
+                         ((Now_Us - Arrival.Timestamp_Us) / 1_000_000,
+                          Long_Long_Integer (Natural'Last))));
+      Run_Ms : constant Natural :=
+        Natural (Duration'Min (Duration'Max (Run, 0.0), 86_400.0) * 1_000);
+      Ended : Boolean;
+      Hour : Local_Timing_Hour;
+      User_Partitions : Natural;
+
+      function Fields (Prefix : String; C : Local_Timing_Counts) return String
+      is (Stabbypossum_Log.Field (Prefix & "-jobs", C.Jobs)
+          & Stabbypossum_Log.Field (Prefix & "-wait-max-s", C.Wait_Max_S)
+          & Stabbypossum_Log.Field (Prefix & "-run-total-ms", C.Run_Total_Ms)
+          & Stabbypossum_Log.Field (Prefix & "-run-max-ms", C.Run_Max_Ms));
+   begin
+      Local_Timing.Note
+        (Kind, Partition, Wait_S, Run_Ms, Ended, Hour, User_Partitions);
+      if Ended then
+         Stabbypossum_Log.Info_XULF
+           (Context => "spool.local",
+            Event   => "hour",
+            Reason  => "timing",
+            File    => "src/activitypub/stabbypossum_queue.adb",
+            Line    => 1,
+            Site    => "xulf-5a2e8c17-93d4-4b6f-a0e1-7c4d29b86f35",
+            Extra   =>
+              Fields ("federated", Hour (Federated_Timing))
+              & Fields ("user", Hour (User_Timing))
+              & Stabbypossum_Log.Field ("user-timelines", User_Partitions)
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields =>
+              "federated-jobs,federated-wait-max-s,federated-run-total-ms,"
+              & "federated-run-max-ms,user-jobs,user-wait-max-s,"
+              & "user-run-total-ms,user-run-max-ms,user-timelines,retry");
+      end if;
+   end Note_Local_Timing;
+
    function Process_Durable_Partition
      (Config   : Stabbypossum_Server_Config.Server_Config;
       Scope    : Stabbypossum_Spool_Envelope_Helpers.Queue_Scope;
@@ -6116,6 +6240,7 @@ package body Stabbypossum_Queue is
       Count : Natural := 0;
       Partition_Turn : constant := 16;
       Taken : Natural := 0;
+      Started : Ada.Calendar.Time;
       Retry_Max : constant Natural :=
         Stabbypossum_Queue_Worker_Helpers.Effective_Output_Retry_Max
           (Config.Queue_Retry_Max);
@@ -6278,6 +6403,7 @@ package body Stabbypossum_Queue is
                         --  What this job learns about unreachable remotes
                         --  is its own, not the previous job's.
                         Stabbypossum_Remote_Failure.Clear;
+                        Started := Ada.Calendar.Clock;
                         Process_Queue_Item
                           (Config,
                            Item,
@@ -6294,6 +6420,17 @@ package body Stabbypossum_Queue is
                            Stabbypossum_Durable_Spool.V2.Queue_ID (Job),
                            Count,
                            Outcome);
+                        if Is_Local
+                          and then Folder in Stabbypossum_Spool_Helpers.V2_Local
+                        then
+                           Note_Local_Timing
+                             ((if Has_User then User_Timing else Federated_Timing),
+                              UID & "/"
+                              & Stabbypossum_Spool_Helpers.V2_Local_Timeline'Image
+                                  (Timeline),
+                              Stabbypossum_Durable_Spool.V2.Queue_ID (Job),
+                              Ada.Calendar.Clock - Started);
+                        end if;
                         Decision := Stabbypossum_Spool_Helpers.Decide_Completion
                           (Outcome, Retry, Retry_Max,
                            Remote => Stabbypossum_Remote_Failure.Noted);
