@@ -1260,11 +1260,33 @@ function renderStatus(inputStatus, depth = 0) {
     field.append(textarea);
 
     // A page elsewhere sent the user here to share something (/share):
-    // the text waits in the box, and nothing goes out until Post.
-    const shared = new URLSearchParams(window.location.search).get("share");
-    if (shared) {
+    // the text waits in the box, and nothing goes out until Post.  The
+    // link may name the post this answers, and where to go once posted
+    // or cancelled; /leave shows that address before going there.
+    const sharedParams = new URLSearchParams(window.location.search);
+    const shared = sharedParams.get("share");
+    const leaveTo = target =>
+      target ? `/leave?${new URLSearchParams({ to: target })}` : "";
+    const sharedDone = shared === null ? "" : leaveTo(sharedParams.get("on-success"));
+    const sharedCancel = shared === null ? "" : leaveTo(sharedParams.get("on-cancel"));
+    const sharedReply = shared === null ? "" : sharedParams.get("inReplyTo") || "";
+    let replyId = "";
+    if (shared !== null) {
       textarea.value = shared;
       history.replaceState(null, "", window.location.pathname);
+    }
+    if (sharedReply) {
+      const query = new URLSearchParams({ q: sharedReply, type: "statuses", resolve: "true" });
+      api(`/api/v2/search?${query}`)
+        .then(found => {
+          replyId = found.statuses?.[0]?.id || "";
+          if (replyId) {
+            textarea.placeholder = `Reply to ${found.statuses[0].account.acct}`;
+          } else {
+            toast("The post this answers could not be found", true);
+          }
+        })
+        .catch(() => toast("The post this answers could not be found", true));
     }
 
     const options = node("details", "xeno-compose-options");
@@ -1389,6 +1411,11 @@ function renderStatus(inputStatus, depth = 0) {
     const submit = node("button", "ui black fluid button", "Post");
     submit.type = "submit";
     submitField.append(submit);
+    if (sharedCancel) {
+      const cancel = node("a", "ui basic fluid button", "Cancel");
+      cancel.href = sharedCancel;
+      submitField.append(cancel);
+    }
     controls.append(visibilityField, submitField);
     form.append(field, options, controls);
     segment.append(form);
@@ -1444,6 +1471,7 @@ function renderStatus(inputStatus, depth = 0) {
           stabbypossum_attachment_descriptions:
             remoteAttachments.map(item => item.description)
         };
+        if (replyId) payload.in_reply_to_id = replyId;
         if (storeAsDraft) payload.stabbypossum_draft = "true";
         if (group.select.value) payload.stabbypossum_group = group.select.value;
         if (selectedPollOptions.length >= 2) {
@@ -1456,6 +1484,11 @@ function renderStatus(inputStatus, depth = 0) {
           method: "POST",
           body: JSON.stringify(payload)
         });
+        if (sharedDone) {
+          window.location.href = sharedDone;
+          return;
+        }
+        replyId = "";
         form.reset();
         format.select.value = "text/markdown";
         followGroup();

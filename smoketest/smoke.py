@@ -408,6 +408,61 @@ def share_intent(xeno: Stabbypossum) -> None:
     if status != 400:
         raise AssertionError(f"/share for an unknown login answered {status}")
 
+def activity_intents(xeno: Stabbypossum, token: str) -> None:
+    """FEP-3b86: every intent is named for the account and for the
+    instance itself; each page only asks, carries the way back, and the
+    way back is shown, never redirected to."""
+    def get(path: str):
+        return http_json("GET", xeno.base + path, {"Host": xeno.host})
+
+    wanted = {f"https://w3id.org/fep/3b86/{kind}"
+              for kind in ("Create", "Follow", "Like", "Announce", "Dislike", "Object")}
+    for resource in (f"acct:{UID}@{xeno.host}", f"acct:{xeno.host}@{xeno.host}", f"https://{xeno.host}/"):
+        status, _, data = get("/.well-known/webfinger?" + urllib.parse.urlencode({"resource": resource}))
+        links = {link.get("rel"): link.get("template", "") for link in json.loads(data).get("links", [])}
+        if status != 200 or not wanted <= set(links) \
+                or any(not links[rel].startswith(f"https://{xeno.host}/") for rel in wanted):
+            raise AssertionError(f"WebFinger {resource}: {status} {links!r}")
+
+    remote = "https://example.org/notes/1"
+    back = "https://example.org/thanks"
+    status, _, page = get("/authorize_interaction?" + urllib.parse.urlencode(
+        {"action": "Dislike", "uri": remote, "on-success": back}))
+    if status != 200 or b'value="Dislike" selected' not in page or back.encode() not in page:
+        raise AssertionError(f"the Dislike intent did not come chosen: {status} {page[:400]!r}")
+    status, headers, _ = get("/auth-int-bridge?" + urllib.parse.urlencode(
+        {"login": UID, "id": remote, "action": "Dislike", "on-success": back, "on-cancel": ""}))
+    location = dict((k.lower(), v) for k, v in headers.items()).get("location", "")
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(location).query)
+    if status != 303 or f"/{UID}/authorize_interaction" not in location \
+            or query.get("action") != ["Dislike"] or query.get("on-success") != [back]:
+        raise AssertionError(f"the bridge lost the action or the way back: {status} {location!r}")
+    status, headers, _ = get("/auth-int-bridge?" + urllib.parse.urlencode(
+        {"login": UID, "id": remote, "action": "View"}))
+    location = dict((k.lower(), v) for k, v in headers.items()).get("location", "")
+    if status != 303 or f"/{UID}/admin/search?q=" not in location:
+        raise AssertionError(f"the Object intent did not open the search: {status} {location!r}")
+
+    status, headers, page = get("/leave?" + urllib.parse.urlencode({"to": back}))
+    if status != 200 or "location" in {k.lower() for k in headers} or f'href="{back}"'.encode() not in page:
+        raise AssertionError(f"/leave did not show the way back: {status} {page[:300]!r}")
+    status, _, page = get("/leave?to=(close)")
+    if status != 200 or b"window.close()" not in page:
+        raise AssertionError(f"/leave did not close: {status} {page[:300]!r}")
+    status, _, page = get("/leave?" + urllib.parse.urlencode({"to": "javascript:alert(1)"}))
+    if status != 200 or b"javascript:" in page:
+        raise AssertionError(f"/leave linked a script: {status} {page[:300]!r}")
+
+    # A pasted address finds the post itself, here or not yet in a timeline.
+    body = urllib.parse.urlencode({"status": f"addressed {time.time_ns()}", "visibility": "public"})
+    status, posted = xeno.api("POST", "/api/v1/statuses", token, body)
+    if status != 200 or not isinstance(posted, dict):
+        raise AssertionError(f"addressed post: {status} {posted!r}")
+    params = urllib.parse.urlencode({"q": posted["uri"], "resolve": "true"})
+    status, found = xeno.api("GET", f"/api/v2/search?{params}", token)
+    if status != 200 or [item.get("id") for item in found.get("statuses", [])] != [posted["id"]]:
+        raise AssertionError(f"search by address: {status} {found!r}")
+
 def remote_emoji(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """A post from elsewhere with three custom emoji: the three are
     fetched together and each is cached here, in the registry and in the
@@ -3182,6 +3237,9 @@ def main() -> int:
 
             share_intent(xeno)
             phase("the share intent the WebFinger names asks who shares and opens their Home")
+
+            activity_intents(xeno, cookie)
+            phase("every FEP-3b86 intent is named for the account and the instance, and only asks")
 
             remote_emoji(xeno, stub, cookie)
             phase("the custom emoji of a post are fetched together and each cached here")

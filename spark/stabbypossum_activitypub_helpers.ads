@@ -71,7 +71,7 @@ is
 
    type Interaction_Action is
      (Interaction_Follow, Interaction_Like, Interaction_Boost,
-      Interaction_Invalid);
+      Interaction_Dislike, Interaction_Invalid);
 
    function Parse_Interaction_Action
      (Value : String) return Interaction_Action
@@ -83,9 +83,11 @@ is
             when Interaction_Like    => Value = "Like",
             when Interaction_Boost   =>
               Value = "Boost" or else Value = "Announce",
+            when Interaction_Dislike => Value = "Dislike",
             when Interaction_Invalid =>
               Value /= "Follow" and then Value /= "Like"
-              and then Value /= "Boost" and then Value /= "Announce");
+              and then Value /= "Boost" and then Value /= "Announce"
+              and then Value /= "Dislike");
 
    function Activity_Requires_Object (Type_Name : String) return Boolean
      with Global => null;

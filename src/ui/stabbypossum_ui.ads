@@ -45,6 +45,14 @@ package Stabbypossum_UI is
       Config  : Stabbypossum_Server_Config.Server_Config)
       return Stabbypossum_HTTP_Response.Data;
 
+   --  Where a visitor sent here by another site ends: FEP-3b86's
+   --  on-success and on-cancel.  "(close)" closes the window; an https
+   --  address is shown, with a link to it, and never redirected to.
+   function Leave_Page
+     (Request : Stabbypossum_HTTP_Request.Data;
+      Config  : Stabbypossum_Server_Config.Server_Config)
+      return Stabbypossum_HTTP_Response.Data;
+
    --  FEP-3b86 Create: a page elsewhere sends a visitor here with text to
    --  post.  The page asks who they are, then opens their Home with the
    --  text in the compose box.

@@ -67,6 +67,45 @@ package body Stabbypossum_Webfinger is
         & "/static/stabbypossum/default-icon.png";
    end Default_Avatar_URL;
 
+   --  FEP-3b86: where a page elsewhere sends a visitor to act from here.
+   --  None of the pages depends on the account: each asks who the
+   --  visitor is, so the same links serve every account and the
+   --  instance itself.  A GET to any of them only asks; nothing is done
+   --  until the visitor confirms, signed in.
+   function Intent_Links (Canonical_Host : String) return String is
+      Base : constant String := "https://" & Canonical_Host;
+      Back : constant String := "&on-success={on-success}&on-cancel={on-cancel}";
+
+      function Link (Rel, Template : String) return String is
+        ("{""rel"":" & JSON_String (Rel)
+         & ",""template"":" & JSON_String (Template) & "}");
+
+      function Act (Activity, Action : String) return String is
+        (Link ("https://w3id.org/fep/3b86/" & Activity,
+               Base & "/authorize_interaction?action=" & Action
+               & "&uri={object}" & Back));
+   begin
+      return Link ("http://ostatus.org/schema/1.0/subscribe",
+                   Base & "/authorize_interaction?uri={uri}")
+        & "," & Link ("https://w3id.org/fep/3b86/Create",
+                      Base & "/share?text={content}&inReplyTo={inReplyTo}"
+                      & Back)
+        & "," & Act ("Follow", "Follow")
+        & "," & Act ("Like", "Like")
+        & "," & Act ("Announce", "Announce")
+        & "," & Act ("Dislike", "Dislike")
+        & "," & Link ("https://w3id.org/fep/3b86/Object",
+                      Base & "/authorize_interaction?uri={object}");
+   end Intent_Links;
+
+   --  The instance itself, the "@application" of FEP-3b86: a site that
+   --  knows only the server's name finds the same intents there.  It has
+   --  no actor; the answer carries the links and nothing else.
+   function Application_JRD (Host : String) return String is
+     ("{""subject"":" & JSON_String ("acct:" & Host & "@" & Host) & ","
+      & """aliases"":[" & JSON_String ("https://" & Host & "/") & "],"
+      & """links"":[" & Intent_Links (Host) & "]}");
+
    function JRD
      (Subject_UID   : String;
       Subject_Host  : String;
@@ -100,21 +139,7 @@ package body Stabbypossum_Webfinger is
              & JSON_String (Media_Type_By_Ext (Avatar))
              & ",""href"":" & JSON_String (Avatar) & "},"
            else "")
-        & "{""rel"":""http://ostatus.org/schema/1.0/subscribe"","
-        & """template"":"
-        & JSON_String
-          ("https://" & Canonical_Host
-           & "/authorize_interaction?uri={uri}")
-        & "},"
-        & "{""rel"":""https://w3id.org/fep/3b86/Create"","
-        & """template"":"
-        & JSON_String
-          ("https://" & Canonical_Host & "/share?text={content}")
-        & "},"
-        & "{""rel"":""https://w3id.org/fep/3b86/Object"","
-        & """template"":" & JSON_String
-          ("https://" & Canonical_Host
-           & "/authorize_interaction?uri={object}") & "}"
+        & Intent_Links (Canonical_Host)
         & "]}";
    end JRD;
 
@@ -190,6 +215,19 @@ package body Stabbypossum_Webfinger is
       if Resource = "" then
          return 400;
       end if;
+
+      declare
+         Own : constant String := To_String (Config.Host);
+      begin
+         if Resource = "acct:" & Own & "@" & Own
+           or else Resource = Own & "@" & Own
+           or else Resource = "https://" & Own
+           or else Resource = "https://" & Own & "/"
+         then
+            Payload := To_Unbounded_String (Application_JRD (Own));
+            return 200;
+         end if;
+      end;
 
       if not Resource_User_Host (Resource, UID, Host) then
          return 400;

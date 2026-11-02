@@ -4993,6 +4993,52 @@ package body Stabbypossum_MastoAPI is
          end if;
       end Add_Hashtag_Search;
 
+      --  A query that is the address of something here, fetched just
+      --  now or before, is answered with that thing: the post, or the
+      --  account.  It is what a client pasting a link asks for, and how
+      --  a FEP-3b86 Object link opens.
+      Addressed : Boolean := False;
+
+      procedure Add_Addressed is
+         Object : Stabbypossum_JSON.Value;
+      begin
+         if not Starts_With (Q, "https://")
+           or else not Stabbypossum_Storage.Get_Object (Config, Q, Object)
+         then
+            return;
+         end if;
+         declare
+            Kind_Name : constant String := String_Field (Object, "type");
+         begin
+            if Kind_Name in "Person" | "Service" | "Group" | "Application"
+                          | "Organization"
+            then
+               if Kind = "" or else Kind = "accounts" then
+                  declare
+                     Payload : constant String := Account (Config, Object, UID);
+                  begin
+                     if Payload /= "" then
+                        Append (Accounts, Payload);
+                        Addressed := True;
+                     end if;
+                  end;
+               end if;
+            elsif Kind = "" or else Kind = "statuses" then
+               declare
+                  Payload : constant String := Status (Config, Object, UID);
+               begin
+                  if Payload /= "" then
+                     Append (Statuses, Payload);
+                     Addressed := True;
+                  end if;
+               end;
+            end if;
+         end;
+      exception
+         when others =>
+            null;
+      end Add_Addressed;
+
       procedure Add_Status_Search is
          Matches : constant Stabbypossum_JSON.Value :=
            Stabbypossum_Storage.Content_Search
@@ -5037,8 +5083,9 @@ package body Stabbypossum_MastoAPI is
       --  next page after the matches already shown.
       if Skip = 0 then
          Try_Fetch_URL;
+         Add_Addressed;
 
-         if Q /= "" then
+         if Q /= "" and then not Addressed then
             if Kind = "" or else Kind = "accounts" then
                Add_Account_Search;
             end if;
@@ -5049,7 +5096,9 @@ package body Stabbypossum_MastoAPI is
          end if;
       end if;
 
-      if Q /= "" and then (Kind = "" or else Kind = "statuses") then
+      if Q /= "" and then not Addressed
+        and then (Kind = "" or else Kind = "statuses")
+      then
          Add_Status_Search;
       end if;
 

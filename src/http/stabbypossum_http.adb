@@ -707,6 +707,9 @@ package body Stabbypossum_HTTP is
       elsif URI = "/authorize_interaction" then
          return Finalize_Response
            (Stabbypossum_UI.Authorize_Interaction_Page (Request, Server_Config));
+      elsif URI = "/leave" then
+         return Finalize_Response
+           (Stabbypossum_UI.Leave_Page (Request, Server_Config));
       elsif URI = "/share" then
          return Finalize_Response
            (Stabbypossum_UI.Share_Page (Request, Server_Config));

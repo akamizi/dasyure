@@ -994,7 +994,23 @@ package body Stabbypossum_UI is
       return Stabbypossum_HTTP_Response.Data
    is
       Raw_URI : constant String := Stabbypossum_HTTP_Request.Parameter (Request, "uri");
+      Action  : constant String := Stabbypossum_HTTP_Request.Parameter (Request, "action");
+      On_Success : constant String :=
+        Stabbypossum_HTTP_Request.Parameter (Request, "on-success");
+      On_Cancel : constant String :=
+        Stabbypossum_HTTP_Request.Parameter (Request, "on-cancel");
       Host    : constant String := HTML_String (To_String (Config.Host));
+
+      --  The action the link named comes chosen; with none, the thing
+      --  is only opened (FEP-3b86 Object).
+      function Option (Value, Label : String) return String is
+        ("<option value=""" & Value & """"
+         & (if Value = Action
+              or else (Value = "Boost" and then Action = "Announce")
+              or else (Value = "View" and then Action = "")
+            then " selected"
+            else "")
+         & ">" & Label & "</option>");
       Proto   : constant String := To_String (Config.Protocol);
       Safe    : constant Boolean :=
         Raw_URI /= ""
@@ -1033,10 +1049,16 @@ package body Stabbypossum_UI is
             & Proto & "://" & Host & "/auth-int-bridge"">" & ASCII.LF
             & "<div class=""field""><label>Action</label>"
             & "<select name=""action"" class=""ui fluid dropdown"">"
-            & "<option value=""Follow"">Follow</option>"
-            & "<option value=""Like"">Like</option>"
-            & "<option value=""Boost"">Boost</option>"
+            & Option ("View", "Open")
+            & Option ("Follow", "Follow")
+            & Option ("Like", "Like")
+            & Option ("Boost", "Boost")
+            & Option ("Dislike", "Dislike")
             & "</select></div>" & ASCII.LF
+            & "<input type=""hidden"" name=""on-success"" value="""
+            & HTML_String (On_Success) & """>"
+            & "<input type=""hidden"" name=""on-cancel"" value="""
+            & HTML_String (On_Cancel) & """>" & ASCII.LF
             & "<p class=""xeno-oauth-uri"">" & Escaped_URI & "</p>" & ASCII.LF
             & "<input type=""hidden"" name=""id"" value="""
             & Escaped_URI & """>" & ASCII.LF
@@ -1050,6 +1072,39 @@ package body Stabbypossum_UI is
       end;
    end Authorize_Interaction_Page;
 
+   function Leave_Page
+     (Request : Stabbypossum_HTTP_Request.Data;
+      Config  : Stabbypossum_Server_Config.Server_Config)
+      return Stabbypossum_HTTP_Response.Data
+   is
+      To   : constant String := Stabbypossum_HTTP_Request.Parameter (Request, "to");
+      Host : constant String := HTML_String (To_String (Config.Host));
+      Body_HTML : constant String :=
+        (if To = "(close)" then
+           "<p>Done. This window can be closed.</p>"
+           & "<script>window.close();</script>"
+         elsif Stabbypossum_ActivityPub_Helpers.Is_Safe_Actor_Or_ID_URI (To)
+         then
+           "<p>Done. The site you came from asks to take you back to:</p>"
+           & "<p class=""xeno-oauth-uri"">" & HTML_String (To) & "</p>"
+           & "<a class=""ui primary fluid button xeno-oauth-submit"""
+           & " rel=""noopener noreferrer"" href=""" & HTML_String (To)
+           & """>Go there</a>"
+         else
+           "<p>Done.</p><a class=""ui fluid button"" href=""/"">"
+           & Host & "</a>");
+   begin
+      --  Never a redirect: a link elsewhere is shown, and the visitor
+      --  follows it or not, so this host cannot be made to send people
+      --  to a page they did not see named.
+      return Stabbypossum_HTTP_Response.Build
+        ("text/html; charset=utf-8",
+         Visitor_Page_Head (Host, "done")
+         & "<body class=""xeno-oauth""><main class=""xeno-oauth-box"">"
+         & "<div class=""ui form xeno-oauth-form"">" & Body_HTML
+         & "</div></main></body></html>" & ASCII.LF);
+   end Leave_Page;
+
    function Share_Page
      (Request : Stabbypossum_HTTP_Request.Data;
       Config  : Stabbypossum_Server_Config.Server_Config)
@@ -1060,6 +1115,21 @@ package body Stabbypossum_UI is
       Host  : constant String := HTML_String (To_String (Config.Host));
       Proto : constant String := To_String (Config.Protocol);
       User  : Stabbypossum_Storage.User;
+
+      --  A parameter of the link, passed on to the Home page as it came.
+      function Carried (Name : String) return String is
+         Value : constant String :=
+           Stabbypossum_HTTP_Request.Parameter (Request, Name);
+      begin
+         return (if Value = "" then ""
+                 else "&" & Name & "="
+                      & Stabbypossum_Escaping_Helpers.URL_Query_Encode (Value));
+      end Carried;
+
+      function Hidden (Name : String) return String is
+        ("<input type=""hidden"" name=""" & Name & """ value="""
+         & HTML_String (Stabbypossum_HTTP_Request.Parameter (Request, Name))
+         & """>");
    begin
       --  The second step: the visitor said who they are, and their Home
       --  opens with the text in the box.  Nothing is posted here; they
@@ -1075,7 +1145,9 @@ package body Stabbypossum_UI is
               To_String (Config.Baseurl) & "/"
               & Stabbypossum_Escaping_Helpers.URL_Query_Encode (Login)
               & "/admin?share="
-              & Stabbypossum_Escaping_Helpers.URL_Query_Encode (Text);
+              & Stabbypossum_Escaping_Helpers.URL_Query_Encode (Text)
+              & Carried ("inReplyTo") & Carried ("on-success")
+              & Carried ("on-cancel");
             Result : Stabbypossum_HTTP_Response.Data :=
               Stabbypossum_HTTP_Response.Acknowledge
                 (Stabbypossum_HTTP_Messages.S303, Target,
@@ -1098,7 +1170,9 @@ package body Stabbypossum_UI is
          & "<p class=""xeno-oauth-uri"">" & HTML_String (Text) & "</p>"
          & ASCII.LF
          & "<input type=""hidden"" name=""text"" value="""
-         & HTML_String (Text) & """>" & ASCII.LF
+         & HTML_String (Text) & """>"
+         & Hidden ("inReplyTo") & Hidden ("on-success") & Hidden ("on-cancel")
+         & ASCII.LF
          & "<div class=""field""><label>Login</label>"
          & "<input type=""text"" name=""login"""
          & " autocapitalize=""none"" autocorrect=""off"""
@@ -1116,13 +1190,19 @@ package body Stabbypossum_UI is
       Login  : constant String := Stabbypossum_HTTP_Request.Parameter (Request, "login");
       ID     : constant String := Stabbypossum_HTTP_Request.Parameter (Request, "id");
       Action : constant String := Stabbypossum_HTTP_Request.Parameter (Request, "action");
+      On_Success : constant String :=
+        Stabbypossum_HTTP_Request.Parameter (Request, "on-success");
+      On_Cancel : constant String :=
+        Stabbypossum_HTTP_Request.Parameter (Request, "on-cancel");
       User   : Stabbypossum_Storage.User;
       Kind   : constant Stabbypossum_ActivityPub_Helpers.Interaction_Action :=
         Stabbypossum_ActivityPub_Helpers.Parse_Interaction_Action (Action);
+      View   : constant Boolean := Action = "View";
       Valid  : constant Boolean :=
         Login /= ""
         and then ID /= ""
-        and then Kind /= Stabbypossum_ActivityPub_Helpers.Interaction_Invalid
+        and then (View
+                  or else Kind /= Stabbypossum_ActivityPub_Helpers.Interaction_Invalid)
         and then Stabbypossum_ActivityPub_Helpers.Is_Safe_Actor_Or_ID_URI (ID)
         and then Stabbypossum_Storage.Open_User (Config, Login, User);
    begin
@@ -1147,12 +1227,22 @@ package body Stabbypossum_UI is
       end if;
 
       declare
+         --  To open the thing is to look it up, which the search page
+         --  does and fetches it when it is not here yet.
          Target : constant String :=
            To_String (Config.Baseurl) & "/"
            & Stabbypossum_Escaping_Helpers.URL_Query_Encode (Login)
-           & "/authorize_interaction?action="
-           & Stabbypossum_Escaping_Helpers.URL_Query_Encode (Action)
-           & "&id=" & Stabbypossum_Escaping_Helpers.URL_Query_Encode (ID);
+           & (if View then
+                "/admin/search?q="
+                & Stabbypossum_Escaping_Helpers.URL_Query_Encode (ID)
+              else
+                "/authorize_interaction?action="
+                & Stabbypossum_Escaping_Helpers.URL_Query_Encode (Action)
+                & "&id=" & Stabbypossum_Escaping_Helpers.URL_Query_Encode (ID)
+                & "&on-success="
+                & Stabbypossum_Escaping_Helpers.URL_Query_Encode (On_Success)
+                & "&on-cancel="
+                & Stabbypossum_Escaping_Helpers.URL_Query_Encode (On_Cancel));
          Result : Stabbypossum_HTTP_Response.Data :=
            Stabbypossum_HTTP_Response.Acknowledge
              (Stabbypossum_HTTP_Messages.S303, Target, "text/html; charset=utf-8");

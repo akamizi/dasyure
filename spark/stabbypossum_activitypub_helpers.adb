@@ -119,6 +119,8 @@ is
          return Interaction_Like;
       elsif Value = "Boost" or else Value = "Announce" then
          return Interaction_Boost;
+      elsif Value = "Dislike" then
+         return Interaction_Dislike;
       else
          return Interaction_Invalid;
       end if;

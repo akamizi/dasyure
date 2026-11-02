@@ -1185,9 +1185,18 @@ package body Stabbypossum_ActivityPub is
       Config  : Stabbypossum_Server_Config.Server_Config)
       return Stabbypossum_HTTP_Response.Data
    is
-      pragma Unreferenced (Config);
       Params : constant Stabbypossum_HTTP_Parameters.List :=
         Stabbypossum_HTTP_Request.Parameters (Request);
+      On_Success : constant String :=
+        Stabbypossum_HTTP_Parameters.Get (Params, "on-success");
+      On_Cancel : constant String :=
+        Stabbypossum_HTTP_Parameters.Get (Params, "on-cancel");
+      --  Cancel leaves as the site that sent the visitor asked, through
+      --  the page that shows where; with no such site, back to Home.
+      Cancel_Target : constant String :=
+        (if On_Cancel = "" then To_String (User.Actor) & "/admin"
+         else To_String (Config.Baseurl) & "/leave?to="
+              & Stabbypossum_Escaping_Helpers.URL_Query_Encode (On_Cancel));
       Action_Param : constant String :=
         Stabbypossum_HTTP_Parameters.Get (Params, "action");
       ID_Param : constant String :=
@@ -1204,6 +1213,7 @@ package body Stabbypossum_ActivityPub is
            when Stabbypossum_ActivityPub_Helpers.Interaction_Follow => "follow",
            when Stabbypossum_ActivityPub_Helpers.Interaction_Like => "like",
            when Stabbypossum_ActivityPub_Helpers.Interaction_Boost => "boost",
+           when Stabbypossum_ActivityPub_Helpers.Interaction_Dislike => "dislike",
            when Stabbypossum_ActivityPub_Helpers.Interaction_Invalid => "");
    begin
       if not Well_Formed then
@@ -1232,9 +1242,13 @@ package body Stabbypossum_ActivityPub is
          & Stabbypossum_Escaping_Helpers.HTML_Encode (Action_Param) & """>"
          & "<input type=""hidden"" name=""id"" value="""
          & Stabbypossum_Escaping_Helpers.HTML_Encode (ID_Param) & """>"
+         & "<input type=""hidden"" name=""on-success"" value="""
+         & Stabbypossum_Escaping_Helpers.HTML_Encode (On_Success) & """>"
          & "<button type=""submit"">Yes, "
          & Stabbypossum_Escaping_Helpers.HTML_Encode (Verb)
-         & "</button></form>"
+         & "</button> <a href="""
+         & Stabbypossum_Escaping_Helpers.HTML_Encode (Cancel_Target)
+         & """>Cancel</a></form>"
          & "<script>document.getElementById('confirm')"
          & ".addEventListener('submit',function(e){e.preventDefault();"
          & "var f=e.target;fetch(location.pathname,{method:'POST',"
@@ -1790,6 +1804,9 @@ package body Stabbypossum_ActivityPub is
                when Stabbypossum_ActivityPub_Helpers.Interaction_Boost =>
                   Accepted :=
                     Stabbypossum_Queue.Boost_Object (Config, User, ID_Param);
+               when Stabbypossum_ActivityPub_Helpers.Interaction_Dislike =>
+                  Accepted :=
+                    Stabbypossum_Queue.Dislike_Object (Config, User, ID_Param);
                when Stabbypossum_ActivityPub_Helpers.Interaction_Invalid =>
                   null;
             end case;
@@ -1813,8 +1830,13 @@ package body Stabbypossum_ActivityPub is
 
             if Accepted then
                declare
+                  On_Success : constant String :=
+                    Stabbypossum_HTTP_Parameters.Get (Params, "on-success");
                   Target : constant String :=
-                    To_String (User.Actor) & "/admin";
+                    (if On_Success = "" then To_String (User.Actor) & "/admin"
+                     else To_String (Config.Baseurl) & "/leave?to="
+                          & Stabbypossum_Escaping_Helpers.URL_Query_Encode
+                              (On_Success));
                   Result : Stabbypossum_HTTP_Response.Data :=
                     Stabbypossum_HTTP_Response.Acknowledge
                       (Stabbypossum_HTTP_Messages.S303, Target, "text/html; charset=utf-8");
