@@ -36,12 +36,13 @@ def sha256_digest(body: bytes) -> str:
 
 def sign_headers(private_key: Path, key_id: str, method: str, path: str, host: str,
                  body: bytes, signed_names: str = "(request-target) host date digest",
-                 content_type: str = "application/activity+json") -> dict:
+                 content_type: str = "application/activity+json", extra: dict | None = None) -> dict:
     """Signature headers in the shape GTS/snac/Stabbypossum exchange; a recorded
     peer's header list and content type can be replayed verbatim."""
     date = formatdate(usegmt=True)
     digest = sha256_digest(body)
-    values = {"host": host, "date": date, "digest": digest, "content-type": content_type}
+    values = {"host": host, "date": date, "digest": digest, "content-type": content_type,
+              **{k.lower(): v for k, v in (extra or {}).items()}}
     lines = []
     for name in signed_names.split():
         lines.append(f"(request-target): {method.lower()} {path}" if name == "(request-target)"
@@ -50,7 +51,7 @@ def sign_headers(private_key: Path, key_id: str, method: str, path: str, host: s
         ["openssl", "dgst", "-sha256", "-sign", str(private_key)],
         input="\n".join(lines).encode(), check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
     return {"Host": host, "Date": date, "Digest": digest,
-            "Content-Type": content_type,
+            "Content-Type": content_type, **(extra or {}),
             "Signature": f'keyId="{key_id}",algorithm="rsa-sha256",'
                          f'headers="{signed_names}",'
                          f'signature="{base64.b64encode(signature).decode()}"'}
@@ -128,6 +129,9 @@ class PeerStub:
         self.base = f"{scheme}://{self.authority}"
         # Actors that never answer a Follow, neither Accept nor Reject.
         self.silent_follow: set[str] = set()
+        # FEP-8fcf: per actor, the followers on the receiving server that
+        # its /followers_synchronization/<name> lists.
+        self.sync_lists: dict[str, list[str]] = {}
 
     # ----- identities -------------------------------------------------
     def add_actor(self, name: str, shared_inbox: bool = True) -> str:
@@ -187,11 +191,17 @@ class PeerStub:
         return sign_headers(self.private_key, self.actor_id(name) + "#main-key",
                             method, path, host, body, **shape)
 
-    def deliver(self, name: str, inbox_url: str, activity: dict) -> tuple[int, bytes]:
+    def deliver(self, name: str, inbox_url: str, activity: dict,
+                extra: dict | None = None) -> tuple[int, bytes]:
+        """Extra headers go inside the signature, as Mastodon signs its
+        Collection-Synchronization."""
         body = json.dumps(activity).encode()
         parts = urlsplit(inbox_url)
         host = parts.netloc
-        headers = self.signed_headers(name, "POST", parts.path, host, body)
+        shape = ({"extra": extra,
+                  "signed_names": "(request-target) host date digest " + " ".join(k.lower() for k in extra)}
+                 if extra else {})
+        headers = self.signed_headers(name, "POST", parts.path, host, body, **shape)
         status, _, data = http_json("POST", inbox_url, headers, body)
         return status, data
 
@@ -368,6 +378,11 @@ class PeerStub:
             if path.startswith(prefix):
                 doc = maker(path[len(prefix):])
                 return (200, "application/activity+json", doc) if doc else (404, "application/json", {})
+        if path.startswith("/followers_synchronization/"):
+            name = path.rsplit("/", 1)[1]
+            if name in self.sync_lists:
+                return 200, "application/activity+json", self._collection(f"{base}{path}", self.sync_lists[name])
+            return 404, "application/json", {}
         if path.startswith("/emoji/") and path.endswith(".png"):
             # A 1x1 PNG, the same for every name: an emoji to cache.
             return 200, "image/png", base64.b64decode(

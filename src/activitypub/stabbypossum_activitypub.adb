@@ -36,6 +36,7 @@ with Stabbypossum_Queue;
 with Stabbypossum_Queue_Publisher;
 with Stabbypossum_Rate_Limit;
 with Stabbypossum_Request_Auth;
+with Stabbypossum_Followers_Sync;
 with Stabbypossum_S2S_HTTP;
 with Stabbypossum_Storage;
 with Stabbypossum_String_Helpers;
@@ -2220,6 +2221,8 @@ package body Stabbypossum_ActivityPub is
                return Stabbypossum_HTTP_Response.Acknowledge
                  (Stabbypossum_HTTP_Messages.S401, "bad signature" & ASCII.LF, "text/plain");
             end if;
+            Stabbypossum_Followers_Sync.Note
+              (Config, Request_Data, To_String (Verified_Key_ID));
          end;
 
          begin

@@ -36,6 +36,7 @@ with Stabbypossum_Remote_Policy_Convert;
 with Stabbypossum_Remote_Policy_Follows;
 with Stabbypossum_Sweep_Schedule;
 with Stabbypossum_Account_Tarpit;
+with Stabbypossum_Followers_Sync;
 with Stabbypossum_Graph_Repair;
 with Stabbypossum_Blog_Retirement;
 with Stabbypossum_Group_Refresh;
@@ -672,6 +673,9 @@ procedure Stabbypossum is
                    Stabbypossum_Queue_Worker_Helpers.Decide_Cycle (Count);
             begin
                Cycle := Cycle + 1;
+
+               --  FEP-8fcf headers noted at the inbox.
+               Stabbypossum_Followers_Sync.Run (Config);
 
                --  Asked of the disk, not of a counter that a restart
                --  would reset: a server redeployed every few minutes

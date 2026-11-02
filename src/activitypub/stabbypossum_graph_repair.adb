@@ -713,6 +713,26 @@ package body Stabbypossum_Graph_Repair is
                  Ada.Exceptions.Exception_Information (E));
    end Followers;
 
+   function Refused
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      User   : Stabbypossum_Storage.User;
+      Actor  : String) return Boolean is
+     (Has (User, Unfollowed_By, Actor) or else Has_Row (Config, User, Actor));
+
+   function Refollow
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      User   : Stabbypossum_Storage.User;
+      Actor  : String) return Boolean
+   is
+      Total : Counts;
+   begin
+      if not Enabled (User) or else Barred (Config, User, Actor) then
+         return False;
+      end if;
+      Repair (Config, User, Actor, "followers-sync", Total);
+      return Total.Sent = 1;
+   end Refollow;
+
    procedure Run (Config : Stabbypossum_Server_Config.Server_Config) is
       Base      : constant String := To_String (Config.Basedir);
       User_Root : constant String := Ada.Directories.Compose (Base, "user");

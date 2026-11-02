@@ -255,6 +255,11 @@ package Stabbypossum_Storage is
      (User  : Stabbypossum_Storage.User;
       Actor : String) return Boolean;
 
+   --  The file a follow of Actor is kept in, written or not.
+   function Following_Path
+     (User  : Stabbypossum_Storage.User;
+      Actor : String) return String;
+
    function Add_Pending_Follower
      (User    : Stabbypossum_Storage.User;
       Actor   : String;

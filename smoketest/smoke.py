@@ -535,6 +535,91 @@ def rfc9421_deliveries(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"the refusal was not retried the older way: "
                              f"{[(i['profile'], i['signature']) for i in deliveries(second)]!r}")
 
+def followers_sync(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """FEP-8fcf, received: a Create carries the digest of the sender's
+    followers here, inside the signature.  Where it differs the list is
+    read, signed, and the follows mended: one the sender does not count is
+    asked again (the graph repair is on), one it counts is written back, a
+    Follow still waiting is accepted.  Where it matches nothing is read."""
+    following = xeno.data / "user" / UID / "following"
+
+    def state(actor: str) -> str:
+        for f in following.glob("*.json"):
+            if f.name.endswith("_a.json"):
+                continue
+            try:
+                item = json.loads(f.read_text())
+            except (OSError, ValueError):
+                continue
+            target = item.get("object")
+            if isinstance(target, dict):
+                target = target.get("object") if item.get("type") == "Accept" else target.get("id")
+            if target == actor:
+                return item.get("type", "")
+        return ""
+
+    def wait(label: str, condition, timeout: float = 30) -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and not condition():
+            time.sleep(0.5)
+        if not condition():
+            raise AssertionError(f"followers sync: {label}")
+
+    def follow(name: str) -> None:
+        status, found = xeno.api("GET", f"/api/v2/search?q={name}@{stub.authority}&type=accounts&resolve=true", token)
+        if status != 200 or not found.get("accounts"):
+            raise AssertionError(f"cannot resolve {name}: {status} {found!r}")
+        status, _ = xeno.api("POST", f"/api/v1/accounts/{found['accounts'][0]['id']}/follow", token)
+        if status != 200:
+            raise AssertionError(f"follow {name}: {status}")
+
+    def digest(ids: list[str]) -> str:
+        total = bytes(32)
+        for one in ids:
+            total = bytes(a ^ b for a, b in zip(total, hashlib.sha256(one.encode()).digest()))
+        return total.hex()
+
+    marker = time.time_ns()
+    forgotten, restored, waiting, matching = (f"sync{kind}{marker}" for kind in ("lost", "back", "wait", "same"))
+    for name in (forgotten, restored, waiting, matching):
+        stub.add_actor(name)
+    stub.silent_follow.add(waiting)
+    for name in (forgotten, matching, waiting):
+        follow(name)
+    wait("follows answered", lambda: state(stub.actor_id(forgotten)) == "Accept"
+         and state(stub.actor_id(matching)) == "Accept" and state(stub.actor_id(waiting)) == "Follow")
+    # The header has to be later than the Accept it is compared with.
+    time.sleep(1.5)
+
+    stub.sync_lists = {forgotten: [], restored: [xeno.actor], waiting: [xeno.actor], matching: [xeno.actor]}
+    for name, counted in ((forgotten, []), (restored, [xeno.actor]), (waiting, [xeno.actor]), (matching, [xeno.actor])):
+        header = (f'collectionId="{stub.base}/followers/{name}", '
+                  f'url="{stub.base}/followers_synchronization/{name}", digest="{digest(counted)}"')
+        note = stub.note(name, f"sync {name}", ident=f"{name}-note")
+        code, _ = stub.deliver(name, xeno.inbox, stub.activity(name, "Create", note, ident=f"{name}-create"),
+                               extra={"Collection-Synchronization": header})
+        if code not in (200, 202):
+            raise AssertionError(f"sync delivery {name}: {code}")
+
+    lost = stub.actor_id(forgotten)
+    wait("the follow the sender does not count was not asked again",
+         lambda: len([r for r in stub.received("Follow", actor=xeno.actor)
+                      if r["activity"].get("object") == lost]) >= 2, timeout=100)
+    wait("the follow the sender counts was not written back",
+         lambda: state(stub.actor_id(restored)) == "Accept")
+    wait("the waiting Follow was not accepted", lambda: state(stub.actor_id(waiting)) == "Accept")
+    time.sleep(3)
+    with stub.lock:
+        reads = [s for s in stub.served if s["path"].startswith("/followers_synchronization/")]
+    if any(s["path"].endswith(matching) for s in reads):
+        raise AssertionError("a matching digest made the list be read")
+    # Signed by somebody here: the user who follows them, or any user.
+    if not reads or not all(f'keyId="{xeno.base}/' in s["headers"].get("signature", "")
+                            or "signature-input" in s["headers"] for s in reads):
+        raise AssertionError(f"the list was not read signed: {reads!r}")
+    if '"mended"' not in xeno.log():
+        raise AssertionError("the sync left no line in the log")
+
 def remote_emoji(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """A post from elsewhere with three custom emoji: the three are
     fetched together and each is cached here, in the registry and in the
@@ -3318,6 +3403,9 @@ def main() -> int:
 
             rfc9421_deliveries(xeno, stub, cookie)
             phase("deliveries are signed RFC 9421 where the peer declares it, and again the older way when refused")
+
+            followers_sync(xeno, stub, cookie)
+            phase("a digest of followers that differs has the list read and the follows mended (FEP-8fcf)")
 
             remote_emoji(xeno, stub, cookie)
             phase("the custom emoji of a post are fetched together and each cached here")

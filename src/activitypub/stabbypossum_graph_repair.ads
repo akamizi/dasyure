@@ -57,6 +57,21 @@ package Stabbypossum_Graph_Repair is
      (User  : Stabbypossum_Storage.User;
       Actor : String) return Boolean;
 
+   --  The user unfollowed Actor, or a row stands on them or on their
+   --  instance: no follow of Actor is written or sent for the user.
+   function Refused
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      User   : Stabbypossum_Storage.User;
+      Actor  : String) return Boolean;
+
+   --  Actor does not count User among its followers (FEP-8fcf): the
+   --  Follow is sent again, once per account as every repair is, when
+   --  the user has the repair on.  False when it was not sent.
+   function Refollow
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      User   : Stabbypossum_Storage.User;
+      Actor  : String) return Boolean;
+
    --  Every local user: the strangers due a Follow, the silent follows
    --  due a check, the silent followers due an Accept.  Runs with the six-hourly timeline check; an outbox is
    --  read at most once a day per account.

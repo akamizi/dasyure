@@ -2912,6 +2912,11 @@ package body Stabbypossum_Storage is
           (Following_Actor_Cache_Path (User, Actor), Actor_Object, True);
    end Add_Following;
 
+   function Following_Path
+     (User  : Stabbypossum_Storage.User;
+      Actor : String) return String is
+     (Cache_Path (User, "following", Actor));
+
    function Refresh_Following_Actor
      (User   : Stabbypossum_Storage.User;
       Actor  : String;
