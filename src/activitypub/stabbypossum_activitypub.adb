@@ -443,6 +443,27 @@ package body Stabbypossum_ActivityPub is
      (Status in Stabbypossum_Queue_Publisher.Input_Published
         | Stabbypossum_Queue_Publisher.Input_Already_Present);
 
+   --  FEP-c180: a refusal as RFC 9457 Problem Details, with the kind
+   --  of problem (about:blank when the FEP has none) and a general title.
+   --  Nothing that names an account or a relation between two: the FEP
+   --  warns that its extension members can reveal a block.
+   function Problem
+     (Code  : Stabbypossum_HTTP_Messages.Status_Code;
+      Title : String;
+      Kind  : String := "") return Stabbypossum_HTTP_Response.Data
+   is
+      Result : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Object;
+   begin
+      Stabbypossum_JSON.Set_Field
+        (Result, "type",
+         (if Kind = "" then "about:blank"
+          else "https://w3id.org/fep/c180#" & Kind));
+      Stabbypossum_JSON.Set_Field (Result, "title", Title);
+      Stabbypossum_JSON.Set_Field (Result, "status", Integer (Code));
+      return Stabbypossum_HTTP_Response.Acknowledge
+        (Code, Stabbypossum_JSON.Write (Result), "application/problem+json");
+   end Problem;
+
    function Durable_Input_Response
      (Status       : Stabbypossum_Queue_Publisher.Verified_Input_Status;
       Content_Type : String) return Stabbypossum_HTTP_Response.Data
@@ -455,35 +476,30 @@ package body Stabbypossum_ActivityPub is
             return Accepted (Content_Type);
          when Stabbypossum_Queue_Publisher.Input_Previously_Quarantined
             | Stabbypossum_Queue_Publisher.Input_Invalid =>
-            return Stabbypossum_HTTP_Response.Acknowledge
-              (Stabbypossum_HTTP_Messages.S422,
-               "invalid durable input" & ASCII.LF, "text/plain");
+            return Problem
+              (Stabbypossum_HTTP_Messages.S422, "invalid durable input");
          when Stabbypossum_Queue_Publisher.Input_Too_Large =>
-            return Stabbypossum_HTTP_Response.Acknowledge
-              (Stabbypossum_HTTP_Messages.S413, "body too large" & ASCII.LF, "text/plain");
+            return Problem (Stabbypossum_HTTP_Messages.S413, "body too large");
          when Stabbypossum_Queue_Publisher.Input_Source_Full =>
-            Result := Stabbypossum_HTTP_Response.Acknowledge
+            Result := Problem
               (Stabbypossum_HTTP_Messages.S429,
-               "source spool capacity exhausted" & ASCII.LF, "text/plain");
+               "source spool capacity exhausted", "rate-limit-exceeded");
             Stabbypossum_HTTP_Response.Update_Header (Result, "Retry-After", "60");
             return Result;
          when Stabbypossum_Queue_Publisher.Input_Global_Full
             | Stabbypossum_Queue_Publisher.Input_IO_Failure
             | Stabbypossum_Queue_Publisher.Input_Ambiguous_IO =>
-            return Stabbypossum_HTTP_Response.Acknowledge
+            return Problem
               (Stabbypossum_HTTP_Messages.S503,
-               "durable spool temporarily unavailable" & ASCII.LF,
-               "text/plain");
+               "durable spool temporarily unavailable");
       end case;
    end Durable_Input_Response;
 
    --  An alias host takes only what is addressed to the alias.
    function Blocked_Forbidden return Stabbypossum_HTTP_Response.Data is
    begin
-      return Stabbypossum_HTTP_Response.Acknowledge
-        (Stabbypossum_HTTP_Messages.S403,
-         "blocked",
-         "text/plain; charset=utf-8");
+      return Problem
+        (Stabbypossum_HTTP_Messages.S403, "blocked", "actor-not-authorized");
    end Blocked_Forbidden;
 
    function ActivityPub_Not_Found return Stabbypossum_HTTP_Response.Data is
@@ -1685,9 +1701,9 @@ package body Stabbypossum_ActivityPub is
                     Fetch_UID => To_String (UID))
                  /= Stabbypossum_S2S_HTTP.Signature_Verified
                then
-                  return Stabbypossum_HTTP_Response.Acknowledge
-                    (Stabbypossum_HTTP_Messages.S401,
-                     "signature required" & ASCII.LF, "text/plain");
+                  return Problem
+                    (Stabbypossum_HTTP_Messages.S401, "signature required",
+                     "principal-not-authorized");
                end if;
                return Stabbypossum_HTTP_Response.Build
                  ("application/activity+json",
@@ -2114,10 +2130,7 @@ package body Stabbypossum_ActivityPub is
                Required_Fields =>
                  "action,request-path,request-host,canonical-host,response,"
                  & "retry");
-            return Stabbypossum_HTTP_Response.Acknowledge
-              (Stabbypossum_HTTP_Messages.S421,
-               "misdirected request" & ASCII.LF,
-               "text/plain");
+            return Problem (Stabbypossum_HTTP_Messages.S421, "misdirected request");
          end if;
       end;
 
@@ -2137,27 +2150,18 @@ package body Stabbypossum_ActivityPub is
               Allow_Empty => False);
       begin
          if Content_Encoding /= "" and then Content_Encoding /= "identity" then
-            return Stabbypossum_HTTP_Response.Acknowledge
-              (Stabbypossum_HTTP_Messages.S415,
-               "unsupported content encoding" & ASCII.LF,
-               "text/plain");
+            return Problem (Stabbypossum_HTTP_Messages.S415, "unsupported content encoding");
          end if;
          if not Stabbypossum_HTTP_In_Helpers.Inbound_Accepted (Inbound_Check) then
             case Inbound_Check.Status is
                when Stabbypossum_HTTP_In_Helpers.Inbound_Missing_Content_Type =>
-                  return Stabbypossum_HTTP_Response.Acknowledge
-                    (Stabbypossum_HTTP_Messages.S415, "no content-type", "text/plain");
+                  return Problem (Stabbypossum_HTTP_Messages.S415, "no content-type");
                when Stabbypossum_HTTP_In_Helpers.Inbound_Empty_Body =>
-                  return Stabbypossum_HTTP_Response.Acknowledge
-                    (Stabbypossum_HTTP_Messages.S400, "JSON error", "text/plain");
+                  return Problem (Stabbypossum_HTTP_Messages.S400, "JSON error");
                when Stabbypossum_HTTP_In_Helpers.Inbound_Too_Large =>
-                  return Stabbypossum_HTTP_Response.Acknowledge
-                    (Stabbypossum_HTTP_Messages.S413, "body too large", "text/plain");
+                  return Problem (Stabbypossum_HTTP_Messages.S413, "body too large");
                when others =>
-                  return Stabbypossum_HTTP_Response.Acknowledge
-                    (Stabbypossum_HTTP_Messages.S415,
-                     "unsupported content type" & ASCII.LF,
-                     "text/plain");
+                  return Problem (Stabbypossum_HTTP_Messages.S415, "unsupported content type");
             end case;
          end if;
       end;
@@ -2254,8 +2258,7 @@ package body Stabbypossum_ActivityPub is
                  & Stabbypossum_Log.Field ("retry", "false"),
                Required_Fields =>
                  "request-path,lexical-result,payload-bytes,response,retry");
-            return Stabbypossum_HTTP_Response.Acknowledge
-              (Stabbypossum_HTTP_Messages.S400, "invalid JSON" & ASCII.LF, "text/plain");
+            return Problem (Stabbypossum_HTTP_Messages.S400, "invalid JSON");
          end if;
 
          if not Digest_Header_Matches (Request, Payload) then
@@ -2273,8 +2276,7 @@ package body Stabbypossum_ActivityPub is
                  & Stabbypossum_Log.Field ("response", 401)
                  & Stabbypossum_Log.Field ("retry", "false"),
                Required_Fields => "request-path,payload-bytes,response,retry");
-            return Stabbypossum_HTTP_Response.Acknowledge
-              (Stabbypossum_HTTP_Messages.S401, "bad digest" & ASCII.LF, "text/plain");
+            return Problem (Stabbypossum_HTTP_Messages.S401, "bad digest");
          end if;
 
          Times.Signature_Start := Ada.Calendar.Clock;
@@ -2296,14 +2298,9 @@ package body Stabbypossum_ActivityPub is
          begin
             Times.Signature := Ada.Calendar.Clock - Times.Signature_Start;
             if Verification = Stabbypossum_S2S_HTTP.Signature_Transient then
-               return Stabbypossum_HTTP_Response.Acknowledge
-                 (Stabbypossum_HTTP_Messages.S503,
-                  "signature verification temporarily unavailable"
-                  & ASCII.LF,
-                  "text/plain");
+               return Problem (Stabbypossum_HTTP_Messages.S503, "signature verification temporarily unavailable");
             elsif Verification /= Stabbypossum_S2S_HTTP.Signature_Verified then
-               return Stabbypossum_HTTP_Response.Acknowledge
-                 (Stabbypossum_HTTP_Messages.S401, "bad signature" & ASCII.LF, "text/plain");
+               return Problem (Stabbypossum_HTTP_Messages.S401, "bad signature");
             end if;
             Stabbypossum_Followers_Sync.Note
               (Config, Request_Data, To_String (Verified_Key_ID));
@@ -2325,8 +2322,7 @@ package body Stabbypossum_ActivityPub is
                     & Stabbypossum_Log.Field ("response", 400)
                     & Stabbypossum_Log.Field ("retry", "false"),
                   Required_Fields => "request-path,response,retry");
-               return Stabbypossum_HTTP_Response.Acknowledge
-                 (Stabbypossum_HTTP_Messages.S400, "JSON error", "text/plain");
+               return Problem (Stabbypossum_HTTP_Messages.S400, "JSON error");
          end;
       end;
 
@@ -2343,8 +2339,7 @@ package body Stabbypossum_ActivityPub is
               & Stabbypossum_Log.Field ("response", 400)
               & Stabbypossum_Log.Field ("retry", "false"),
             Required_Fields => "request-path,response,retry");
-         return Stabbypossum_HTTP_Response.Acknowledge
-           (Stabbypossum_HTTP_Messages.S400, "JSON error", "text/plain");
+         return Problem (Stabbypossum_HTTP_Messages.S400, "JSON error");
       end if;
 
       declare
@@ -2475,10 +2470,7 @@ package body Stabbypossum_ActivityPub is
                      Required_Fields =>
                        "action,request-path,request-host,activity-type,"
                        & "activity-id,response,retry");
-                  return Stabbypossum_HTTP_Response.Acknowledge
-                    (Stabbypossum_HTTP_Messages.S503,
-                     "inbox routing temporarily unavailable" & ASCII.LF,
-                     "text/plain");
+                  return Problem (Stabbypossum_HTTP_Messages.S503, "inbox routing temporarily unavailable");
                elsif Preflight = Stabbypossum_Queue.Inbound_Reject
                  and then Own_Activity (Config, Message)
                then
@@ -2505,8 +2497,7 @@ package body Stabbypossum_ActivityPub is
                        & Stabbypossum_Log.Field ("retry", "false"),
                      Required_Fields =>
                        "action,request-path,activity-type,activity-id,response,retry");
-                  return Stabbypossum_HTTP_Response.Acknowledge
-                    (Stabbypossum_HTTP_Messages.S202, "accepted" & ASCII.LF, "text/plain");
+                  return Problem (Stabbypossum_HTTP_Messages.S202, "accepted");
                elsif Preflight = Stabbypossum_Queue.Inbound_Reject then
                   Stabbypossum_Log.Info_XULF
                     (Context => "activitypub.inbound",
@@ -2529,10 +2520,7 @@ package body Stabbypossum_ActivityPub is
                      Required_Fields =>
                        "action,request-path,request-host,activity-type,"
                        & "activity-id,response,retry");
-                  return Stabbypossum_HTTP_Response.Acknowledge
-                    (Stabbypossum_HTTP_Messages.S422,
-                     "no applicable destination" & ASCII.LF,
-                     "text/plain");
+                  return Problem (Stabbypossum_HTTP_Messages.S422, "no applicable destination", "no-applicable-addressees");
                else
                   declare
                      Published : Stabbypossum_Queue_Publisher
@@ -2668,10 +2656,7 @@ package body Stabbypossum_ActivityPub is
             Required_Fields =>
               "action,request-path,request-host,uid,activity-type,"
               & "activity-id,response,retry");
-         return Stabbypossum_HTTP_Response.Acknowledge
-           (Stabbypossum_HTTP_Messages.S503,
-            "inbox routing temporarily unavailable" & ASCII.LF,
-            "text/plain");
+         return Problem (Stabbypossum_HTTP_Messages.S503, "inbox routing temporarily unavailable");
       elsif Preflight = Stabbypossum_Queue.Inbound_Reject then
          Stabbypossum_Log.Info_XULF
            (Context => "activitypub.inbound",
@@ -2697,10 +2682,7 @@ package body Stabbypossum_ActivityPub is
          --  Written to User as to a follower: a follow lost on our side.
          Stabbypossum_Graph_Repair.Count_Stranger
            (Config, User, Message, To_String (Verified_Key_ID));
-         return Stabbypossum_HTTP_Response.Acknowledge
-           (Stabbypossum_HTTP_Messages.S422,
-            "no applicable destination" & ASCII.LF,
-            "text/plain");
+         return Problem (Stabbypossum_HTTP_Messages.S422, "no applicable destination", "no-applicable-addressees");
       else
          Times.Spool_Start := Ada.Calendar.Clock;
          Stabbypossum_Queue_Publisher.Publish_Verified_Input

@@ -1219,6 +1219,38 @@ package body Stabbypossum_S2S_HTTP is
          return 400;
    end Local_Webfinger_Request;
 
+   --  FEP-c180: a refusal that says what kind it is gets it in the log.
+   --  Nothing else changes: a 4xx is final whatever it says.
+   procedure Note_Problem (Inbox : String; Result : HTTP_Result) is
+      Answer : Stabbypossum_JSON.Value;
+   begin
+      if Result.Status < 400
+        or else Ada.Strings.Fixed.Index
+          (To_String (Result.Content_Type), "problem+json") = 0
+      then
+         return;
+      end if;
+      Answer := Read (To_String (Result.Payload));
+      Stabbypossum_Log.Info_XULF
+        (Context => "s2s.deliver",
+         Event   => "refused",
+         Reason  => "problem-details",
+         File    => "src/activitypub/stabbypossum_s2s_http.adb",
+         Line    => 1,
+         Extra   =>
+           Stabbypossum_Log.Field ("inbox", Inbox)
+           & Stabbypossum_Log.Field ("status", Result.Status)
+           & Stabbypossum_Log.Field
+               ("problem-type", String_Field (Answer, "type", "n/a"))
+           & Stabbypossum_Log.Field
+               ("problem-title", String_Field (Answer, "title", "n/a"))
+           & Stabbypossum_Log.Field ("retry", "false"),
+         Required_Fields => "inbox,status,problem-type,problem-title,retry");
+   exception
+      when others =>
+         null;
+   end Note_Problem;
+
    function Deliver
      (Config  : Stabbypossum_Server_Config.Server_Config;
       User    : Stabbypossum_Storage.User;
@@ -1235,6 +1267,7 @@ package body Stabbypossum_S2S_HTTP is
            RFC9421 => Modern, Sync => Sync);
    begin
       if not Modern or else Result.Status not in 401 | 403 then
+         Note_Problem (Inbox, Result);
          return Result;
       end if;
       --  It said it verifies them and did not take this one: theirs or
@@ -1251,8 +1284,13 @@ package body Stabbypossum_S2S_HTTP is
            & Stabbypossum_Log.Field ("retry", "true"),
          Required_Fields => "inbox,status,retry");
       Stabbypossum_Peer_Capabilities.Refused_RFC9421 (Config, Inbox);
-      return Signed_Request
-        (Config, User, "POST", Inbox, Payload, Timeout, Sync => Sync);
+      declare
+         Again : constant HTTP_Result := Signed_Request
+           (Config, User, "POST", Inbox, Payload, Timeout, Sync => Sync);
+      begin
+         Note_Problem (Inbox, Again);
+         return Again;
+      end;
    end Deliver;
 
    function Webfinger_Request_Signed

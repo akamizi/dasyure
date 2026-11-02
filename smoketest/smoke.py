@@ -11,6 +11,7 @@ VJM run and the per-library report lands in the artifacts.
 """
 import argparse
 import base64
+import email.utils
 import hashlib
 import html
 import http.client
@@ -772,6 +773,46 @@ def account_move(xeno: Stabbypossum, stub: PeerStub) -> None:
     tomb = json.loads(data) if data else {}
     if status != 410 or tomb.get("type") != "Tombstone" or tomb.get("movedTo") != stub.actor_id(target):
         raise AssertionError(f"the tombstone: {status} {tomb!r}")
+
+def problem_details(xeno: Stabbypossum, stub: PeerStub) -> None:
+    """FEP-c180: the inbox refuses in RFC 9457 Problem Details, with the
+    status it always answered and a title, nothing that names anybody:
+    an unsigned delivery, and one addressed to nobody here."""
+    inbox = f"{xeno.actor}/inbox"
+    path = urllib.parse.urlsplit(inbox).path
+
+    def problem(status: int, headers: dict, data: bytes) -> dict:
+        kind = next((v for k, v in headers.items() if k.lower() == "content-type"), "")
+        if not kind.startswith("application/problem+json"):
+            raise AssertionError(f"not problem+json: {status} {kind!r} {data[:200]!r}")
+        answer = json.loads(data)
+        if answer.get("status") != status or not answer.get("title"):
+            raise AssertionError(f"problem without status or title: {answer!r}")
+        if set(answer) - {"type", "title", "status"}:
+            raise AssertionError(f"the problem says more than its kind: {answer!r}")
+        return answer
+
+    name = f"problem{time.time_ns() % 100000}"
+    stub.add_actor(name)
+    note = stub.note(name, "for my followers", ident=f"{name}-note")
+    note["to"] = [f"{stub.base}/followers/{name}"]
+    note["cc"] = []
+    body = json.dumps(stub.activity(name, "Create", note, ident=f"{name}-create",
+                                    to=note["to"], cc=[])).encode()
+
+    status, headers, data = http_json("POST", inbox, {
+        "Host": xeno.host, "Content-Type": "application/activity+json",
+        "Date": email.utils.formatdate(usegmt=True),
+        "Digest": "SHA-256=" + base64.b64encode(hashlib.sha256(body).digest()).decode()}, body)
+    answer = problem(status, headers, data)
+    if status != 401 or answer.get("type") != "about:blank" or "bad signature" not in answer["title"]:
+        raise AssertionError(f"unsigned delivery: {status} {answer!r}")
+
+    signed = stub.signed_headers(name, "POST", path, xeno.host, body)
+    status, headers, data = http_json("POST", inbox, signed, body)
+    answer = problem(status, headers, data)
+    if status != 422 or answer.get("type") != "https://w3id.org/fep/c180#no-applicable-addressees":
+        raise AssertionError(f"delivery to nobody here: {status} {answer!r}")
 
 def remote_emoji(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """A post from elsewhere with three custom emoji: the three are
@@ -3562,6 +3603,9 @@ def main() -> int:
 
             followers_sync(xeno, stub, cookie)
             phase("a digest of followers that differs has the list read and the follows mended (FEP-8fcf)")
+
+            problem_details(xeno, stub)
+            phase("the inbox refuses in Problem Details, with its status and a title only (FEP-c180)")
 
             account_move(xeno, stub)
             phase("an account moves from the Resettling card, is read-only, and after 45 days leaves a tombstone (FEP-7628)")
