@@ -101,7 +101,8 @@ package body Stabbypossum_Maildir_Names is
       and then (for all C of Value => C in 'a' .. 'z' | '0' .. '9' | '-'));
 
    function Make
-     (Arrival, Posted, Entry_MD5, Object_MD5, Kind, Version : String)
+     (Arrival, Posted, Entry_MD5, Object_MD5, Kind, Version : String;
+      Search : Character := No_Search)
       return Copy_Name is
    begin
       return
@@ -111,7 +112,10 @@ package body Stabbypossum_Maildir_Names is
          Object_MD5 => To_Unbounded_String (Object_MD5),
          Kind       => To_Unbounded_String (Kind),
          Version    => To_Unbounded_String (Version),
+         Search     => Search,
          Valid      =>
+           Search in No_Search | Searchable | Unsearchable
+           and then
            Stabbypossum_Local_Delivery_Helpers.Valid_Order_Key (Arrival)
            and then Valid_Posted (Posted)
            and then Valid_MD5 (Entry_MD5)
@@ -126,11 +130,13 @@ package body Stabbypossum_Maildir_Names is
       & Separator & To_String (Name.Entry_MD5)
       & Separator & To_String (Name.Object_MD5)
       & Separator & To_String (Name.Kind)
-      & Separator & To_String (Name.Version) & Suffix);
+      & Separator & To_String (Name.Version)
+      & (if Name.Search = No_Search then "" else Separator & Name.Search)
+      & Suffix);
 
    function Parse (File_Name : String) return Copy_Name is
       Invalid : constant Copy_Name := (others => <>);
-      Fields  : array (1 .. 6) of Natural := [others => 0];
+      Fields  : array (1 .. 7) of Natural := [others => 0];
       Count   : Natural := 1;
    begin
       if File_Name'Length <= Suffix'Length
@@ -152,15 +158,23 @@ package body Stabbypossum_Maildir_Names is
                Fields (Count) := Index + 1;
             end if;
          end loop;
-         if Count /= Fields'Last then
+         if Count < 6 then
             return Invalid;
          end if;
          declare
             function Part (N : Positive) return String is
               (Stem (Fields (N)
-                     .. (if N = Fields'Last then Stem'Last
+                     .. (if N = Count then Stem'Last
                          else Fields (N + 1) - 2)));
          begin
+            if Count = 7 then
+               --  The search field is one letter, or the name is not ours.
+               if Part (7)'Length /= 1 then
+                  return Invalid;
+               end if;
+               return Make (Part (1), Part (2), Part (3), Part (4), Part (5),
+                            Part (6), Part (7) (Part (7)'First));
+            end if;
             return Make (Part (1), Part (2), Part (3), Part (4), Part (5),
                          Part (6));
          end;

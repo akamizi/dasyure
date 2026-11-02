@@ -814,6 +814,68 @@ def problem_details(xeno: Stabbypossum, stub: PeerStub) -> None:
     if status != 422 or answer.get("type") != "https://w3id.org/fep/c180#no-applicable-addressees":
         raise AssertionError(f"delivery to nobody here: {status} {answer!r}")
 
+def search_consent(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """FEP-5feb and FEP-268d: a post that reached only the Federated
+    timeline is found when its author is indexable or it names who may
+    search it, and not otherwise; the copy's name says which, so a post
+    that may not be found is passed over unread.  Our actor publishes
+    indexable, off unless the user turns it on, and its pages then say
+    noindex."""
+    marker = f"consent{time.time_ns()}"
+    names = {kind: f"{kind}{marker}" for kind in ("quiet", "open", "picky")}
+    for kind, name in names.items():
+        stub.add_actor(name)
+        if kind == "open":
+            stub.actors[name]["indexable"] = True
+        note = stub.note(name, f"{marker} by {kind}", ident=f"{name}-note")
+        if kind == "picky":
+            note["searchableBy"] = [PUBLIC]
+        code, _ = stub.deliver(name, xeno.inbox, stub.activity(name, "Create", note, ident=f"{name}-create"))
+        if code not in (200, 202):
+            raise AssertionError(f"consent delivery {kind}: {code}")
+
+    def public() -> str:
+        status, answer = xeno.api("GET", "/api/v1/timelines/public?limit=80", token)
+        return json.dumps(answer) if status == 200 else ""
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not all(f"by {k}" in public() for k in names):
+        time.sleep(0.5)
+    if not all(f"by {k}" in public() for k in names):
+        raise AssertionError("the consent posts never reached the Federated timeline")
+
+    params = urllib.parse.urlencode({"q": marker, "type": "statuses"})
+    status, answer = xeno.api("GET", f"/api/v2/search?{params}", token)
+    found = sorted(k for k in names if f"by {k}" in json.dumps(answer))
+    if status != 200 or found != ["open", "picky"]:
+        raise AssertionError(f"search found {found!r}, expected the open and the picky post")
+
+    letters = {}
+    for path in (xeno.data / "maildir-v1" / "federated").rglob("*.json"):
+        text = path.read_text(errors="replace")
+        for kind in names:
+            if f"{marker} by {kind}" in text:
+                letters[kind] = path.name[-7:]
+    if letters != {"quiet": "_n.json", "open": "_i.json", "picky": "_i.json"}:
+        raise AssertionError(f"the copies' names: {letters!r}")
+
+    def ours() -> tuple[bool, str]:
+        _, _, data = http_json("GET", xeno.actor, {"Host": xeno.host, "Accept": "application/activity+json"})
+        _, headers, _ = http_json("GET", xeno.actor, {"Host": xeno.host, "Accept": "text/html"})
+        robots = next((v for k, v in headers.items() if k.lower() == "x-robots-tag"), "")
+        return json.loads(data).get("indexable"), robots
+    if ours() != (False, "noindex"):
+        raise AssertionError(f"indexable off by default, pages noindex: {ours()!r}")
+    user_json = xeno.data / "user" / UID / "user.json"
+    config = json.loads(user_json.read_text())
+    config["indexable"] = True
+    user_json.write_text(json.dumps(config))
+    try:
+        if ours() != (True, ""):
+            raise AssertionError(f"indexable on, pages indexable: {ours()!r}")
+    finally:
+        config["indexable"] = False
+        user_json.write_text(json.dumps(config))
+
 def remote_emoji(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """A post from elsewhere with three custom emoji: the three are
     fetched together and each is cached here, in the registry and in the
@@ -3603,6 +3665,9 @@ def main() -> int:
 
             followers_sync(xeno, stub, cookie)
             phase("a digest of followers that differs has the list read and the follows mended (FEP-8fcf)")
+
+            search_consent(xeno, stub, cookie)
+            phase("search finds a Federated post only as its author allows, by the copy's name first (FEP-5feb, FEP-268d)")
 
             problem_details(xeno, stub)
             phase("the inbox refuses in Problem Details, with its status and a title only (FEP-c180)")

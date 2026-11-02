@@ -27,6 +27,8 @@ package Stabbypossum_Storage is
       Bot       : Boolean := False;
       Approve_Followers : Boolean := False;
       Show_Contact_Metrics : Boolean := False;
+      --  FEP-5feb: other servers may index this account's public posts.
+      Indexable : Boolean := False;
       Basedir   : Text;
       Actor     : Text;
       Actor_Alt : Text;

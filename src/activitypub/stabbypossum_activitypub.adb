@@ -464,6 +464,22 @@ package body Stabbypossum_ActivityPub is
         (Code, Stabbypossum_JSON.Write (Result), "application/problem+json");
    end Problem;
 
+   --  FEP-268d, for HTML: the pages of an account that did not let its
+   --  posts be indexed tell search engines so.
+   function No_Index
+     (User     : Stabbypossum_Storage.User;
+      Response : Stabbypossum_HTTP_Response.Data)
+      return Stabbypossum_HTTP_Response.Data
+   is
+      Result : Stabbypossum_HTTP_Response.Data := Response;
+   begin
+      if not User.Indexable then
+         Stabbypossum_HTTP_Response.Update_Header
+           (Result, "X-Robots-Tag", "noindex");
+      end if;
+      return Result;
+   end No_Index;
+
    function Durable_Input_Response
      (Status       : Stabbypossum_Queue_Publisher.Verified_Input_Status;
       Content_Type : String) return Stabbypossum_HTTP_Response.Data
@@ -1642,7 +1658,8 @@ package body Stabbypossum_ActivityPub is
          then
             return Stabbypossum_Actor.Handle (Request, Config);
          else
-            return Stabbypossum_UI.Public_Page (User, Config, Viewer_UID);
+            return No_Index
+              (User, Stabbypossum_UI.Public_Page (User, Config, Viewer_UID));
          end if;
       end if;
 
@@ -1657,9 +1674,11 @@ package body Stabbypossum_ActivityPub is
            or else not Stabbypossum_HTTP_In_Helpers.Is_Activity_JSON_Accept_Header
              (Accept_Header))
       then
-         return Stabbypossum_UI.Public_Status_Page
-           (User, Config,
-            To_String (User.Actor) & "/" & To_String (Rest), Viewer_UID);
+         return No_Index
+           (User,
+            Stabbypossum_UI.Public_Status_Page
+              (User, Config,
+               To_String (User.Actor) & "/" & To_String (Rest), Viewer_UID));
       end if;
 
       if Accept_Header = ""

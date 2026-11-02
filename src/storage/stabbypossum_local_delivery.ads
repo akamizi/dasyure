@@ -333,6 +333,8 @@ package Stabbypossum_Local_Delivery is
    type Live_Name is record
       Arrival    : Ada.Strings.Unbounded.Unbounded_String;
       Object_MD5 : Ada.Strings.Unbounded.Unbounded_String;
+      --  The search field of the name (Stabbypossum_Maildir_Names).
+      Search     : Character := ' ';
    end record;
 
    type Live_Name_Array is array (Positive range <>) of Live_Name;

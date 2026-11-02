@@ -242,6 +242,8 @@ package body Stabbypossum_Actor is
    begin
       Stabbypossum_JSON.Set_Field
         (Terms, "implements", "https://w3id.org/fep/844e#implements");
+      Stabbypossum_JSON.Set_Field
+        (Terms, "indexable", "http://joinmastodon.org/ns#indexable");
       return Terms;
    end Implements_Term;
 
@@ -424,6 +426,9 @@ package body Stabbypossum_Actor is
             Stabbypossum_JSON.Set_Field (Result, "alsoKnownAs", Also_Known_As);
          end;
       end if;
+
+      --  FEP-5feb: whether other servers may index the public posts.
+      Stabbypossum_JSON.Set_Field (Result, "indexable", User.Indexable);
 
       --  FEP-7628: where this account went; it is read-only from then.
       if Length (User.Moved_To) > 0 then

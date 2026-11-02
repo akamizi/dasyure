@@ -3,15 +3,23 @@ with Ada.Strings.Unbounded;
 
 --  The name of one copy in a timeline Maildir says what the copy is:
 --
---    <arrival>_<posted>_<entry md5>_<object md5>_<kind>_<version>.json
+--    <arrival>_<posted>_<entry md5>_<object md5>_<kind>_<version>[_<search>].json
 --
 --  arrival is the entry key, when the entry came into the timeline; posted
 --  is the post's created_at as YYYYMMDDTHHMMSSZ, or 0 when it has none;
 --  kind is "status" or "notification-<type>"; version is the mutation key
---  of this copy.  Order, counts, lookups and the purge read names only.
+--  of this copy.  search, for a status, says whether its author let it
+--  be found (FEP-5feb, FEP-268d): "i" when it may be, "n" when it may
+--  not; a name without it, written before, says nothing.  Order, counts,
+--  lookups, the purge and the search read names only.
 package Stabbypossum_Maildir_Names is
 
    subtype Text is Ada.Strings.Unbounded.Unbounded_String;
+
+   --  The search field: absent, may be found, may not.
+   No_Search  : constant Character := ' ';
+   Searchable : constant Character := 'i';
+   Unsearchable : constant Character := 'n';
 
    type Copy_Name is record
       Arrival    : Text;
@@ -20,6 +28,7 @@ package Stabbypossum_Maildir_Names is
       Object_MD5 : Text;
       Kind       : Text;
       Version    : Text;
+      Search     : Character := No_Search;
       Valid      : Boolean := False;
    end record;
 
@@ -35,7 +44,8 @@ package Stabbypossum_Maildir_Names is
       Notification_Type : String) return String;
 
    function Make
-     (Arrival, Posted, Entry_MD5, Object_MD5, Kind, Version : String)
+     (Arrival, Posted, Entry_MD5, Object_MD5, Kind, Version : String;
+      Search : Character := No_Search)
       return Copy_Name;
 
    function Image (Name : Copy_Name) return String

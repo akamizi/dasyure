@@ -192,6 +192,27 @@ begin
       Check (not Names.Parse ("tmp-123.json").Valid
              and then not Names.Parse (Names.Image (N) & ".x").Valid,
              "other names are not copies");
+      declare
+         --  The search field: one letter after the version, or none.
+         Base : constant String := Names.Image (N);
+         Stem : constant String := Base (Base'First .. Base'Last - 5);
+         I : constant Names.Copy_Name :=
+           Names.Make (Key_At (1), "0", Names.MD5 ("e"), Names.MD5 ("o"),
+                       "status", Key_At (1, 5), Names.Searchable);
+      begin
+         Check (Names.Parse (Names.Image (I)).Valid
+                and then Names.Parse (Names.Image (I)).Search = Names.Searchable
+                and then Names.Image (I) (Names.Image (I)'Last - 6 .. Names.Image (I)'Last)
+                  = "_i.json",
+                "a searchable copy reads back with its letter");
+         Check (Names.Parse (Stem & "_n.json").Search = Names.Unsearchable
+                and then Back.Search = Names.No_Search,
+                "n reads as not searchable, no field as nothing said");
+         Check (not Names.Parse (Stem & "_x.json").Valid
+                and then not Names.Parse (Stem & "_in.json").Valid
+                and then not Names.Parse (Stem & "_i_n.json").Valid,
+                "any other search field is not a copy's");
+      end;
    end;
 
    declare

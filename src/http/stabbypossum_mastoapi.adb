@@ -1621,7 +1621,9 @@ package body Stabbypossum_MastoAPI is
         & ",""discoverable"":true,""group"":"
         & (if String_Field (Actor, "type") = "Group" then "true" else "false")
         & ","
-        & """hide_collections"":false,""indexable"":true,"
+        & """hide_collections"":false,""indexable"":"
+        & (if Boolean_Field (Actor, "indexable") then "true" else "false")
+        & ","
         & """noindex"":false,""roles"":[],"
         & """acct"":"
         & JSON_String (Preferred & "@" & URL_Host (ID))

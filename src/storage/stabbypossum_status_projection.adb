@@ -257,7 +257,7 @@ package body Stabbypossum_Status_Projection is
       Stabbypossum_JSON.Set_Field (Result, "locked", User.Approve_Followers);
       Stabbypossum_JSON.Set_Field (Result, "bot", User.Bot);
       Stabbypossum_JSON.Set_Field (Result, "discoverable", True);
-      Stabbypossum_JSON.Set_Field (Result, "indexable", True);
+      Stabbypossum_JSON.Set_Field (Result, "indexable", User.Indexable);
       Stabbypossum_JSON.Set_Field (Result, "group", False);
       Stabbypossum_JSON.Set_Field (Result, "avatar", Avatar);
       Stabbypossum_JSON.Set_Field (Result, "avatar_static", Avatar);
@@ -636,6 +636,21 @@ package body Stabbypossum_Status_Projection is
       return To_String (Result);
    end Link_Mentions;
 
+   --  FEP-268d: a post that says who may search it, in any way, is left
+   --  to the search to read; an empty list says nothing.
+   function Names_Searchers (Object : Stabbypossum_JSON.Value) return Boolean is
+      Value : constant Stabbypossum_JSON.Value :=
+        Stabbypossum_JSON.Field (Object, "searchableBy");
+   begin
+      return Stabbypossum_JSON.Kind (Value) = Stabbypossum_JSON.String_Value
+        or else Stabbypossum_JSON.Kind (Value) = Stabbypossum_JSON.Object_Value
+        or else (Stabbypossum_JSON.Kind (Value) = Stabbypossum_JSON.Array_Value
+                 and then Stabbypossum_JSON.Length (Value) > 0);
+   exception
+      when others =>
+         return False;
+   end Names_Searchers;
+
    function Build_Base
      (Object   : Stabbypossum_JSON.Value;
       Account  : Stabbypossum_JSON.Value) return Stabbypossum_JSON.Value
@@ -747,6 +762,12 @@ package body Stabbypossum_Status_Projection is
          Disliked               => False,
          Bookmarked             => False,
          Pinned                 => False);
+      --  Whether a search by somebody it was not sent to may find it
+      --  (FEP-5feb, FEP-268d), as the copy's name will say.  Decided as
+      --  it arrives; the search checks the author again when it reads.
+      Stabbypossum_JSON.Set_Field
+        (Result, "instance_searchable",
+         Boolean_Field (Account, "indexable") or else Names_Searchers (Object));
       return Result;
    exception
       when Error : others =>

@@ -29,6 +29,7 @@ with Stabbypossum_Local_Delivery;
 with Stabbypossum_Local_Delivery_Purge;
 with Stabbypossum_Local_Timeline_Query;
 with Stabbypossum_Log;
+with Stabbypossum_Maildir_Names;
 with Stabbypossum_Mail_From_Helpers;
 with Stabbypossum_Number_Format_Helpers;
 with Stabbypossum_Notification_Ref_Helpers;
@@ -723,6 +724,7 @@ package body Stabbypossum_Storage is
          Bot       => False,
          Approve_Followers => False,
          Show_Contact_Metrics => False,
+         Indexable => False,
          Basedir   => Null_Unbounded_String,
          Actor     => Null_Unbounded_String,
          Actor_Alt => Null_Unbounded_String,
@@ -786,6 +788,7 @@ package body Stabbypossum_Storage is
               Boolean_Field (User_Config, "approve_followers"),
             Show_Contact_Metrics =>
               Boolean_Field (User_Config, "show_contact_metrics"),
+            Indexable => Boolean_Field (User_Config, "indexable"),
             Basedir   => To_Unbounded_String (UDir),
             Actor     => To_Unbounded_String (Actor),
             Actor_Alt => To_Unbounded_String (Actor_Alt),
@@ -4499,7 +4502,12 @@ package body Stabbypossum_Storage is
       Done    : Boolean := False;
 
       --  The next post of the two timelines, newest first, each once.
-      function Next_MD5 return String is
+      --  From_Home says which: what reached the user's Home is theirs to
+      --  search, what only reached the Federated timeline is searched as
+      --  its author allows (FEP-5feb, FEP-268d).  A Federated copy whose
+      --  name says it may not be found is passed over unread, and is not
+      --  counted as seen, so a copy of it in Home is still found.
+      function Next_MD5 (From_Home : out Boolean) return String is
       begin
          loop
             declare
@@ -4510,22 +4518,124 @@ package body Stabbypossum_Storage is
                              >= Federated (Next_Federated).Arrival);
                MD5 : Unbounded_String;
             begin
+               From_Home := Take_Home;
                if Take_Home then
                   MD5 := Home (Next_Home).Object_MD5;
                   Next_Home := Next_Home + 1;
                elsif Next_Federated <= Federated'Last then
                   MD5 := Federated (Next_Federated).Object_MD5;
                   Next_Federated := Next_Federated + 1;
+                  if Federated (Next_Federated - 1).Search
+                    = Stabbypossum_Maildir_Names.Unsearchable
+                  then
+                     MD5 := Null_Unbounded_String;
+                  end if;
                else
                   return "";
                end if;
-               if not Seen.Contains (To_String (MD5)) then
+               if Length (MD5) > 0 and then not Seen.Contains (To_String (MD5)) then
                   Seen.Insert (To_String (MD5));
                   return Lower (To_String (MD5));
                end if;
             end;
          end loop;
       end Next_MD5;
+
+      Public_Collection : constant String :=
+        "https://www.w3.org/ns/activitystreams#Public";
+      Local_Prefix : constant String := To_String (Config.Baseurl) & "/";
+
+      --  A searchableBy (or any address list) names Who.
+      function Lists (Value : Stabbypossum_JSON.Value; Who : String) return Boolean
+      is
+         function One (Item : Stabbypossum_JSON.Value) return Boolean is
+           (if Stabbypossum_JSON.Kind (Item) = Stabbypossum_JSON.String_Value
+            then String'(Stabbypossum_JSON.Get (Item)) = Who
+            else String_Field (Item, "id") = Who);
+      begin
+         if Stabbypossum_JSON.Kind (Value) = Stabbypossum_JSON.Array_Value then
+            for Index in 1 .. Length (Value) loop
+               if One (Get (Value, Index)) then
+                  return True;
+               end if;
+            end loop;
+            return False;
+         end if;
+         return One (Value);
+      end Lists;
+
+      function Names_Someone (Value : Stabbypossum_JSON.Value) return Boolean is
+        (Stabbypossum_JSON.Kind (Value) in
+           Stabbypossum_JSON.String_Value | Stabbypossum_JSON.Object_Value
+         or else (Stabbypossum_JSON.Kind (Value) = Stabbypossum_JSON.Array_Value
+                  and then Length (Value) > 0));
+
+      function Author_Of (Object : Stabbypossum_JSON.Value) return String is
+         Value : constant Stabbypossum_JSON.Value := Object_Field (Object, "attributedTo");
+      begin
+         if Stabbypossum_JSON.Kind (Value) = Stabbypossum_JSON.Array_Value
+           and then Length (Value) > 0
+         then
+            declare
+               First : constant Stabbypossum_JSON.Value := Get (Value, 1);
+            begin
+               return (if Stabbypossum_JSON.Kind (First) = Stabbypossum_JSON.String_Value
+                       then String'(Stabbypossum_JSON.Get (First))
+                       else String_Field (First, "id"));
+            end;
+         elsif Stabbypossum_JSON.Kind (Value) = Stabbypossum_JSON.String_Value then
+            return Stabbypossum_JSON.Get (Value);
+         end if;
+         return String_Field (Value, "id");
+      end Author_Of;
+
+      --  What a post that only reached the Federated timeline needs: its
+      --  searchableBy, else its author's, naming everybody, this user, or
+      --  the author's followers when the user is one; without either, the
+      --  author's indexable.  The user's own posts are theirs to search.
+      function Consents (Object : Stabbypossum_JSON.Value) return Boolean is
+         Author : constant String := Author_Of (Object);
+         Rule   : Stabbypossum_JSON.Value := Object_Field (Object, "searchableBy");
+         Actor  : Stabbypossum_JSON.Value;
+         Known  : Boolean := False;
+         Local  : Stabbypossum_Storage.User;
+      begin
+         if Author = "" then
+            return False;
+         elsif Author = To_String (User.Actor) then
+            return True;
+         elsif Author'Length > Local_Prefix'Length
+           and then Author (Author'First .. Author'First + Local_Prefix'Length - 1)
+             = Local_Prefix
+         then
+            return Names_Someone (Rule)
+              or else
+                (Open_User
+                   (Config,
+                    Author (Author'First + Local_Prefix'Length .. Author'Last),
+                    Local)
+                 and then Local.Indexable);
+         end if;
+         Known := Get_Object (Config, Author, Actor);
+         if not Names_Someone (Rule) and then Known then
+            Rule := Object_Field (Actor, "searchableBy");
+         end if;
+         if Names_Someone (Rule) then
+            return Lists (Rule, Public_Collection)
+              or else Lists (Rule, "as:Public")
+              or else Lists (Rule, "Public")
+              or else Lists (Rule, To_String (User.Actor))
+              or else
+                (Known
+                 and then String_Field (Actor, "followers") /= ""
+                 and then Lists (Rule, String_Field (Actor, "followers"))
+                 and then Is_Following (User, Author));
+         end if;
+         return Known and then Boolean_Field (Actor, "indexable");
+      exception
+         when others =>
+            return False;
+      end Consents;
    begin
       if Exact = "" then
          return Result;
@@ -4534,6 +4644,7 @@ package body Stabbypossum_Storage is
       while not Done loop
          declare
             MD5s    : array (1 .. Batch) of Unbounded_String;
+            Homes   : array (1 .. Batch) of Boolean := [others => False];
             Matched : array (1 .. Batch) of Boolean := [others => False];
             Count   : Natural := 0;
 
@@ -4550,6 +4661,7 @@ package body Stabbypossum_Storage is
                      Matched (Index) :=
                        ID /= ""
                        and then not Is_Hidden (User, ID)
+                       and then (Homes (Index) or else Consents (Object))
                        and then (ID = Exact
                                  or else String_Field (Object, "url") = Exact
                                  or else Has_Words (Object));
@@ -4564,11 +4676,13 @@ package body Stabbypossum_Storage is
               and then Read + Count < Max_Read
             loop
                declare
-                  MD5 : constant String := Next_MD5;
+                  From_Home : Boolean;
+                  MD5 : constant String := Next_MD5 (From_Home);
                begin
                   exit when MD5 = "";
                   Count := Count + 1;
                   MD5s (Count) := To_Unbounded_String (MD5);
+                  Homes (Count) := From_Home;
                end;
             end loop;
             exit when Count = 0;

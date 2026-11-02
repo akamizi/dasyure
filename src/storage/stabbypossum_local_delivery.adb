@@ -799,6 +799,14 @@ package body Stabbypossum_Local_Delivery is
         Stabbypossum_JSON.Field (Item, "projection");
       Is_Notification : constant Boolean :=
         String_Field (Item, "projection_kind") = "notification";
+      --  A boost is found by what it boosts.
+      Post : constant Stabbypossum_JSON.Value :=
+        (if Stabbypossum_JSON.Kind (Stabbypossum_JSON.Field (Projection, "reblog"))
+              = Stabbypossum_JSON.Object_Value
+         then Stabbypossum_JSON.Field (Projection, "reblog")
+         else Projection);
+      Consent : constant Stabbypossum_JSON.Value :=
+        Stabbypossum_JSON.Field (Post, "instance_searchable");
    begin
       return Names.Make
         (Arrival    => String_Field (Item, "entry_key"),
@@ -811,7 +819,14 @@ package body Stabbypossum_Local_Delivery is
              (Is_Notification,
               (if Is_Notification then String_Field (Projection, "type")
                else "")),
-         Version    => String_Field (Item, "mutation_key"));
+         Version    => String_Field (Item, "mutation_key"),
+         Search     =>
+           (if Is_Notification
+              or else Stabbypossum_JSON.Kind (Consent)
+                /= Stabbypossum_JSON.Boolean_Value
+            then Names.No_Search
+            elsif Stabbypossum_JSON.Get (Consent) then Names.Searchable
+            else Names.Unsearchable));
    end Name_Of;
 
    function Later (Left, Right : Unbounded_String) return Boolean is
@@ -1639,7 +1654,8 @@ package body Stabbypossum_Local_Delivery is
          for Index in Order'Range loop
             Result (Index - Order'First + 1) :=
               (Arrival    => List.Copies (Order (Index)).Name.Arrival,
-               Object_MD5 => List.Copies (Order (Index)).Name.Object_MD5);
+               Object_MD5 => List.Copies (Order (Index)).Name.Object_MD5,
+               Search     => List.Copies (Order (Index)).Name.Search);
          end loop;
          Complete := True;
          return Result;

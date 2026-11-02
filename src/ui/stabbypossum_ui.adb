@@ -4441,7 +4441,14 @@ package body Stabbypossum_UI is
         & "<div class=""ui toggle checkbox""><input type=""checkbox"""
         & " name=""private"""
         & Checked (Boolean_Field (JSON, "private")) & ">"
-        & "<label>This account is private</label></div></div>";
+        & "<label>This account is private</label></div></div>"
+        & "<div class=""field"">"
+        & "<div class=""ui toggle checkbox""><input type=""checkbox"""
+        & " name=""indexable"""
+        & Checked (Boolean_Field (JSON, "indexable")) & ">"
+        & "<label>Let other servers' search find my public posts</label>"
+        & "</div><div class=""hint"">Published as indexable: honoured by "
+        & "the servers that read it, not a guarantee.</div></div>";
 
       Group_Followers_Policy : constant String :=
         "<h3 class=""ui dividing header""><i class=""user plus icon""></i>"
@@ -4877,7 +4884,9 @@ package body Stabbypossum_UI is
            or else Public_Field_Changed ("alias_raw")
            or else Public_Field_Changed ("metadata")
            or else Public_Field_Changed ("latitude")
-           or else Public_Field_Changed ("longitude");
+           or else Public_Field_Changed ("longitude")
+           or else Boolean_Field (Old_JSON, "indexable")
+             /= Boolean_Field (JSON, "indexable");
       end Should_Publish_Actor_Update;
 
       function Param_Safe (Param : String) return Boolean is
@@ -5064,6 +5073,7 @@ package body Stabbypossum_UI is
       then
          Set_Checkbox ("bot", "bot");
          Set_Checkbox ("private", "private");
+         Set_Checkbox ("indexable", "indexable");
       end if;
 
       if Owns (Stabbypossum_UI_Panels.Profile)
