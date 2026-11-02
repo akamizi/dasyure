@@ -2,6 +2,7 @@ with Stabbypossum_Legacy_Fields;
 with Stabbypossum_Account_Lists;
 use type Stabbypossum_Account_Lists.Import_Outcome;
 with Stabbypossum_Dead_Instances;
+with Stabbypossum_Followers_Sync;
 with Stabbypossum_Groups.Federation;
 with Stabbypossum_HTTP_Out_Helpers;
 with Stabbypossum_JSON;
@@ -1888,7 +1889,9 @@ separate (Stabbypossum_Queue)
                   Out_User,
                   Inbox,
                   Stabbypossum_JSON.Write (Delivery_Message),
-                  Timeout);
+                  Timeout,
+                  Sync => Stabbypossum_Followers_Sync.Header_For
+                    (Config, Out_User, Delivery_Message, Inbox));
             end;
             Status := Delivery.Status;
             Delivery_Result :=

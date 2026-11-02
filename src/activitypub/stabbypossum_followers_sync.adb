@@ -1,11 +1,13 @@
 with Ada.Calendar;
 with Ada.Calendar.Conversions;
 with Ada.Characters.Handling;
+with Ada.Containers.Indefinite_Hashed_Maps;
 with Ada.Containers.Indefinite_Vectors;
 with Ada.Directories;
 with Ada.Exceptions;
 with Ada.Streams;
 with Ada.Strings.Fixed;
+with Ada.Strings.Hash;
 with Ada.Strings.Unbounded;
 with Interfaces;
 
@@ -18,7 +20,6 @@ with Stabbypossum_HTTP_Signature_Boundary;
 with Stabbypossum_JSON; use Stabbypossum_JSON;
 with Stabbypossum_Log;
 with Stabbypossum_S2S_HTTP;
-with Stabbypossum_Storage;
 with Stabbypossum_URL_Helpers;
 with Native_JSON_Values;
 use type Native_JSON_Values.Value_Kind;
@@ -525,6 +526,195 @@ package body Stabbypossum_Followers_Sync is
          Required_Fields =>
            "actor,accepted,refollowed,forgotten,restored,skipped,retry");
    end Reconcile;
+
+   --  The ids of a user's followers, one a line, as of the followers
+   --  folder's mtime.  A folder changed within the last two seconds is
+   --  not kept: a second change in the same second would not show.
+   type Followers_Entry is record
+      Stamp : Ada.Calendar.Time;
+      IDs   : Unbounded_String;
+   end record;
+
+   package Follower_Maps is new Ada.Containers.Indefinite_Hashed_Maps
+     (Key_Type        => String,
+      Element_Type    => Followers_Entry,
+      Hash            => Ada.Strings.Hash,
+      Equivalent_Keys => "=");
+
+   protected Followers_Cache is
+      procedure Get
+        (UID   : String;
+         Stamp : Ada.Calendar.Time;
+         IDs   : out Unbounded_String;
+         Found : out Boolean);
+      procedure Put (UID : String; Item : Followers_Entry);
+   private
+      Map : Follower_Maps.Map;
+   end Followers_Cache;
+
+   protected body Followers_Cache is
+      procedure Get
+        (UID   : String;
+         Stamp : Ada.Calendar.Time;
+         IDs   : out Unbounded_String;
+         Found : out Boolean)
+      is
+         Position : constant Follower_Maps.Cursor := Map.Find (UID);
+      begin
+         Found := Follower_Maps.Has_Element (Position)
+           and then Follower_Maps.Element (Position).Stamp = Stamp;
+         IDs := (if Found then Follower_Maps.Element (Position).IDs
+                 else Null_Unbounded_String);
+      end Get;
+
+      procedure Put (UID : String; Item : Followers_Entry) is
+      begin
+         Map.Include (UID, Item);
+      end Put;
+   end Followers_Cache;
+
+   function Followers_Of
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      User   : Stabbypossum_Storage.User) return String
+   is
+      Base  : constant String := To_String (Config.Basedir);
+      Dir   : constant String :=
+        Ada.Directories.Compose (To_String (User.Basedir), "followers");
+      Stamp : Ada.Calendar.Time;
+      IDs   : Unbounded_String;
+      Found : Boolean;
+
+      procedure Take (Name : String) is
+         ID : constant String :=
+           String_Field
+             (Read (Stabbypossum_FS.Read_Text_File_Under
+                      (Base, Ada.Directories.Compose (Dir, Name))),
+              "id");
+      begin
+         if ID /= "" then
+            Append (IDs, ID & ASCII.LF);
+         end if;
+      exception
+         when others =>
+            null;
+      end Take;
+   begin
+      if not Stabbypossum_FS.Exists (Dir) then
+         return "";
+      end if;
+      Stamp := Stabbypossum_FS.Modification_Time (Dir);
+      Followers_Cache.Get (To_String (User.UID), Stamp, IDs, Found);
+      if Found then
+         return To_String (IDs);
+      end if;
+      if not Stabbypossum_FS.Scan_Names_Under (Dir, Take'Access) then
+         return "";
+      end if;
+      if Ada.Calendar.Clock - Stamp > 2.0 then
+         Followers_Cache.Put (To_String (User.UID), (Stamp, IDs));
+      end if;
+      return To_String (IDs);
+   exception
+      when others =>
+         return "";
+   end Followers_Of;
+
+   --  The ids of IDs whose server is Of_Origin.
+   function On (IDs, Of_Origin : String) return String is
+      Result : Unbounded_String;
+      First  : Positive := IDs'First;
+      Last   : Natural;
+   begin
+      while First <= IDs'Last loop
+         Last := Ada.Strings.Fixed.Index (IDs (First .. IDs'Last), "" & ASCII.LF);
+         if Last = 0 then
+            Last := IDs'Last + 1;
+         end if;
+         if Last > First and then Origin (IDs (First .. Last - 1)) = Of_Origin then
+            Append (Result, IDs (First .. Last - 1) & ASCII.LF);
+         end if;
+         First := Last + 1;
+      end loop;
+      return To_String (Result);
+   end On;
+
+   function Addressed_To (Message : Stabbypossum_JSON.Value; Address : String)
+     return Boolean
+   is
+      function Holds (List : Stabbypossum_JSON.Value) return Boolean is
+      begin
+         if Kind (List) = String_Value then
+            return Get (List) = Address;
+         elsif Kind (List) = Array_Value then
+            for Index in 1 .. Length (List) loop
+               if Kind (Element (List, Index)) = String_Value
+                 and then Get (Element (List, Index)) = Address
+               then
+                  return True;
+               end if;
+            end loop;
+         end if;
+         return False;
+      end Holds;
+   begin
+      return Holds (Field (Message, "to")) or else Holds (Field (Message, "cc"));
+   end Addressed_To;
+
+   function Header_For
+     (Config  : Stabbypossum_Server_Config.Server_Config;
+      User    : Stabbypossum_Storage.User;
+      Message : Stabbypossum_JSON.Value;
+      Inbox   : String) return String
+   is
+      Actor     : constant String := To_String (User.Actor);
+      Followers : constant String := Actor & "/followers";
+   begin
+      if String_Field (Message, "type") /= "Create"
+        or else not Addressed_To (Message, Followers)
+        or else Origin (Inbox) = ""
+      then
+         return "";
+      end if;
+      declare
+         Theirs : constant String := On (Followers_Of (Config, User), Origin (Inbox));
+      begin
+         if Theirs = "" then
+            return "";
+         end if;
+         return "collectionId=""" & Followers & """, "
+           & "url=""" & Actor & "/followers_synchronization"", "
+           & "digest=""" & Digest (Theirs) & """";
+      end;
+   exception
+      when others =>
+         return "";
+   end Header_For;
+
+   function Partial_Collection
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      User   : Stabbypossum_Storage.User;
+      Signer : String) return String
+   is
+      Theirs : constant String :=
+        (if Origin (Signer) = "" then ""
+         else On (Followers_Of (Config, User), Origin (Signer)));
+      Items  : Stabbypossum_JSON.Value := Create_Array;
+      Result : Stabbypossum_JSON.Value := Create_Object;
+      First  : Positive := Theirs'First;
+      Last   : Natural;
+   begin
+      while First <= Theirs'Last loop
+         Last := Ada.Strings.Fixed.Index (Theirs (First .. Theirs'Last), "" & ASCII.LF);
+         Append (Items, Create (Theirs (First .. Last - 1)));
+         First := Last + 1;
+      end loop;
+      Set_Field (Result, "@context", "https://www.w3.org/ns/activitystreams");
+      Set_Field (Result, "id", To_String (User.Actor) & "/followers_synchronization");
+      Set_Field (Result, "type", String'("OrderedCollection"));
+      Set_Field (Result, "totalItems", Length (Items));
+      Set_Field (Result, "orderedItems", Items);
+      return Write (Result);
+   end Partial_Collection;
 
    procedure Run (Config : Stabbypossum_Server_Config.Server_Config) is
       Base : constant String := To_String (Config.Basedir);

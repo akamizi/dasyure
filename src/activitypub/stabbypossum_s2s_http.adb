@@ -45,6 +45,9 @@ package body Stabbypossum_S2S_HTTP is
    use Ada.Strings.Unbounded;
    use type Ada.Calendar.Time;
    use Stabbypossum_JSON;
+
+   --  FEP-8fcf: signed with the rest when a delivery carries it.
+   Sync_Header : constant String := "collection-synchronization";
    use Stabbypossum_String_Helpers;
    use type Stabbypossum_JSON.Value_Kind;
    use type Interfaces.C.int;
@@ -234,7 +237,8 @@ package body Stabbypossum_S2S_HTTP is
       User   : Stabbypossum_Storage.User;
       Method : String;
       URL    : String;
-      Payload : String := "") return Stabbypossum_JSON.Value
+      Payload : String := "";
+      Sync    : String := "") return Stabbypossum_JSON.Value
    is
 
       Host     : Unbounded_String;
@@ -261,6 +265,9 @@ package body Stabbypossum_S2S_HTTP is
             Host             => To_String (Host),
             Digest           => Digest,
             HTTP_Date        => Date));
+      if Sync /= "" then
+         Append (Sign_Str, ASCII.LF & Sync_Header & ": " & Sync);
+      end if;
 
       Sig_B64 := To_Unbounded_String
         (Sign_RSA_SHA256 (Secret_Key (Config, User), To_String (Sign_Str)));
@@ -269,10 +276,21 @@ package body Stabbypossum_S2S_HTTP is
       Stabbypossum_JSON.Set_Field (Result, "digest", Digest);
       Stabbypossum_JSON.Set_Field (Result, "host", To_String (Host));
       Stabbypossum_JSON.Set_Field (Result, "user-agent", User_Agent);
-      Stabbypossum_JSON.Set_Field (Result, "signature",
-         Stabbypossum_HTTP_Signature_Helpers.Signature_Header_Value
-           (Key_ID    => To_String (User.Actor) & "#main-key",
-            Signature => To_String (Sig_B64)));
+      if Sync = "" then
+         Stabbypossum_JSON.Set_Field (Result, "signature",
+            Stabbypossum_HTTP_Signature_Helpers.Signature_Header_Value
+              (Key_ID    => To_String (User.Actor) & "#main-key",
+               Signature => To_String (Sig_B64)));
+      else
+         Stabbypossum_JSON.Set_Field (Result, Sync_Header, Sync);
+         Stabbypossum_JSON.Set_Field (Result, "signature",
+            "keyId=""" & To_String (User.Actor) & "#main-key"","
+            & "algorithm=""rsa-sha256"","
+            & "headers="""
+            & Stabbypossum_HTTP_Signature_Helpers.Signed_Headers
+            & " " & Sync_Header & ""","
+            & "signature=""" & To_String (Sig_B64) & """");
+      end if;
 
       Stabbypossum_Log.Debug_XULF
         (Context => "s2s.sign_payload",
@@ -924,7 +942,8 @@ package body Stabbypossum_S2S_HTTP is
       Payload : String := "";
       Timeout : Duration := 0.0;
       Accept_Header : String := "application/activity+json";
-      RFC9421 : Boolean := False) return HTTP_Result
+      RFC9421 : Boolean := False;
+      Sync    : String := "") return HTTP_Result
    is
       T : constant Duration :=
         (if Timeout = 0.0 then 0.0
@@ -944,8 +963,8 @@ package body Stabbypossum_S2S_HTTP is
       declare
          Headers : Stabbypossum_JSON.Value :=
            (if RFC9421
-            then Sign_Payload_RFC9421 (Config, User, Method, URL, Payload)
-            else Sign_Payload (Config, User, Method, URL, Payload));
+            then Sign_Payload_RFC9421 (Config, User, Method, URL, Payload, Sync)
+            else Sign_Payload (Config, User, Method, URL, Payload, Sync));
          H_List : Stabbypossum_HTTP_Fields.List;
          Host : Unbounded_String;
          Target : Unbounded_String;
@@ -1205,13 +1224,15 @@ package body Stabbypossum_S2S_HTTP is
       User    : Stabbypossum_Storage.User;
       Inbox   : String;
       Payload : String;
-      Timeout : Duration := 0.0) return HTTP_Result
+      Timeout : Duration := 0.0;
+      Sync    : String := "") return HTTP_Result
    is
       Modern : constant Boolean :=
         Stabbypossum_Peer_Capabilities.Accepts_RFC9421 (Config, User, Inbox);
       Result : constant HTTP_Result :=
         Signed_Request
-          (Config, User, "POST", Inbox, Payload, Timeout, RFC9421 => Modern);
+          (Config, User, "POST", Inbox, Payload, Timeout,
+           RFC9421 => Modern, Sync => Sync);
    begin
       if not Modern or else Result.Status not in 401 | 403 then
          return Result;
@@ -1230,7 +1251,8 @@ package body Stabbypossum_S2S_HTTP is
            & Stabbypossum_Log.Field ("retry", "true"),
          Required_Fields => "inbox,status,retry");
       Stabbypossum_Peer_Capabilities.Refused_RFC9421 (Config, Inbox);
-      return Signed_Request (Config, User, "POST", Inbox, Payload, Timeout);
+      return Signed_Request
+        (Config, User, "POST", Inbox, Payload, Timeout, Sync => Sync);
    end Deliver;
 
    function Webfinger_Request_Signed
@@ -3366,7 +3388,8 @@ package body Stabbypossum_S2S_HTTP is
       User   : Stabbypossum_Storage.User;
       Method : String;
       URL    : String;
-      Payload : String := "") return Stabbypossum_JSON.Value
+      Payload : String := "";
+      Sync    : String := "") return Stabbypossum_JSON.Value
    is
       Host, Target : Unbounded_String;
       Hash : constant GNAT.SHA256.Binary_Message_Digest :=
@@ -3383,7 +3406,9 @@ package body Stabbypossum_S2S_HTTP is
          Ada.Strings.Both);
       Key_ID : constant String := To_String (User.Actor) & "#main-key";
       Signature_Params : constant String :=
-        "(""@method"" ""@authority"" ""@path"" ""content-digest"")"
+        "(""@method"" ""@authority"" ""@path"" ""content-digest"""
+        & (if Sync = "" then "" else " """ & Sync_Header & """")
+        & ")"
         & ";created=" & Created
         & ";keyid=" & Structured_String (Key_ID)
         & ";alg=" & Structured_String ("rsa-v1_5-sha256");
@@ -3409,12 +3434,17 @@ package body Stabbypossum_S2S_HTTP is
          & """@authority"": " & To_String (Authority) & ASCII.LF
          & """@path"": " & To_String (Path) & ASCII.LF
          & """content-digest"": " & Digest & ASCII.LF
+         & (if Sync = "" then ""
+            else """" & Sync_Header & """: " & Sync & ASCII.LF)
          & """@signature-params"": " & Signature_Params);
       Signature := To_Unbounded_String
         (Sign_RSA_SHA256 (Secret_Key (Config, User), To_String (Base)));
 
       Stabbypossum_JSON.Set_Field (Result, "date", Stabbypossum_HTTP_Date_Helpers.HTTP_Date);
       Stabbypossum_JSON.Set_Field (Result, "content-digest", Digest);
+      if Sync /= "" then
+         Stabbypossum_JSON.Set_Field (Result, Sync_Header, Sync);
+      end if;
       Stabbypossum_JSON.Set_Field (Result, "signature-input", "sig1=" & Signature_Params);
       Stabbypossum_JSON.Set_Field (Result, "signature", "sig1=:" & To_String (Signature) & ":");
       Stabbypossum_JSON.Set_Field (Result, "user-agent",

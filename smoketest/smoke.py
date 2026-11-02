@@ -535,6 +535,60 @@ def rfc9421_deliveries(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"the refusal was not retried the older way: "
                              f"{[(i['profile'], i['signature']) for i in deliveries(second)]!r}")
 
+def followers_sync_sent(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """FEP-8fcf, sent: a post to followers carries, inside the signature,
+    the digest of the followers on the stub's server; the list behind it
+    answers a signed request from that server with them, and nobody
+    unsigned."""
+    ids = []
+    for f in (xeno.data / "user" / UID / "followers").glob("*.json"):
+        try:
+            ident = json.loads(f.read_text()).get("id", "")
+        except (OSError, ValueError):
+            continue
+        if ident.startswith(stub.base + "/"):
+            ids.append(ident)
+    if not ids:
+        raise AssertionError("no follower on the stub to synchronize")
+    total = bytes(32)
+    for one in ids:
+        total = bytes(a ^ b for a, b in zip(total, hashlib.sha256(one.encode()).digest()))
+    url = f"{xeno.actor}/followers_synchronization"
+    expected = (f'collectionId="{xeno.actor}/followers", url="{url}", digest="{total.hex()}"')
+
+    marker = f"syncsent{time.time_ns()}"
+    body = urllib.parse.urlencode({"status": marker, "visibility": "public"})
+    status, posted = xeno.api("POST", "/api/v1/statuses", token, body)
+    if status != 200:
+        raise AssertionError(f"sync post: {status} {posted!r}")
+
+    def deliveries() -> list[dict]:
+        with stub.lock:
+            return [item for item in stub.inbox if marker in json.dumps(item.get("activity", {}))]
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not deliveries():
+        time.sleep(0.5)
+    if not deliveries():
+        raise AssertionError("the post to followers never reached the stub")
+    for item in deliveries():
+        headers = item["headers"]
+        if item["signature"] != "ok" or headers.get("collection-synchronization") != expected:
+            raise AssertionError(f"sync header: {item['signature']} {headers.get('collection-synchronization')!r}"
+                                 f" expected {expected!r}")
+        names = headers.get("signature-input", "") + headers.get("signature", "").split("signature=")[0]
+        if "collection-synchronization" not in names:
+            raise AssertionError(f"the sync header is not signed: {names!r}")
+
+    path = urllib.parse.urlsplit(url).path
+    status, _, _ = http_json("GET", url, {"Host": xeno.host, "Accept": "application/activity+json"})
+    if status != 401:
+        raise AssertionError(f"unsigned list: {status}")
+    signed = stub.signed_headers("alice", "GET", path, xeno.host, b"")
+    signed["Accept"] = "application/activity+json"
+    status, _, data = http_json("GET", url, signed)
+    if status != 200 or sorted(json.loads(data).get("orderedItems", [])) != sorted(ids):
+        raise AssertionError(f"signed list: {status} {data[:300]!r} expected {sorted(ids)!r}")
+
 def followers_sync(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """FEP-8fcf, received: a Create carries the digest of the sender's
     followers here, inside the signature.  Where it differs the list is
@@ -3400,6 +3454,9 @@ def main() -> int:
 
             declared_capabilities(xeno)
             phase("the actor's generator declares RFC 9421 signatures (FEP-844e)")
+
+            followers_sync_sent(xeno, stub, cookie)
+            phase("a post to followers carries their digest, signed, and the list answers only the signed (FEP-8fcf)")
 
             rfc9421_deliveries(xeno, stub, cookie)
             phase("deliveries are signed RFC 9421 where the peer declares it, and again the older way when refused")

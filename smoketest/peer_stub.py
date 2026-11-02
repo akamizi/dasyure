@@ -240,6 +240,9 @@ class PeerStub:
         values = {"@method": method.upper(), "@authority": headers.get("host", "").lower(),
                   "@path": path, "content-digest": headers.get("content-digest", "")}
         names = re.findall(r'"([^"]+)"', sig_input.group(1))
+        # A header field is signed as its value, as Collection-Synchronization is.
+        values.update({name: headers.get(name, "").strip() for name in names
+                       if not name.startswith("@") and name not in values})
         if any(name not in values for name in names):
             return False, "unknown-component"
         base = "\n".join([f'"{name}": {values[name]}' for name in names]

@@ -31,7 +31,8 @@ package Stabbypossum_S2S_HTTP is
       User   : Stabbypossum_Storage.User;
       Method : String;
       URL    : String;
-      Payload : String := "") return Stabbypossum_JSON.Value;
+      Payload : String := "";
+      Sync    : String := "") return Stabbypossum_JSON.Value;
 
    --  Explicit RFC 9421 opt-in. Signed_Request deliberately continues to use
    --  the deployed draft-Cavage profile until a peer capability says that the
@@ -41,7 +42,8 @@ package Stabbypossum_S2S_HTTP is
       User   : Stabbypossum_Storage.User;
       Method : String;
       URL    : String;
-      Payload : String := "") return Stabbypossum_JSON.Value;
+      Payload : String := "";
+      Sync    : String := "") return Stabbypossum_JSON.Value;
 
    function Signed_Request
      (Config  : Stabbypossum_Server_Config.Server_Config;
@@ -51,19 +53,22 @@ package Stabbypossum_S2S_HTTP is
       Payload : String := "";
       Timeout : Duration := 0.0;
       Accept_Header : String := "application/activity+json";
-      RFC9421 : Boolean := False) return HTTP_Result;
+      RFC9421 : Boolean := False;
+      Sync    : String := "") return HTTP_Result;
 
    --  A delivery: POST Payload to Inbox, signed RFC 9421 when the server
    --  behind it declares it (FEP-844e) and draft-cavage otherwise.  A 401
    --  or 403 to the newer signature is answered at once by the same
    --  delivery signed the older way, and the server gets that one until
-   --  it is asked again.
+   --  it is asked again.  Sync, when not empty, is sent and signed as
+   --  the Collection-Synchronization header (FEP-8fcf).
    function Deliver
      (Config  : Stabbypossum_Server_Config.Server_Config;
       User    : Stabbypossum_Storage.User;
       Inbox   : String;
       Payload : String;
-      Timeout : Duration := 0.0) return HTTP_Result;
+      Timeout : Duration := 0.0;
+      Sync    : String := "") return HTTP_Result;
 
    function Webfinger_Request_Signed
      (Config : Stabbypossum_Server_Config.Server_Config;

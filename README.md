@@ -29,7 +29,7 @@ Also, it is fun.
 
 ## Current Status
 
-Current version: `Stabbypossum/1.4.11+falcata`.
+Current version: `Stabbypossum/1.4.12+falcata`.
 
 Stabbypossum runs live instances and is the software behind the author's own.
 

@@ -1614,6 +1614,30 @@ package body Stabbypossum_ActivityPub is
               ("application/activity+json",
                Activity_Collection
                  (Config, User, "featured", "pinned", Natural'Last));
+         elsif P = "followers_synchronization" then
+            --  FEP-8fcf: only for a signed request, and only the
+            --  followers on the signer's own server.
+            declare
+               Snapshot : constant Stabbypossum_JSON.Value :=
+                 Stabbypossum_HTTP_In_Boundary.ActivityPub_Request_Snapshot
+                   (Request, "");
+               Signer : Stabbypossum_Storage.Text;
+               Error  : Stabbypossum_Storage.Text;
+            begin
+               if Stabbypossum_S2S_HTTP.Verify_Signature
+                   (Config, Snapshot, Signer, Error,
+                    Fetch_UID => To_String (UID))
+                 /= Stabbypossum_S2S_HTTP.Signature_Verified
+               then
+                  return Stabbypossum_HTTP_Response.Acknowledge
+                    (Stabbypossum_HTTP_Messages.S401,
+                     "signature required" & ASCII.LF, "text/plain");
+               end if;
+               return Stabbypossum_HTTP_Response.Build
+                 ("application/activity+json",
+                  Stabbypossum_Followers_Sync.Partial_Collection
+                    (Config, User, To_String (Signer)));
+            end;
          elsif P = "followers" or else P = "following" then
             if Stabbypossum_Mental_Health.Is_Authenticated (Viewer_UID)
             then

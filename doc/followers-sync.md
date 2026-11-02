@@ -14,7 +14,22 @@ they deliver, so the other side can notice and mend it.
 - `digest`: those followers' ids, each hashed with SHA-256, the hashes
   xored together, in hex.
 
-## What happens here
+## What this server sends
+
+Every `Create` addressed to a user's followers carries the header, for
+the followers who live on the server it is delivered to; none when
+nobody there follows the user. It is inside the signature, both the
+draft-cavage and the RFC 9421 one.
+
+`url` is `<actor>/followers_synchronization`. It answers only a signed
+request, and lists only the followers on the signer's own server: a
+server learns nothing it does not already hold. Unsigned, it answers
+401.
+
+The follower ids are kept in memory per user, and read again from the
+followers folder when the folder changes.
+
+## What this server does with one it receives
 
 The inbox notes the header only when it is inside the signature, and
 when `url` and `collectionId` are on the signer's own server. One file
