@@ -707,6 +707,9 @@ procedure Stabbypossum is
                   --  three days is held back for three days.
                   Stabbypossum_Account_Tarpit.Run (Config);
             Stabbypossum_Graph_Repair.Run (Config);
+                  --  A moved account is deleted after its days, and leaves
+                  --  its tombstone (FEP-7628).
+                  Stabbypossum_Queue.Retire_Moved_Accounts (Config);
                end if;
 
                --  A row with a maximum of 0 leaves no follow standing:

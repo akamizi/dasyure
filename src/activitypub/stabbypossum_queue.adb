@@ -1,3 +1,5 @@
+with Ada.Calendar;
+with Ada.Calendar.Conversions;
 with Ada.Directories;
 with Ada.Characters.Handling;
 with Ada.Containers.Indefinite_Hashed_Sets;
@@ -3583,7 +3585,8 @@ package body Stabbypossum_Queue is
 
    function Migrate_Account
      (Config : Stabbypossum_Server_Config.Server_Config;
-      User   : Stabbypossum_Storage.User) return Boolean
+      User   : Stabbypossum_Storage.User;
+      Target : String := "") return Boolean
    is separate;
 
    function Repair_Following
@@ -3841,9 +3844,15 @@ package body Stabbypossum_Queue is
          Grave_File : constant String :=
            Ada.Directories.Compose (Grave_Dir, GNAT.MD5.Digest (UID));
       begin
+         --  A moved account's grave also names where it went, and its
+         --  tombstone says so.
          if not Stabbypossum_FS.Create_Path_Under (Base, Grave_Dir)
            or else not Stabbypossum_FS.Write_Text_File_Under
-             (Base, Grave_File, UID & ASCII.LF)
+             (Base, Grave_File,
+              UID & ASCII.LF
+              & (if Ada.Strings.Unbounded.Length (User.Moved_To) > 0
+                 then Ada.Strings.Unbounded.To_String (User.Moved_To) & ASCII.LF
+                 else ""))
          then
             return False;
          end if;
@@ -3887,6 +3896,56 @@ package body Stabbypossum_Queue is
       when others =>
          return False;
    end Delete_Local_User;
+
+   procedure Retire_Moved_Accounts
+     (Config : Stabbypossum_Server_Config.Server_Config)
+   is
+      Now : constant Long_Long_Integer :=
+        Long_Long_Integer
+          (Ada.Calendar.Conversions.To_Unix_Time (Ada.Calendar.Clock));
+
+      procedure One (UID : String) is
+         User : Stabbypossum_Storage.User;
+      begin
+         if not Stabbypossum_Storage.Open_User (Config, UID, User)
+           or else Ada.Strings.Unbounded.Length (User.Moved_To) = 0
+           or else Now - User.Moved_At < Moved_Account_Days * 86_400
+         then
+            return;
+         end if;
+         if Delete_Local_User (Config, UID) then
+            Stabbypossum_Log.Info_XULF
+              (Context => "user.delete",
+               Event   => "retired",
+               Reason  => "moved-account-days-elapsed",
+               File    => "src/activitypub/stabbypossum_queue.adb",
+               Line    => 1,
+               Extra   =>
+                 Stabbypossum_Log.Field ("uid", UID)
+                 & Stabbypossum_Log.Field
+                     ("moved-to", Ada.Strings.Unbounded.To_String (User.Moved_To))
+                 & Stabbypossum_Log.Field ("days", Moved_Account_Days)
+                 & Stabbypossum_Log.Field ("retry", "false"),
+               Required_Fields => "uid,moved-to,days,retry");
+         else
+            Stabbypossum_Log.Error_XULF
+              (Context => "user.delete",
+               Event   => "retire-failed",
+               Reason  => "moved-account-not-deleted",
+               File    => "src/activitypub/stabbypossum_queue.adb",
+               Line    => 1,
+               Extra   =>
+                 Stabbypossum_Log.Field ("uid", UID)
+                 & Stabbypossum_Log.Field ("retry", "next-sweep"),
+               Required_Fields => "uid,retry");
+         end if;
+      exception
+         when others =>
+            null;
+      end One;
+   begin
+      Stabbypossum_Storage.For_Each_Local_User (Config, One'Access);
+   end Retire_Moved_Accounts;
 
    function Unfollow_Actor
      (Config : Stabbypossum_Server_Config.Server_Config;

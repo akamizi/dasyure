@@ -63,9 +63,23 @@ package Stabbypossum_Queue is
      (Config : Stabbypossum_Server_Config.Server_Config;
       User   : Stabbypossum_Storage.User) return Boolean;
 
+   --  FEP-7628: User moves to Target, an actor id ("" means the alias,
+   --  as the command line always did), which must name User in its
+   --  alsoKnownAs.  The account is marked moved and read-only, its actor
+   --  gets movedTo and an Update, and every follower a Move.  Never the
+   --  administrator's account, which cannot be retired.
    function Migrate_Account
      (Config : Stabbypossum_Server_Config.Server_Config;
-      User   : Stabbypossum_Storage.User) return Boolean;
+      User   : Stabbypossum_Storage.User;
+      Target : String := "") return Boolean;
+
+   --  Days a moved account stays, read-only, before it is deleted and
+   --  leaves its tombstone.
+   Moved_Account_Days : constant := 45;
+
+   --  Every moved account older than Moved_Account_Days is deleted.
+   procedure Retire_Moved_Accounts
+     (Config : Stabbypossum_Server_Config.Server_Config);
 
    function Repair_Following
      (Config : Stabbypossum_Server_Config.Server_Config;

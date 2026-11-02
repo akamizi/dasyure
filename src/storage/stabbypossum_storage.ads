@@ -32,6 +32,10 @@ package Stabbypossum_Storage is
       Actor_Alt : Text;
       Public_Key_Pem : Text;
       Passwd_Hash : Text;
+      --  FEP-7628: the account this one moved to, and when (unix
+      --  seconds); "" and 0 when it did not.
+      Moved_To  : Text;
+      Moved_At  : Long_Long_Integer := 0;
    end record;
 
    function Open_User
@@ -63,6 +67,20 @@ package Stabbypossum_Storage is
      (User      : Stabbypossum_Storage.User;
       Alias     : String;
       Alias_Raw : String) return Boolean;
+
+   --  The account moved to Target (an actor id) at Since, unix seconds:
+   --  from then on it is read-only towards the federation.
+   function Set_User_Moved
+     (User   : Stabbypossum_Storage.User;
+      Target : String;
+      Since  : Long_Long_Integer) return Boolean;
+
+   --  What a moved account still sends: the Move itself, the Update of
+   --  its own actor, an Undo, a Delete, a Reject.  Everything else is
+   --  dropped where it would be queued.
+   function Moved_Allows
+     (User    : Stabbypossum_Storage.User;
+      Message : Stabbypossum_JSON.Value) return Boolean;
 
    function Create_User
      (Config   : Stabbypossum_Server_Config.Server_Config;

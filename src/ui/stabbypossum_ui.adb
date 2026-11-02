@@ -4242,6 +4242,76 @@ package body Stabbypossum_UI is
       Action : constant String :=
         Actor & "/admin/settings/"
         & Stabbypossum_UI_Panels.Layout (Which).Slug.all;
+      --  Where the identity tools answer: they are not panels.
+      Resettle : constant String := Actor & "/admin/user-setup/advanced/resettle";
+
+      --  FEP-7628, both ways: the account this one is also known as,
+      --  which a move here needs; and the move away, final once made.
+      function Moving_HTML return String is
+         Linked : constant String :=
+           HTML_String
+             (if String_Field (JSON, "alias_raw") /= ""
+              then String_Field (JSON, "alias_raw")
+              else To_String (User.Alias));
+         Since : constant Ada.Calendar.Time :=
+           Ada.Calendar.Conversions.To_Ada_Time
+             (Interfaces.C.long (User.Moved_At));
+         Ends  : constant Ada.Calendar.Time :=
+           Ada.Calendar."+"
+             (Since, Duration (Stabbypossum_Queue.Moved_Account_Days * 86_400));
+      begin
+         return "<hr class=""xeno-resettling-divider"">"
+           & "<div class=""header""><i class=""shipping fast icon""></i> "
+           & "Moving</div>"
+           & "<div class=""xeno-resettling-grid"">"
+           & "<div class=""xeno-resettling-step"">"
+           & "<h4 class=""ui header"">Also known as</h4>"
+           & "<p>The account you come from. To move here, name it, then "
+           & "start the move on the old server.</p>"
+           & "<form method=""post"" action=""" & Resettle & "/aka"">"
+           & "<div class=""field""><input type=""text"" name=""account"""
+           & " value=""" & Linked & """ placeholder=""@name@example.org"""
+           & " maxlength=""320""></div>"
+           & "<button type=""submit"" class=""ui fluid labeled icon button"">"
+           & "<i class=""linkify icon""></i>Save</button></form></div>"
+           & "<div class=""xeno-resettling-step"">"
+           & "<h4 class=""ui header"">Move to another account</h4>"
+           & (if Length (User.Moved_To) > 0 then
+                "<div class=""ui warning message xeno-moved"">"
+                & "This account moved to <code>"
+                & HTML_String (To_String (User.Moved_To)) & "</code> on "
+                & Ada.Calendar.Formatting.Image (Since) (1 .. 10)
+                & ". It is read-only, and is deleted on "
+                & Ada.Calendar.Formatting.Image (Ends) (1 .. 10)
+                & ", leaving a tombstone that points to the new account."
+                & "</div>"
+              elsif Stabbypossum_Instance_Health_Helpers.Is_Instance_Admin
+                (To_String (User.UID), To_String (Config.Admin_Account))
+              then
+                "<p>The administrator's account cannot move.</p>"
+              else
+                "<p>Your followers are asked to follow the new account, "
+                & "which must name this one as also known as. This account "
+                & "then becomes read-only, and is deleted after "
+                & Ada.Strings.Fixed.Trim
+                    (Integer'Image (Stabbypossum_Queue.Moved_Account_Days),
+                     Ada.Strings.Both)
+                & " days, leaving a tombstone. This cannot be undone.</p>"
+                & "<form method=""post"" action=""" & Resettle & "/move"">"
+                & "<div class=""field""><input type=""text"" name=""account"""
+                & " required placeholder=""@name@example.org"""
+                & " maxlength=""320""></div>"
+                & "<div class=""field""><div class=""ui checkbox"">"
+                & "<input type=""checkbox"" name=""confirm"" value=""yes"""
+                & " required id=""xeno-move-confirm"">"
+                & "<label for=""xeno-move-confirm"">I understand that this "
+                & "account becomes read-only and is then deleted.</label>"
+                & "</div></div>"
+                & "<button type=""submit"" class=""ui orange fluid labeled "
+                & "icon button""><i class=""shipping fast icon""></i>"
+                & "Move this account</button></form>")
+           & "</div></div>";
+      end Moving_HTML;
 
       Name      : constant String :=
         HTML_String (String_Field (JSON, "name", UID));
@@ -4569,8 +4639,8 @@ package body Stabbypossum_UI is
               & "<h4 class=""ui header"">Export identity</h4>"
               & "<p>Download the private and public key pair. Keep this file "
               & "secret: it can be used to impersonate the account.</p>"
-              & "<a class=""ui fluid labeled icon button"" href=""" & Action
-              & "/resettle/key""><i class=""download icon""></i>"
+              & "<a class=""ui fluid labeled icon button"" href=""" & Resettle
+              & "/key""><i class=""download icon""></i>"
               & "Download key.json</a></div>"
               & "<div class=""xeno-resettling-step"">"
               & "<h4 class=""ui header"">Import previous identity</h4>"
@@ -4579,7 +4649,7 @@ package body Stabbypossum_UI is
               & "immediately sends the usual idempotent Follow and repair to "
               & "every contact.</p>"
               & "<form method=""post"" enctype=""multipart/form-data"""
-              & " action=""" & Action & "/resettle/key"">"
+              & " action=""" & Resettle & "/key"">"
               & "<div class=""field""><label>Identity file</label>"
               & "<input type=""file"" name=""key_json"""
               & " accept=""application/json,.json"" required></div>"
@@ -4588,6 +4658,7 @@ package body Stabbypossum_UI is
               & "Import key and resettle</button></form></div></div>"
               & "<p class=""hint"">Remote instances verify the restored "
               & "identity through WebFinger and decide how to proceed.</p>"
+              & Moving_HTML
               & "</section></section></div>"
             else "")
          & "</section></main></div></body></html>");
@@ -5250,6 +5321,113 @@ package body Stabbypossum_UI is
             "cannot update landing details" & ASCII.LF,
             "text/plain");
    end Save_Instance_Profile;
+
+   --  An address (@name@host) or a URL, as the actor it names; Status
+   --  is the WebFinger's.
+   function Resolve_Account
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      Raw    : String;
+      Status : out Integer) return String
+   is
+      Actor : Unbounded_String;
+      WF_UID : Unbounded_String;
+   begin
+      Status := Stabbypossum_S2S_HTTP.Webfinger_Request
+        (Config, Ada.Strings.Fixed.Trim (Raw, Ada.Strings.Both), Actor, WF_UID);
+      return (if Status in 200 .. 299 then To_String (Actor) else "");
+   exception
+      when others =>
+         Status := 0;
+         return "";
+   end Resolve_Account;
+
+   function Identity_Panel (User : Stabbypossum_Storage.User) return String is
+     (To_String (User.Actor) & "/admin/settings/"
+      & Stabbypossum_UI_Panels.Layout (Stabbypossum_UI_Panels.Identity).Slug.all);
+
+   function Plain_Answer
+     (Code : Stabbypossum_HTTP_Messages.Status_Code; Text : String)
+      return Stabbypossum_HTTP_Response.Data is
+     (Stabbypossum_HTTP_Response.Acknowledge (Code, Text & ASCII.LF, "text/plain"));
+
+   function Back_To_Identity (User : Stabbypossum_Storage.User)
+     return Stabbypossum_HTTP_Response.Data
+   is
+      Result : Stabbypossum_HTTP_Response.Data :=
+        Stabbypossum_HTTP_Response.Acknowledge
+          (Stabbypossum_HTTP_Messages.S303, Identity_Panel (User),
+           "text/html; charset=utf-8");
+   begin
+      Stabbypossum_HTTP_Response.Set_Location (Result, Identity_Panel (User));
+      return Result;
+   end Back_To_Identity;
+
+   function Set_Linked_Account
+     (Request : Stabbypossum_HTTP_Request.Data;
+      User    : Stabbypossum_Storage.User;
+      Config  : Stabbypossum_Server_Config.Server_Config)
+      return Stabbypossum_HTTP_Response.Data
+   is
+      P : constant Stabbypossum_HTTP_Parameters.List :=
+        Stabbypossum_HTTP_Request.Parameters (Request);
+      Raw : constant String :=
+        Ada.Strings.Fixed.Trim
+          (Stabbypossum_HTTP_Parameters.Get (P, "account"), Ada.Strings.Both);
+      Status : Integer := 200;
+      Actor  : constant String :=
+        (if Raw = "" then "" else Resolve_Account (Config, Raw, Status));
+      Updated : Stabbypossum_Storage.User;
+   begin
+      if Raw /= "" and then Actor = "" then
+         return Plain_Answer
+           (Stabbypossum_HTTP_Messages.S400, "account not found: " & Raw);
+      elsif Actor = To_String (User.Actor) then
+         return Plain_Answer
+           (Stabbypossum_HTTP_Messages.S400, "an account is not its own alias");
+      end if;
+      if not Stabbypossum_Storage.Set_User_Alias (User, Actor, Raw)
+        or else not Stabbypossum_Storage.Open_User
+          (Config, To_String (User.UID), Updated)
+        or else not Stabbypossum_Queue.Enqueue_Actor_Update (Config, Updated)
+      then
+         return Plain_Answer
+           (Stabbypossum_HTTP_Messages.S500, "cannot save the linked account");
+      end if;
+      return Back_To_Identity (User);
+   end Set_Linked_Account;
+
+   function Move_Account
+     (Request : Stabbypossum_HTTP_Request.Data;
+      User    : Stabbypossum_Storage.User;
+      Config  : Stabbypossum_Server_Config.Server_Config)
+      return Stabbypossum_HTTP_Response.Data
+   is
+      P : constant Stabbypossum_HTTP_Parameters.List :=
+        Stabbypossum_HTTP_Request.Parameters (Request);
+      Raw : constant String :=
+        Ada.Strings.Fixed.Trim
+          (Stabbypossum_HTTP_Parameters.Get (P, "account"), Ada.Strings.Both);
+      Status : Integer := 0;
+      Actor  : constant String :=
+        (if Raw = "" then "" else Resolve_Account (Config, Raw, Status));
+   begin
+      if Stabbypossum_HTTP_Parameters.Get (P, "confirm") /= "yes" then
+         return Plain_Answer
+           (Stabbypossum_HTTP_Messages.S400, "the move was not confirmed");
+      elsif Actor = "" then
+         return Plain_Answer
+           (Stabbypossum_HTTP_Messages.S400, "account not found: " & Raw);
+      elsif Actor = To_String (User.Actor) then
+         return Plain_Answer
+           (Stabbypossum_HTTP_Messages.S400, "an account cannot move to itself");
+      elsif not Stabbypossum_Queue.Migrate_Account (Config, User, Actor) then
+         return Plain_Answer
+           (Stabbypossum_HTTP_Messages.S409,
+            "the move was refused: the new account has to name this one "
+            & "as also known as, and an account moves once");
+      end if;
+      return Back_To_Identity (User);
+   end Move_Account;
 
    function Export_Resettling_Key
      (User   : Stabbypossum_Storage.User;

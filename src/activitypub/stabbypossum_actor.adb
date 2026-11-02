@@ -425,6 +425,12 @@ package body Stabbypossum_Actor is
          end;
       end if;
 
+      --  FEP-7628: where this account went; it is read-only from then.
+      if Length (User.Moved_To) > 0 then
+         Stabbypossum_JSON.Set_Field
+           (Result, "movedTo", Sanitized_Text (To_String (User.Moved_To)));
+      end if;
+
       if Latitude /= "" and then Longitude /= "" then
          declare
             Location : Stabbypossum_JSON.Value := Create_Object;

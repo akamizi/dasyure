@@ -3347,6 +3347,18 @@ separate (Stabbypossum_Queue)
             Old_Account : constant String := Object_ID (Object);
             New_Account : constant String := String_Field (Message, "target");
             New_Actor   : Stabbypossum_JSON.Value;
+
+            --  The new account adds the alias just before it moves, so a
+            --  copy kept here is likely older than that: asked again.
+            function Refetched return Boolean is
+            begin
+               return Stabbypossum_S2S_HTTP.ActivityPub_Request
+                   (Config, User, New_Account, New_Actor) in 200 .. 299
+                 and then Stabbypossum_JSON.Kind (New_Actor)
+                   = Stabbypossum_JSON.Object_Value
+                 and then Stabbypossum_Storage.Overwrite_Object
+                   (Config, New_Account, New_Actor);
+            end Refetched;
          begin
             if Old_Account = "" or else New_Account = "" then
                Stabbypossum_Log.Debug_XULF
@@ -3424,8 +3436,12 @@ separate (Stabbypossum_Queue)
                --  Only a semantically valid, signer-owned Move may notify.
                Mark_Notify;
                if Stabbypossum_Storage.Is_Following (User, Old_Account) then
-                  if not Stabbypossum_Storage.Get_Object
-                    (Config, New_Account, New_Actor)
+                  if not (Stabbypossum_Storage.Get_Object
+                            (Config, New_Account, New_Actor)
+                          and then Value_Contains
+                            (Object_Field (New_Actor, "alsoKnownAs"),
+                             Old_Account))
+                    and then not Refetched
                   then
                      Stabbypossum_Log.Debug_XULF
                        (Context => "queue.input",

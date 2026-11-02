@@ -674,6 +674,105 @@ def followers_sync(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     if '"mended"' not in xeno.log():
         raise AssertionError("the sync left no line in the log")
 
+def account_move(xeno: Stabbypossum, stub: PeerStub) -> None:
+    """FEP-7628 from the Resettling card: a second account moves to a
+    stub account that names it as also known as.  The follower gets the
+    Move, the actor gets movedTo and an Update, the API refuses writes.
+    After its 45 days the account is deleted, and its address answers
+    410 with a Tombstone that points to the new one."""
+    login = base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()
+    admin = {"Host": xeno.host, "Authorization": f"Basic {login}", "Cookie": xeno.guard, "Accept": "text/html"}
+    mover = f"mover{time.time_ns() % 100000}"
+    status, _, body = http_json("POST", f"{xeno.base}/{UID}/admin/settings/users",
+                                {**admin, "Content-Type": "application/x-www-form-urlencoded"},
+                                urllib.parse.urlencode({"action": "create", "uid": mover}).encode())
+    found = re.search(r"The password is (\S+) --", body.decode("utf-8", "replace"))
+    if status != 200 or not found:
+        raise AssertionError(f"create the moving account: {status}")
+    secret = base64.b64encode(f"{mover}:{html.unescape(found.group(1))}".encode()).decode()
+    me = {"Host": xeno.host, "Authorization": f"Basic {secret}", "Cookie": xeno.guard, "Accept": "text/html"}
+    home = xeno.data / "user" / mover
+    user_json = home / "user.json"
+    user_json.write_text(user_json.read_text().replace(
+        '"disable_follow_maturity_gate":false', '"disable_follow_maturity_gate":true'))
+    actor = f"{xeno.base}/{mover}"
+
+    fan = f"fan{mover}"
+    stub.add_actor(fan)
+    code, _ = stub.deliver(fan, xeno.inbox, stub.activity(fan, "Follow", actor, ident=f"{fan}-follow",
+                                                          to=[actor], cc=[]))
+    if code not in (200, 202):
+        raise AssertionError(f"follow the moving account: {code}")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not list((home / "followers").glob("*.json")):
+        time.sleep(0.5)
+    if not list((home / "followers").glob("*.json")):
+        raise AssertionError("the moving account got no follower")
+
+    target = f"home{mover}"
+    stub.add_actor(target)
+    stub.actors[target]["alsoKnownAs"] = [actor]
+
+    status, _, page = http_json("GET", f"{xeno.base}/{mover}/admin/settings/identity", me)
+    text = page.decode("utf-8", "replace")
+    if status != 200 or f"/{mover}/admin/user-setup/advanced/resettle/move" not in text \
+            or f"/{mover}/admin/user-setup/advanced/resettle/key" not in text:
+        raise AssertionError(f"the Resettling card has no move: {status}")
+    status, _, _ = http_json("GET", f"{xeno.base}/{mover}/admin/user-setup/advanced/resettle/key", me)
+    if status != 200:
+        raise AssertionError(f"the key download of the Resettling card: {status}")
+
+    def move(fields: dict) -> int:
+        status, _, _ = http_json("POST", f"{xeno.base}/{mover}/admin/user-setup/advanced/resettle/move",
+                                 {**me, "Content-Type": "application/x-www-form-urlencoded"},
+                                 urllib.parse.urlencode(fields).encode())
+        return status
+    if move({"account": f"{target}@{stub.authority}"}) != 400:
+        raise AssertionError("a move without the confirmation was taken")
+    if move({"account": f"{target}@{stub.authority}", "confirm": "yes"}) != 303:
+        raise AssertionError("the move was refused")
+
+    stub.wait_for("Move", actor=actor)
+    moved = stub.received("Move", actor=actor)[0]["activity"]
+    if moved.get("target") != stub.actor_id(target) or moved.get("object") != actor:
+        raise AssertionError(f"the Move: {moved!r}")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not any(
+            isinstance(r["activity"].get("object"), dict)
+            and r["activity"]["object"].get("movedTo") == stub.actor_id(target)
+            for r in stub.received("Update", actor=actor)):
+        time.sleep(0.5)
+    status, _, data = http_json("GET", actor, {"Host": xeno.host, "Accept": "application/activity+json"})
+    if status != 200 or json.loads(data).get("movedTo") != stub.actor_id(target):
+        raise AssertionError(f"the actor has no movedTo: {status}")
+    if not any(isinstance(r["activity"].get("object"), dict)
+               and r["activity"]["object"].get("movedTo") == stub.actor_id(target)
+               for r in stub.received("Update", actor=actor)):
+        raise AssertionError("no Update with movedTo reached the follower")
+
+    status, _, _ = http_json("POST", f"{xeno.base}/api/v1/statuses",
+                             {**me, "X-Instance-UI": "1", "Accept": "application/json",
+                              "Content-Type": "application/x-www-form-urlencoded"},
+                             urllib.parse.urlencode({"status": "after the move"}).encode())
+    if status != 403:
+        raise AssertionError(f"a moved account could still post: {status}")
+
+    # 46 days on, and the six-hourly sweep due.
+    config = json.loads(user_json.read_text())
+    config["moved_at"] = int(time.time()) - 46 * 86400
+    user_json.write_text(json.dumps(config))
+    (xeno.data / "consistency").mkdir(parents=True, exist_ok=True)
+    (xeno.data / "consistency" / "last-run").write_text(str(int(time.time()) - 7 * 3600))
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline and home.exists():
+        time.sleep(1)
+    if home.exists():
+        raise AssertionError("the moved account was not deleted after its days")
+    status, _, data = http_json("GET", actor, {"Host": xeno.host, "Accept": "application/activity+json"})
+    tomb = json.loads(data) if data else {}
+    if status != 410 or tomb.get("type") != "Tombstone" or tomb.get("movedTo") != stub.actor_id(target):
+        raise AssertionError(f"the tombstone: {status} {tomb!r}")
+
 def remote_emoji(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """A post from elsewhere with three custom emoji: the three are
     fetched together and each is cached here, in the registry and in the
@@ -3463,6 +3562,9 @@ def main() -> int:
 
             followers_sync(xeno, stub, cookie)
             phase("a digest of followers that differs has the list read and the follows mended (FEP-8fcf)")
+
+            account_move(xeno, stub)
+            phase("an account moves from the Resettling card, is read-only, and after 45 days leaves a tombstone (FEP-7628)")
 
             remote_emoji(xeno, stub, cookie)
             phase("the custom emoji of a post are fetched together and each cached here")

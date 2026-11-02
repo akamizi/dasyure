@@ -208,5 +208,22 @@ package Stabbypossum_UI is
       Config  : Stabbypossum_Server_Config.Server_Config)
       return Stabbypossum_HTTP_Response.Data;
 
+   --  The account this one is also known as (alsoKnownAs), as an address
+   --  or a URL; empty clears it.  Published with an Update.
+   function Set_Linked_Account
+     (Request : Stabbypossum_HTTP_Request.Data;
+      User    : Stabbypossum_Storage.User;
+      Config  : Stabbypossum_Server_Config.Server_Config)
+      return Stabbypossum_HTTP_Response.Data;
+
+   --  FEP-7628: this account moves to another one, which has to list it
+   --  in alsoKnownAs.  Read-only from then, deleted after the days the
+   --  queue keeps a moved account.
+   function Move_Account
+     (Request : Stabbypossum_HTTP_Request.Data;
+      User    : Stabbypossum_Storage.User;
+      Config  : Stabbypossum_Server_Config.Server_Config)
+      return Stabbypossum_HTTP_Response.Data;
+
    function Static_Asset (Request : Stabbypossum_HTTP_Request.Data) return Stabbypossum_HTTP_Response.Data;
 end Stabbypossum_UI;

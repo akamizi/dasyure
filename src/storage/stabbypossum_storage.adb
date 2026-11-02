@@ -727,7 +727,9 @@ package body Stabbypossum_Storage is
          Actor     => Null_Unbounded_String,
          Actor_Alt => Null_Unbounded_String,
          Public_Key_Pem => Null_Unbounded_String,
-         Passwd_Hash => Null_Unbounded_String);
+         Passwd_Hash => Null_Unbounded_String,
+         Moved_To  => Null_Unbounded_String,
+         Moved_At  => 0);
 
       if not Validate_UID (UID)
         or else not Stabbypossum_FS.Exists (UDir)
@@ -789,7 +791,16 @@ package body Stabbypossum_Storage is
             Actor_Alt => To_Unbounded_String (Actor_Alt),
             Public_Key_Pem => Public_Key_Value,
             Passwd_Hash => To_Unbounded_String
-              (String_Field (User_Config, "passwd")));
+              (String_Field (User_Config, "passwd")),
+            Moved_To  => To_Unbounded_String
+              (String_Field (User_Config, "moved_to")),
+            Moved_At  =>
+              (if Stabbypossum_JSON.Kind
+                    (Stabbypossum_JSON.Field (User_Config, "moved_at"))
+                  = Stabbypossum_JSON.Integer_Value
+               then Stabbypossum_JSON.Get
+                      (Stabbypossum_JSON.Field (User_Config, "moved_at"))
+               else 0));
       end;
 
       return True;
@@ -879,6 +890,64 @@ package body Stabbypossum_Storage is
       Stabbypossum_JSON.Set_Field (Config_JSON, "alias_raw", Alias_Raw);
       return Write_JSON_File (Path, Config_JSON, True);
    end Set_User_Alias;
+
+   function Set_User_Moved
+     (User   : Stabbypossum_Storage.User;
+      Target : String;
+      Since  : Long_Long_Integer) return Boolean
+   is
+      Path : constant String :=
+        Ada.Directories.Compose (To_String (User.Basedir), "user.json");
+      Config_JSON : Stabbypossum_JSON.Value := User_Config (User);
+   begin
+      if Stabbypossum_JSON.Kind (Config_JSON) /= Stabbypossum_JSON.Object_Value then
+         return False;
+      end if;
+      Stabbypossum_JSON.Set_Field (Config_JSON, "moved_to", Target);
+      Stabbypossum_JSON.Set_Field
+        (Config_JSON, "moved_at",
+         Stabbypossum_JSON.Create (Interfaces.Integer_64 (Since)));
+      return Write_JSON_File (Path, Config_JSON, True);
+   end Set_User_Moved;
+
+   function Moved_Allows
+     (User    : Stabbypossum_Storage.User;
+      Message : Stabbypossum_JSON.Value) return Boolean
+   is
+      Kind : constant String := String_Field (Message, "type");
+      Object : constant Stabbypossum_JSON.Value :=
+        Stabbypossum_JSON.Field (Message, "object");
+      Object_ID : constant String :=
+        (if Stabbypossum_JSON.Kind (Object) = Stabbypossum_JSON.String_Value
+         then Stabbypossum_JSON.Get (Object)
+         else String_Field (Object, "id"));
+   begin
+      return Length (User.Moved_To) = 0
+        or else Kind in "Move" | "Undo" | "Delete" | "Reject"
+        or else (Kind = "Update" and then Object_ID = To_String (User.Actor));
+   exception
+      when others =>
+         return False;
+   end Moved_Allows;
+
+   --  Logged once per drop: a moved account is read-only, and what it
+   --  would have sent is not lost silently.
+   procedure Note_Moved_Drop
+     (User : Stabbypossum_Storage.User; Message : Stabbypossum_JSON.Value) is
+   begin
+      Stabbypossum_Log.Info_XULF
+        (Context => "storage.queue",
+         Event   => "output-dropped",
+         Reason  => "account-moved",
+         File    => "src/storage/stabbypossum_storage.adb",
+         Line    => 1,
+         Extra   =>
+           Stabbypossum_Log.Field ("uid", To_String (User.UID))
+           & Stabbypossum_Log.Field ("moved-to", To_String (User.Moved_To))
+           & Stabbypossum_Log.Field ("type", String_Field (Message, "type"))
+           & Stabbypossum_Log.Field ("retry", "false"),
+         Required_Fields => "uid,moved-to,type,retry");
+   end Note_Moved_Drop;
 
    function Create_User_Files
      (Config   : Stabbypossum_Server_Config.Server_Config;
@@ -5808,7 +5877,10 @@ package body Stabbypossum_Storage is
       Actor_Prefix : constant String := To_String (User.Actor) & "/";
       pragma Unreferenced (Retries);
    begin
-      if Inbox'Length >= Actor_Prefix'Length
+      if not Moved_Allows (User, Message) then
+         Note_Moved_Drop (User, Message);
+         return True;
+      elsif Inbox'Length >= Actor_Prefix'Length
         and then Inbox (Inbox'First .. Inbox'First + Actor_Prefix'Length - 1)
           = Actor_Prefix
       then
@@ -5936,6 +6008,10 @@ package body Stabbypossum_Storage is
    is
       pragma Unreferenced (Retries);
    begin
+      if not Moved_Allows (User, Message) then
+         Note_Moved_Drop (User, Message);
+         return True;
+      end if;
       return Stabbypossum_Queue_Publisher.Publish_User_Message
         (Spool_Base (User), To_String (User.UID), Message);
    end Enqueue_Message;

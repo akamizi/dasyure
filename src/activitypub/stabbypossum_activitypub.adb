@@ -323,6 +323,56 @@ package body Stabbypossum_ActivityPub is
       return Stabbypossum_FS.Exists (Path);
    end Grave_Exists;
 
+   --  The grave holds the name and, for an account that moved, the
+   --  account it moved to (FEP-7628).
+   function Grave_Moved_To
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      UID    : String) return String
+   is
+      Base : constant String := To_String (Config.Basedir);
+      Text : constant String :=
+        Stabbypossum_FS.Read_Text_File_Under
+          (Base,
+           Ada.Directories.Compose
+             (Ada.Directories.Compose (Base, "grave"), GNAT.MD5.Digest (UID)));
+      First : constant Natural := Ada.Strings.Fixed.Index (Text, "" & ASCII.LF);
+      Last  : Natural;
+   begin
+      if First = 0 then
+         return "";
+      end if;
+      Last := Ada.Strings.Fixed.Index (Text (First + 1 .. Text'Last), "" & ASCII.LF);
+      return (if Last = 0 then Text (First + 1 .. Text'Last)
+              else Text (First + 1 .. Last - 1));
+   exception
+      when others =>
+         return "";
+   end Grave_Moved_To;
+
+   --  What a deleted account's address answers ActivityPub: 410 and a
+   --  Tombstone, with movedTo when it moved.
+   function Actor_Tombstone
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      UID    : String) return Stabbypossum_HTTP_Response.Data
+   is
+      Moved  : constant String := Grave_Moved_To (Config, UID);
+      Result : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Object;
+   begin
+      Stabbypossum_JSON.Set_Field
+        (Result, "@context", "https://www.w3.org/ns/activitystreams");
+      Stabbypossum_JSON.Set_Field
+        (Result, "id", To_String (Config.Baseurl) & "/" & UID);
+      Stabbypossum_JSON.Set_Field (Result, "type", String'("Tombstone"));
+      Stabbypossum_JSON.Set_Field (Result, "formerType", String'("Person"));
+      if Moved /= "" then
+         Stabbypossum_JSON.Set_Field (Result, "movedTo", Moved);
+      end if;
+      return Stabbypossum_HTTP_Response.Acknowledge
+        (Stabbypossum_HTTP_Messages.S410,
+         Stabbypossum_JSON.Write (Result),
+         "application/activity+json");
+   end Actor_Tombstone;
+
    function HTML_Error_Response
      (Status : Stabbypossum_HTTP_Messages.Status_Code;
       Text   : String) return Stabbypossum_HTTP_Response.Data
@@ -1284,6 +1334,12 @@ package body Stabbypossum_ActivityPub is
 
       if not Stabbypossum_Storage.Open_User (Config, To_String (UID), User) then
          if Grave_Exists (Config, To_String (UID)) then
+            if To_String (Rest) = ""
+              and then Stabbypossum_HTTP_In_Helpers.Is_Activity_JSON_Accept_Header
+                (Accept_Header)
+            then
+               return Actor_Tombstone (Config, To_String (UID));
+            end if;
             return HTML_Gone;
          else
             return HTML_Not_Found;
@@ -1908,6 +1964,10 @@ package body Stabbypossum_ActivityPub is
 
          if To_String (Rest) = "admin/user-setup/advanced/resettle/key" then
             return Stabbypossum_UI.Import_Resettling_Key (Request, User, Config);
+         elsif To_String (Rest) = "admin/user-setup/advanced/resettle/aka" then
+            return Stabbypossum_UI.Set_Linked_Account (Request, User, Config);
+         elsif To_String (Rest) = "admin/user-setup/advanced/resettle/move" then
+            return Stabbypossum_UI.Move_Account (Request, User, Config);
          elsif Starts_With
            (To_String (Rest),
             "admin/settings/"

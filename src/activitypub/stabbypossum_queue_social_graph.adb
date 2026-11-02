@@ -1,14 +1,37 @@
+with Ada.Calendar.Conversions;
 with Stabbypossum_JSON;
 separate (Stabbypossum_Queue)
    function Migrate_Account
      (Config : Stabbypossum_Server_Config.Server_Config;
-      User   : Stabbypossum_Storage.User) return Boolean
+      User   : Stabbypossum_Storage.User;
+      Target : String := "") return Boolean
    is
       New_Account : constant String :=
-        String_Field (User_Config (User), "alias");
+        (if Target /= "" then Target
+         else String_Field (User_Config (User), "alias"));
+      Moved_User : Stabbypossum_Storage.User;
       New_Actor : Stabbypossum_JSON.Value;
       Status    : Integer;
    begin
+      if Length (User.Moved_To) > 0
+        or else Stabbypossum_Instance_Health_Helpers.Is_Instance_Admin
+          (To_String (User.UID), To_String (Config.Admin_Account))
+      then
+         Stabbypossum_Log.Warn_XULF
+           (Context => "queue.migrate",
+            Event   => "rejected",
+            Reason  =>
+              (if Length (User.Moved_To) > 0 then "already-moved"
+               else "administrator-account"),
+            File    => "src/activitypub/stabbypossum_queue_social_graph.adb",
+            Line    => 1,
+            Extra   =>
+              Stabbypossum_Log.Field ("uid", To_String (User.UID))
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "uid,retry");
+         return False;
+      end if;
+
       if New_Account = "" then
          Stabbypossum_Log.Debug_XULF
            (Context => "queue.migrate",
@@ -95,6 +118,43 @@ separate (Stabbypossum_Queue)
             Required_Fields => "uid,actor,target-actor,retry");
          return False;
       end if;
+
+      --  Marked first: the Update carries movedTo, and from here on only
+      --  the Move, Updates of the actor, Undo, Delete and Reject leave.
+      if not Stabbypossum_Storage.Set_User_Moved
+          (User, New_Account,
+           Long_Long_Integer
+             (Ada.Calendar.Conversions.To_Unix_Time (Ada.Calendar.Clock)))
+        or else not Stabbypossum_Storage.Open_User
+          (Config, To_String (User.UID), Moved_User)
+        or else not Enqueue_Actor_Update (Config, Moved_User)
+      then
+         Stabbypossum_Log.Error_XULF
+           (Context => "queue.migrate",
+            Event   => "failed",
+            Reason  => "moved-not-recorded",
+            File    => "src/activitypub/stabbypossum_queue_social_graph.adb",
+            Line    => 1,
+            Extra   =>
+              Stabbypossum_Log.Field ("uid", To_String (User.UID))
+              & Stabbypossum_Log.Field ("target-actor", New_Account)
+              & Stabbypossum_Log.Field ("retry", "true"),
+            Required_Fields => "uid,target-actor,retry");
+         return False;
+      end if;
+
+      Stabbypossum_Log.Info_XULF
+        (Context => "queue.migrate",
+         Event   => "moved",
+         Reason  => "fep-7628-move",
+         File    => "src/activitypub/stabbypossum_queue_social_graph.adb",
+         Line    => 1,
+         Extra   =>
+           Stabbypossum_Log.Field ("uid", To_String (User.UID))
+           & Stabbypossum_Log.Field ("target-actor", New_Account)
+           & Stabbypossum_Log.Field ("retire-after-days", Moved_Account_Days)
+           & Stabbypossum_Log.Field ("retry", "false"),
+         Required_Fields => "uid,target-actor,retire-after-days,retry");
 
       declare
          Move      : constant Stabbypossum_JSON.Value :=

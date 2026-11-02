@@ -9164,6 +9164,38 @@ package body Stabbypossum_MastoAPI is
         (Stabbypossum_HTTP_Messages.S404, "" & ASCII.LF, "application/json");
    end Private_UI_Action_Post;
 
+   --  The account Auth_UID moved to, "" when it did not or nobody is
+   --  signed in.
+   function Moved_To_Of
+     (Config   : Stabbypossum_Server_Config.Server_Config;
+      Auth_UID : String) return String
+   is
+      User : Stabbypossum_Storage.User;
+   begin
+      if Auth_UID = ""
+        or else not Stabbypossum_Storage.Open_User (Config, Auth_UID, User)
+      then
+         return "";
+      end if;
+      return To_String (User.Moved_To);
+   exception
+      when others =>
+         return "";
+   end Moved_To_Of;
+
+   function Moved_Refusal (Moved_To : String)
+     return Stabbypossum_HTTP_Response.Data
+   is
+      Body_JSON : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Object;
+   begin
+      Stabbypossum_JSON.Set_Field
+        (Body_JSON, "error",
+         "This account has moved to " & Moved_To & " and is read-only.");
+      return Stabbypossum_HTTP_Response.Acknowledge
+        (Stabbypossum_HTTP_Messages.S403,
+         Stabbypossum_JSON.Write (Body_JSON), "application/json");
+   end Moved_Refusal;
+
    function Handle_Get
      (Request : Stabbypossum_HTTP_Request.Data;
       Config  : Stabbypossum_Server_Config.Server_Config)
@@ -9625,6 +9657,11 @@ package body Stabbypossum_MastoAPI is
       Auth_UID : constant String :=
         Stabbypossum_Request_Auth.Authenticated_UID (Request, Config);
    begin
+      --  FEP-7628: a moved account is read-only.
+      if Starts_With (URI, "/api/") and then Moved_To_Of (Config, Auth_UID) /= ""
+      then
+         return Moved_Refusal (Moved_To_Of (Config, Auth_UID));
+      end if;
       if Stabbypossum_HTTP_Request.Content_Length (Request) > 0
         and then Stabbypossum_HTTP_Request.Binary_Size (Request) = 0
         and then not Stabbypossum_HTTP_Request.Is_Body_Uploaded (Request)
@@ -9895,6 +9932,11 @@ package body Stabbypossum_MastoAPI is
       Auth_UID : constant String :=
         Stabbypossum_Request_Auth.Authenticated_UID (Request, Config);
    begin
+      --  FEP-7628: a moved account is read-only.
+      if Starts_With (URI, "/api/") and then Moved_To_Of (Config, Auth_UID) /= ""
+      then
+         return Moved_Refusal (Moved_To_Of (Config, Auth_UID));
+      end if;
       if Stabbypossum_HTTP_Request.Content_Length (Request) > 0
         and then Stabbypossum_HTTP_Request.Binary_Size (Request) = 0
         and then not Stabbypossum_HTTP_Request.Is_Body_Uploaded (Request)
@@ -9991,6 +10033,11 @@ package body Stabbypossum_MastoAPI is
       Auth_UID : constant String :=
         Stabbypossum_Request_Auth.Authenticated_UID (Request, Config);
    begin
+      --  FEP-7628: a moved account is read-only.
+      if Starts_With (URI, "/api/") and then Moved_To_Of (Config, Auth_UID) /= ""
+      then
+         return Moved_Refusal (Moved_To_Of (Config, Auth_UID));
+      end if;
       if Stabbypossum_HTTP_Request.Content_Length (Request) > 0
         and then Stabbypossum_HTTP_Request.Binary_Size (Request) = 0
         and then not Stabbypossum_HTTP_Request.Is_Body_Uploaded (Request)
@@ -10093,6 +10140,11 @@ package body Stabbypossum_MastoAPI is
       Auth_UID : constant String :=
         Stabbypossum_Request_Auth.Authenticated_UID (Request, Config);
    begin
+      --  FEP-7628: a moved account is read-only.
+      if Starts_With (URI, "/api/") and then Moved_To_Of (Config, Auth_UID) /= ""
+      then
+         return Moved_Refusal (Moved_To_Of (Config, Auth_UID));
+      end if;
       if Stabbypossum_HTTP_Request.Content_Length (Request) > 0
         and then Stabbypossum_HTTP_Request.Binary_Size (Request) = 0
         and then not Stabbypossum_HTTP_Request.Is_Body_Uploaded (Request)
