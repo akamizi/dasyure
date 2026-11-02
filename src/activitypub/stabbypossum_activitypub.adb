@@ -40,6 +40,7 @@ with Stabbypossum_Followers_Sync;
 with Stabbypossum_S2S_HTTP;
 with Stabbypossum_Storage;
 with Stabbypossum_String_Helpers;
+with Stabbypossum_Thread_Backfill;
 with Stabbypossum_UI_Panels;
 with Stabbypossum_Instance_Health_Helpers;
 with Stabbypossum_UI;
@@ -1785,6 +1786,34 @@ package body Stabbypossum_ActivityPub is
                if Found then
                   return Stabbypossum_HTTP_Response.Build
                     ("application/activity+json", Payload_JSON);
+               end if;
+            end;
+         elsif Starts_With (P, "c/") and then P'Length > 2 then
+            --  A thread begun here (FEP-f228).
+            declare
+               Params  : constant Stabbypossum_HTTP_Parameters.List :=
+                 Stabbypossum_HTTP_Request.Parameters (Request);
+               Page_Text : constant String :=
+                 (if Stabbypossum_HTTP_Parameters.Exist (Params, "page")
+                  then Stabbypossum_HTTP_Parameters.Get (Params, "page")
+                  else "0");
+               Page    : Natural := 0;
+            begin
+               if Page_Text'Length in 1 .. 6
+                 and then (for all C of Page_Text => C in '0' .. '9')
+               then
+                  Page := Natural'Value (Page_Text);
+                  declare
+                     Payload_JSON : constant String :=
+                       Stabbypossum_Thread_Backfill.Collection_JSON
+                         (Config, Actor, Actor & "/p/" & P (P'First + 2 .. P'Last),
+                          Page);
+                  begin
+                     if Payload_JSON /= "" then
+                        return Stabbypossum_HTTP_Response.Build
+                          ("application/activity+json", Payload_JSON);
+                     end if;
+                  end;
                end if;
             end;
          elsif Starts_With (P, "r/") and then P'Length > 2 then

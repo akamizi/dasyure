@@ -1523,9 +1523,8 @@ separate (Stabbypossum_Queue)
          Count := Count + 1;
          return;
       elsif Type_Name = "collect_replies" and then Has_User then
-         if not Collect_Replies
-           (Config, User, String_Field (Item, "message"),
-            Parent_Job_ID, Parent_Order_Key)
+         if not Stabbypossum_Thread_Backfill.Collect
+           (Config, User, String_Field (Item, "message"))
          then
             Outcome := Stabbypossum_Spool_Helpers.Transient_Error;
          end if;

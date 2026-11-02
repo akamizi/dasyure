@@ -675,6 +675,83 @@ def followers_sync(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     if '"mended"' not in xeno.log():
         raise AssertionError("the sync left no line in the log")
 
+def thread_backfill(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """FEP-f228: a thread opened here is read again from its servers.  A
+    post arrives alone; its context lists the replies, which arrive when
+    the thread is opened, and opening it again within six hours reads
+    nothing.  A thread begun here has <actor>/c/<id> as its context, the
+    post and its replies in order."""
+    marker = f"thread{time.time_ns()}"
+    stub.add_actor(marker)
+    context = f"{stub.base}/contexts/{marker}"
+    root = stub.note(marker, f"{marker} root", ident=f"{marker}-root")
+    first = stub.note(marker, f"{marker} first", ident=f"{marker}-first", in_reply_to=root["id"])
+    second = stub.note(marker, f"{marker} second", ident=f"{marker}-second", in_reply_to=first["id"])
+    for one in (root, first, second):
+        one["context"] = context
+        stub.add_object(one)
+    stub.add_object({"id": context, "type": "OrderedCollection", "totalItems": 3,
+                     "orderedItems": [root["id"], first["id"], second["id"]]})
+    code, _ = stub.deliver(marker, xeno.inbox, stub.activity(marker, "Create", root, ident=f"{marker}-create"))
+    if code not in (200, 202):
+        raise AssertionError(f"thread root delivery: {code}")
+
+    def find() -> str:
+        _, federated = xeno.api("GET", "/api/v1/timelines/public?limit=80", token)
+        for item in federated if isinstance(federated, list) else []:
+            if item.get("uri") == root["id"]:
+                return item["id"]
+        return ""
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not find():
+        time.sleep(0.5)
+    status_id = find()
+    if not status_id:
+        raise AssertionError("the thread root never reached the Federated timeline")
+
+    def thread() -> str:
+        _, answer = xeno.api("GET", f"/api/v1/statuses/{status_id}/context", token)
+        return json.dumps(answer)
+    def reads() -> int:
+        with stub.lock:
+            return len([s for s in stub.served if s["path"] == f"/contexts/{marker}"])
+    thread()
+    deadline = time.monotonic() + 40
+    while time.monotonic() < deadline and not (f"{marker} first" in thread() and f"{marker} second" in thread()):
+        time.sleep(0.5)
+    if not (f"{marker} first" in thread() and f"{marker} second" in thread()):
+        raise AssertionError(f"the replies were not read: {thread()}")
+    seen = reads()
+    if seen != 1:
+        raise AssertionError(f"the context was read {seen} times, expected once")
+    time.sleep(3)
+    if reads() != seen:
+        raise AssertionError("opening the thread again read it again")
+
+    status, mine = xeno.api("POST", "/api/v1/statuses", token,
+                            urllib.parse.urlencode({"status": f"{marker} here", "visibility": "public"}))
+    if status != 200:
+        raise AssertionError(f"post a thread here: {status}")
+    status, answer = xeno.api("POST", "/api/v1/statuses", token,
+                              urllib.parse.urlencode({"status": f"{marker} answer", "visibility": "unlisted",
+                                                      "in_reply_to_id": mine["id"]}))
+    if status != 200:
+        raise AssertionError(f"answer the thread here: {status}")
+    def stored(uri: str) -> dict:
+        return json.loads((xeno.data / "object" / (hashlib.md5(uri.encode()).hexdigest() + ".json")).read_text())
+    ours = stored(mine["uri"]).get("context", "")
+    if ours != mine["uri"].replace("/p/", "/c/", 1) or stored(answer["uri"]).get("context") != ours:
+        raise AssertionError(f"the contexts here: {ours!r} {stored(answer['uri']).get('context')!r}")
+    headers = {"Host": xeno.host, "Accept": "application/activity+json"}
+    status, _, data = http_json("GET", ours, headers)
+    collection = json.loads(data) if status == 200 else {}
+    if collection.get("type") != "OrderedCollection" or collection.get("totalItems") != 2:
+        raise AssertionError(f"the collection here: {status} {collection!r}")
+    status, _, data = http_json("GET", collection["first"], headers)
+    page = json.loads(data) if status == 200 else {}
+    if page.get("orderedItems") != [mine["uri"], answer["uri"]]:
+        raise AssertionError(f"the collection page here: {status} {page!r}")
+
 def account_move(xeno: Stabbypossum, stub: PeerStub) -> None:
     """FEP-7628 from the Resettling card: a second account moves to a
     stub account that names it as also known as.  The follower gets the
@@ -3671,6 +3748,9 @@ def main() -> int:
 
             problem_details(xeno, stub)
             phase("the inbox refuses in Problem Details, with its status and a title only (FEP-c180)")
+
+            thread_backfill(xeno, stub, cookie)
+            phase("a thread opened is read again from its context, once in six hours, and ours is served (FEP-f228)")
 
             account_move(xeno, stub)
             phase("an account moves from the Resettling card, is read-only, and after 45 days leaves a tombstone (FEP-7628)")

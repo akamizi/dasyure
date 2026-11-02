@@ -54,6 +54,7 @@ with Stabbypossum_Instance_Reputation;
 with Stabbypossum_Storage;
 with Stabbypossum_Status_Projection;
 with Stabbypossum_String_Helpers;
+with Stabbypossum_Thread_Backfill;
 with Stabbypossum_Timeline_Filter_Helpers;
 with Stabbypossum_Timeline_Privacy_Helpers;
 with Stabbypossum_UI;
@@ -3605,6 +3606,12 @@ package body Stabbypossum_MastoAPI is
 
       Parent_ID : Unbounded_String := To_Unbounded_String (In_Reply_ID (Object));
    begin
+      --  What this server lacks of the thread is read for the next time
+      --  it is opened (FEP-f228).
+      if Viewer_Ready then
+         Stabbypossum_Thread_Backfill.Ask (Config, Viewer, Object);
+      end if;
+
       while Parent_ID /= Null_Unbounded_String loop
          declare
             Parent : Stabbypossum_JSON.Value;

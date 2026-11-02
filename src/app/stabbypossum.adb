@@ -40,6 +40,7 @@ with Stabbypossum_Followers_Sync;
 with Stabbypossum_Graph_Repair;
 with Stabbypossum_Blog_Retirement;
 with Stabbypossum_Group_Refresh;
+with Stabbypossum_Thread_Backfill;
 with Stabbypossum_Timeline_Consistency;
 with Stabbypossum_Queue;
 with Stabbypossum_Queue_Worker_Helpers;
@@ -710,6 +711,8 @@ procedure Stabbypossum is
                   --  A moved account is deleted after its days, and leaves
                   --  its tombstone (FEP-7628).
                   Stabbypossum_Queue.Retire_Moved_Accounts (Config);
+                  --  The marks of threads read more than six hours ago.
+                  Stabbypossum_Thread_Backfill.Sweep (Config);
                end if;
 
                --  A row with a maximum of 0 leaves no follow standing:

@@ -31,7 +31,12 @@ separate (Stabbypossum_Queue)
            (if Published = "" then "@now" else Published),
            Stabbypossum_JSON.Create_Null);
       IRT : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Null;
-      Context : Unbounded_String := To_Unbounded_String (ID & "#ctxt");
+      --  A new thread's context is its collection (FEP-f228); one whose
+      --  id is not a post of the user keeps the old name.
+      Context : Unbounded_String := To_Unbounded_String
+        (if Stabbypossum_Thread_Backfill.Context_Of (To_String (User.Actor), ID) /= ""
+         then Stabbypossum_Thread_Backfill.Context_Of (To_String (User.Actor), ID)
+         else ID & "#ctxt");
       Reply_Audience : Unbounded_String := Null_Unbounded_String;
       Inherited_Group_Language : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Null;
       Inherited_Group_Language_Code : Unbounded_String :=
