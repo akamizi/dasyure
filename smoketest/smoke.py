@@ -376,6 +376,14 @@ def status_search(xeno: Stabbypossum, token: str) -> None:
         if len(got) != len(want) or any(w not in g for g, w in zip(got, want)):
             raise AssertionError(f"search answered {got!r}, expected posts with {want!r}")
 
+    # Search is for signed-in people only: no token, or one that is not
+    # ours, gets no answer at all.
+    for path in (f"/api/v2/search?q={marker}&type=statuses", f"/api/v1/accounts/search?q={UID}"):
+        for bad in ("", "not-a-token"):
+            status, answer = xeno.api("GET", path, bad)
+            if status == 200 or marker in str(answer):
+                raise AssertionError(f"{path} answered {status} without a login: {answer!r}")
+
 def remote_emoji(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """A post from elsewhere with three custom emoji: the three are
     fetched together and each is cached here, in the registry and in the
