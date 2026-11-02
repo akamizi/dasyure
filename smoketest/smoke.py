@@ -497,6 +497,44 @@ def declared_capabilities(xeno: Stabbypossum) -> None:
     if status != 200 or json.loads(data).get("totalItems") != 0:
         raise AssertionError(f"the Application outbox: {status} {data[:200]!r}")
 
+def rfc9421_deliveries(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """FEP-844e, read: the stub's Application declares RFC 9421, so what
+    goes there is signed that way and verifies.  When the stub refuses
+    one, the same delivery is sent again with the older signature, and
+    so is all that follows."""
+    def deliveries(marker: str) -> list[dict]:
+        with stub.lock:
+            return [item for item in stub.inbox if marker in json.dumps(item.get("activity", {}))]
+
+    def mention(marker: str) -> None:
+        body = urllib.parse.urlencode({"status": f"@alice@{stub.authority} {marker}", "visibility": "public"})
+        status, posted = xeno.api("POST", "/api/v1/statuses", token, body)
+        if status != 200:
+            raise AssertionError(f"rfc9421 post: {status} {posted!r}")
+
+    first = f"sig-modern-{time.time_ns()}"
+    mention(first)
+    deadline = time.monotonic() + 30
+    while not any(item["signature"] == "ok" for item in deliveries(first)):
+        if time.monotonic() > deadline:
+            raise AssertionError(f"no delivery verified: {[(i['profile'], i['signature']) for i in deliveries(first)]!r}")
+        time.sleep(0.5)
+    if [(i["profile"], i["signature"]) for i in deliveries(first)] != [("rfc9421", "ok")]:
+        raise AssertionError(f"not signed RFC 9421: {[(i['profile'], i['signature']) for i in deliveries(first)]!r}")
+
+    stub.rfc9421 = "refuse"
+    second = f"sig-refused-{time.time_ns()}"
+    mention(second)
+    deadline = time.monotonic() + 30
+    while not any(item["signature"] == "ok" for item in deliveries(second)):
+        if time.monotonic() > deadline:
+            raise AssertionError(f"the refusal was not answered: {[(i['profile'], i['signature']) for i in deliveries(second)]!r}")
+        time.sleep(0.5)
+    if [(i["profile"], i["signature"]) for i in deliveries(second)] \
+            != [("rfc9421", "refused-rfc9421"), ("cavage", "ok")]:
+        raise AssertionError(f"the refusal was not retried the older way: "
+                             f"{[(i['profile'], i['signature']) for i in deliveries(second)]!r}")
+
 def remote_emoji(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """A post from elsewhere with three custom emoji: the three are
     fetched together and each is cached here, in the registry and in the
@@ -3278,6 +3316,9 @@ def main() -> int:
             declared_capabilities(xeno)
             phase("the actor's generator declares RFC 9421 signatures (FEP-844e)")
 
+            rfc9421_deliveries(xeno, stub, cookie)
+            phase("deliveries are signed RFC 9421 where the peer declares it, and again the older way when refused")
+
             remote_emoji(xeno, stub, cookie)
             phase("the custom emoji of a post are fetched together and each cached here")
 
@@ -3508,7 +3549,8 @@ def main() -> int:
             if errors:
                 failures.append(f"{len(errors)} error lines in stabbypossum log (see stabbypossum.log)")
             stub.dump(artifacts)
-            bad_signatures = [item for item in stub.inbox if item["signature"] != "ok"]
+            # A refusal the stub was told to make is not ours to count.
+            bad_signatures = [item for item in stub.inbox if item["signature"] not in ("ok", "refused-rfc9421")]
             if bad_signatures:
                 failures.append(f"{len(bad_signatures)} deliveries from stabbypossum failed signature verification")
             phase(f"checks done: {len(stub.inbox)} activities received by stub, {len(errors)} log errors")

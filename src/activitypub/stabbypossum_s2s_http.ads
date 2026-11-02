@@ -50,7 +50,20 @@ package Stabbypossum_S2S_HTTP is
       URL     : String;
       Payload : String := "";
       Timeout : Duration := 0.0;
-      Accept_Header : String := "application/activity+json") return HTTP_Result;
+      Accept_Header : String := "application/activity+json";
+      RFC9421 : Boolean := False) return HTTP_Result;
+
+   --  A delivery: POST Payload to Inbox, signed RFC 9421 when the server
+   --  behind it declares it (FEP-844e) and draft-cavage otherwise.  A 401
+   --  or 403 to the newer signature is answered at once by the same
+   --  delivery signed the older way, and the server gets that one until
+   --  it is asked again.
+   function Deliver
+     (Config  : Stabbypossum_Server_Config.Server_Config;
+      User    : Stabbypossum_Storage.User;
+      Inbox   : String;
+      Payload : String;
+      Timeout : Duration := 0.0) return HTTP_Result;
 
    function Webfinger_Request_Signed
      (Config : Stabbypossum_Server_Config.Server_Config;

@@ -43,3 +43,23 @@ It is found where other servers look for it:
 When a local account is named `actor`, the address is the account's:
 the Application is then neither served nor linked, and the `generator`
 of each actor is where the list is read.
+
+## Reading theirs
+
+Before a delivery, the server behind the inbox is asked what it
+implements, where it says its Application is: the NodeInfo link of
+FEP-2677 first, then the WebFinger of `acct:<host>@<host>`. Its
+`implements`, on the Application or on the generator it names, decides
+the signature:
+
+- RFC 9421 listed: the delivery is signed RFC 9421, `rsa-v1_5-sha256`
+  over `@method`, `@authority`, `@path` and `content-digest`;
+- anything else, or no Application found: draft-cavage, as before.
+
+The answer is kept a day with the objects, under
+`capabilities:<scheme://host>`, so a delivery does not ask again.
+
+A server that lists RFC 9421 and answers 401 or 403 to such a delivery
+gets the same delivery again at once, signed the older way, and a
+warning is logged. It is then noted as not taking them until it is
+asked again, a day after the last time.

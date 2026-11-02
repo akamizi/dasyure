@@ -13,6 +13,7 @@ import http.client
 import http.server
 import json
 import os
+import re
 import socket
 import ssl
 import subprocess
@@ -22,6 +23,8 @@ import time
 from email.utils import formatdate
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
+
+IMPLEMENTS_RFC9421 = {"href": "https://datatracker.ietf.org/doc/html/rfc9421", "name": "RFC-9421: HTTP Message Signatures"}
 
 PUBLIC = "https://www.w3.org/ns/activitystreams#Public"
 PINNED: dict[str, str] = {}
@@ -112,6 +115,10 @@ class PeerStub:
         #  Hosts this peer says it has measures against -- ours, when a
         #  scenario wants to be on the receiving end of one.
         self.policy_subjects: list[str] = []
+        #  RFC 9421 signatures: this peer says it verifies them (FEP-844e,
+        #  on its Application) and does; "refuse" makes it answer 401 to
+        #  one, as a peer that declared what it cannot do.
+        self.rfc9421: str = "accept"
         self.lock = threading.Lock()
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 
@@ -147,6 +154,7 @@ class PeerStub:
         """The server's own actor, an Application, as Mastodon has one."""
         actor = self.add_actor("instance")
         self.actors["instance"]["type"] = "Application"
+        self.actors["instance"]["implements"] = [IMPLEMENTS_RFC9421]
         return actor
 
     def actor_id(self, name: str) -> str:
@@ -205,7 +213,43 @@ class PeerStub:
         except (OSError, ValueError):
             return None
 
+    def verify_rfc9421(self, method: str, path: str, headers: dict, body: bytes) -> tuple[bool, str]:
+        """The RFC 9421 profile Stabbypossum signs with: @method, @authority,
+        @path and content-digest, rsa-v1_5-sha256."""
+        if self.rfc9421 == "refuse":
+            return False, "refused-rfc9421"
+        sig_input = re.fullmatch(r'sig1=\((.*?)\)(.*)', headers.get("signature-input", ""))
+        signature = re.fullmatch(r'sig1=:(.*):', headers.get("signature", ""))
+        if not sig_input or not signature:
+            return False, "no-signature"
+        params = {k: v.strip('"') for k, v in re.findall(r';([a-z]+)=("[^"]*"|[^;]*)', sig_input.group(2))}
+        if params.get("alg") != "rsa-v1_5-sha256":
+            return False, "bad-algorithm"
+        if headers.get("content-digest") != "sha-256=:" + base64.b64encode(hashlib.sha256(body).digest()).decode() + ":":
+            return False, "digest-mismatch"
+        values = {"@method": method.upper(), "@authority": headers.get("host", "").lower(),
+                  "@path": path, "content-digest": headers.get("content-digest", "")}
+        names = re.findall(r'"([^"]+)"', sig_input.group(1))
+        if any(name not in values for name in names):
+            return False, "unknown-component"
+        base = "\n".join([f'"{name}": {values[name]}' for name in names]
+                         + [f'"@signature-params": ({sig_input.group(1)}){sig_input.group(2)}'])
+        pem = self.public_key_for(params.get("keyid", ""))
+        if not pem:
+            return False, "key-unavailable"
+        with tempfile.TemporaryDirectory(prefix="peer-stub-verify-") as tmp:
+            Path(tmp, "pub.pem").write_text(pem)
+            Path(tmp, "sig.bin").write_bytes(base64.b64decode(signature.group(1)))
+            Path(tmp, "signed.txt").write_text(base)
+            if subprocess.run(["openssl", "dgst", "-sha256", "-verify", f"{tmp}/pub.pem",
+                               "-signature", f"{tmp}/sig.bin", f"{tmp}/signed.txt"],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode == 0:
+                return True, "ok"
+        return False, "bad-signature"
+
     def verify(self, method: str, path: str, headers: dict, body: bytes) -> tuple[bool, str]:
+        if "signature-input" in headers:
+            return self.verify_rfc9421(method, path, headers, body)
         signature = headers.get("signature", "")
         params = {}
         for part in signature.split(","):
@@ -268,11 +312,18 @@ class PeerStub:
             links = [
                 {"rel": "http://nodeinfo.diaspora.software/ns/schema/2.0", "href": f"{base}/nodeinfo/2.0"},
                 {"rel": "http://nodeinfo.diaspora.software/ns/schema/2.1", "href": f"{base}/nodeinfo/2.1"}]
-            # The instance actor, where FEP-2677 says to look for it.
-            if "instance" in self.actors:
-                links.append({"rel": "https://www.w3.org/ns/activitystreams#Application",
-                              "href": self.actor_id("instance")})
+            # The instance actor, where FEP-2677 says to look for it; until
+            # a test adds one, an Application that only lists what this
+            # peer implements (FEP-844e).
+            links.append({"rel": "https://www.w3.org/ns/activitystreams#Application",
+                          "href": self.actor_id("instance") if "instance" in self.actors
+                          else f"{base}/application"})
             return 200, "application/json", {"links": links}
+        if path == "/application":
+            return 200, "application/activity+json", {
+                "@context": ["https://www.w3.org/ns/activitystreams", "https://w3id.org/fep/844e"],
+                "id": f"{base}/application", "type": "Application", "name": "peer-stub",
+                "implements": [IMPLEMENTS_RFC9421]}
         if path in ("/nodeinfo/2.0", "/nodeinfo/2.1"):
             version = path.rsplit("/", 1)[1]
             return 200, "application/json", {
@@ -372,6 +423,7 @@ class PeerStub:
                 with stub.lock:
                     stub.inbox.append({"t": time.time(), "path": parts.path, "headers": headers,
                                        "activity": activity, "signature": verdict,
+                                       "profile": "rfc9421" if "signature-input" in headers else "cavage",
                                        "raw": body.decode("utf-8", "replace")})
                     stub.served.append({"t": time.time(), "method": "POST", "path": self.path,
                                         "status": 202 if valid else 401, "signature": verdict})

@@ -71,10 +71,9 @@ separate (Stabbypossum_Queue)
          declare
             Delivery_Message : constant Stabbypossum_JSON.Value := Msg;
          begin
-            Result := Stabbypossum_S2S_HTTP.Signed_Request
+            Result := Stabbypossum_S2S_HTTP.Deliver
               (Config,
                User,
-               "POST",
                Inbox,
                Stabbypossum_JSON.Write (Delivery_Message),
                3.0);

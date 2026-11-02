@@ -31,6 +31,7 @@ with Stabbypossum_HTTP_Out_Helpers;
 with Stabbypossum_HTTP_Signature_Helpers;
 with Stabbypossum_IP_Safety_Helpers;
 with Stabbypossum_Log;
+with Stabbypossum_Peer_Capabilities;
 with Stabbypossum_Remote_Failure;
 with Stabbypossum_Spool_Envelope_Helpers;
 with Stabbypossum_Remote_Emoji_Helpers;
@@ -922,7 +923,8 @@ package body Stabbypossum_S2S_HTTP is
       URL     : String;
       Payload : String := "";
       Timeout : Duration := 0.0;
-      Accept_Header : String := "application/activity+json") return HTTP_Result
+      Accept_Header : String := "application/activity+json";
+      RFC9421 : Boolean := False) return HTTP_Result
    is
       T : constant Duration :=
         (if Timeout = 0.0 then 0.0
@@ -941,7 +943,9 @@ package body Stabbypossum_S2S_HTTP is
 
       declare
          Headers : Stabbypossum_JSON.Value :=
-           Sign_Payload (Config, User, Method, URL, Payload);
+           (if RFC9421
+            then Sign_Payload_RFC9421 (Config, User, Method, URL, Payload)
+            else Sign_Payload (Config, User, Method, URL, Payload));
          H_List : Stabbypossum_HTTP_Fields.List;
          Host : Unbounded_String;
          Target : Unbounded_String;
@@ -1195,6 +1199,39 @@ package body Stabbypossum_S2S_HTTP is
       when others =>
          return 400;
    end Local_Webfinger_Request;
+
+   function Deliver
+     (Config  : Stabbypossum_Server_Config.Server_Config;
+      User    : Stabbypossum_Storage.User;
+      Inbox   : String;
+      Payload : String;
+      Timeout : Duration := 0.0) return HTTP_Result
+   is
+      Modern : constant Boolean :=
+        Stabbypossum_Peer_Capabilities.Accepts_RFC9421 (Config, User, Inbox);
+      Result : constant HTTP_Result :=
+        Signed_Request
+          (Config, User, "POST", Inbox, Payload, Timeout, RFC9421 => Modern);
+   begin
+      if not Modern or else Result.Status not in 401 | 403 then
+         return Result;
+      end if;
+      --  It said it verifies them and did not take this one: theirs or
+      --  ours, a warning, and the delivery goes the way that works.
+      Stabbypossum_Log.Warn_XULF
+        (Context => "s2s.deliver",
+         Event   => "rfc9421-refused",
+         Reason  => "retried-draft-cavage",
+         File    => "src/activitypub/stabbypossum_s2s_http.adb",
+         Line    => 1,
+         Extra   =>
+           Stabbypossum_Log.Field ("inbox", Inbox)
+           & Stabbypossum_Log.Field ("status", Result.Status)
+           & Stabbypossum_Log.Field ("retry", "true"),
+         Required_Fields => "inbox,status,retry");
+      Stabbypossum_Peer_Capabilities.Refused_RFC9421 (Config, Inbox);
+      return Signed_Request (Config, User, "POST", Inbox, Payload, Timeout);
+   end Deliver;
 
    function Webfinger_Request_Signed
      (Config : Stabbypossum_Server_Config.Server_Config;
