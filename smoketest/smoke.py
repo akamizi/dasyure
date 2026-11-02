@@ -384,6 +384,30 @@ def status_search(xeno: Stabbypossum, token: str) -> None:
             if status == 200 or marker in str(answer):
                 raise AssertionError(f"{path} answered {status} without a login: {answer!r}")
 
+def share_intent(xeno: Stabbypossum) -> None:
+    """FEP-3b86 Create: the WebFinger names /share, and /share answers.
+    It asks who the visitor is, then opens their Home with the text in
+    the compose box; it never posts."""
+    status, _, data = http_json("GET", f"{xeno.base}/.well-known/webfinger?resource=acct:{UID}@{xeno.host}",
+                                {"Host": xeno.host})
+    links = {link.get("rel"): link.get("template", "") for link in json.loads(data).get("links", [])}
+    template = links.get("https://w3id.org/fep/3b86/Create", "")
+    if status != 200 or "/share?" not in template:
+        raise AssertionError(f"the WebFinger has no Create intent: {status} {links!r}")
+    text = f"shared <b>{time.time_ns()}</b>"
+    path = "/share?" + urllib.parse.urlencode({"text": text})
+    status, _, page = http_json("GET", xeno.base + path, {"Host": xeno.host})
+    if status != 200 or b"&lt;b&gt;" not in page or b"<b>" in page:
+        raise AssertionError(f"/share did not ask who is sharing: {status} {page[:300]!r}")
+    status, headers, _ = http_json("GET", f"{xeno.base}{path}&login={UID}", {"Host": xeno.host})
+    location = dict((k.lower(), v) for k, v in headers.items()).get("location", "")
+    if status != 303 or f"/{UID}/admin?share=" not in location \
+            or urllib.parse.parse_qs(urllib.parse.urlsplit(location).query).get("share") != [text]:
+        raise AssertionError(f"/share did not open Home with the text: {status} {location!r}")
+    status, _, _ = http_json("GET", f"{xeno.base}{path}&login=nobody-here", {"Host": xeno.host})
+    if status != 400:
+        raise AssertionError(f"/share for an unknown login answered {status}")
+
 def remote_emoji(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """A post from elsewhere with three custom emoji: the three are
     fetched together and each is cached here, in the registry and in the
@@ -3155,6 +3179,9 @@ def main() -> int:
 
             status_search(xeno, cookie)
             phase("search finds posts by their words, newest first, and pages on")
+
+            share_intent(xeno)
+            phase("the share intent the WebFinger names asks who shares and opens their Home")
 
             remote_emoji(xeno, stub, cookie)
             phase("the custom emoji of a post are fetched together and each cached here")

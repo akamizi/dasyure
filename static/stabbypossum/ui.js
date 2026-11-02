@@ -1259,6 +1259,14 @@ function renderStatus(inputStatus, depth = 0) {
     textarea.placeholder = "What's on your mind?";
     field.append(textarea);
 
+    // A page elsewhere sent the user here to share something (/share):
+    // the text waits in the box, and nothing goes out until Post.
+    const shared = new URLSearchParams(window.location.search).get("share");
+    if (shared) {
+      textarea.value = shared;
+      history.replaceState(null, "", window.location.pathname);
+    }
+
     const options = node("details", "xeno-compose-options");
     options.append(node("summary", "", "Post options"));
     const optionBody = node("div", "xeno-compose-options-body");

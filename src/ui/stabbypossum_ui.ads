@@ -45,6 +45,14 @@ package Stabbypossum_UI is
       Config  : Stabbypossum_Server_Config.Server_Config)
       return Stabbypossum_HTTP_Response.Data;
 
+   --  FEP-3b86 Create: a page elsewhere sends a visitor here with text to
+   --  post.  The page asks who they are, then opens their Home with the
+   --  text in the compose box.
+   function Share_Page
+     (Request : Stabbypossum_HTTP_Request.Data;
+      Config  : Stabbypossum_Server_Config.Server_Config)
+      return Stabbypossum_HTTP_Response.Data;
+
    function Settings_Page
      (User     : Stabbypossum_Storage.User;
       Config   : Stabbypossum_Server_Config.Server_Config;

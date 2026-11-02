@@ -951,6 +951,43 @@ package body Stabbypossum_UI is
             "text/plain");
    end Greeting_Page;
 
+   --  The head of the small pages a visitor from another site lands
+   --  on before they have signed in: authorize_interaction and share.
+   function Visitor_Page_Head (Host, Title : String) return String is
+     ("<!DOCTYPE html>" & ASCII.LF
+            & "<html>" & ASCII.LF
+            & "<head>" & ASCII.LF
+            & "<title>" & Host & " " & Title & "</title>" & ASCII.LF
+            & "<meta content=""width=device-width, initial-scale=1,"
+            & " minimum-scale=1, user-scalable=no"" name=""viewport"">"
+            & "<link rel=""stylesheet"" href=""/static/semantic-ui/"
+            & "semantic.journal.min.css"">" & ASCII.LF
+            & "<style>:root{color-scheme:light dark}"
+            & "body.xeno-oauth{min-height:100vh;margin:0;display:flex;"
+            & "align-items:center;justify-content:center;background:#f7f7f8;"
+            & "padding:1.25rem}"
+            & ".xeno-oauth-box{width:min(100%,28rem)}"
+            & ".xeno-oauth-title{text-align:center;margin-bottom:1.5rem}"
+            & ".xeno-oauth-form{background:#fff;border:1px solid"
+            & " rgba(34,36,38,.15);border-radius:6px;padding:1.5rem;"
+            & "box-shadow:0 1px 2px rgba(0,0,0,.04)}"
+            & ".xeno-oauth-form label{color:#222!important}"
+            & ".xeno-oauth-form input[type=text]"
+            & "{background:#fff!important;color:#111!important;"
+            & "caret-color:#111!important;border-color:#c7c9d1!important}"
+            & ".xeno-oauth-uri{word-break:break-all;color:#555;"
+            & "font-size:.9rem}"
+            & ".xeno-oauth-submit{min-height:3.25rem;font-size:1.15rem"
+            & "!important}"
+            & "@media(max-width:480px){body.xeno-oauth{align-items:"
+            & "flex-start;padding:1rem;padding-top:12vh}"
+            & ".xeno-oauth-form{padding:1rem}"
+            & ".xeno-oauth-submit{width:100%}}"
+            & "@media(prefers-color-scheme:dark){body.xeno-oauth{"
+            & "background:#181a1f}.xeno-oauth-uri{color:#a5a8ad}}"
+            & "</style>" & ASCII.LF
+            & "</head>" & ASCII.LF);
+
    function Authorize_Interaction_Page
      (Request : Stabbypossum_HTTP_Request.Data;
       Config  : Stabbypossum_Server_Config.Server_Config)
@@ -986,39 +1023,7 @@ package body Stabbypossum_UI is
       begin
          return Stabbypossum_HTTP_Response.Build
            ("text/html; charset=utf-8",
-            "<!DOCTYPE html>" & ASCII.LF
-            & "<html>" & ASCII.LF
-            & "<head>" & ASCII.LF
-            & "<title>" & Host & " authorize interaction</title>" & ASCII.LF
-            & "<meta content=""width=device-width, initial-scale=1,"
-            & " minimum-scale=1, user-scalable=no"" name=""viewport"">"
-            & "<link rel=""stylesheet"" href=""/static/semantic-ui/"
-            & "semantic.journal.min.css"">" & ASCII.LF
-            & "<style>:root{color-scheme:light dark}"
-            & "body.xeno-oauth{min-height:100vh;margin:0;display:flex;"
-            & "align-items:center;justify-content:center;background:#f7f7f8;"
-            & "padding:1.25rem}"
-            & ".xeno-oauth-box{width:min(100%,28rem)}"
-            & ".xeno-oauth-title{text-align:center;margin-bottom:1.5rem}"
-            & ".xeno-oauth-form{background:#fff;border:1px solid"
-            & " rgba(34,36,38,.15);border-radius:6px;padding:1.5rem;"
-            & "box-shadow:0 1px 2px rgba(0,0,0,.04)}"
-            & ".xeno-oauth-form label{color:#222!important}"
-            & ".xeno-oauth-form input[type=text]"
-            & "{background:#fff!important;color:#111!important;"
-            & "caret-color:#111!important;border-color:#c7c9d1!important}"
-            & ".xeno-oauth-uri{word-break:break-all;color:#555;"
-            & "font-size:.9rem}"
-            & ".xeno-oauth-submit{min-height:3.25rem;font-size:1.15rem"
-            & "!important}"
-            & "@media(max-width:480px){body.xeno-oauth{align-items:"
-            & "flex-start;padding:1rem;padding-top:12vh}"
-            & ".xeno-oauth-form{padding:1rem}"
-            & ".xeno-oauth-submit{width:100%}}"
-            & "@media(prefers-color-scheme:dark){body.xeno-oauth{"
-            & "background:#181a1f}.xeno-oauth-uri{color:#a5a8ad}}"
-            & "</style>" & ASCII.LF
-            & "</head>" & ASCII.LF
+            Visitor_Page_Head (Host, "authorize interaction")
             & "<body class=""xeno-oauth""><main class=""xeno-oauth-box"">"
             & "<h1 class=""ui header xeno-oauth-title"">"
             & Host
@@ -1044,6 +1049,64 @@ package body Stabbypossum_UI is
             & "</form></main></body></html>" & ASCII.LF);
       end;
    end Authorize_Interaction_Page;
+
+   function Share_Page
+     (Request : Stabbypossum_HTTP_Request.Data;
+      Config  : Stabbypossum_Server_Config.Server_Config)
+      return Stabbypossum_HTTP_Response.Data
+   is
+      Text  : constant String := Stabbypossum_HTTP_Request.Parameter (Request, "text");
+      Login : constant String := Stabbypossum_HTTP_Request.Parameter (Request, "login");
+      Host  : constant String := HTML_String (To_String (Config.Host));
+      Proto : constant String := To_String (Config.Protocol);
+      User  : Stabbypossum_Storage.User;
+   begin
+      --  The second step: the visitor said who they are, and their Home
+      --  opens with the text in the box.  Nothing is posted here; they
+      --  post it there, signed in, or not at all.
+      if Login /= "" then
+         if not Stabbypossum_Storage.Open_User (Config, Login, User) then
+            return Stabbypossum_HTTP_Response.Acknowledge
+              (Stabbypossum_HTTP_Messages.S400, "bad request" & ASCII.LF,
+               "text/plain");
+         end if;
+         declare
+            Target : constant String :=
+              To_String (Config.Baseurl) & "/"
+              & Stabbypossum_Escaping_Helpers.URL_Query_Encode (Login)
+              & "/admin?share="
+              & Stabbypossum_Escaping_Helpers.URL_Query_Encode (Text);
+            Result : Stabbypossum_HTTP_Response.Data :=
+              Stabbypossum_HTTP_Response.Acknowledge
+                (Stabbypossum_HTTP_Messages.S303, Target,
+                 "text/html; charset=utf-8");
+         begin
+            Stabbypossum_HTTP_Response.Set_Location (Result, Target);
+            return Result;
+         end;
+      end if;
+
+      return Stabbypossum_HTTP_Response.Build
+        ("text/html; charset=utf-8",
+         Visitor_Page_Head (Host, "share")
+         & "<body class=""xeno-oauth""><main class=""xeno-oauth-box"">"
+         & "<h1 class=""ui header xeno-oauth-title"">"
+         & Host & " share</h1>" & ASCII.LF
+         & "<form method=""get"" class=""ui form xeno-oauth-form"""
+         & " accept-charset=""UTF-8"" action="""
+         & Proto & "://" & Host & "/share"">" & ASCII.LF
+         & "<p class=""xeno-oauth-uri"">" & HTML_String (Text) & "</p>"
+         & ASCII.LF
+         & "<input type=""hidden"" name=""text"" value="""
+         & HTML_String (Text) & """>" & ASCII.LF
+         & "<div class=""field""><label>Login</label>"
+         & "<input type=""text"" name=""login"""
+         & " autocapitalize=""none"" autocorrect=""off"""
+         & " spellcheck=""false"" required=""required""></div>" & ASCII.LF
+         & "<button class=""ui primary fluid button xeno-oauth-submit"""
+         & " type=""submit"">OK</button>" & ASCII.LF
+         & "</form></main></body></html>" & ASCII.LF);
+   end Share_Page;
 
    function Auth_Interaction_Bridge
      (Request : Stabbypossum_HTTP_Request.Data;
