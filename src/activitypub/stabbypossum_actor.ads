@@ -5,6 +5,11 @@ with Stabbypossum_Server_Config;
 with Stabbypossum_Storage;
 
 package Stabbypossum_Actor is
+   --  FEP-844e: what an actor's generator says its server implements.
+   --  Only what cannot be told from the objects themselves is listed.
+   RFC9421_Capability : constant String :=
+     "https://datatracker.ietf.org/doc/html/rfc9421";
+
    function Actor_JSON
      (User   : Stabbypossum_Storage.User;
       Config : Stabbypossum_Server_Config.Server_Config;

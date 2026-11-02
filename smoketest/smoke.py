@@ -463,6 +463,17 @@ def activity_intents(xeno: Stabbypossum, token: str) -> None:
     if status != 200 or [item.get("id") for item in found.get("statuses", [])] != [posted["id"]]:
         raise AssertionError(f"search by address: {status} {found!r}")
 
+def declared_capabilities(xeno: Stabbypossum) -> None:
+    """FEP-844e: the actor's generator lists what cannot be told from the
+    objects, RFC 9421 signatures, and the context defines the term."""
+    status, _, data = http_json("GET", xeno.actor, {"Host": xeno.host, "Accept": "application/activity+json"})
+    actor = json.loads(data) if status == 200 else {}
+    hrefs = [item.get("href") for item in actor.get("generator", {}).get("implements", [])]
+    terms = [item for item in actor.get("@context", []) if isinstance(item, dict)]
+    if "https://datatracker.ietf.org/doc/html/rfc9421" not in hrefs \
+            or not any(term.get("implements") == "https://w3id.org/fep/844e#implements" for term in terms):
+        raise AssertionError(f"the actor declares no capabilities: {status} {actor.get('generator')!r} {terms!r}")
+
 def remote_emoji(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """A post from elsewhere with three custom emoji: the three are
     fetched together and each is cached here, in the registry and in the
@@ -3240,6 +3251,9 @@ def main() -> int:
 
             activity_intents(xeno, cookie)
             phase("every FEP-3b86 intent is named for the account and the instance, and only asks")
+
+            declared_capabilities(xeno)
+            phase("the actor's generator declares RFC 9421 signatures (FEP-844e)")
 
             remote_emoji(xeno, stub, cookie)
             phase("the custom emoji of a post are fetched together and each cached here")

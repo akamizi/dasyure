@@ -19,6 +19,8 @@ with Stabbypossum_PEM_Helpers;
 with Stabbypossum_Request_Auth;
 with Stabbypossum_String_Helpers;
 
+with Stabbypossum_Version;
+
 package body Stabbypossum_Actor is
 
    --  A form sends its lines ending in CR LF: the CR is as blank as
@@ -290,6 +292,15 @@ package body Stabbypossum_Actor is
 
       Append (Context, Create ("https://www.w3.org/ns/activitystreams"));
       Append (Context, Create ("https://w3id.org/security/v1"));
+      --  The one term the two documents above lack, defined here so a
+      --  reader has no third document to fetch.
+      declare
+         Terms : Stabbypossum_JSON.Value := Create_Object;
+      begin
+         Stabbypossum_JSON.Set_Field
+           (Terms, "implements", "https://w3id.org/fep/844e#implements");
+         Append (Context, Terms);
+      end;
       Stabbypossum_JSON.Set_Field (Result, "@context", Context);
       Stabbypossum_JSON.Set_Field (Result, "id", Actor);
       Stabbypossum_JSON.Set_Field (Result, "type", Actor_Type);
@@ -301,6 +312,25 @@ package body Stabbypossum_Actor is
       Stabbypossum_JSON.Set_Field (Result, "published", Published);
       Stabbypossum_JSON.Set_Field (Result, "summary", Sanitized_Text (To_String (User.Bio)));
       Stabbypossum_JSON.Set_Field (Result, "tag", Tags);
+
+      --  FEP-844e: this server verifies RFC 9421 signatures as well as the
+      --  older draft-cavage ones, so a peer that reads this can sign its
+      --  deliveries here the newer way from the first try.
+      declare
+         Generator : Stabbypossum_JSON.Value := Create_Object;
+         Implements : Stabbypossum_JSON.Value := Create_Array;
+         Signatures : Stabbypossum_JSON.Value := Create_Object;
+      begin
+         Stabbypossum_JSON.Set_Field (Signatures, "href", RFC9421_Capability);
+         Stabbypossum_JSON.Set_Field
+           (Signatures, "name", "RFC-9421: HTTP Message Signatures");
+         Append (Implements, Signatures);
+         Stabbypossum_JSON.Set_Field (Generator, "type", "Application");
+         Stabbypossum_JSON.Set_Field
+           (Generator, "name", Stabbypossum_Version.NodeInfo_Product_Name);
+         Stabbypossum_JSON.Set_Field (Generator, "implements", Implements);
+         Stabbypossum_JSON.Set_Field (Result, "generator", Generator);
+      end;
 
       Icon := Stabbypossum_JSON.With_Field (Icon, "type", Stabbypossum_JSON.Create ("Image"));
       Stabbypossum_JSON.Set_Field (Icon, "mediaType", Media_Type_By_Ext (Avatar));
