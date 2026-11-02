@@ -474,6 +474,29 @@ def declared_capabilities(xeno: Stabbypossum) -> None:
             or not any(term.get("implements") == "https://w3id.org/fep/844e#implements" for term in terms):
         raise AssertionError(f"the actor declares no capabilities: {status} {actor.get('generator')!r} {terms!r}")
 
+    # The instance's own Application says the same, and is where FEP-2677
+    # (NodeInfo) and FEP-d556 (WebFinger) say it is.
+    application = f"{xeno.base}/actor"
+    status, _, data = http_json("GET", f"{xeno.base}/.well-known/nodeinfo", {"Host": xeno.host})
+    links = json.loads(data).get("links", []) if status == 200 else []
+    if {"rel": "https://www.w3.org/ns/activitystreams#Application", "href": application} not in links:
+        raise AssertionError(f"NodeInfo does not name the Application: {status} {links!r}")
+    status, _, data = http_json("GET", f"{xeno.base}/.well-known/webfinger?"
+                                + urllib.parse.urlencode({"resource": f"acct:{xeno.host}@{xeno.host}"}),
+                                {"Host": xeno.host})
+    selfs = [link.get("href") for link in json.loads(data).get("links", []) if link.get("rel") == "self"]
+    if status != 200 or selfs != [application]:
+        raise AssertionError(f"the instance WebFinger does not name the Application: {status} {selfs!r}")
+    status, _, data = http_json("GET", application, {"Host": xeno.host, "Accept": "application/activity+json"})
+    app = json.loads(data) if status == 200 else {}
+    if app.get("type") != "Application" or app.get("id") != application \
+            or "https://datatracker.ietf.org/doc/html/rfc9421" not in [i.get("href") for i in app.get("implements", [])] \
+            or app.get("inbox") != f"{xeno.base}/inbox":
+        raise AssertionError(f"the Application is not as declared: {status} {app!r}")
+    status, _, data = http_json("GET", app["outbox"], {"Host": xeno.host, "Accept": "application/activity+json"})
+    if status != 200 or json.loads(data).get("totalItems") != 0:
+        raise AssertionError(f"the Application outbox: {status} {data[:200]!r}")
+
 def remote_emoji(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """A post from elsewhere with three custom emoji: the three are
     fetched together and each is cached here, in the registry and in the

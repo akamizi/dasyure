@@ -1,6 +1,7 @@
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded;
 
+with Stabbypossum_Actor;
 with Stabbypossum_HTTP_Messages;
 
 with Stabbypossum_String_Helpers;
@@ -101,10 +102,19 @@ package body Stabbypossum_Webfinger is
    --  The instance itself, the "@application" of FEP-3b86: a site that
    --  knows only the server's name finds the same intents there.  It has
    --  no actor; the answer carries the links and nothing else.
-   function Application_JRD (Host : String) return String is
+   --  With an Application to name (FEP-d556), it is linked as the
+   --  instance's actor.
+   function Application_JRD (Host, Application : String) return String is
      ("{""subject"":" & JSON_String ("acct:" & Host & "@" & Host) & ","
       & """aliases"":[" & JSON_String ("https://" & Host & "/") & "],"
-      & """links"":[" & Intent_Links (Host) & "]}");
+      & """links"":["
+      & (if Application = "" then ""
+         else "{""rel"":""self"",""type"":""application/activity+json"","
+              & """href"":" & JSON_String (Application) & "},"
+              & "{""rel"":""https://www.w3.org/ns/activitystreams#Service"","
+              & """type"":""application/activity+json"","
+              & """href"":" & JSON_String (Application) & "},")
+      & Intent_Links (Host) & "]}");
 
    function JRD
      (Subject_UID   : String;
@@ -224,7 +234,9 @@ package body Stabbypossum_Webfinger is
            or else Resource = "https://" & Own
            or else Resource = "https://" & Own & "/"
          then
-            Payload := To_Unbounded_String (Application_JRD (Own));
+            Payload := To_Unbounded_String
+              (Application_JRD
+                 (Own, Stabbypossum_Actor.Application_URL (Config)));
             return 200;
          end if;
       end;

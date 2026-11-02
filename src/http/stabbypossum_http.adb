@@ -3,6 +3,7 @@ with Ada.Exceptions;
 with Ada.Real_Time;
 with Ada.Strings.Unbounded;
 
+with Stabbypossum_Actor;
 with Stabbypossum_HTTP_Messages;
 with Stabbypossum_JSON;
 with Stabbypossum_Legacy_Names;
@@ -337,6 +338,9 @@ package body Stabbypossum_HTTP is
 
       function NodeInfo_Discovery return Stabbypossum_HTTP_Response.Data is
          Baseurl : constant String := To_String (Server_Config.Baseurl);
+         --  FEP-2677: where the instance's own Application is.
+         Application : constant String :=
+           Stabbypossum_Actor.Application_URL (Server_Config);
       begin
          return Stabbypossum_HTTP_Response.Build
            ("application/json; charset=utf-8",
@@ -345,6 +349,10 @@ package body Stabbypossum_HTTP is
             & """href"":""" & Baseurl & "/nodeinfo_2_0""},"
             & "{""rel"":""http://nodeinfo.diaspora.software/ns/schema/2.1"","
             & """href"":""" & Baseurl & "/nodeinfo_2_1""}"
+            & (if Application = "" then ""
+               else ",{""rel"":"
+                    & """https://www.w3.org/ns/activitystreams#Application"","
+                    & """href"":""" & Application & """}")
             & "]}");
       end NodeInfo_Discovery;
 
@@ -707,6 +715,16 @@ package body Stabbypossum_HTTP is
       elsif URI = "/authorize_interaction" then
          return Finalize_Response
            (Stabbypossum_UI.Authorize_Interaction_Page (Request, Server_Config));
+      elsif (URI = "/actor" or else URI = "/actor/outbox")
+        and then Stabbypossum_Actor.Application_URL (Server_Config) /= ""
+      then
+         return Finalize_Response
+           (Stabbypossum_HTTP_Response.Build
+              ("application/activity+json",
+               (if URI = "/actor"
+                then Stabbypossum_Actor.Application_JSON (Server_Config)
+                else Stabbypossum_Actor.Application_Outbox_JSON
+                       (Server_Config))));
       elsif URI = "/leave" then
          return Finalize_Response
            (Stabbypossum_UI.Leave_Page (Request, Server_Config));

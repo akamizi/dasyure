@@ -222,6 +222,83 @@ package body Stabbypossum_Actor is
       end;
    end Path_UID;
 
+   --  FEP-844e: only what cannot be told from the objects.  This server
+   --  verifies RFC 9421 signatures as well as the older draft-cavage
+   --  ones, so a peer that reads this can sign its deliveries here the
+   --  newer way from the first try.
+   function Implements_List return Stabbypossum_JSON.Value is
+      Implements : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Array;
+      Signatures : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Object;
+   begin
+      Stabbypossum_JSON.Set_Field (Signatures, "href", RFC9421_Capability);
+      Stabbypossum_JSON.Set_Field
+        (Signatures, "name", "RFC-9421: HTTP Message Signatures");
+      Stabbypossum_JSON.Append (Implements, Signatures);
+      return Implements;
+   end Implements_List;
+
+   function Implements_Term return Stabbypossum_JSON.Value is
+      Terms : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Object;
+   begin
+      Stabbypossum_JSON.Set_Field
+        (Terms, "implements", "https://w3id.org/fep/844e#implements");
+      return Terms;
+   end Implements_Term;
+
+   function Application_URL
+     (Config : Stabbypossum_Server_Config.Server_Config) return String
+   is
+      Holder : Stabbypossum_Storage.User;
+   begin
+      if Stabbypossum_Storage.Open_User (Config, "actor", Holder) then
+         return "";
+      end if;
+      return Ada.Strings.Unbounded.To_String (Config.Baseurl) & "/actor";
+   end Application_URL;
+
+   function Application_JSON
+     (Config : Stabbypossum_Server_Config.Server_Config) return String
+   is
+      URL     : constant String := Application_URL (Config);
+      Base    : constant String :=
+        Ada.Strings.Unbounded.To_String (Config.Baseurl);
+      Result  : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Object;
+      Context : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Array;
+   begin
+      if URL = "" then
+         return "";
+      end if;
+      Stabbypossum_JSON.Append
+        (Context, Stabbypossum_JSON.Create ("https://www.w3.org/ns/activitystreams"));
+      Stabbypossum_JSON.Append (Context, Implements_Term);
+      Stabbypossum_JSON.Set_Field (Result, "@context", Context);
+      Stabbypossum_JSON.Set_Field (Result, "id", URL);
+      Stabbypossum_JSON.Set_Field (Result, "type", "Application");
+      Stabbypossum_JSON.Set_Field
+        (Result, "preferredUsername",
+         Ada.Strings.Unbounded.To_String (Config.Host));
+      Stabbypossum_JSON.Set_Field
+        (Result, "name", Stabbypossum_Version.NodeInfo_Product_Name);
+      Stabbypossum_JSON.Set_Field (Result, "url", Base & "/");
+      Stabbypossum_JSON.Set_Field (Result, "inbox", Base & "/inbox");
+      Stabbypossum_JSON.Set_Field (Result, "outbox", URL & "/outbox");
+      Stabbypossum_JSON.Set_Field (Result, "implements", Implements_List);
+      return Stabbypossum_JSON.Write (Result);
+   end Application_JSON;
+
+   function Application_Outbox_JSON
+     (Config : Stabbypossum_Server_Config.Server_Config) return String
+   is
+      URL : constant String := Application_URL (Config);
+   begin
+      if URL = "" then
+         return "";
+      end if;
+      return "{""@context"":""https://www.w3.org/ns/activitystreams"","
+        & """id"":""" & URL & "/outbox"",""type"":""OrderedCollection"","
+        & """totalItems"":0,""orderedItems"":[]}";
+   end Application_Outbox_JSON;
+
    function Actor_JSON
      (User   : Stabbypossum_Storage.User;
       Config : Stabbypossum_Server_Config.Server_Config;
@@ -294,13 +371,7 @@ package body Stabbypossum_Actor is
       Append (Context, Create ("https://w3id.org/security/v1"));
       --  The one term the two documents above lack, defined here so a
       --  reader has no third document to fetch.
-      declare
-         Terms : Stabbypossum_JSON.Value := Create_Object;
-      begin
-         Stabbypossum_JSON.Set_Field
-           (Terms, "implements", "https://w3id.org/fep/844e#implements");
-         Append (Context, Terms);
-      end;
+      Append (Context, Implements_Term);
       Stabbypossum_JSON.Set_Field (Result, "@context", Context);
       Stabbypossum_JSON.Set_Field (Result, "id", Actor);
       Stabbypossum_JSON.Set_Field (Result, "type", Actor_Type);
@@ -313,22 +384,15 @@ package body Stabbypossum_Actor is
       Stabbypossum_JSON.Set_Field (Result, "summary", Sanitized_Text (To_String (User.Bio)));
       Stabbypossum_JSON.Set_Field (Result, "tag", Tags);
 
-      --  FEP-844e: this server verifies RFC 9421 signatures as well as the
-      --  older draft-cavage ones, so a peer that reads this can sign its
-      --  deliveries here the newer way from the first try.
+      --  FEP-844e: what this server implements, for a peer to read here
+      --  as well as on the instance's own Application.
       declare
          Generator : Stabbypossum_JSON.Value := Create_Object;
-         Implements : Stabbypossum_JSON.Value := Create_Array;
-         Signatures : Stabbypossum_JSON.Value := Create_Object;
       begin
-         Stabbypossum_JSON.Set_Field (Signatures, "href", RFC9421_Capability);
-         Stabbypossum_JSON.Set_Field
-           (Signatures, "name", "RFC-9421: HTTP Message Signatures");
-         Append (Implements, Signatures);
          Stabbypossum_JSON.Set_Field (Generator, "type", "Application");
          Stabbypossum_JSON.Set_Field
            (Generator, "name", Stabbypossum_Version.NodeInfo_Product_Name);
-         Stabbypossum_JSON.Set_Field (Generator, "implements", Implements);
+         Stabbypossum_JSON.Set_Field (Generator, "implements", Implements_List);
          Stabbypossum_JSON.Set_Field (Result, "generator", Generator);
       end;
 
