@@ -464,6 +464,32 @@ def activity_intents(xeno: Stabbypossum, token: str) -> None:
     if status != 200 or [item.get("id") for item in found.get("statuses", [])] != [posted["id"]]:
         raise AssertionError(f"search by address: {status} {found!r}")
 
+def web_client_sign_in(xeno: Stabbypossum) -> None:
+    """What Elk, Phanpy and Pinafore ask before the login page: the app
+    registered from a form or from JSON, redirect_uris also as a list,
+    scopes kept; /api/v2/instance answers as Mastodon 4 does."""
+    headers = {"Host": xeno.host, "Accept": "application/json", "Origin": "https://phanpy.social"}
+    status, answer_headers, data = http_json("GET", f"{xeno.base}/api/v2/instance", headers)
+    instance = json.loads(data) if status == 200 else {}
+    if instance.get("domain") != xeno.host or "vapid" not in instance.get("configuration", {}) \
+            or "registrations" not in instance or "contact" not in instance:
+        raise AssertionError(f"/api/v2/instance: {status} {instance!r}")
+    if {k.lower(): v for k, v in answer_headers.items()}.get("access-control-allow-origin") != "*":
+        raise AssertionError("/api/v2/instance is not readable from another site")
+    form = urllib.parse.urlencode({"client_name": "Phanpy", "redirect_uris": "https://phanpy.social/",
+                                   "scopes": "read write follow push", "website": "https://phanpy.social"})
+    listed = json.dumps({"client_name": "Listed", "redirect_uris": ["https://elk.zone/callback"],
+                         "scopes": "read write follow push"})
+    for content_type, body in (("application/x-www-form-urlencoded", form), ("application/json", listed)):
+        status, _, data = http_json("POST", f"{xeno.base}/api/v1/apps",
+                                    {**headers, "Content-Type": content_type}, body.encode())
+        app = json.loads(data) if status == 200 else {}
+        if not app.get("client_id") or not app.get("client_secret"):
+            raise AssertionError(f"apps from {content_type}: {status} {data[:200]!r}")
+        stored = list((xeno.data / "app").glob(f"{app['client_id']}*.json"))
+        if not stored or '"scope":"read write follow push"' not in stored[0].read_text():
+            raise AssertionError(f"apps from {content_type}: scopes not kept {stored!r}")
+
 def declared_capabilities(xeno: Stabbypossum) -> None:
     """FEP-844e: the actor's generator lists what cannot be told from the
     objects, RFC 9421 signatures, and the context defines the term."""
@@ -3730,6 +3756,9 @@ def main() -> int:
 
             activity_intents(xeno, cookie)
             phase("every FEP-3b86 intent is named for the account and the instance, and only asks")
+
+            web_client_sign_in(xeno)
+            phase("the web clients' sign-in: apps from a form or JSON with scopes, and /api/v2/instance")
 
             declared_capabilities(xeno)
             phase("the actor's generator declares RFC 9421 signatures (FEP-844e)")

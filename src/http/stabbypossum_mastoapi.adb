@@ -7313,6 +7313,73 @@ package body Stabbypossum_MastoAPI is
         & "}";
    end Instance;
 
+   --  The same server as /api/v1/instance, in the shape Mastodon 4 gives
+   --  it: Elk and Phanpy read this one once signed in.
+   function Instance_V2
+     (Config : Stabbypossum_Server_Config.Server_Config) return String
+   is
+      Host  : constant String := To_String (Config.Host);
+      Title : constant String :=
+        (if To_String (Config.Title) /= "" then To_String (Config.Title) else Host);
+      Short : constant String :=
+        (if To_String (Config.Short_Description) /= ""
+         then To_String (Config.Short_Description)
+         else Host);
+      Email : constant String :=
+        (if To_String (Config.Admin_Email) /= ""
+         then To_String (Config.Admin_Email)
+         else "admin@localhost");
+      Contact : constant String :=
+        (if To_String (Config.Admin_Account) /= ""
+         then Local_Account (Config, To_String (Config.Admin_Account))
+         else "");
+   begin
+      return
+        "{""domain"":"
+        & JSON_String (Host)
+        & ",""title"":"
+        & JSON_String (Title)
+        & ",""version"":"
+        & JSON_String
+          ("4.0.0 (compatible; "
+           & Stabbypossum_Version.Product_Name & " "
+           & Stabbypossum_Version.Full_Version
+           & ")")
+        & ",""source_url"":"
+        & JSON_String (Stabbypossum_Version.Repository)
+        & ",""description"":"
+        & JSON_String (Short)
+        & ",""usage"":{""users"":{""active_month"":0}},"
+        & """thumbnail"":{""url"":"
+        & JSON_String
+          (To_String (Config.Baseurl) & "/static/stabbypossum/emblem.png")
+        & "},""languages"":[""en""],"
+        & """configuration"":{"
+        & """urls"":{""streaming"":null},"
+        & """vapid"":{""public_key"":"
+        & JSON_String (To_String (Config.VKey))
+        & "},"
+        & """accounts"":{""max_featured_tags"":0,""max_pinned_statuses"":5},"
+        & """statuses"":{""max_characters"":100000,"
+        & """max_media_attachments"":4,""characters_reserved_per_url"":32},"
+        & """media_attachments"":{""supported_mime_types"":[""image/jpeg"","
+        & """image/png"",""image/gif"",""image/webp"",""video/mp4"","
+        & """video/webm"",""audio/mpeg""],"
+        & """image_size_limit"":16777216,""image_matrix_limit"":33177600,"
+        & """video_size_limit"":103809024,""video_frame_rate_limit"":120,"
+        & """video_matrix_limit"":8294400},"
+        & """polls"":{""max_options"":8,""max_characters_per_option"":50,"
+        & """min_expiration"":300,""max_expiration"":2629746},"
+        & """translation"":{""enabled"":false}},"
+        & """registrations"":{""enabled"":false,""approval_required"":false,"
+        & """message"":null},"
+        & """api_versions"":{""mastodon"":0},"
+        & """contact"":{""email"":"
+        & JSON_String (Email)
+        & (if Contact /= "" then ",""account"":" & Contact else "")
+        & "},""rules"":[]}";
+   end Instance_V2;
+
    function Lookup_Account
      (Request : Stabbypossum_HTTP_Request.Data;
       Config  : Stabbypossum_Server_Config.Server_Config;
@@ -9368,6 +9435,8 @@ package body Stabbypossum_MastoAPI is
               (Config, Query => Stabbypossum_HTTP_Request.Parameter (Request, "q")));
       elsif URI = "/api/v1/instance" then
          return Stabbypossum_HTTP_Response.Build ("application/json", Instance (Config));
+      elsif URI = "/api/v2/instance" then
+         return Stabbypossum_HTTP_Response.Build ("application/json", Instance_V2 (Config));
       elsif URI = "/api/v1/instance/peers" then
          return Stabbypossum_HTTP_Response.Build ("application/json", Peers (Config));
       elsif URI = "/api/v1/instance/extended_description" then
@@ -9730,10 +9799,28 @@ package body Stabbypossum_MastoAPI is
             declare
                Name : constant String :=
                  Post_Parameter (Request, Payload, Data, "client_name");
+               --  Mastodon takes redirect_uris as a list in JSON too; one
+               --  is kept, as from a form.
+               Redirect_List : constant Stabbypossum_JSON.Value :=
+                 (if Stabbypossum_JSON.Kind (Data) = Stabbypossum_JSON.Object_Value
+                  then Stabbypossum_JSON.Field (Data, "redirect_uris")
+                  else Stabbypossum_JSON.Create_Null);
+               Listed_Redirect : constant Boolean :=
+                 Stabbypossum_JSON.Kind (Redirect_List) = Stabbypossum_JSON.Array_Value;
                Redirect_URI : constant String :=
-                 Post_Parameter (Request, Payload, Data, "redirect_uris");
+                 (if Listed_Redirect
+                  then (if Length (Redirect_List) = 1
+                          and then Stabbypossum_JSON.Kind (Element (Redirect_List, 1))
+                            = Stabbypossum_JSON.String_Value
+                        then String'(Stabbypossum_JSON.Get (Element (Redirect_List, 1)))
+                        else "")
+                  else Post_Parameter (Request, Payload, Data, "redirect_uris"));
+               --  Mastodon's name is scopes; scope is what this server read
+               --  before.
                Scope : constant String :=
-                 Post_Parameter (Request, Payload, Data, "scope");
+                 (if Post_Parameter (Request, Payload, Data, "scopes") /= ""
+                  then Post_Parameter (Request, Payload, Data, "scopes")
+                  else Post_Parameter (Request, Payload, Data, "scope"));
                Repeated_Redirect : constant Boolean :=
                  Stabbypossum_HTTP_In_Helpers.Is_Form_Content_Type
                    (Stabbypossum_HTTP_Request.Content_Type (Request))
