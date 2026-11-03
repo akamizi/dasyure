@@ -775,6 +775,12 @@ body.xeno-landing {
   overflow-wrap: anywhere;
 }
 
+.xeno-remote-profile {
+  color: #666;
+  font-size: .6em;
+  vertical-align: middle;
+}
+
 .xeno-acct {
   display: block;
   overflow: hidden;

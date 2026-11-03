@@ -1875,15 +1875,24 @@ function renderStatus(inputStatus, depth = 0) {
     }
     const head = node("div", "xeno-profile-head");
     const identity = node("div");
-    identity.append(
-      emojiNode(
-        "h1",
-        "xeno-account-name",
-        account.display_name || account.username || account.acct,
-        account.emojis
-      ),
-      node("div", "xeno-acct", `@${account.acct}`)
+    const name = emojiNode(
+      "h1",
+      "xeno-account-name",
+      account.display_name || account.username || account.acct,
+      account.emojis
     );
+    // A remote account opens on its own server too.
+    const remoteURL = safeURL(account.url || account.uri);
+    if (remoteURL && new URL(remoteURL).origin !== siteURL.origin) {
+      const remote = node("a", "xeno-remote-profile");
+      remote.href = remoteURL;
+      remote.target = "_blank";
+      remote.rel = "nofollow noopener noreferrer";
+      remote.title = `Open on ${new URL(remoteURL).hostname}`;
+      remote.append(icon("external square alternate"));
+      name.append(" ", remote);
+    }
+    identity.append(name, node("div", "xeno-acct", `@${account.acct}`));
     head.append(accountAvatar(account, true), identity);
     section.append(head);
 
