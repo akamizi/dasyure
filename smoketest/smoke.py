@@ -489,6 +489,15 @@ def web_client_sign_in(xeno: Stabbypossum) -> None:
         stored = list((xeno.data / "app").glob(f"{app['client_id']}*.json"))
         if not stored or '"scope":"read write follow push"' not in stored[0].read_text():
             raise AssertionError(f"apps from {content_type}: scopes not kept {stored!r}")
+        if content_type == "application/x-www-form-urlencoded":
+            # The browser checks form-action on the 303 that follows OK too.
+            query = urllib.parse.urlencode({"client_id": app["client_id"], "redirect_uri": "https://phanpy.social/",
+                                            "response_type": "code", "state": "smoke"})
+            status, page_headers, _ = http_json("GET", f"{xeno.base}/oauth/authorize?{query}",
+                                                {"Host": xeno.host, "Accept": "text/html"})
+            policy = {k.lower(): v for k, v in page_headers.items()}.get("content-security-policy", "")
+            if status != 200 or "form-action 'self' https://phanpy.social;" not in policy:
+                raise AssertionError(f"the login page cannot send the browser back: {status} {policy!r}")
 
 def declared_capabilities(xeno: Stabbypossum) -> None:
     """FEP-844e: the actor's generator lists what cannot be told from the

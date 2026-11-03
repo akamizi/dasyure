@@ -140,6 +140,32 @@ is
           then OAuth_Redirect_Code_Separator'Result = '&'
           else OAuth_Redirect_Code_Separator'Result = '?');
 
+   function Is_Form_Source_Character (Ch : Character) return Boolean is
+     (Ch in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '.' | '-' | '+' | ':' | '/')
+   with Global => null;
+
+   -- The login page posts to this server, which answers with a 303 to the
+   -- app's redirect_uri, and a browser checks CSP form-action on that
+   -- redirect too.  The page's form-action therefore names the scheme and
+   -- authority of the redirect_uri as well: a prefix of it, made only of
+   -- characters that cannot end a CSP source or directive, at most 255,
+   -- "" when it has no "scheme://authority" (the out-of-band urn among
+   -- them).
+   function OAuth_Redirect_Form_Source (Redirect_URI : String) return String
+     with
+       Global => null,
+       Post =>
+         OAuth_Redirect_Form_Source'Result'Length <= 255
+         and then
+           (OAuth_Redirect_Form_Source'Result = ""
+            or else
+              (Stabbypossum_String_Helpers.Starts_With
+                 (Redirect_URI, OAuth_Redirect_Form_Source'Result)
+               and then
+                 (for all Index in OAuth_Redirect_Form_Source'Result'Range =>
+                    Is_Form_Source_Character
+                      (OAuth_Redirect_Form_Source'Result (Index)))));
+
    function OAuth_State_Provided (State : String) return Boolean
      with
        Global => null,

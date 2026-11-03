@@ -36,18 +36,7 @@ package body Stabbypossum_HTTP is
    use type Stabbypossum_JSON.Value_Kind;
 
    Public_Content_Security_Policy : constant String :=
-     "default-src 'none'; "
-     & "script-src 'none'; "
-     & "style-src 'self' 'unsafe-inline'; "
-     & "font-src 'self' data:; "
-     & "img-src 'self' https: data:; "
-     & "media-src 'self' https:; "
-     & "connect-src 'self'; "
-     & "form-action 'self'; "
-     & "base-uri 'self'; "
-     & "frame-src 'none'; "
-     & "frame-ancestors 'none'; "
-     & "object-src 'none'";
+     Stabbypossum_HTTP_Helpers.Public_Content_Security_Policy ("");
 
    Admin_Content_Security_Policy : constant String :=
      "default-src 'none'; "
@@ -499,6 +488,11 @@ package body Stabbypossum_HTTP is
         (Response : Stabbypossum_HTTP_Response.Data) return Stabbypossum_HTTP_Response.Data
       is
          Result : Stabbypossum_HTTP_Response.Data := Response;
+         --  The OAuth login page sets its own, naming the app's
+         --  redirect_uri.
+         Page_Policy : constant String :=
+           Stabbypossum_HTTP_Response.Header
+             (Response, "Content-Security-Policy");
 
          procedure Add_Config_Header
            (Name  : String;
@@ -547,6 +541,8 @@ package body Stabbypossum_HTTP is
             "Content-Security-Policy",
             (if Stabbypossum_HTTP_Helpers.Is_Admin_UI_URI (URI) then
                 Admin_Content_Security_Policy
+             elsif Page_Policy /= "" then
+                Page_Policy
              else
                 Public_Content_Security_Policy));
 

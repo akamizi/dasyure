@@ -283,6 +283,51 @@ is
       return '?';
    end OAuth_Redirect_Code_Separator;
 
+   function OAuth_Redirect_Form_Source (Redirect_URI : String) return String
+   is
+      Colon : Natural := 0;
+      Last  : Natural;
+   begin
+      for Index in Redirect_URI'Range loop
+         if Redirect_URI (Index) = ':' then
+            Colon := Index;
+            exit;
+         end if;
+      end loop;
+
+      if Colon <= Redirect_URI'First
+        or else Redirect_URI'Last - Colon < 3
+        or else Redirect_URI (Colon + 1) /= '/'
+        or else Redirect_URI (Colon + 2) /= '/'
+      then
+         return "";
+      end if;
+
+      Last := Redirect_URI'Last;
+      for Index in Colon + 3 .. Redirect_URI'Last loop
+         if Redirect_URI (Index) in '/' | '?' | '#' then
+            Last := Index - 1;
+            exit;
+         end if;
+      end loop;
+
+      if Last < Colon + 3 or else Last - Redirect_URI'First >= 255 then
+         return "";
+      end if;
+
+      for Index in Redirect_URI'First .. Last loop
+         if not Is_Form_Source_Character (Redirect_URI (Index)) then
+            return "";
+         end if;
+
+         pragma Loop_Invariant
+           (for all Seen in Redirect_URI'First .. Index =>
+              Is_Form_Source_Character (Redirect_URI (Seen)));
+      end loop;
+
+      return Redirect_URI (Redirect_URI'First .. Last);
+   end OAuth_Redirect_Form_Source;
+
    function OAuth_State_Provided (State : String) return Boolean is
    begin
       return Stabbypossum_String_Helpers.Is_Present (State);

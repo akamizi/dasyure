@@ -97,4 +97,29 @@ is
        Global => null,
        Post =>
          (if Is_Admin_UI_URI'Result then URI'Length >= 6);
+
+   --  The policy of every page but the admin ones.  Form_Source is one
+   --  more place forms may be sent to, "" for none: the OAuth login page
+   --  names the app's redirect_uri there, since the browser checks the
+   --  redirect that follows the post too.
+   function Public_Content_Security_Policy
+     (Form_Source : String) return String
+   is
+     ("default-src 'none'; "
+      & "script-src 'none'; "
+      & "style-src 'self' 'unsafe-inline'; "
+      & "font-src 'self' data:; "
+      & "img-src 'self' https: data:; "
+      & "media-src 'self' https:; "
+      & "connect-src 'self'; "
+      & "form-action 'self'"
+      & (if Form_Source = "" then "" else " " & Form_Source)
+      & "; "
+      & "base-uri 'self'; "
+      & "frame-src 'none'; "
+      & "frame-ancestors 'none'; "
+      & "object-src 'none'")
+   with
+     Global => null,
+     Pre    => Form_Source'Length <= 2048;
 end Stabbypossum_HTTP_Helpers;

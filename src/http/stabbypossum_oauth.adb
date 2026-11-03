@@ -8,6 +8,7 @@ with Stabbypossum_HTTP_Messages;
 with Stabbypossum_Auth;
 with Stabbypossum_Escaping_Helpers;
 with Stabbypossum_FS;
+with Stabbypossum_HTTP_Helpers;
 with Stabbypossum_HTTP_In_Boundary;
 with Stabbypossum_JSON_Helpers;
 with Stabbypossum_Log;
@@ -454,6 +455,32 @@ package body Stabbypossum_OAuth is
         & "</p></main></body></html>" & ASCII.LF;
    end OAuth_Login_Page;
 
+   --  The login form posts here and the browser follows the 303 to the
+   --  app's redirect_uri, which CSP form-action checks too: the page names
+   --  it, when Redirect_URI is the one CID registered.
+   function With_Form_Source
+     (Response     : Stabbypossum_HTTP_Response.Data;
+      Config       : Stabbypossum_Server_Config.Server_Config;
+      CID          : String;
+      Redirect_URI : String) return Stabbypossum_HTTP_Response.Data
+   is
+      Result : Stabbypossum_HTTP_Response.Data := Response;
+      App    : Stabbypossum_JSON.Value;
+   begin
+      if App_Get (Config, CID, App)
+        and then Stabbypossum_OAuth_Helpers.Redirect_URI_Matches
+          (String_Field (App, "redirect_uri"), Redirect_URI)
+      then
+         Stabbypossum_HTTP_Response.Update_Header
+           (Result,
+            "Content-Security-Policy",
+            Stabbypossum_HTTP_Helpers.Public_Content_Security_Policy
+              (Stabbypossum_OAuth_Helpers.OAuth_Redirect_Form_Source
+                 (Redirect_URI)));
+      end if;
+      return Result;
+   end With_Form_Source;
+
    function Primed_With_Guard_Cookie
      (Response : Stabbypossum_HTTP_Response.Data;
       Request  : Stabbypossum_HTTP_Request.Data;
@@ -546,16 +573,18 @@ package body Stabbypossum_OAuth is
                  "cid-bytes,redir-bytes,state-bytes,nonce-bytes");
 
             return Primed_With_Guard_Cookie
-              (Stabbypossum_HTTP_Response.Build
-                 ("text/html",
-                  OAuth_Login_Page
-                    (Config,
-                     "",
-                     "oauth/x-snac-login",
-                     Redirect_URI,
-                     Client_ID,
-                     State,
-                     UI_Nonce)),
+              (With_Form_Source
+                 (Stabbypossum_HTTP_Response.Build
+                    ("text/html",
+                     OAuth_Login_Page
+                       (Config,
+                        "",
+                        "oauth/x-snac-login",
+                        Redirect_URI,
+                        Client_ID,
+                        State,
+                        UI_Nonce)),
+                  Config, Client_ID, Redirect_URI),
                Request, Config);
          end;
       elsif URI = "/oauth/x-snac-get-token" then
@@ -652,7 +681,9 @@ package body Stabbypossum_OAuth is
               & "nonce-bytes,passwd-present,redir-present,"
               & "cid-present,nonce-present");
 
-         return Stabbypossum_HTTP_Response.Build ("text/html", Default_Body);
+         return With_Form_Source
+           (Stabbypossum_HTTP_Response.Build ("text/html", Default_Body),
+            Config, CID, Redir);
       end Failure;
    begin
       if not OAuth_Login_Arguments_OK (Login, Password, Redir, CID) then
