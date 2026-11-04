@@ -1296,6 +1296,53 @@ package body Stabbypossum_Local_Delivery is
          Status := Window_IO_Error;
    end Find_Notification;
 
+   procedure Copies_Where
+     (Target   : Delivery_Target;
+      Holds    : not null access function
+        (Projection : Stabbypossum_JSON.Value) return Boolean;
+      Found    : out Stabbypossum_JSON.Value;
+      Complete : out Boolean)
+   is
+      Root : constant String := Maildir_Root (Target);
+      List : constant Stabbypossum_Maildir.Listing :=
+        Stabbypossum_Maildir.Read
+          (Storage_Root (Target), Root, Include_Gone => False);
+   begin
+      Found := Create_Array;
+      Complete := List.Complete;
+      for Item of List.Copies loop
+         declare
+            Present : Boolean;
+            Text    : constant String :=
+              Stabbypossum_Maildir.Content
+                (Storage_Root (Target), Root, Item, Present);
+         begin
+            if Present then
+               declare
+                  Data : constant Value := Read (Text);
+                  One  : Value := Create_Object;
+               begin
+                  if Holds (Object_Field (Data, "projection")) then
+                     Set_Field (One, "entry_key", String_Field (Data, "entry_key"));
+                     Set_Field (One, "entry_id", String_Field (Data, "entry_id"));
+                     Set_Field (One, "object_id", String_Field (Data, "object_id"));
+                     Set_Field
+                       (One, "projection_kind",
+                        String_Field (Data, "projection_kind"));
+                     Append (Found, One);
+                  end if;
+               end;
+            end if;
+         exception
+            when others =>
+               Complete := False;
+         end;
+      end loop;
+   exception
+      when others =>
+         Complete := False;
+   end Copies_Where;
+
    procedure Clear_Notifications
      (Target : Delivery_Target;
       Status : out Notification_Clear_Status)

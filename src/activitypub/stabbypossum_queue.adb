@@ -6,6 +6,8 @@ with Ada.Containers.Indefinite_Hashed_Sets;
 with Ada.Containers.Indefinite_Vectors;
 with Ada.Exceptions;
 with Ada.Strings.Fixed;
+with Stabbypossum_Purge;
+with Stabbypossum_Remote_Policy_Rows;
 with Ada.Strings.Hash;
 with Ada.Strings.Unbounded;
 
@@ -5850,6 +5852,339 @@ package body Stabbypossum_Queue is
       Parent_Job_ID : String;
       Parent_Order_Key : String) return Input_Result
    is separate;
+
+
+
+   package Purge_ID_Vectors is new Ada.Containers.Indefinite_Vectors
+     (Positive, String);
+
+   function Purge_Key return String is
+     (Ada.Strings.Fixed.Trim
+        (Long_Long_Integer'Image
+           (Long_Long_Integer
+              (Stabbypossum_Durable_Spool.V2.Current_Unix_Microseconds)),
+         Ada.Strings.Both)
+      & "-000");
+
+   --  A copy whose post is the target's -- its own, a boost of it, a
+   --  notification about it, a quote of it -- leaves every timeline it is
+   --  in, a delete each, the way a Delete takes a copy out.
+   function Purge_Copies
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      Item   : Stabbypossum_Purge.Target) return Boolean
+   is
+      use Stabbypossum_JSON;
+      use type Stabbypossum_Local_Delivery.Timeline_Kind;
+      All_OK  : Boolean := True;
+      Removed : Natural := 0;
+
+      function Author (Status : Value) return String is
+        (String_Field (Object_Field (Status, "account"), "uri"));
+
+      function Holds (Projection : Value) return Boolean is
+        (Stabbypossum_Purge.Covers (Item, Author (Projection))
+         or else Stabbypossum_Purge.Covers
+           (Item, Author (Object_Field (Projection, "reblog")))
+         or else Stabbypossum_Purge.Covers
+           (Item, Author (Object_Field (Projection, "status")))
+         or else Stabbypossum_Purge.Covers
+           (Item, Author (Object_Field (Object_Field (Projection, "quote"),
+                                        "quoted_status")))
+         or else Stabbypossum_Purge.Covers
+           (Item, Author (Object_Field (Object_Field
+              (Object_Field (Projection, "reblog"), "quote"), "quoted_status"))));
+
+      procedure Sweep
+        (Target   : Stabbypossum_Local_Delivery.Delivery_Target;
+         UID      : String;
+         Timeline : Stabbypossum_Local_Delivery.Timeline_Kind)
+      is
+         Found    : Value;
+         Complete : Boolean;
+      begin
+         Stabbypossum_Local_Delivery.Copies_Where
+           (Target, Holds'Access, Found, Complete);
+         if not Complete then
+            All_OK := False;
+         end if;
+         for Index in 1 .. Length (Found) loop
+            declare
+               One : constant Value := Get (Found, Index);
+            begin
+               if Stabbypossum_Queue_Publisher.Publish_Local_Delivery
+                 (Base            => To_String (Config.Basedir),
+                  UID             => UID,
+                  Parent_Job_ID   =>
+                    "purge-" & GNAT.MD5.Digest (String_Field (One, "entry_id")),
+                  Timeline        => Timeline,
+                  Operation       => Stabbypossum_Local_Delivery.Delete_Operation,
+                  Entry_Key       => String_Field (One, "entry_key"),
+                  Mutation_Key    => Purge_Key,
+                  Entry_ID        => String_Field (One, "entry_id"),
+                  Object_ID       => String_Field (One, "object_id"),
+                  Revision        => "",
+                  Projection_Type =>
+                    (if String_Field (One, "projection_kind") = "notification"
+                     then Stabbypossum_Local_Delivery.Notification_Projection
+                     else Stabbypossum_Local_Delivery.Status_Projection),
+                  Projection      => Create_Object)
+               then
+                  Removed := Removed + 1;
+               else
+                  All_OK := False;
+               end if;
+            end;
+         end loop;
+      end Sweep;
+
+      procedure One_User (UID : String) is
+         User : Stabbypossum_Storage.User;
+      begin
+         if Stabbypossum_Storage.Open_User (Config, UID, User) then
+            for Timeline in Stabbypossum_Local_Delivery.Timeline_Kind loop
+               if Timeline /= Stabbypossum_Local_Delivery.Federated_Timeline then
+                  Sweep (Stabbypossum_Local_Delivery.User_Target (User, Timeline),
+                         UID, Timeline);
+               end if;
+            end loop;
+         end if;
+      end One_User;
+   begin
+      Stabbypossum_Storage.For_Each_Local_User (Config, One_User'Access);
+      Sweep (Stabbypossum_Local_Delivery.Federated_Target (Config), "",
+             Stabbypossum_Local_Delivery.Federated_Timeline);
+      Stabbypossum_Log.Info_XULF
+        (Context => "purge",
+         Event   => "copies-cleared",
+         Reason  => "purge-row",
+         File    => "src/activitypub/stabbypossum_queue.adb",
+         Line    => 1,
+         Extra   =>
+           Stabbypossum_Log.Field ("target", To_String (Item.Name))
+           & Stabbypossum_Log.Field ("copies", Removed)
+           & Stabbypossum_Log.Field ("complete", Boolean'Image (All_OK))
+           & Stabbypossum_Log.Field ("retry", (if All_OK then "false" else "next-run")),
+         Required_Fields => "target,copies,complete,retry");
+      return All_OK;
+   exception
+      when others =>
+         return False;
+   end Purge_Copies;
+
+   --  Each object of the target becomes a tombstone the way a Delete from
+   --  its server makes it, and leaves every timeline the same way; its
+   --  actors go last, since the Delete asks for them.
+   function Purge_Objects
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      Item   : Stabbypossum_Purge.Target) return Boolean
+   is
+      Base    : constant String := To_String (Config.Basedir);
+      Folder  : constant String := Ada.Directories.Compose (Base, "object");
+      Posts   : Purge_ID_Vectors.Vector;
+      Authors : Purge_ID_Vectors.Vector;
+      Actors  : Purge_ID_Vectors.Vector;
+      All_OK  : Boolean := True;
+      Deleted : Natural := 0;
+      Acting  : Stabbypossum_Storage.User;
+      Has_Acting : Boolean := False;
+
+      procedure Name (Simple : String) is
+      begin
+         if Simple'Length <= 5
+           or else Simple (Simple'Last - 4 .. Simple'Last) /= ".json"
+         then
+            return;
+         end if;
+         declare
+            Path : constant String := Ada.Directories.Compose (Folder, Simple);
+            Text : constant String :=
+              Stabbypossum_FS.Read_Raw_File_Under (Base, Path);
+         begin
+            if Ada.Strings.Fixed.Index (Text, Stabbypossum_Purge.Needle (Item)) = 0 then
+               return;
+            end if;
+            declare
+               Object : constant Stabbypossum_JSON.Value :=
+                 Stabbypossum_JSON.Read (Text);
+               ID     : constant String := String_Field (Object, "id");
+               Kind   : constant String := String_Field (Object, "type");
+               Author : constant String := Attributed_To (Object);
+            begin
+               if ID = "" or else Kind = "Tombstone" then
+                  null;
+               elsif Stabbypossum_Purge.Covers (Item, ID)
+                 and then (Author = "" or else Author = ID)
+               then
+                  Actors.Append (ID);
+               elsif Stabbypossum_Purge.Covers (Item, Author) then
+                  Posts.Append (ID);
+                  Authors.Append (Author);
+               end if;
+            end;
+         end;
+      exception
+         when others =>
+            All_OK := False;
+      end Name;
+
+      procedure First_User (UID : String) is
+      begin
+         if not Has_Acting then
+            Has_Acting := Stabbypossum_Storage.Open_User (Config, UID, Acting);
+         end if;
+      end First_User;
+   begin
+      if Item.Instance then
+         Has_Acting := Stabbypossum_Storage.Open_User
+           (Config, To_String (Config.Admin_Account), Acting);
+         if not Has_Acting then
+            Stabbypossum_Storage.For_Each_Local_User (Config, First_User'Access);
+         end if;
+      else
+         Has_Acting := Stabbypossum_Storage.Open_User
+           (Config, To_String (Item.UID), Acting);
+      end if;
+      if not Has_Acting then
+         return False;
+      end if;
+
+      if not Stabbypossum_FS.Scan_Names_Under (Folder, Name'Access) then
+         All_OK := False;
+      end if;
+
+      for Index in Posts.First_Index .. Posts.Last_Index loop
+         declare
+            ID     : constant String := Posts.Element (Index);
+            Author : constant String := Authors.Element (Index);
+            Key    : constant String := Purge_Key;
+            Message : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Object;
+            Stub    : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Object;
+            Result  : Input_Result;
+            Left    : Stabbypossum_JSON.Value;
+         begin
+            --  The Delete asks for the author; one never stored, or
+            --  already gone, stands in until its posts are done.
+            if not Stabbypossum_Storage.Object_Exists (Config, Author) then
+               Stabbypossum_JSON.Set_Field (Stub, "id", Author);
+               Stabbypossum_JSON.Set_Field (Stub, "type", "Person");
+               if Stabbypossum_Storage.Overwrite_Object_Durable
+                 (Config, Author, Stub)
+                 and then not Actors.Contains (Author)
+               then
+                  Actors.Append (Author);
+               end if;
+            end if;
+            Stabbypossum_JSON.Set_Field (Message, "type", "Delete");
+            Stabbypossum_JSON.Set_Field (Message, "id", ID & "#purge");
+            Stabbypossum_JSON.Set_Field (Message, "actor", Author);
+            Stabbypossum_JSON.Set_Field (Message, "object", ID);
+            Result := Process_Input_Message
+              (Config, True, Acting, Stabbypossum_JSON.Create_Object, Message,
+               Verified_Key_ID  => Author,
+               Parent_Job_ID    => "purge-" & GNAT.MD5.Digest (ID),
+               Parent_Order_Key => Key);
+            if Result = Transient_Error then
+               All_OK := False;
+            elsif Stabbypossum_Storage.Get_Object (Config, ID, Left)
+              and then String_Field (Left, "type") /= "Tombstone"
+            then
+               --  The Delete let it be: it goes anyway.
+               if not Stabbypossum_Storage.Delete_Object (Config, ID) then
+                  All_OK := False;
+               end if;
+            end if;
+            Deleted := Deleted + 1;
+         end;
+      end loop;
+
+      for Actor of Actors loop
+         if not Stabbypossum_Storage.Delete_Object (Config, Actor) then
+            All_OK := False;
+         end if;
+      end loop;
+
+      Stabbypossum_Log.Info_XULF
+        (Context => "purge",
+         Event   => "objects-cleared",
+         Reason  => "purge-row",
+         File    => "src/activitypub/stabbypossum_queue.adb",
+         Line    => 1,
+         Extra   =>
+           Stabbypossum_Log.Field ("target", To_String (Item.Name))
+           & Stabbypossum_Log.Field ("posts", Deleted)
+           & Stabbypossum_Log.Field ("actors", Natural (Actors.Length))
+           & Stabbypossum_Log.Field ("complete", Boolean'Image (All_OK))
+           & Stabbypossum_Log.Field ("retry", (if All_OK then "false" else "next-run")),
+         Required_Fields => "target,posts,actors,complete,retry");
+      return All_OK;
+   end Purge_Objects;
+
+   procedure Run_Purges (Config : Stabbypossum_Server_Config.Server_Config) is
+      Pending : constant Stabbypossum_Purge.Target_Vectors.Vector :=
+        Stabbypossum_Purge.Targets (Config, Pending_Only => True);
+   begin
+      for Item of Pending loop
+         declare
+            Row  : Stabbypossum_Remote_Policy_Rows.Row;
+            Done : Boolean := False;
+            Base : constant String :=
+              (if Item.Instance then To_String (Config.Basedir)
+               else Ada.Directories.Compose
+                      (Ada.Directories.Compose
+                         (To_String (Config.Basedir), "user"),
+                       To_String (Item.UID)));
+            Table : constant String :=
+              (if Item.Instance
+               then Stabbypossum_Remote_Policy_Rows.Instance_Table (Base)
+               else Ada.Directories.Compose (Base, "policy"));
+         begin
+            if Purge_Objects (Config, Item)
+              and then Purge_Copies (Config, Item)
+              and then Stabbypossum_Remote_Policy_Rows.Find
+                (Base, Table, To_String (Item.Name), Row)
+              and then Row.Purge
+            then
+               Row.Purged := Stabbypossum_Remote_Policy_Rows.Now_Seconds;
+               Done := Stabbypossum_Remote_Policy_Rows.Save (Base, Table, Row);
+            end if;
+            if Done then
+               Stabbypossum_Log.Info_XULF
+                 (Context => "purge",
+                  Event   => "done",
+                  Reason  => "purge-row",
+                  File    => "src/activitypub/stabbypossum_queue.adb",
+                  Line    => 1,
+                  Extra   =>
+                    Stabbypossum_Log.Field ("target", To_String (Item.Name))
+                    & Stabbypossum_Log.Field
+                        ("instance", Boolean'Image (Item.Instance))
+                    & Stabbypossum_Log.Field ("retry", "false"),
+                  Required_Fields => "target,instance,retry");
+            else
+               Stabbypossum_Log.Error_XULF
+                 (Context => "purge",
+                  Event   => "incomplete",
+                  Reason  => "purge-row",
+                  File    => "src/activitypub/stabbypossum_queue.adb",
+                  Line    => 1,
+                  Extra   =>
+                    Stabbypossum_Log.Field ("target", To_String (Item.Name))
+                    & Stabbypossum_Log.Field ("retry", "next-run"),
+                  Required_Fields => "target,retry");
+            end if;
+         end;
+      end loop;
+   exception
+      when others =>
+         Stabbypossum_Log.Error_XULF
+           (Context => "purge",
+            Event   => "failed",
+            Reason  => "exception",
+            File    => "src/activitypub/stabbypossum_queue.adb",
+            Line    => 1,
+            Extra   => Stabbypossum_Log.Field ("retry", "next-run"),
+            Required_Fields => "retry");
+   end Run_Purges;
 
 
    procedure RSS_Poll_Hashtags

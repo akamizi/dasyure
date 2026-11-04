@@ -165,6 +165,35 @@ instance's rule says.
 The Bayesian score on an instance still holds only where it is harsher
 than the latency.
 
+## Purge
+
+A row can have **Purge** ticked, on an account or on an instance,
+whatever its flag. It is for what should not stay on this server at
+all, found only after it was read.
+
+Within a minute of the row being saved, what the account left here,
+or every account of the instance, is deleted:
+
+- its posts, each the way a Delete from its server would: a tombstone
+  with no text, and out of every reader's Home, groups, notifications
+  and the Federated timeline;
+- every copy in a timeline that shows one of its posts: a boost by
+  somebody followed, a quote, a notification;
+- its actors.
+
+The row then says when: `"purged"`, seconds since 1970, shown on the
+page as "purged" and the date in UTC.
+
+From then on, while the box stays ticked, nothing of it is stored: the
+row counts as a block (a maximum of 0), the spool refuses its
+activities in every partition, whoever's table the row is in, and an
+object of it read by a thread, a parent or a search is not written.
+What the spool refused waits in terminal until that folder's
+retention, at most an hour, which removes it whatever its age.
+
+Cleared and ticked again, the purge runs again. Unticked, the row is
+an ordinary row again; what was deleted stays deleted.
+
 ## Telling the other side
 
 Status: agreed 2026-10-25, not built yet.

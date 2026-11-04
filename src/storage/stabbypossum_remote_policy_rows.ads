@@ -29,6 +29,11 @@ package Stabbypossum_Remote_Policy_Rows is
       Resurrected : Boolean := False;
       Created     : Natural := 0;
       Changed     : Natural := 0;
+      --  Set by hand with the flag: what the target left here is
+      --  deleted and nothing of it is stored again.  Purged is when the
+      --  deletion was done, 0 while it is still to do.
+      Purge       : Boolean := False;
+      Purged      : Natural := 0;
       --  Never stored: the numbers of a flag the administrator added,
       --  read with the row, so a change to the flag reaches the row.
       Has_Flag    : Boolean := False;

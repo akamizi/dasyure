@@ -1,13 +1,16 @@
 with Ada.Calendar;
 with Ada.Directories;
+with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 
 with Stabbypossum_FS;
 with Stabbypossum_Log;
+with Stabbypossum_Purge;
 with Stabbypossum_Spool_Helpers;
 
 package body Stabbypossum_Spool_Retention is
    use type Ada.Calendar.Time;
+   use type Stabbypossum_Spool_Helpers.V2_Spool_State;
 
    function Purge_Folder
      (Config       : Stabbypossum_Server_Config.Server_Config;
@@ -26,6 +29,31 @@ package body Stabbypossum_Spool_Retention is
       Removed  : Natural := 0;
       Retained : Natural := 0;
       Failures : Natural := 0;
+      --  A payload about a row with Purge does not wait for its age.
+      Purged : constant Stabbypossum_Purge.Target_Vectors.Vector :=
+        (if Folder = Stabbypossum_Spool_Helpers.V2_Terminal
+         then Stabbypossum_Purge.Targets (Config, Pending_Only => False)
+         else Stabbypossum_Purge.Target_Vectors.Empty_Vector);
+
+      function Purged_Payload (Path : String) return Boolean is
+      begin
+         if Purged.Is_Empty then
+            return False;
+         end if;
+         declare
+            Text : constant String :=
+              Stabbypossum_FS.Read_Raw_File_Under (Base, Path);
+         begin
+            for Item of Purged loop
+               if Ada.Strings.Fixed.Index
+                 (Text, Stabbypossum_Purge.Needle (Item)) > 0
+               then
+                  return True;
+               end if;
+            end loop;
+         end;
+         return False;
+      end Purged_Payload;
 
       --  One decision per payload, and the only one this folder has:
       --  old enough to go, or stays where it is.
@@ -38,7 +66,7 @@ package body Stabbypossum_Spool_Retention is
               Natural (Duration'Max (0.0, Ada.Calendar.Clock - Modified)
                        / 86_400.0);
          begin
-            if Modified > Cutoff then
+            if Modified > Cutoff and then not Purged_Payload (Path) then
                Retained := Retained + 1;
             elsif Stabbypossum_FS.Durable_Delete_File_Under (Base, Path) then
                Removed := Removed + 1;

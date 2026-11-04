@@ -207,6 +207,17 @@ package Stabbypossum_Local_Delivery is
       Generation  : out Natural;
       Status      : out Window_Status);
 
+   --  The live copies of Target, new and seen, whose projection Holds
+   --  says yes to, as an array of {"entry_key", "entry_id", "object_id",
+   --  "projection_kind"}: what a purge takes out with a delete each.
+   --  Complete is False when the timeline could not be read whole.
+   procedure Copies_Where
+     (Target   : Delivery_Target;
+      Holds    : not null access function
+        (Projection : Stabbypossum_JSON.Value) return Boolean;
+      Found    : out Stabbypossum_JSON.Value;
+      Complete : out Boolean);
+
    --  Clearing renames the notifications from new/ into cur/.
    procedure Clear_Notifications
      (Target : Delivery_Target;

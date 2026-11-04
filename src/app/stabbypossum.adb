@@ -419,6 +419,8 @@ procedure Stabbypossum is
    procedure Run_Queue_Loop
      (Config : Stabbypossum_Server_Config.Server_Config)
    is
+      --  Rows with Purge still to do are looked for every minute.
+      Next_Row_Purge : Ada.Calendar.Time := Ada.Calendar.Clock;
       Next_Purge : Ada.Calendar.Time :=
         Ada.Calendar.Clock + 10.0 * 60.0;
       Next_RSS : Ada.Calendar.Time :=
@@ -745,6 +747,11 @@ procedure Stabbypossum is
                      Extra   =>
                        Stabbypossum_Log.Field ("automatic", Swept_Blocks),
                      Required_Fields => "automatic");
+               end if;
+
+               if Ada.Calendar.Clock >= Next_Row_Purge then
+                  Next_Row_Purge := Ada.Calendar.Clock + 60.0;
+                  Stabbypossum_Queue.Run_Purges (Config);
                end if;
 
                if Ada.Calendar.Clock > Next_Purge then

@@ -81,6 +81,13 @@ package Stabbypossum_Queue is
    procedure Retire_Moved_Accounts
      (Config : Stabbypossum_Server_Config.Server_Config);
 
+   --  A row with Purge that is not purged yet: what its account, or every
+   --  account of its instance, left here is deleted -- posts the way a
+   --  Delete from their server would, every copy in a timeline that shows
+   --  one, its actors -- and the row says when.  The spool's terminal is
+   --  its retention's.  From the maintenance loop, every minute.
+   procedure Run_Purges (Config : Stabbypossum_Server_Config.Server_Config);
+
    function Repair_Following
      (Config : Stabbypossum_Server_Config.Server_Config;
       User   : Stabbypossum_Storage.User) return Boolean;

@@ -1,5 +1,6 @@
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 
+with Stabbypossum_Purge;
 with Stabbypossum_Instance_Policy_Helpers;
 with Stabbypossum_JSON;
 with Stabbypossum_Log;
@@ -265,6 +266,21 @@ package body Stabbypossum_Spool_Validator is
                end;
             end if;
 
+            --  4b. a row with Purge: whatever partition it came to and
+            --  whoever wrote the row, nothing of its author is taken in,
+            --  so what was cleared does not come back.  Terminal's
+            --  retention removes the refused payload at its next pass.
+            if not Rejected
+              and then
+                (Stabbypossum_Purge.Covers (Config, Actor)
+                 or else Stabbypossum_Purge.Covers (Config, Msg_Actor)
+                 or else Stabbypossum_Purge.Covers
+                           (Config, Object_Author))
+            then
+               Reason := To_Unbounded_String ("purged-source");
+               Rejected := True;
+            end if;
+
             Rejected := Rejected
               or else Manual_Nuke or else Auto_Nuke or else Opaque_Reject;
          end if;
@@ -288,7 +304,8 @@ package body Stabbypossum_Spool_Validator is
            and then String_Field (Data, "operation") = "upsert"
            and then (String_Field (Data, "timeline") = "home"
                      or else String_Field (Data, "timeline") = "groups"
-                     or else String_Field (Data, "timeline") = "notifications")
+                     or else String_Field (Data, "timeline") = "notifications"
+                     or else String_Field (Data, "timeline") = "federated")
          then
             declare
                Projection : constant Stabbypossum_JSON.Value :=
@@ -310,10 +327,18 @@ package body Stabbypossum_Spool_Validator is
                            or else String_Field (Projection, "type") = "unfollow");
                UID : constant String := Envelope.UID (Decoded);
                Local : Stabbypossum_Storage.User;
+               Has_Local : constant Boolean :=
+                 UID /= "" and then Stabbypossum_Storage.Open_User (Config, UID, Local);
 
+               --  Purge goes into no timeline, the Federated one and the
+               --  relationship notices included; the rest is one reader's.
                function Unwanted (Who : String) return String is
                begin
                   if Who = "" then
+                     return "";
+                  elsif Stabbypossum_Purge.Covers (Config, Who) then
+                     return "author-purged";
+                  elsif not Has_Local or else Relationship then
                      return "";
                   elsif Stabbypossum_Storage.Is_Blocked (Local, Who) then
                      return "author-blocked";
@@ -327,21 +352,17 @@ package body Stabbypossum_Spool_Validator is
                   return "";
                end Unwanted;
             begin
-               if UID /= "" and then not Relationship
-                 and then Stabbypossum_Storage.Open_User (Config, UID, Local)
-               then
-                  declare
-                     Why : constant String :=
-                       (if Unwanted (Author) /= "" then Unwanted (Author)
-                        elsif Unwanted (Reblogged) /= "" then Unwanted (Reblogged)
-                        else Unwanted (Notified));
-                  begin
-                     if Why /= "" then
-                        Reason := To_Unbounded_String (Why);
-                        Rejected := True;
-                     end if;
-                  end;
-               end if;
+               declare
+                  Why : constant String :=
+                    (if Unwanted (Author) /= "" then Unwanted (Author)
+                     elsif Unwanted (Reblogged) /= "" then Unwanted (Reblogged)
+                     else Unwanted (Notified));
+               begin
+                  if Why /= "" then
+                     Reason := To_Unbounded_String (Why);
+                     Rejected := True;
+                  end if;
+               end;
             exception
                when others =>
                   null;

@@ -2663,6 +2663,14 @@ package body Stabbypossum_UI is
    function Policy_Number (N : Natural) return String is
      (Ada.Strings.Fixed.Trim (Natural'Image (N), Ada.Strings.Both));
 
+   --  When a row was purged, in UTC, from its seconds since 1970.
+   function Policy_Purged_Date (Seconds : Natural) return String is
+     (Ada.Calendar.Formatting.Image
+        (Ada.Calendar."+"
+           (Ada.Calendar.Formatting.Time_Of (1970, 1, 1, 0.0),
+            Duration (Seconds)))
+      & " UTC");
+
    --  Blank, the field asks for a number; otherwise it shows Values.
    --  Form ties the field to a form elsewhere in the row.
    --  A span of time in hours or days, under Name and Name_unit.
@@ -2923,6 +2931,13 @@ package body Stabbypossum_UI is
          & (if Instance then "Report to their admin" else "Tell them")
          & "</label>");
 
+      --  Purge deletes what the target left here and keeps it out.
+      function Purge_Box (Form : String; Checked : Boolean) return String is
+        ("<label class=""xeno-policy-purge""><input type=""checkbox"""
+         & " name=""purge"" value=""1"""
+         & (if Checked then " checked" else "")
+         & Form & "> Purge</label>");
+
       procedure Visit (Item : Rows.Row) is
          Target : constant String := HTML_String (To_String (Item.Target));
          Id     : constant String := "xeno-policy-row-" & Policy_Number (Count);
@@ -2949,9 +2964,15 @@ package body Stabbypossum_UI is
             & (if Item.Resurrected
                then " <span class=""ui tiny basic label"">resurrected</span>"
                else "")
+            & (if not Item.Purge then ""
+               elsif Item.Purged = 0
+               then " <span class=""ui tiny orange basic label"">"
+                 & "purge pending</span>"
+               else " <span class=""ui tiny red basic label"">purged "
+                 & Policy_Purged_Date (Item.Purged) & "</span>")
             & "</td><td>"
             & Policy_Reason_Menu (To_String (Item.Reason), Form, Added)
-            & " " & Notify_Box (Form)
+            & " " & Notify_Box (Form) & " " & Purge_Box (Form, Item.Purge)
             & "</td><td class=""collapsing"">"
             & "<form id=""" & Id & """ method=""post"" action=""" & Action
             & """ class=""xeno-policy-change"">"
@@ -3020,6 +3041,8 @@ package body Stabbypossum_UI is
               & "</div>"
               & "<div class=""field""><label>&nbsp;</label>"
               & Notify_Box ("") & "</div>"
+              & "<div class=""field""><label>&nbsp;</label>"
+              & Purge_Box ("", False) & "</div>"
               & "<div class=""field""><label>&nbsp;</label>"
               & "<button class=""ui primary button"" type=""submit"">"
               & "Add</button></div></div>"
@@ -3257,7 +3280,14 @@ package body Stabbypossum_UI is
             Created     => (if Found then Old.Created else Now),
             Changed     => Now,
             Has_Flag    => False,
-            Flag_Values => Stabbypossum_Remote_Policy.No_Penalty);
+            Flag_Values => Stabbypossum_Remote_Policy.No_Penalty,
+            --  A purge done stays done while the box stays ticked; ticked
+            --  again after it was cleared, it is done again.
+            Purge       => Stabbypossum_HTTP_Parameters.Get (P, "purge") = "1",
+            Purged      => 0);
+         if Item.Purge and then Found and then Old.Purge then
+            Item.Purged := Old.Purged;
+         end if;
          if Found and then not Is_Menu_Reason (Reason)
            and then Chosen = Old.Reason
          then

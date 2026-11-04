@@ -1,4 +1,5 @@
 with Stabbypossum_Legacy_Fields;
+with Stabbypossum_Purge;
 with Ada.Characters.Handling;
 with Ada.Calendar;
 with Ada.Calendar.Formatting;
@@ -3223,7 +3224,30 @@ package body Stabbypossum_Storage is
       Parent   : constant String := In_Reply_To (Object);
       Parent_Path : constant String :=
         (if Parent = "" then "" else Object_Path (Config, Parent));
+      Author   : constant String :=
+        (if String_Field (Object, "attributedTo") /= ""
+         then String_Field (Object, "attributedTo")
+         else String_Field (Object, "actor"));
    begin
+      --  Whatever road brings it -- a thread read again, a parent, a
+      --  search -- a post or an actor under a row with Purge is not
+      --  written, and the caller goes on as if it had been.
+      if Stabbypossum_Purge.Covers (Config, ID)
+        or else Stabbypossum_Purge.Covers (Config, Author)
+      then
+         Stabbypossum_Log.Info_XULF
+           (Context => "storage.object",
+            Event   => "not-stored",
+            Reason  => "purged-source",
+            File    => "src/storage/stabbypossum_storage.adb",
+            Line    => 1,
+            Extra   =>
+              Stabbypossum_Log.Field ("object-id", ID)
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "object-id,retry");
+         return True;
+      end if;
+
       if not Write_JSON_File (Path, Object, Overwrite) then
          return False;
       end if;

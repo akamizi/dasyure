@@ -99,6 +99,10 @@ package body Stabbypossum_Remote_Policy_Rows is
          --  account through unnoticed.
          Rule := Reasons.Weights (Reasons.Antisocial);
       end if;
+      --  Purge keeps the target out whatever the reason says.
+      if Item.Purge then
+         Rule.Maximum := 0;
+      end if;
       return (if Instance then For_Instance (Rule) else Rule);
    end Effective;
 
@@ -113,6 +117,8 @@ package body Stabbypossum_Remote_Policy_Rows is
       Result.Resurrected := Boolean_Field (Item, "resurrected");
       Result.Created := Natural_Field (Item, "created");
       Result.Changed := Natural_Field (Item, "changed");
+      Result.Purge := Boolean_Field (Item, "purge");
+      Result.Purged := Natural_Field (Item, "purged");
       if Has_Field (Item, "maximum") then
          if Parse_Period (String_Field (Item, "period"), Per) then
             Result.Has_Values := True;
@@ -235,6 +241,10 @@ package body Stabbypossum_Remote_Policy_Rows is
       Set_Field (Data, "resurrected", Item.Resurrected);
       Set_Field (Data, "created", Item.Created);
       Set_Field (Data, "changed", Item.Changed);
+      if Item.Purge then
+         Set_Field (Data, "purge", True);
+         Set_Field (Data, "purged", Item.Purged);
+      end if;
       if Item.Has_Values then
          Set_Field (Data, "latency", Item.Values.Latency);
          Set_Field (Data, "maximum", Item.Values.Maximum);
@@ -381,7 +391,9 @@ package body Stabbypossum_Remote_Policy_Rows is
          Created     => Now,
          Changed     => Now,
          Has_Flag    => False,
-         Flag_Values => No_Penalty);
+         Flag_Values => No_Penalty,
+         Purge       => False,
+         Purged      => 0);
       if Find (Base, Table, Target, Old) then
          if not Old.Resurrected
            and then (Is_Block (Old, Instance)
@@ -390,6 +402,8 @@ package body Stabbypossum_Remote_Policy_Rows is
             return True;
          end if;
          Item.Created := Old.Created;
+         Item.Purge := Old.Purge;
+         Item.Purged := Old.Purged;
       end if;
       return Save (Base, Table, Item);
    end Put;

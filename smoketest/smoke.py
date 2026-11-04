@@ -1243,6 +1243,74 @@ def blocked_left_out(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     wait({"federated": False, "thread": False} | ({"others": True} if others else {}), "after the block")
 
 
+def purge_clears_disk(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """A flag with Purge, whatever its reason, clears the disk of its
+    account: the post, a boost of it by somebody followed, every copy in
+    a timeline; and nothing of theirs is stored after, from the inbox or
+    from a search.  What the spool refused waits in terminal for its
+    retention only."""
+    login = base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()
+    ui = {"Host": xeno.host, "Authorization": f"Basic {login}", "Cookie": xeno.guard,
+          "Accept": "text/html", "Content-Type": "application/x-www-form-urlencoded"}
+    stamp = time.time_ns()
+    word = f"zxqpurge{stamp}"
+    stub.add_actor("illicit")
+    actor = stub.actor_id("illicit")
+
+    def holding() -> list[str]:
+        found = subprocess.run(["grep", "-rl", word, str(xeno.data)], text=True, stdout=subprocess.PIPE).stdout
+        return [line.replace(str(xeno.data) + "/", "") for line in found.split()]
+
+    def deliver(name: str, activity: dict, what: str) -> None:
+        code, _ = stub.deliver(name, xeno.inbox, activity)
+        if code not in (200, 202):
+            raise AssertionError(f"{what}: {code}")
+
+    post = stub.note("illicit", f"{word} post", ident=f"purge-post-{stamp}")
+    stub.add_object(post)
+    deliver("illicit", stub.activity("illicit", "Create", post, ident=f"purge-create-{stamp}"), "the post")
+    time.sleep(3)
+    deliver("alice", stub.activity("alice", "Announce", post["id"], ident=f"purge-boost-{stamp}"), "alice's boost")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not any(p.startswith(f"user/{UID}/maildir-v1/home/") for p in holding()):
+        time.sleep(0.5)
+    if not any(p.startswith(f"user/{UID}/maildir-v1/home/") for p in holding()):
+        raise AssertionError(f"the boost never reached Home: {holding()}")
+
+    status, _, page = http_json("POST", f"{xeno.base}/{UID}/admin/settings/remote-users", ui,
+                                urllib.parse.urlencode({"action": "add", "target": actor, "reason": "Trolling",
+                                                        "purge": "1"}).encode())
+    if status != 200 or b'name="purge" value="1" checked' not in page:
+        raise AssertionError(f"a flag with Purge: {status}")
+    row = xeno.data / "user" / UID / "policy" / (hashlib.md5(actor.encode()).hexdigest() + ".json")
+    deadline = time.monotonic() + 150
+    while time.monotonic() < deadline and json.loads(row.read_text()).get("purged", 0) == 0:
+        time.sleep(1)
+    if json.loads(row.read_text()).get("purged", 0) == 0:
+        raise AssertionError(f"the purge never ran: {row.read_text()}")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and holding():
+        time.sleep(0.5)
+    if holding():
+        raise AssertionError(f"the purge left the post on disk: {holding()}")
+    for path in ("/api/v1/timelines/home?limit=40", "/api/v1/timelines/public?limit=40"):
+        _, answer = xeno.api("GET", path, token)
+        if word in json.dumps(answer):
+            raise AssertionError(f"{path} still shows the purged post")
+
+    later = stub.note("illicit", f"{word} later", ident=f"purge-later-{stamp}")
+    stub.add_object(later)
+    deliver("illicit", stub.activity("illicit", "Create", later, ident=f"purge-later-create-{stamp}"), "a later post")
+    searched = stub.note("illicit", f"{word} searched", ident=f"purge-searched-{stamp}")
+    stub.add_object(searched)
+    xeno.api("GET", "/api/v2/search?" + urllib.parse.urlencode(
+        {"q": searched["id"], "type": "statuses", "resolve": "true"}), token)
+    time.sleep(8)
+    left = [p for p in holding() if "/terminal/" not in p]
+    if left:
+        raise AssertionError(f"a post after Purge was stored: {left}")
+
+
 def delete_answered(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """A post that was answered, from elsewhere and from here, or liked, is
     deleted like any other: 200, then 404 to whoever asks for it."""
@@ -3810,6 +3878,9 @@ def main() -> int:
 
             blocked_left_out(xeno, stub, cookie)
             phase("whom the user blocked is left out of the federated timeline and of a thread, for the user only")
+
+            purge_clears_disk(xeno, stub, cookie)
+            phase("a flag with Purge clears the disk of an account and keeps it off")
 
             follow_again(xeno, stub, cookie)
             phase("a follower who follows again gets its Accept again")
