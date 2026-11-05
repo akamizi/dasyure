@@ -1,6 +1,7 @@
 with Ada.Directories;
 
 with Stabbypossum_FS;
+with Stabbypossum_Instance_Health_Helpers;
 with Stabbypossum_Log;
 with Stabbypossum_Remote_Policy_Rows;
 with Stabbypossum_Storage;
@@ -72,7 +73,8 @@ package body Stabbypossum_Purge is
 
    function Targets
      (Config       : Stabbypossum_Server_Config.Server_Config;
-      Pending_Only : Boolean) return Target_Vectors.Vector
+      Pending_Only : Boolean;
+      Admin_Only   : Boolean := False) return Target_Vectors.Vector
    is
       Base   : constant String := To_String (Config.Basedir);
       Result : Target_Vectors.Vector;
@@ -105,7 +107,12 @@ package body Stabbypossum_Purge is
       procedure One (UID : String) is
          User : Stabbypossum_Storage.User;
       begin
-         if Stabbypossum_Storage.Open_User (Config, UID, User) then
+         if Admin_Only
+           and then not Stabbypossum_Instance_Health_Helpers.Is_Instance_Admin
+             (UID, To_String (Config.Admin_Account))
+         then
+            return;
+         elsif Stabbypossum_Storage.Open_User (Config, UID, User) then
             Owner := To_Unbounded_String (UID);
             if not Rows.Scan
               (To_String (User.Basedir),

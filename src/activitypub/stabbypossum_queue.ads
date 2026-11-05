@@ -85,8 +85,12 @@ package Stabbypossum_Queue is
    --  account of its instance, left here is deleted -- posts the way a
    --  Delete from their server would, every copy in a timeline that shows
    --  one, its actors -- and the row says when.  The spool's terminal is
-   --  its retention's.  From the maintenance loop, every minute.
-   procedure Run_Purges (Config : Stabbypossum_Server_Config.Server_Config);
+   --  its retention's.  From the maintenance loop: every minute the rows
+   --  of the instance's table and the admin's, and at midnight, system
+   --  time, every user's as well (Users).
+   procedure Run_Purges
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      Users  : Boolean);
 
    function Repair_Following
      (Config : Stabbypossum_Server_Config.Server_Config;

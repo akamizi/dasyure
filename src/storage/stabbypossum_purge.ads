@@ -25,11 +25,13 @@ package Stabbypossum_Purge is
 
    package Target_Vectors is new Ada.Containers.Vectors (Positive, Target);
 
-   --  The rows with Purge; Pending_Only keeps those not purged yet.  A
-   --  table that cannot be read is logged at ERR and left out.
+   --  The rows with Purge; Pending_Only keeps those not purged yet, and
+   --  Admin_Only those of the instance's table and the admin's.  A table
+   --  that cannot be read is logged at ERR and left out.
    function Targets
      (Config       : Stabbypossum_Server_Config.Server_Config;
-      Pending_Only : Boolean) return Target_Vectors.Vector;
+      Pending_Only : Boolean;
+      Admin_Only   : Boolean := False) return Target_Vectors.Vector;
 
    --  Author is Item's account, or on Item's instance.
    function Covers (Item : Target; Author : String) return Boolean;

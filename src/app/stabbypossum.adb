@@ -419,8 +419,23 @@ procedure Stabbypossum is
    procedure Run_Queue_Loop
      (Config : Stabbypossum_Server_Config.Server_Config)
    is
-      --  Rows with Purge still to do are looked for every minute.
+      --  The next midnight, system time: Ada.Calendar's Split and Time_Of
+      --  are in it.  Tomorrow's date, so a day of 23 or 25 hours is right.
+      function Next_Midnight return Ada.Calendar.Time is
+         Year    : Ada.Calendar.Year_Number;
+         Month   : Ada.Calendar.Month_Number;
+         Day     : Ada.Calendar.Day_Number;
+         Seconds : Ada.Calendar.Day_Duration;
+      begin
+         Ada.Calendar.Split
+           (Ada.Calendar.Clock + 86_400.0, Year, Month, Day, Seconds);
+         return Ada.Calendar.Time_Of (Year, Month, Day, 0.0);
+      end Next_Midnight;
+
+      --  Rows with Purge still to do are looked for every minute in the
+      --  instance's table and the admin's, every user's at midnight.
       Next_Row_Purge : Ada.Calendar.Time := Ada.Calendar.Clock;
+      Next_User_Purge : Ada.Calendar.Time := Next_Midnight;
       Next_Purge : Ada.Calendar.Time :=
         Ada.Calendar.Clock + 10.0 * 60.0;
       Next_RSS : Ada.Calendar.Time :=
@@ -751,7 +766,11 @@ procedure Stabbypossum is
 
                if Ada.Calendar.Clock >= Next_Row_Purge then
                   Next_Row_Purge := Ada.Calendar.Clock + 60.0;
-                  Stabbypossum_Queue.Run_Purges (Config);
+                  Stabbypossum_Queue.Run_Purges
+                    (Config, Users => Ada.Calendar.Clock >= Next_User_Purge);
+                  if Ada.Calendar.Clock >= Next_User_Purge then
+                     Next_User_Purge := Next_Midnight;
+                  end if;
                end if;
 
                if Ada.Calendar.Clock > Next_Purge then

@@ -171,8 +171,11 @@ A row can have **Purge** ticked, on an account or on an instance,
 whatever its flag. It is for what should not stay on this server at
 all, found only after it was read.
 
-Within a minute of the row being saved, what the account left here,
-or every account of the instance, is deleted:
+A row of the instance's table or of the admin's is purged within a
+minute of being saved; a row of any other user's waits until midnight,
+the server's system time, when every such row still pending is purged
+together, since a purge reads every object stored here. What the
+account left here, or every account of the instance, is deleted:
 
 - its posts, each the way a Delete from its server would: a tombstone
   with no text, and out of every reader's Home, groups, notifications

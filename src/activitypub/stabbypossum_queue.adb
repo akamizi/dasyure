@@ -6119,9 +6119,13 @@ package body Stabbypossum_Queue is
       return All_OK;
    end Purge_Objects;
 
-   procedure Run_Purges (Config : Stabbypossum_Server_Config.Server_Config) is
+   procedure Run_Purges
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      Users  : Boolean)
+   is
       Pending : constant Stabbypossum_Purge.Target_Vectors.Vector :=
-        Stabbypossum_Purge.Targets (Config, Pending_Only => True);
+        Stabbypossum_Purge.Targets
+          (Config, Pending_Only => True, Admin_Only => not Users);
    begin
       for Item of Pending loop
          declare
