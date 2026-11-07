@@ -166,12 +166,16 @@ package body Stabbypossum_S2S_HTTP is
             raise Constraint_Error with "EVP_DigestSign final failed";
          end if;
 
+         --  Each pointer is nulled once freed: the handler below frees
+         --  what is still set, and Encode can raise.
          EVP_MD_CTX_Free (Ctx);
+         Ctx := System.Null_Address;
          EVP_PKEY_Free (PKey);
+         PKey := System.Null_Address;
          declare
             Ignored : constant C.int := BIO_Free (Bio);
          begin
-            null;
+            Bio := System.Null_Address;
          end;
 
          return Stabbypossum_Base64.Encode

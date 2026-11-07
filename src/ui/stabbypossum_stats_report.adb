@@ -280,6 +280,23 @@ package body Stabbypossum_Stats_Report is
    type Rows is array (Positive range <>) of Row;
    type Names is array (Positive range <>) of access constant String;
 
+   --  Built once, as the arrays above: a `new` inside the call would
+   --  allocate a fresh copy at every render and never free it.
+   Inbound_Labels : constant Names :=
+     [new String'("accepted"), new String'("rejected")];
+   Inbound_Colors : constant Names :=
+     [new String'("#2185d0"), new String'("#db2828")];
+   Outbound_Labels : constant Names :=
+     [new String'("delivered"), new String'("failed"),
+      new String'("broadcast declined")];
+   Outbound_Colors : constant Names :=
+     [new String'("#21ba45"), new String'("#db2828"),
+      new String'("#a0a0a0")];
+   Problem_Labels : constant Names :=
+     [new String'("errors"), new String'("warnings")];
+   Problem_Colors : constant Names :=
+     [new String'("#db2828"), new String'("#f2711c")];
+
    --  Stacked bars, one per hour, oldest on the left; the hour of day
    --  under every sixth.
    function Chart
@@ -600,18 +617,11 @@ package body Stabbypossum_Stats_Report is
 
       Append
         (Result,
-         Chart ("Inbound", [new String'("accepted"), new String'("rejected")],
-                [new String'("#2185d0"), new String'("#db2828")],
+         Chart ("Inbound", Inbound_Labels, Inbound_Colors,
                 [Accepted, Rejected], Stamps)
-         & Chart ("Outbound",
-                  [new String'("delivered"), new String'("failed"),
-                   new String'("broadcast declined")],
-                  [new String'("#21ba45"), new String'("#db2828"),
-                   new String'("#a0a0a0")],
+         & Chart ("Outbound", Outbound_Labels, Outbound_Colors,
                   [Delivered, Failed, Declined], Stamps)
-         & Chart ("Errors and warnings",
-                  [new String'("errors"), new String'("warnings")],
-                  [new String'("#db2828"), new String'("#f2711c")],
+         & Chart ("Errors and warnings", Problem_Labels, Problem_Colors,
                   [Errors, Warnings], Stamps));
 
       declare

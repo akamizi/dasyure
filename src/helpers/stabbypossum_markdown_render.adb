@@ -125,7 +125,8 @@ package body Stabbypossum_Markdown_Render is
       Source : constant String := Blocks_Closed (Markdown);
       Text   : Interfaces.C.Strings.chars_ptr :=
         Interfaces.C.Strings.New_String (Source);
-      Result : Interfaces.C.Strings.chars_ptr;
+      Result : Interfaces.C.Strings.chars_ptr :=
+        Interfaces.C.Strings.Null_Ptr;
    begin
       if Markdown'Length = 0 then
          Interfaces.C.Strings.Free (Text);
@@ -146,12 +147,18 @@ package body Stabbypossum_Markdown_Render is
          HTML : constant String := Interfaces.C.Strings.Value (Result);
       begin
          C_Free (Result);
+         Result := Interfaces.C.Strings.Null_Ptr;
          return HTML;
       end;
    exception
       when others =>
          if Text /= Interfaces.C.Strings.Null_Ptr then
             Interfaces.C.Strings.Free (Text);
+         end if;
+         --  Copying the rendered page can fail, and cmark's buffer is
+         --  still ours then.
+         if Result /= Interfaces.C.Strings.Null_Ptr then
+            C_Free (Result);
          end if;
 
          return "<pre>" & HTML_Escape (Markdown) & "</pre>";

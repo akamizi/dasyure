@@ -64,10 +64,18 @@ package body Native_XML_SAX is
       Name : String) return String
    is
       C_Name : CS.chars_ptr := CS.New_String (Name);
-      Result : constant String := To_String (Xeno_Attr_Value (Atts, C_Name));
    begin
-      CS.Free (C_Name);
-      return Result;
+      declare
+         Result : constant String :=
+           To_String (Xeno_Attr_Value (Atts, C_Name));
+      begin
+         CS.Free (C_Name);
+         return Result;
+      end;
+   exception
+      when others =>
+         CS.Free (C_Name);
+         raise;
    end Attribute_Value;
 
    function Attributes_Total_Bytes (Atts : System.Address) return Natural is

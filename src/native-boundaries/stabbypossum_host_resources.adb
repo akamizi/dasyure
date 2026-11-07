@@ -1,10 +1,23 @@
+with Ada.Exceptions;
 with Ada.Strings.Fixed;
+with Ada.Strings.Maps;
 with Ada.Text_IO;
 with Interfaces.C;
 with Interfaces.C.Strings;
+with Stabbypossum_Log;
 
 package body Stabbypossum_Host_Resources is
    use type Interfaces.C.int;
+   use type Interfaces.C.Strings.chars_ptr;
+
+   --  The Stats page shows unknown or 0 for these; the reason is here.
+   procedure Unknown (Event, Reason, Site, Extra : String) is
+   begin
+      Stabbypossum_Log.Error_XULF
+        (Context => "host-resources", Event => Event, Reason => Reason,
+         File => "src/native-boundaries/stabbypossum_host_resources.adb",
+         Line => 1, Site => Site, Extra => Extra);
+   end Unknown;
 
    function C_Disk_Space
      (Path        : Interfaces.C.Strings.chars_ptr;
@@ -18,22 +31,36 @@ package body Stabbypossum_Host_Resources is
         Interfaces.C.Strings.New_String (Path);
       Free   : aliased Interfaces.C.unsigned_long_long := 0;
       Total  : aliased Interfaces.C.unsigned_long_long := 0;
-      Code   : constant Interfaces.C.int :=
-        C_Disk_Space (C_Path, Free'Access, Total'Access);
+      Code   : Interfaces.C.int;
    begin
+      Code := C_Disk_Space (C_Path, Free'Access, Total'Access);
       Interfaces.C.Strings.Free (C_Path);
       if Code /= 0 then
+         Unknown ("disk-unknown", "statvfs-failed",
+                  "xulf-e91b7cb1-1ac6-4c30-b5a2-7e4b50b95e0a",
+                  Stabbypossum_Log.Field ("path", Path)
+                  & Stabbypossum_Log.Field ("code", Integer (Code)));
          return (others => <>);
       end if;
       return (Known       => True,
               Free_Bytes  => Long_Long_Integer (Free),
               Total_Bytes => Long_Long_Integer (Total));
    exception
-      when others =>
+      when Error : others =>
+         if C_Path /= Interfaces.C.Strings.Null_Ptr then
+            Interfaces.C.Strings.Free (C_Path);
+         end if;
+         Unknown ("disk-unknown", "exception",
+                  "xulf-e91b7cb1-1ac6-4c30-b5a2-7e4b50b95e0a",
+                  Stabbypossum_Log.Field ("path", Path)
+                  & Stabbypossum_Log.Field
+                      ("exception", Ada.Exceptions.Exception_Name (Error)));
          return (others => <>);
    end Disk;
 
    function Resident_Bytes return Long_Long_Integer is
+      Blanks : constant Ada.Strings.Maps.Character_Set :=
+        Ada.Strings.Maps.To_Set (' ' & ASCII.HT);
       File : Ada.Text_IO.File_Type;
    begin
       Ada.Text_IO.Open (File, Ada.Text_IO.In_File, "/proc/self/status");
@@ -41,7 +68,8 @@ package body Stabbypossum_Host_Resources is
          declare
             Line : constant String := Ada.Text_IO.Get_Line (File);
          begin
-            --  "VmRSS:     12345 kB"
+            --  "VmRSS:<TAB>   12345 kB": the kernel puts a tab after the
+            --  colon, which a plain Trim leaves.
             if Line'Length > 6
               and then Line (Line'First .. Line'First + 5) = "VmRSS:"
             then
@@ -49,7 +77,9 @@ package body Stabbypossum_Host_Resources is
                declare
                   Rest : constant String :=
                     Ada.Strings.Fixed.Trim
-                      (Line (Line'First + 6 .. Line'Last), Ada.Strings.Both);
+                      (Line (Line'First + 6 .. Line'Last),
+                       Left  => Blanks,
+                       Right => Blanks);
                   Space : constant Natural :=
                     Ada.Strings.Fixed.Index (Rest, " ");
                begin
@@ -61,12 +91,18 @@ package body Stabbypossum_Host_Resources is
          end;
       end loop;
       Ada.Text_IO.Close (File);
+      Unknown ("memory-unknown", "no-vmrss-line",
+               "xulf-06739114-9010-45a2-93ec-06ea6be4fa7f", "");
       return 0;
    exception
-      when others =>
+      when Error : others =>
          if Ada.Text_IO.Is_Open (File) then
             Ada.Text_IO.Close (File);
          end if;
+         Unknown ("memory-unknown", "proc-status-unreadable",
+                  "xulf-1d8f465f-b632-4eed-a5a5-6fb2c99195f9",
+                  Stabbypossum_Log.Field
+                    ("exception", Ada.Exceptions.Exception_Name (Error)));
          return 0;
    end Resident_Bytes;
 

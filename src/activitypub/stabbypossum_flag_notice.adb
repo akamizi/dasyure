@@ -1,6 +1,8 @@
 with Ada.Calendar;
+with Ada.Containers.Vectors;
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with Ada.Unchecked_Deallocation;
 
 with Stabbypossum_Actor;
 with Stabbypossum_Escaping_Helpers;
@@ -502,6 +504,16 @@ package body Stabbypossum_Flag_Notice is
    end Job;
 
    type Job_Access is access Job;
+   procedure Free is new Ada.Unchecked_Deallocation (Job, Job_Access);
+   package Job_Lists is new Ada.Containers.Vectors (Positive, Job_Access);
+
+   --  A task made by `new` is not reclaimed when it ends: the ended
+   --  ones are freed when the next one is kept.
+   protected Jobs is
+      procedure Keep (One : Job_Access);
+   private
+      Running : Job_Lists.Vector;
+   end Jobs;
 
    --  An instance nobody can be told about does not speak ActivityPub as
    --  it should: its row becomes the block that says so.
@@ -584,6 +596,26 @@ package body Stabbypossum_Flag_Notice is
          Log ("job-failed", "exception", To_String (My_Target), Error => True);
    end Job;
 
+   protected body Jobs is
+      procedure Keep (One : Job_Access) is
+         Index : Positive := 1;
+      begin
+         while Index <= Running.Last_Index loop
+            declare
+               Gone : Job_Access := Running.Element (Index);
+            begin
+               if Gone'Terminated then
+                  Free (Gone);
+                  Running.Delete (Index);
+               else
+                  Index := Index + 1;
+               end if;
+            end;
+         end loop;
+         Running.Append (One);
+      end Keep;
+   end Jobs;
+
    procedure Tell_Account_Later
      (Config : Stabbypossum_Server_Config.Server_Config;
       User   : Stabbypossum_Storage.User;
@@ -594,6 +626,7 @@ package body Stabbypossum_Flag_Notice is
       One : constant Job_Access := new Job;
    begin
       One.Start (Account_Job, Config, User, Actor, "", Flag, Rule);
+      Jobs.Keep (One);
    end Tell_Account_Later;
 
    procedure Report_Instance_Later
@@ -607,6 +640,7 @@ package body Stabbypossum_Flag_Notice is
       One    : constant Job_Access := new Job;
    begin
       One.Start (Instance_Job, Config, Nobody, Address, Host, Flag, Rule);
+      Jobs.Keep (One);
    end Report_Instance_Later;
 
 end Stabbypossum_Flag_Notice;

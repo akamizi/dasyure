@@ -288,6 +288,16 @@ package body Stabbypossum_Storage is
       Secret_Name : C_Strings.chars_ptr := C_Strings.New_String (Secret_Path);
       Public_Name : C_Strings.chars_ptr := C_Strings.New_String (Public_Path);
       Write_Mode : C_Strings.chars_ptr := C_Strings.New_String ("w");
+
+      procedure Remove (Path : String) is
+      begin
+         if Ada.Directories.Exists (Path) then
+            Stabbypossum_FS.Delete_File (Path);
+         end if;
+      exception
+         when others =>
+            null;
+      end Remove;
    begin
       Ctx := EVP_PKEY_CTX_New_Id (EVP_PKEY_RSA, System.Null_Address);
 
@@ -378,6 +388,9 @@ package body Stabbypossum_Storage is
          C_Strings.Free (Secret_Name);
          C_Strings.Free (Public_Name);
          C_Strings.Free (Write_Mode);
+         --  The secret half must not stay behind on disk.
+         Remove (Secret_Path);
+         Remove (Public_Path);
          raise;
    end Generate_RSA_Keypair;
 
