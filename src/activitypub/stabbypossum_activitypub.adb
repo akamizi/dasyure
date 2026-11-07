@@ -7,6 +7,9 @@ with Ada.Strings.Maps.Constants;
 with Ada.Strings.Unbounded;
 with Ada.Streams;
 
+with Stabbypossum_Remote_Policy_Gate;
+with Stabbypossum_Remote_Policy;
+with Stabbypossum_Inbound_Signature_Helpers;
 with Stabbypossum_HTTP_Fields;
 with Stabbypossum_HTTP_Messages;
 with Stabbypossum_HTTP_Parameters;
@@ -1345,7 +1348,7 @@ package body Stabbypossum_ActivityPub is
          & "</body></html>");
    end Interaction_Confirmation_Page;
 
-   function Handle_Get
+   function Answer_Get
      (Request : Stabbypossum_HTTP_Request.Data;
       Config  : Stabbypossum_Server_Config.Server_Config)
       return Stabbypossum_HTTP_Response.Data
@@ -1358,6 +1361,72 @@ package body Stabbypossum_ActivityPub is
       Path : constant String := Stabbypossum_HTTP_Request.URI (Request);
       Viewer_UID : constant String :=
         Stabbypossum_Request_Auth.Existing_Credential_UID (Request, Config);
+
+      package Fetch renames Stabbypossum_Inbound_Signature_Helpers;
+
+      --  Authorized fetch: who signed the GET and whether the account's
+      --  rules let them read it.  The signer is the key's actor: the
+      --  key id without its fragment, or without a trailing /main-key.
+      function Fetch_Verdict (Is_Actor : Boolean) return Fetch.Fetch_Verdict is
+         use type Stabbypossum_Remote_Policy.Message_Count;
+         Secure : constant Boolean :=
+           Stabbypossum_Server_Config.Authorized_Fetch (Config);
+         Local  : constant Boolean :=
+           Stabbypossum_Mental_Health.Is_Authenticated (Viewer_UID);
+         Fields : constant Stabbypossum_HTTP_Fields.List :=
+           Stabbypossum_HTTP_Request.Header (Request);
+         Key_ID : Stabbypossum_Storage.Text;
+         Error  : Stabbypossum_Storage.Text;
+         Result : Fetch.Signature_Verification_Result := Fetch.Signature_Invalid;
+
+         function Owner (Key : String) return String is
+            Hash : constant Natural := Ada.Strings.Fixed.Index (Key, "#");
+            Tail : constant String := "/main-key";
+         begin
+            if Hash > Key'First then
+               return Key (Key'First .. Hash - 1);
+            elsif Key'Length > Tail'Length
+              and then Key (Key'Last - Tail'Length + 1 .. Key'Last) = Tail
+            then
+               return Key (Key'First .. Key'Last - Tail'Length);
+            end if;
+            return Key;
+         end Owner;
+      begin
+         if Secure and then not Local
+           and then (Stabbypossum_HTTP_Fields.Get_Values (Fields, "signature") /= ""
+                     or else Stabbypossum_HTTP_Fields.Get_Values
+                       (Fields, "signature-input") /= "")
+         then
+            Result := Stabbypossum_S2S_HTTP.Verify_Signature
+              (Config,
+               Stabbypossum_HTTP_In_Boundary.ActivityPub_Request_Snapshot
+                 (Request, ""),
+               Key_ID, Error);
+         end if;
+         return Fetch.Authorized_Fetch_Verdict
+           (Secure_Mode    => Secure,
+            Local_Reader   => Local,
+            Is_Actor       => Is_Actor,
+            Signature      => Result,
+            Signer_Blocked =>
+              Result = Fetch.Signature_Verified
+              and then Stabbypossum_Remote_Policy_Gate.Outbound_Rule
+                (Config, To_String (UID), Owner (To_String (Key_ID))).Maximum = 0);
+      end Fetch_Verdict;
+
+      function Refused (Verdict : Fetch.Fetch_Verdict)
+        return Stabbypossum_HTTP_Response.Data is
+        (case Verdict is
+            when Fetch.Refuse_Signer =>
+              Problem (Stabbypossum_HTTP_Messages.S403, "signer not allowed",
+                       "principal-not-authorized"),
+            when Fetch.Try_Later =>
+              Problem (Stabbypossum_HTTP_Messages.S503,
+                       "signature verification temporarily unavailable"),
+            when others =>
+              Problem (Stabbypossum_HTTP_Messages.S401, "signature required",
+                       "principal-not-authorized"));
 
    begin
       if not Split_User_Path (Path, To_String (Config.Prefix), UID, Rest) then
@@ -1657,7 +1726,20 @@ package body Stabbypossum_ActivityPub is
            and then Stabbypossum_HTTP_In_Helpers.Is_Activity_JSON_Accept_Header
              (Accept_Header)
          then
-            return Stabbypossum_Actor.Handle (Request, Config);
+            declare
+               Verdict : constant Fetch.Fetch_Verdict := Fetch_Verdict (True);
+            begin
+               case Verdict is
+                  when Fetch.Serve_Whole =>
+                     return Stabbypossum_Actor.Handle (Request, Config);
+                  when Fetch.Serve_Key_Only =>
+                     return Stabbypossum_HTTP_Response.Build
+                       ("application/activity+json",
+                        Stabbypossum_Actor.Key_Only_JSON (User, Config));
+                  when others =>
+                     return Refused (Verdict);
+               end case;
+            end;
          else
             return No_Index
               (User, Stabbypossum_UI.Public_Page (User, Config, Viewer_UID));
@@ -1689,6 +1771,14 @@ package body Stabbypossum_ActivityPub is
          return Stabbypossum_HTTP_Response.Acknowledge
            (Stabbypossum_HTTP_Messages.S404, "not found" & ASCII.LF, "text/plain");
       end if;
+
+      declare
+         Verdict : constant Fetch.Fetch_Verdict := Fetch_Verdict (False);
+      begin
+         if Verdict not in Fetch.Serve_Whole then
+            return Refused (Verdict);
+         end if;
+      end;
 
       declare
          P     : constant String := To_String (Rest);
@@ -1849,6 +1939,31 @@ package body Stabbypossum_ActivityPub is
       end;
 
       return ActivityPub_Not_Found;
+   end Answer_Get;
+
+   function Handle_Get
+     (Request : Stabbypossum_HTTP_Request.Data;
+      Config  : Stabbypossum_Server_Config.Server_Config)
+      return Stabbypossum_HTTP_Response.Data
+   is
+      Result : Stabbypossum_HTTP_Response.Data := Answer_Get (Request, Config);
+   begin
+      --  Under authorized fetch the same address answers differently to
+      --  a signed and an unsigned GET: a cache must not mix them.
+      if Stabbypossum_Server_Config.Authorized_Fetch (Config) then
+         declare
+            Old : constant String :=
+              Stabbypossum_HTTP_Response.Header (Result, "Vary");
+         begin
+            if Old = "" then
+               Stabbypossum_HTTP_Response.Add_Header (Result, "Vary", "Signature");
+            else
+               Stabbypossum_HTTP_Response.Update_Header
+                 (Result, "Vary", Old & ", Signature");
+            end if;
+         end;
+      end if;
+      return Result;
    end Handle_Get;
 
    --  Where the answer to one delivery spent its time.

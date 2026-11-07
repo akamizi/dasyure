@@ -107,6 +107,9 @@ class PeerStub:
         self.inbox: list[dict] = []       # activities received, with signature verdict
         self.key_cache: dict[str, str] = {}
         self.inbox_status: dict[str, int] = {}  # actor name -> status its inbox answers instead of 202
+        # Paths this peer serves only to a signed GET, 401 otherwise, as a
+        # server in authorized fetch does.
+        self.signed_only: set[str] = set()
         #  What the three instance-policy probes say about us.  "clear"
         #  means this peer is not blocking us; "silence" and "suspend"
         #  are the two measures it can have taken; "opaque" answers
@@ -418,6 +421,8 @@ class PeerStub:
                 parts = urlsplit(self.path)
                 status, content_type, payload = (
                     (stub.busy, "text/plain", "Temporarily unavailable.") if stub.busy
+                    else (401, "text/plain", "Signature required.")
+                    if parts.path in stub.signed_only and not self.headers.get("Signature")
                     else stub._route(parts.path, parse_qs(parts.query)))
                 with stub.lock:
                     stub.served.append({"t": time.time(), "method": "GET", "path": self.path,

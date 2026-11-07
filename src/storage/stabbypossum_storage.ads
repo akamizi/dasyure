@@ -40,6 +40,22 @@ package Stabbypossum_Storage is
       Moved_At  : Long_Long_Integer := 0;
    end record;
 
+   --  The instance's own key pair, the one its Application signs with:
+   --  the secret half in the signing keystore under Instance_Key_ID, the
+   --  public half in user/<Instance_Key_ID>/public.pem.  No account can
+   --  have that name, a UID has no dot, and a folder without user.json
+   --  is no account.
+   Instance_Key_ID : constant String := ".instance";
+
+   --  Makes the pair when either half is missing; True when both are
+   --  there.
+   function Ensure_Instance_Key
+     (Config : Stabbypossum_Server_Config.Server_Config) return Boolean;
+
+   --  The public half, PEM; "" when there is none.
+   function Instance_Public_Key
+     (Config : Stabbypossum_Server_Config.Server_Config) return String;
+
    function Open_User
      (Config : Stabbypossum_Server_Config.Server_Config;
       UID    : String;

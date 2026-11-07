@@ -57,4 +57,39 @@ is
             and then Declared_Key_ID = Requested_Key_ID
             and then Declared_Owner'Length > 0
             and then Actor_ID = Declared_Owner);
+
+   --  Authorized fetch (Mastodon's Secure Mode): what a GET for an
+   --  ActivityPub document gets.  Without the mode, or for a reader
+   --  signed in here, what it always got.  Else only a signer whose
+   --  signature verifies and whom the rules do not block; an actor's
+   --  own document is the one exception, its key only, to anybody,
+   --  since a signature from it is checked against that key.
+   type Fetch_Verdict is
+     (Serve_Whole,      --  the document as it is
+      Serve_Key_Only,   --  an actor reduced to what checks its key
+      Refuse_Unsigned,  --  401
+      Refuse_Signer,    --  403
+      Try_Later);       --  503: the signature could not be checked now
+
+   function Authorized_Fetch_Verdict
+     (Secure_Mode    : Boolean;
+      Local_Reader   : Boolean;
+      Is_Actor       : Boolean;
+      Signature      : Signature_Verification_Result;
+      Signer_Blocked : Boolean) return Fetch_Verdict
+     with
+       Global => null,
+       Post =>
+         Authorized_Fetch_Verdict'Result =
+           (if not Secure_Mode or else Local_Reader then Serve_Whole
+            elsif Signature = Signature_Verified then
+              (if Signer_Blocked then Refuse_Signer else Serve_Whole)
+            elsif Is_Actor then Serve_Key_Only
+            elsif Signature = Signature_Transient then Try_Later
+            else Refuse_Unsigned)
+         and then
+           (if Authorized_Fetch_Verdict'Result = Serve_Whole then
+              not Secure_Mode or else Local_Reader
+              or else (Signature = Signature_Verified
+                       and then not Signer_Blocked));
 end Stabbypossum_Inbound_Signature_Helpers;

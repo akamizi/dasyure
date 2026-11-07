@@ -247,6 +247,17 @@ package body Stabbypossum_Actor is
       return Terms;
    end Implements_Term;
 
+   K_Context  : aliased constant String := "@context";
+   K_ID       : aliased constant String := "id";
+   K_Type     : aliased constant String := "type";
+   K_Username : aliased constant String := "preferredUsername";
+   K_Inbox    : aliased constant String := "inbox";
+   K_Outbox   : aliased constant String := "outbox";
+   K_Key      : aliased constant String := "publicKey";
+   Key_Only_Fields : constant array (1 .. 7) of access constant String :=
+     [K_Context'Access, K_ID'Access, K_Type'Access, K_Username'Access,
+      K_Inbox'Access, K_Outbox'Access, K_Key'Access];
+
    function Application_URL
      (Config : Stabbypossum_Server_Config.Server_Config) return String
    is
@@ -257,6 +268,29 @@ package body Stabbypossum_Actor is
       end if;
       return Ada.Strings.Unbounded.To_String (Config.Baseurl) & "/actor";
    end Application_URL;
+
+   function Application_Signer
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      Signer : out Stabbypossum_Storage.User) return Boolean
+   is
+      use Ada.Strings.Unbounded;
+      URL : constant String := Application_URL (Config);
+      Key : constant String := Stabbypossum_Storage.Instance_Public_Key (Config);
+   begin
+      Signer := (others => <>);
+      if URL = "" or else Key = "" then
+         return False;
+      end if;
+      Signer.UID := To_Unbounded_String (Stabbypossum_Storage.Instance_Key_ID);
+      Signer.Name := Config.Host;
+      Signer.Actor := To_Unbounded_String (URL);
+      Signer.Public_Key_Pem := To_Unbounded_String (Key);
+      Signer.Basedir := To_Unbounded_String
+        (Ada.Directories.Compose
+           (Ada.Directories.Compose (To_String (Config.Basedir), "user"),
+            Stabbypossum_Storage.Instance_Key_ID));
+      return True;
+   end Application_Signer;
 
    function Application_JSON
      (Config : Stabbypossum_Server_Config.Server_Config) return String
@@ -285,6 +319,17 @@ package body Stabbypossum_Actor is
       Stabbypossum_JSON.Set_Field (Result, "inbox", Base & "/inbox");
       Stabbypossum_JSON.Set_Field (Result, "outbox", URL & "/outbox");
       Stabbypossum_JSON.Set_Field (Result, "implements", Implements_List);
+      declare
+         Key : constant String := Stabbypossum_Storage.Instance_Public_Key (Config);
+         Public_Key : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Object;
+      begin
+         if Key /= "" then
+            Stabbypossum_JSON.Set_Field (Public_Key, "id", URL & "#main-key");
+            Stabbypossum_JSON.Set_Field (Public_Key, "owner", URL);
+            Stabbypossum_JSON.Set_Field (Public_Key, "publicKeyPem", Key);
+            Stabbypossum_JSON.Set_Field (Result, "publicKey", Public_Key);
+         end if;
+      end;
       return Stabbypossum_JSON.Write (Result);
    end Application_JSON;
 
@@ -506,6 +551,23 @@ package body Stabbypossum_Actor is
          return "{}";
       end;
    end Actor_JSON;
+
+   function Key_Only_JSON
+     (User   : Stabbypossum_Storage.User;
+      Config : Stabbypossum_Server_Config.Server_Config) return String
+   is
+      Whole  : constant Stabbypossum_JSON.Value :=
+        Stabbypossum_JSON.Read (Actor_JSON (User, Config));
+      Result : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Object;
+   begin
+      for Name of Key_Only_Fields loop
+         if Stabbypossum_JSON.Has_Field (Whole, Name.all) then
+            Stabbypossum_JSON.Set_Field
+              (Result, Name.all, Stabbypossum_JSON.Field (Whole, Name.all));
+         end if;
+      end loop;
+      return Stabbypossum_JSON.Write (Result);
+   end Key_Only_JSON;
 
    function Handle
      (Request : Stabbypossum_HTTP_Request.Data;

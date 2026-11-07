@@ -2897,6 +2897,35 @@ package body Stabbypossum_UI is
       return True;
    end Policy_Limit;
 
+   --  Authorized fetch, Mastodon's Secure Mode: one box, saved on its
+   --  own, for the whole instance.
+   function Authorized_Fetch_Card
+     (User   : Stabbypossum_Storage.User;
+      Config : Stabbypossum_Server_Config.Server_Config) return String
+   is
+      On : constant Boolean := Stabbypossum_Server_Config.Authorized_Fetch (Config);
+   begin
+      return "<h3 class=""ui dividing header"">"
+        & "<i class=""lock icon""></i>"
+        & "<span class=""content"">Authorized fetch</span></h3>"
+        & "<form method=""post"" class=""ui form xeno-authorized-fetch"""
+        & " action=""" & HTML_String (To_String (User.Actor))
+        & "/admin/settings/"
+        & Stabbypossum_UI_Panels.Layout
+            (Stabbypossum_UI_Panels.Remote_Instances).Slug.all & """>"
+        & "<input type=""hidden"" name=""action"" value=""authorized-fetch"">"
+        & "<div class=""inline field""><div class=""ui checkbox"">"
+        & "<input type=""checkbox"" name=""on"" value=""1"" id=""xeno-af"""
+        & (if On then " checked" else "") & ">"
+        & "<label for=""xeno-af"">Only a signed request reads this "
+        & "instance's ActivityPub documents</label></div></div>"
+        & "<p class=""hint"">A server whose instance, or whose account, is "
+        & "blocked here is refused even when it signs. An unsigned request "
+        & "for an account gets its key only; web pages stay public.</p>"
+        & "<button class=""ui primary button"" type=""submit"">Save</button>"
+        & "</form>";
+   end Authorized_Fetch_Card;
+
    function Policy_Page
      (User     : Stabbypossum_Storage.User;
       Config   : Stabbypossum_Server_Config.Server_Config;
@@ -3065,6 +3094,8 @@ package body Stabbypossum_UI is
               & "</div>"
               & (if Instance
                  then "<div class=""xeno-settings-panel"">"
+                   & Authorized_Fetch_Card (User, Config) & "</div>"
+                   & "<div class=""xeno-settings-panel"">"
                    & Dead_Instances_Card & "</div>"
                  else "")
               & "</section></main></div></body></html>");
@@ -3213,6 +3244,31 @@ package body Stabbypossum_UI is
          return Stabbypossum_HTTP_Response.Acknowledge
            (Stabbypossum_HTTP_Messages.S403, "forbidden" & ASCII.LF,
             "text/plain");
+      end if;
+
+      if Instance and then Action = "authorized-fetch" then
+         declare
+            On : constant Boolean :=
+              Stabbypossum_HTTP_Parameters.Get (P, "on") = "1";
+         begin
+            if Stabbypossum_Server_Config.Save_Authorized_Fetch (Config, On) then
+               Stabbypossum_Log.Info_XULF
+                 (Context => "ui.remote-policy",
+                  Event   => "authorized-fetch-changed",
+                  Reason  => "changed-by-hand",
+                  File    => "src/ui/stabbypossum_ui.adb",
+                  Line    => 1,
+                  Extra   =>
+                    Stabbypossum_Log.Field ("uid", To_String (User.UID))
+                    & Stabbypossum_Log.Field ("on", Boolean'Image (On))
+                    & Stabbypossum_Log.Field ("retry", "false"),
+                  Required_Fields => "uid,on,retry");
+               return Back (if On then "Authorized fetch is on."
+                            else "Authorized fetch is off.");
+            end if;
+            Log_Failure ("authorized-fetch-not-saved", "authorized-fetch");
+            return Back ("Could not save authorized fetch.");
+         end;
       end if;
 
       if Action = "remove" then

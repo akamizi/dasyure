@@ -23,6 +23,9 @@ changes. Where the FEP has no kind for a refusal, `type` is
 | an alias host given nothing for its alias | 403 | `#actor-not-authorized` |
 | the sender's share of the spool is full | 429, with `Retry-After` | `#rate-limit-exceeded` |
 | `followers_synchronization` asked unsigned | 401 | `#principal-not-authorized` |
+| authorized fetch: a document asked unsigned, or with a signature that does not verify | 401 | `#principal-not-authorized` |
+| authorized fetch: a signer the account's or the instance's rules block | 403 | `#principal-not-authorized` |
+| authorized fetch: the signature could not be checked now | 503 | `about:blank` |
 | bad signature or digest, bad JSON or content type, too large, unavailable | 400, 401, 413, 415, 421, 422 or 503 | `about:blank` |
 
 What stays as it was:

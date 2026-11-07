@@ -14,6 +14,7 @@ with Interfaces;
 with GNAT.MD5;
 with GNAT.SHA256;
 
+with Stabbypossum_Actor;
 with Stabbypossum_FS;
 with Stabbypossum_Graph_Repair;
 with Stabbypossum_HTTP_Signature_Boundary;
@@ -468,6 +469,16 @@ package body Stabbypossum_Followers_Sync is
       if Digest (To_String (Ours)) = Wanted or else not Has_Signer then
          return;
       end if;
+
+      --  The collections are asked for on nobody's behalf: the
+      --  Application signs when it can.
+      declare
+         Application : Stabbypossum_Storage.User;
+      begin
+         if Stabbypossum_Actor.Application_Signer (Config, Application) then
+            Signer := Application;
+         end if;
+      end;
 
       --  The header has to name the followers of the actor that signed
       --  it.

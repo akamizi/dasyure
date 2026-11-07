@@ -1,3 +1,4 @@
+with Stabbypossum_Actor;
 with Stabbypossum_Legacy_Fields;
 with Stabbypossum_Account_Lists;
 use type Stabbypossum_Account_Lists.Import_Outcome;
@@ -438,10 +439,14 @@ separate (Stabbypossum_Queue)
                        & Stabbypossum_Log.Field ("object-id", Requested_ID)
                        & Stabbypossum_Log.Field ("retry", "false"));
                   return Federated_Rejected;
-               elsif To_String (Config.Admin_Account) = ""
-                 or else not Stabbypossum_Storage.Open_User
-                   (Config, To_String (Config.Admin_Account), Admin)
+               elsif not Stabbypossum_Actor.Application_Signer (Config, Admin)
+                 and then
+                   (To_String (Config.Admin_Account) = ""
+                    or else not Stabbypossum_Storage.Open_User
+                      (Config, To_String (Config.Admin_Account), Admin))
                then
+                  --  Asked on nobody's behalf: the Application signs, the
+                  --  administrator only when it cannot.
                   return Federated_Retry;
                else
                   Status := Stabbypossum_S2S_HTTP.ActivityPub_Request

@@ -2,6 +2,7 @@ with Ada.Calendar;
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 
+with Stabbypossum_Actor;
 with Stabbypossum_Escaping_Helpers;
 with Stabbypossum_JSON; use Stabbypossum_JSON;
 with Stabbypossum_Log;
@@ -421,7 +422,10 @@ package body Stabbypossum_Flag_Notice is
    is
       Signer : Stabbypossum_Storage.User;
    begin
-      if not Stabbypossum_Storage.Open_User (Config, "relay", Signer)
+      --  The instance reports, as Mastodon's does: its Application, else
+      --  the relay account, else the administrator.
+      if not Stabbypossum_Actor.Application_Signer (Config, Signer)
+        and then not Stabbypossum_Storage.Open_User (Config, "relay", Signer)
         and then not Stabbypossum_Storage.Open_User
           (Config, To_String (Config.Admin_Account), Signer)
       then

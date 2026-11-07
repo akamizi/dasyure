@@ -2897,7 +2897,13 @@ package body Stabbypossum_S2S_HTTP is
          return Unsigned_Status;
       end if;
 
-      if Signer_UID /= Null_Unbounded_String then
+      --  The key is asked for on nobody's behalf: the Application signs,
+      --  and an account only when it cannot.
+      Signer_Available :=
+        Stabbypossum_Actor.Application_Signer (Config, Signer)
+        and then Secret_Key (Config, Signer) /= "";
+
+      if not Signer_Available and then Signer_UID /= Null_Unbounded_String then
          Signer_Available :=
            Stabbypossum_Storage.Open_User
              (Config, To_String (Signer_UID), Signer);

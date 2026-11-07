@@ -4533,6 +4533,20 @@ begin
          --  anything is taken in: nothing reads them any more.
          Stabbypossum_Remote_Policy_Convert.Run (Config);
 
+         --  The key /actor signs with.  Without it what the server asks
+         --  on nobody's behalf goes out signed by an account as before,
+         --  and the next start tries again.
+         if not Stabbypossum_Storage.Ensure_Instance_Key (Config) then
+            Stabbypossum_Log.Error_XULF
+              (Context => "app.startup",
+               Event   => "instance-key-missing",
+               Reason  => "keypair-not-created",
+               File    => "src/app/stabbypossum.adb",
+               Line    => 1,
+               Extra   => Stabbypossum_Log.Field ("retry", "next-start"),
+               Required_Fields => "retry");
+         end if;
+
          if Stabbypossum_Instance_Reputation.Rebuild_Needed (Config) then
             declare
                Hosts : constant Natural :=

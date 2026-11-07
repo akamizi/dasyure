@@ -85,6 +85,17 @@ package Stabbypossum_Server_Config is
       About       : String;
       Admin_Email : String) return Boolean;
 
+   --  Authorized fetch (Mastodon's Secure Mode): a GET for this server's
+   --  ActivityPub documents has to be signed.  On while the file
+   --  authorized-fetch is in the base directory, which only the
+   --  administrator's page writes; every request asks, so a change
+   --  holds from the next one.
+   function Authorized_Fetch (Config : Server_Config) return Boolean;
+
+   function Save_Authorized_Fetch
+     (Config : Server_Config;
+      On     : Boolean) return Boolean;
+
    function Save_Mail_Sender
      (Config  : Server_Config;
       Name    : String;

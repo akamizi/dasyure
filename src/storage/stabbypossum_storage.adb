@@ -381,6 +381,63 @@ package body Stabbypossum_Storage is
          raise;
    end Generate_RSA_Keypair;
 
+   function Instance_Key_Folder
+     (Config : Stabbypossum_Server_Config.Server_Config) return String is
+     (Ada.Directories.Compose
+        (Ada.Directories.Compose (To_String (Config.Basedir), "user"),
+         Instance_Key_ID));
+
+   function Instance_Public_Key
+     (Config : Stabbypossum_Server_Config.Server_Config) return String
+   is
+      Path : constant String :=
+        Ada.Directories.Compose (Instance_Key_Folder (Config), "public.pem");
+   begin
+      if not Stabbypossum_FS.Exists (Path) then
+         return "";
+      end if;
+      return Stabbypossum_FS.Read_Text_File_Under
+        (To_String (Config.Basedir), Path);
+   exception
+      when others =>
+         return "";
+   end Instance_Public_Key;
+
+   function Ensure_Instance_Key
+     (Config : Stabbypossum_Server_Config.Server_Config) return Boolean
+   is
+      Base   : constant String := To_String (Config.Basedir);
+      Folder : constant String := Instance_Key_Folder (Config);
+      Had_Wallet : constant Boolean :=
+        Stabbypossum_Signing_Keystore.Wallet_Exists (Config, Instance_Key_ID);
+      Secret, Public : Unbounded_String;
+   begin
+      if Had_Wallet and then Instance_Public_Key (Config) /= "" then
+         return True;
+      elsif not Stabbypossum_Keystore.Ensure_Master_Key (Config)
+        or else not Stabbypossum_FS.Create_Path_Under (Base, Folder)
+      then
+         return False;
+      end if;
+
+      --  A half without the other is a new pair: the public half is
+      --  written last, so a pair is whole once it is there.
+      Generate_RSA_Keypair (Folder, Secret, Public);
+      return Length (Secret) > 0 and then Length (Public) > 0
+        and then
+          (if Had_Wallet
+           then Stabbypossum_Signing_Keystore.Replace_Wallet
+                  (Config, Instance_Key_ID, To_String (Secret))
+           else Stabbypossum_Signing_Keystore.Create_Wallet
+                  (Config, Instance_Key_ID, To_String (Secret)))
+        and then Stabbypossum_FS.Write_Durable_Exact_Storage_File_Under
+          (Base, Ada.Directories.Compose (Folder, "public.pem"),
+           To_String (Public));
+   exception
+      when others =>
+         return False;
+   end Ensure_Instance_Key;
+
    function Hash_New_Password
      (UID      : String;
       Password : String) return String

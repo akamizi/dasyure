@@ -1,6 +1,8 @@
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded;
 
+with Stabbypossum_HTTP_Parameters;
+with Stabbypossum_JSON;
 with Stabbypossum_Actor;
 with Stabbypossum_HTTP_Messages;
 
@@ -182,6 +184,64 @@ package body Stabbypossum_Webfinger is
       return Split_Account (Resource, UID_Out, Host_Out);
    end Resource_User_Host;
 
+   --  RFC 7033 4.3, as FEP-d556 uses it: with one or more rel in the
+   --  query, only the links of those relations; without, all of them.
+   function Only_Rels
+     (Request : Stabbypossum_HTTP_Request.Data;
+      JRD     : String) return String
+   is
+      Params : constant Stabbypossum_HTTP_Parameters.List :=
+        Stabbypossum_HTTP_Request.Parameters (Request);
+      Whole  : Stabbypossum_JSON.Value;
+      Kept   : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Array;
+
+      function Asked (Rel : String) return Boolean is
+         N : Positive := 1;
+      begin
+         loop
+            declare
+               One : constant String :=
+                 Stabbypossum_HTTP_Parameters.Get (Params, "rel", N);
+            begin
+               if One = "" then
+                  return False;
+               elsif One = Rel then
+                  return True;
+               end if;
+            end;
+            N := N + 1;
+         end loop;
+      end Asked;
+   begin
+      if Stabbypossum_HTTP_Parameters.Get (Params, "rel") = "" then
+         return JRD;
+      end if;
+      Whole := Stabbypossum_JSON.Read (JRD);
+      declare
+         Links : constant Stabbypossum_JSON.Value :=
+           Stabbypossum_JSON.Field (Whole, "links");
+      begin
+         for Index in 1 .. Stabbypossum_JSON.Length (Links) loop
+            declare
+               Link : constant Stabbypossum_JSON.Value :=
+                 Stabbypossum_JSON.Element (Links, Index);
+               Rel  : constant String :=
+                 (if Stabbypossum_JSON.Has_Field (Link, "rel")
+                  then Stabbypossum_JSON.Get (Link, "rel") else "");
+            begin
+               if Asked (Rel) then
+                  Stabbypossum_JSON.Append (Kept, Link);
+               end if;
+            end;
+         end loop;
+      end;
+      Stabbypossum_JSON.Set_Field (Whole, "links", Kept);
+      return Stabbypossum_JSON.Write (Whole);
+   exception
+      when others =>
+         return JRD;
+   end Only_Rels;
+
    function Handle
      (Request : Stabbypossum_HTTP_Request.Data;
       Config  : Stabbypossum_Server_Config.Server_Config) return Stabbypossum_HTTP_Response.Data
@@ -195,7 +255,7 @@ package body Stabbypossum_Webfinger is
 
       if Status = 200 then
          return Stabbypossum_HTTP_Response.Build
-           ("application/jrd+json", To_String (Payload));
+           ("application/jrd+json", Only_Rels (Request, To_String (Payload)));
       elsif Status = 400 then
          if Resource = "" then
             return Stabbypossum_HTTP_Response.Acknowledge

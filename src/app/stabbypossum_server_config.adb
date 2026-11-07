@@ -285,6 +285,37 @@ package body Stabbypossum_Server_Config is
 
    --  The mirror of Save_Public_Profile: writes the sender and keeps
    --  the about text and contact address the other writer owns.
+   function Authorized_Fetch_Path (Config : Server_Config) return String is
+     (Ada.Directories.Compose (To_String (Config.Basedir), "authorized-fetch"));
+
+   function Authorized_Fetch (Config : Server_Config) return Boolean is
+   begin
+      return Stabbypossum_FS.Exists (Authorized_Fetch_Path (Config));
+   exception
+      when others =>
+         return False;
+   end Authorized_Fetch;
+
+   function Save_Authorized_Fetch
+     (Config : Server_Config;
+      On     : Boolean) return Boolean
+   is
+      Base : constant String := To_String (Config.Basedir);
+   begin
+      if On = Authorized_Fetch (Config) then
+         return True;
+      elsif On then
+         return Stabbypossum_FS.Write_Durable_Exact_Storage_File_Under
+           (Base, Authorized_Fetch_Path (Config), "on" & ASCII.LF);
+      else
+         return Stabbypossum_FS.Delete_File_Under
+           (Base, Authorized_Fetch_Path (Config));
+      end if;
+   exception
+      when others =>
+         return False;
+   end Save_Authorized_Fetch;
+
    function Save_Mail_Sender
      (Config  : Server_Config;
       Name    : String;

@@ -1243,6 +1243,107 @@ def blocked_left_out(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     wait({"federated": False, "thread": False} | ({"others": True} if others else {}), "after the block")
 
 
+def authorized_fetch(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """FEP-d556 and authorized fetch.  /actor has a key and WebFinger
+    filters by rel.  With the admin's box ticked an unsigned GET of a
+    post is refused 401, with Vary: Signature; an unsigned GET of the
+    account gets its key only; a signed one gets everything, unless the
+    account's rules block the signer: 403.  A key behind a peer's
+    authorized fetch is asked for signed by /actor.  Unticked, all is as
+    before."""
+    login = base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()
+    ui = {"Host": xeno.host, "Authorization": f"Basic {login}", "Cookie": xeno.guard,
+          "Accept": "text/html", "Content-Type": "application/x-www-form-urlencoded"}
+    plain = {"Host": xeno.host, "Accept": "application/activity+json"}
+    stamp = time.time_ns()
+
+    status, _, body = http_json("GET", f"{xeno.base}/actor", plain)
+    application = json.loads(body) if status == 200 else {}
+    if application.get("publicKey", {}).get("id") != application.get("id", "") + "#main-key" \
+            or "PUBLIC KEY" not in application.get("publicKey", {}).get("publicKeyPem", ""):
+        raise AssertionError(f"/actor has no key: {status} {body[:300]!r}")
+    service = "https://www.w3.org/ns/activitystreams#Service"
+    status, _, body = http_json(
+        "GET", f"{xeno.base}/.well-known/webfinger?" + urllib.parse.urlencode(
+            {"resource": f"https://{xeno.host}/", "rel": service}), {"Host": xeno.host})
+    links = json.loads(body).get("links", []) if status == 200 else []
+    if not links or any(link.get("rel") != service for link in links) \
+            or links[0].get("href") != application["id"]:
+        raise AssertionError(f"WebFinger rel filter: {status} {links!r}")
+
+    status, posted = xeno.api("POST", "/api/v1/statuses", token, urllib.parse.urlencode(
+        {"status": f"authorized fetch {stamp}", "visibility": "public"}))
+    if status != 200 or not isinstance(posted, dict):
+        raise AssertionError(f"post: {status} {posted!r}")
+    post = posted["uri"]
+    post_path = urllib.parse.urlsplit(post).path
+    actor_path = urllib.parse.urlsplit(xeno.actor).path
+
+    def toggle(on: bool) -> None:
+        form = {"action": "authorized-fetch", **({"on": "1"} if on else {})}
+        code, _, page = http_json("POST", f"{xeno.base}/{UID}/admin/settings/remote-instances", ui,
+                                  urllib.parse.urlencode(form).encode())
+        if code != 200 or (b'id="xeno-af" checked' in page) != on:
+            raise AssertionError(f"authorized fetch {'on' if on else 'off'}: {code}")
+
+    def signed_get(name: str, path: str) -> tuple[int, dict, bytes]:
+        headers = stub.signed_headers(name, "GET", path, xeno.host, b"",
+                                      signed_names="(request-target) host date")
+        headers.pop("Digest", None)
+        headers.pop("Content-Type", None)
+        return http_json("GET", f"{xeno.base}{path}", {**headers, "Accept": "application/activity+json"})
+
+    toggle(True)
+    try:
+        status, headers, _ = http_json("GET", post, plain)
+        vary = " ".join(v for k, v in headers.items() if k.lower() == "vary")
+        if status != 401 or "Signature" not in vary:
+            raise AssertionError(f"unsigned GET of a post: {status}, Vary {vary!r}")
+        status, _, body = http_json("GET", xeno.actor, plain)
+        reduced = json.loads(body) if status == 200 else {}
+        if "publicKey" not in reduced or not set(reduced) <= {
+                "@context", "id", "type", "preferredUsername", "inbox", "outbox", "publicKey"}:
+            raise AssertionError(f"unsigned GET of the account: {status} {sorted(reduced)}")
+        status, _, body = signed_get("alice", post_path)
+        if status != 200 or json.loads(body).get("id") != post:
+            raise AssertionError(f"signed GET of a post: {status} {body[:200]!r}")
+        status, _, body = signed_get("alice", actor_path)
+        if status != 200 or "followers" not in json.loads(body):
+            raise AssertionError(f"signed GET of the account: {status} {body[:200]!r}")
+
+        stub.add_actor("afblocked")
+        status, _, _ = http_json("POST", f"{xeno.base}/{UID}/admin/settings/remote-users", ui,
+                                 urllib.parse.urlencode({"action": "add", "target": stub.actor_id("afblocked"),
+                                                         "reason": "Client Block"}).encode())
+        if status != 200:
+            raise AssertionError(f"blocking the signer: {status}")
+        status, _, _ = signed_get("afblocked", post_path)
+        if status != 403:
+            raise AssertionError(f"a blocked signer's GET: {status}")
+
+        stub.add_actor("afkey")
+        key_path = urllib.parse.urlsplit(stub.actor_id("afkey")).path
+        stub.signed_only.add(key_path)
+        note = stub.note("afkey", f"behind authorized fetch {stamp}", ident=f"af-note-{stamp}")
+        stub.deliver("afkey", xeno.inbox, stub.activity("afkey", "Create", note, ident=f"af-create-{stamp}"))
+        wanted = f'keyId="{application["id"]}#main-key"'
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and not any(
+                item["path"] == key_path and wanted in item["headers"].get("signature", "")
+                for item in list(stub.served)):
+            time.sleep(0.5)
+        if not any(item["path"] == key_path and wanted in item["headers"].get("signature", "")
+                   for item in list(stub.served)):
+            raise AssertionError("the key behind authorized fetch was not asked for signed by /actor: "
+                                 + repr([(i["path"], i["headers"].get("signature", "")[:80])
+                                         for i in stub.served if i["path"] == key_path]))
+    finally:
+        toggle(False)
+    status, _, _ = http_json("GET", post, plain)
+    if status != 200:
+        raise AssertionError(f"unsigned GET of a post with authorized fetch off: {status}")
+
+
 def purge_clears_disk(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """A flag with Purge, whatever its reason, clears the disk of its
     account: the post, a boost of it by somebody followed, every copy in
@@ -3881,6 +3982,9 @@ def main() -> int:
 
             purge_clears_disk(xeno, stub, cookie)
             phase("a flag with Purge clears the disk of an account and keeps it off")
+
+            authorized_fetch(xeno, stub, cookie)
+            phase("authorized fetch: signed GETs only, key-only actors, blocked signers refused, keys fetched as /actor")
 
             follow_again(xeno, stub, cookie)
             phase("a follower who follows again gets its Accept again")
