@@ -14,4 +14,11 @@ package Stabbypossum_Host_Resources is
    --  Resident memory of this process in bytes, 0 when unknown.
    function Resident_Bytes return Long_Long_Integer;
 
+   --  False when the C library refused to share its heap arenas among
+   --  the threads, set before the program starts (disk_bridge.c).
+   function Arenas_Limited return Boolean;
+
+   --  Hands the free memory the C library keeps back to the system.
+   procedure Return_Free_Memory;
+
 end Stabbypossum_Host_Resources;

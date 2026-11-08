@@ -106,4 +106,19 @@ package body Stabbypossum_Host_Resources is
          return 0;
    end Resident_Bytes;
 
+   function Arenas_Limited return Boolean is
+      function C_Arena_Limit return Interfaces.C.int
+        with Import, Convention => C, External_Name => "xeno_arena_limit";
+   begin
+      --  -1: not glibc, whose allocator has no such arenas to limit.
+      return C_Arena_Limit /= 1;
+   end Arenas_Limited;
+
+   procedure Return_Free_Memory is
+      procedure C_Heap_Trim
+        with Import, Convention => C, External_Name => "xeno_heap_trim";
+   begin
+      C_Heap_Trim;
+   end Return_Free_Memory;
+
 end Stabbypossum_Host_Resources;

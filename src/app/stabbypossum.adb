@@ -28,6 +28,7 @@ with Stabbypossum_Emoji_Content;
 with Stabbypossum_FS;
 with Stabbypossum_Local_Delivery;
 with Stabbypossum_HTTP;
+with Stabbypossum_Host_Resources;
 with Stabbypossum_Log;
 with Stabbypossum_Misc_Format_Helpers;
 with Stabbypossum_Number_Format_Helpers;
@@ -771,6 +772,7 @@ procedure Stabbypossum is
                   if Ada.Calendar.Clock >= Next_User_Purge then
                      Next_User_Purge := Next_Midnight;
                   end if;
+                  Stabbypossum_Host_Resources.Return_Free_Memory;
                end if;
 
                if Ada.Calendar.Clock > Next_Purge then
@@ -4541,6 +4543,17 @@ begin
               (Context => "app.startup",
                Event   => "instance-key-missing",
                Reason  => "keypair-not-created",
+               File    => "src/app/stabbypossum.adb",
+               Line    => 1,
+               Extra   => Stabbypossum_Log.Field ("retry", "next-start"),
+               Required_Fields => "retry");
+         end if;
+
+         if not Stabbypossum_Host_Resources.Arenas_Limited then
+            Stabbypossum_Log.Error_XULF
+              (Context => "app.startup",
+               Event   => "heap-arenas-not-limited",
+               Reason  => "mallopt-refused",
                File    => "src/app/stabbypossum.adb",
                Line    => 1,
                Extra   => Stabbypossum_Log.Field ("retry", "next-start"),
