@@ -28,6 +28,7 @@ project Server is
      "stabbypossum_byte_strings.ads", "stabbypossum_byte_strings.adb",
      "stabbypossum_http_request_gate.ads", "stabbypossum_http_request_gate.adb",
      "stabbypossum_http_strict_helpers.ads", "stabbypossum_http_strict_helpers.adb",
+     "stabbypossum_slow_client_helpers.ads", "stabbypossum_slow_client_helpers.adb",
      "stabbypossum_string_helpers.ads", "stabbypossum_string_helpers.adb",
      "stabbypossum_http_field_helpers.ads", "stabbypossum_http_field_helpers.adb");
    for Object_Dir use "../../obj/native-server";

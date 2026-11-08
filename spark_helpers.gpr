@@ -65,6 +65,8 @@ project Spark_Helpers is
       "stabbypossum_http_signature_helpers.adb",
       "stabbypossum_inbound_signature_helpers.ads",
       "stabbypossum_inbound_signature_helpers.adb",
+      "stabbypossum_slow_client_helpers.ads",
+      "stabbypossum_slow_client_helpers.adb",
       "stabbypossum_http_date_format_helpers.ads",
       "stabbypossum_http_date_format_helpers.adb",
       "stabbypossum_form_helpers.ads",

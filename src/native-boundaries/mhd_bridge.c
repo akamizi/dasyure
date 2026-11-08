@@ -3,6 +3,9 @@
 #define _POSIX_C_SOURCE 200809L
 #include <microhttpd.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
 #include <netdb.h>
 #include <sys/un.h>
 #include <sys/stat.h>
@@ -21,10 +24,36 @@ typedef int (*dispatch_fn)(void *, void *, const char *, const char *,
                           const char *, const char *, size_t);
 typedef unsigned int (*admission_fn)(void *, void *, const char *, const char *,
                                     const char *);
+/* Ada's verdict on a connection: phase, milliseconds in it, body bytes
+ * received, peer; 0 keeps it. */
+typedef unsigned int (*judge_fn)(void *, int, long long, unsigned long long,
+                                 const char *);
+
+/* What a connection is waiting for, in the order of Ada's
+ * Stabbypossum_Slow_Client_Helpers.Phase. */
+enum phase { NO_CONNECTION, FIRST_REQUEST, NEXT_REQUEST, READING_HEADERS,
+             AWAITING_BODY, READING_BODY, ANSWERING };
+/* After this many requests a connection is answered with Connection: close
+ * and the client queues again with the others: one that never pauses
+ * would otherwise keep its worker for ever. */
+#define MAX_REQUESTS_PER_CONNECTION 100u
+
+struct watch {
+    struct MHD_Connection *connection;
+    struct watch *next, *previous;
+    enum phase phase;
+    struct timespec since;
+    unsigned long long received;
+    unsigned int requests;
+    int dropped;
+    char peer[INET6_ADDRSTRLEN];
+};
 struct server {
     struct MHD_Daemon *daemon;
     dispatch_fn dispatch;
     admission_fn admit;
+    judge_fn judge;
+    struct watch *watched;
     void *context;
     size_t max_body, max_target;
     int listener;
@@ -43,6 +72,69 @@ static void free_server(struct server *server) {
     }
     free(server);
 }
+static void bridge_warn(const char *info, const char *reason, const char *site,
+                        const char *text);
+static struct timespec monotonic_now(void) {
+    struct timespec now = { 0, 0 };
+    (void)clock_gettime(CLOCK_MONOTONIC, &now);
+    return now;
+}
+static struct watch *watch_of(struct MHD_Connection *connection) {
+    const union MHD_ConnectionInfo *info =
+        MHD_get_connection_info(connection, MHD_CONNECTION_INFO_SOCKET_CONTEXT);
+    return info ? info->socket_context : NULL;
+}
+static void enter(struct watch *watch, enum phase phase) {
+    if (!watch) return;
+    watch->phase = phase;
+    watch->since = monotonic_now();
+}
+static void track(void *cls, struct MHD_Connection *connection,
+                  void **socket_context, enum MHD_ConnectionNotificationCode code) {
+    struct server *server = cls;
+    if (code == MHD_CONNECTION_NOTIFY_STARTED) {
+        struct watch *watch = calloc(1, sizeof *watch);
+        /* Without one the connection is served unwatched, as before. */
+        if (!watch) {
+            bridge_warn("connection-unwatched", "out-of-memory",
+                        "xulf-5e2a7c41-9b3d-4f86-a0e5-1c7d8b2f6a93", "");
+            return;
+        }
+        watch->connection = connection;
+        const union MHD_ConnectionInfo *info =
+            MHD_get_connection_info(connection, MHD_CONNECTION_INFO_CLIENT_ADDRESS);
+        const struct sockaddr *address = info ? info->client_addr : NULL;
+        if (address && address->sa_family == AF_INET)
+            inet_ntop(AF_INET, &((const struct sockaddr_in *)address)->sin_addr,
+                      watch->peer, sizeof watch->peer);
+        else if (address && address->sa_family == AF_INET6)
+            inet_ntop(AF_INET6, &((const struct sockaddr_in6 *)address)->sin6_addr,
+                      watch->peer, sizeof watch->peer);
+        else
+            strcpy(watch->peer, "local");
+        enter(watch, FIRST_REQUEST);
+        watch->next = server->watched;
+        if (server->watched) server->watched->previous = watch;
+        server->watched = watch;
+        *socket_context = watch;
+    } else if (code == MHD_CONNECTION_NOTIFY_CLOSED) {
+        struct watch *watch = *socket_context;
+        if (!watch) return;
+        if (watch->previous) watch->previous->next = watch->next;
+        else server->watched = watch->next;
+        if (watch->next) watch->next->previous = watch->previous;
+        free(watch);
+        *socket_context = NULL;
+    }
+}
+/* The last answer a connection gets says so. */
+static void close_if_last(struct MHD_Connection *connection,
+                          struct MHD_Response *response) {
+    struct watch *watch = watch_of(connection);
+    if (watch && watch->requests >= MAX_REQUESTS_PER_CONNECTION)
+        (void)MHD_add_response_header(response, MHD_HTTP_HEADER_CONNECTION, "close");
+}
+
 struct request {
     char *target;
     char *body;
@@ -55,6 +147,7 @@ static enum MHD_Result empty_response(struct MHD_Connection *connection,
     struct MHD_Response *response =
         MHD_create_response_from_buffer(0, (void *)"", MHD_RESPMEM_PERSISTENT);
     if (!response) return MHD_NO;
+    close_if_last(connection, response);
     enum MHD_Result result = MHD_queue_response(connection, status, response);
     MHD_destroy_response(response);
     return result;
@@ -63,10 +156,9 @@ static enum MHD_Result empty_response(struct MHD_Connection *connection,
  * as an XULF line like every other: the default logger printed them
  * bare to stderr.  One write(2) per line, so it does not interleave with
  * the lines Ada writes there. */
-static void library_message(void *cls, const char *format, va_list ap) {
-    (void)cls;
-    char text[512], escaped[1100], line[1500];
-    if (vsnprintf(text, sizeof text, format, ap) < 0) return;
+static void bridge_warn(const char *info, const char *reason, const char *site,
+                        const char *text) {
+    char escaped[1100], line[1500];
     size_t out = 0;
     for (const unsigned char *c = (const unsigned char *)text;
          *c && out + 7 < sizeof escaped; c++) {
@@ -85,21 +177,34 @@ static void library_message(void *cls, const char *format, va_list ap) {
     int length = snprintf(line, sizeof line,
         "{\"format\":\"XULF\",\"version\":1,\"timestamp\":"
         "\"%04d-%02d-%02d %02d:%02d:%02d.%02d\",\"level\":\"warn\","
-        "\"context\":\"http.mhd\",\"info\":\"library-message\","
-        "\"reason\":\"libmicrohttpd\","
+        "\"context\":\"http.mhd\",\"info\":\"%s\","
+        "\"reason\":\"%s\","
         "\"path\":\"src/native-boundaries/mhd_bridge.c\",\"line\": 1,"
-        "\"site\":\"xulf-8f11b468-9a2f-4b60-af40-c942d2ef8a43\","
+        "\"site\":\"%s\","
         "\"message\":\"%s\",\"retry\":\"false\"}\n",
         utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday, utc.tm_hour,
-        utc.tm_min, utc.tm_sec, (int)(now.tv_nsec / 10000000), escaped);
+        utc.tm_min, utc.tm_sec, (int)(now.tv_nsec / 10000000), info, reason,
+        site, escaped);
     if (length > 0)
         (void)!write(2, line, (size_t)length < sizeof line ? (size_t)length : sizeof line - 1);
+}
+static void library_message(void *cls, const char *format, va_list ap) {
+    (void)cls;
+    char text[512];
+    if (vsnprintf(text, sizeof text, format, ap) < 0) return;
+    bridge_warn("library-message", "libmicrohttpd",
+                "xulf-8f11b468-9a2f-4b60-af40-c942d2ef8a43", text);
 }
 
 static void *capture_target(void *cls, const char *uri,
                             struct MHD_Connection *connection) {
-    (void)connection;
     struct server *server = cls;
+    struct watch *watch = watch_of(connection);
+    if (watch) {
+        watch->requests++;
+        watch->received = 0;
+        enter(watch, READING_HEADERS);
+    }
     size_t size = strlen(uri);
     if (size > server->max_target) return NULL;
     struct request *request = calloc(1, sizeof *request);
@@ -111,7 +216,8 @@ static void *capture_target(void *cls, const char *uri,
 }
 static void completed(void *cls, struct MHD_Connection *connection,
                       void **context, enum MHD_RequestTerminationCode reason) {
-    (void)cls; (void)connection; (void)reason;
+    (void)cls; (void)reason;
+    enter(watch_of(connection), NEXT_REQUEST);
     struct request *request = *context;
     if (request) {
         free(request->target);
@@ -126,6 +232,7 @@ static enum MHD_Result receive(void *cls, struct MHD_Connection *connection,
     (void)url;
     struct server *server = cls;
     struct request *request = *context;
+    struct watch *watch = watch_of(connection);
     if (!request) return MHD_NO;
     if (!request->initialized) {
         request->initialized = 1;
@@ -134,12 +241,24 @@ static enum MHD_Result receive(void *cls, struct MHD_Connection *connection,
             : 0;
         if (status) {
             request->replied = 1;
+            enter(watch, ANSWERING);
             return empty_response(connection, status);
         }
+        const char *length = MHD_lookup_connection_value(connection, MHD_HEADER_KIND,
+            MHD_HTTP_HEADER_CONTENT_LENGTH);
+        int has_body = (length && strspn(length, "0") != strlen(length))
+            || MHD_lookup_connection_value(connection, MHD_HEADER_KIND,
+                   MHD_HTTP_HEADER_TRANSFER_ENCODING);
+        enter(watch, has_body ? AWAITING_BODY : ANSWERING);
         return MHD_YES;
     }
     if (request->replied) return MHD_YES;
     if (*upload_size) {
+        if (watch) {
+            /* Awaiting_Body and Reading_Body share the end of the headers. */
+            watch->phase = READING_BODY;
+            watch->received += *upload_size;
+        }
         if (request->oversized || *upload_size > server->max_body - request->used) {
             request->oversized = 1;
             *upload_size = 0;
@@ -164,6 +283,7 @@ static enum MHD_Result receive(void *cls, struct MHD_Connection *connection,
         return MHD_YES;
     }
     request->replied = 1;
+    enter(watch, ANSWERING);
     if (request->oversized) return empty_response(connection, 413);
     if (!server->dispatch) return empty_response(connection, 503);
     return server->dispatch(server->context, connection, method, request->target,
@@ -227,6 +347,7 @@ int xeno_mhd_response_header(void *response, const char *name, const char *value
     return MHD_add_response_header(response, name, value) == MHD_YES;
 }
 int xeno_mhd_send(void *connection, void *response, unsigned int status) {
+    close_if_last(connection, response);
     return MHD_queue_response(connection, status, response) == MHD_YES;
 }
 void xeno_mhd_response_free(void *response) {
@@ -235,7 +356,8 @@ void xeno_mhd_response_free(void *response) {
 int xeno_mhd_error(void *connection, unsigned int status) {
     return empty_response(connection, status) == MHD_YES;
 }
-void *xeno_mhd_start(unsigned short *port, dispatch_fn dispatch, admission_fn admit, void *context,
+void *xeno_mhd_start(unsigned short *port, dispatch_fn dispatch, admission_fn admit,
+                     judge_fn judge, void *context,
                      size_t max_body, size_t max_target, const char *host,
                      unsigned short requested_port, int shared_listener,
                      unsigned int connections) {
@@ -245,6 +367,7 @@ void *xeno_mhd_start(unsigned short *port, dispatch_fn dispatch, admission_fn ad
     if (!server) return NULL;
     server->dispatch = dispatch;
     server->admit = admit;
+    server->judge = judge;
     server->context = context;
     server->max_body = max_body;
     server->max_target = max_target;
@@ -305,6 +428,7 @@ void *xeno_mhd_start(unsigned short *port, dispatch_fn dispatch, admission_fn ad
         MHD_OPTION_CONNECTION_TIMEOUT, (unsigned int)10,
         MHD_OPTION_URI_LOG_CALLBACK, capture_target, server,
         MHD_OPTION_NOTIFY_COMPLETED, completed, server,
+        MHD_OPTION_NOTIFY_CONNECTION, track, server,
         MHD_OPTION_END);
     if (addresses) freeaddrinfo(addresses);
     if (!server->daemon) {
@@ -334,11 +458,42 @@ void *xeno_mhd_start(unsigned short *port, dispatch_fn dispatch, admission_fn ad
     if (server->listener < 0) {
         MHD_stop_daemon(server->daemon); free_server(server); return NULL;
     }
+#ifdef TCP_DEFER_ACCEPT
+    /* A connection reaches a worker only once it has sent something: one
+     * opened and left silent waits in the kernel, not in a worker. */
+    if (!unix_socket) {
+        int seconds = 1;
+        if (setsockopt(server->listener, IPPROTO_TCP, TCP_DEFER_ACCEPT,
+                       &seconds, sizeof seconds))
+            bridge_warn("defer-accept-refused", "setsockopt-failed",
+                        "xulf-0c5b9e8e-3f0e-4a1f-9a07-6b2d1e7f4c35", strerror(errno));
+    }
+#endif
     int socket_flags = fcntl(server->listener, F_GETFL);
     if (socket_flags < 0 || fcntl(server->listener, F_SETFL, socket_flags | O_NONBLOCK)) {
         close(server->listener); MHD_stop_daemon(server->daemon); free_server(server); return NULL;
     }
     return server;
+}
+/* Ada judges every connection after each turn; a dropped one is shut down
+ * here, and the library closes it at its next turn. */
+static void judge_connections(struct server *server) {
+    if (!server->judge) return;
+    struct timespec now = monotonic_now();
+    for (struct watch *watch = server->watched; watch; watch = watch->next) {
+        if (watch->dropped) continue;
+        long long elapsed = (long long)(now.tv_sec - watch->since.tv_sec) * 1000
+            + (now.tv_nsec - watch->since.tv_nsec) / 1000000;
+        if (elapsed < 0) elapsed = 0;
+        if (!server->judge(server->context, (int)watch->phase, elapsed,
+                           watch->received, watch->peer)) continue;
+        const union MHD_ConnectionInfo *info =
+            MHD_get_connection_info(watch->connection, MHD_CONNECTION_INFO_CONNECTION_FD);
+        if (info) {
+            (void)shutdown(info->connect_fd, SHUT_RDWR);
+            watch->dropped = 1;
+        }
+    }
 }
 int xeno_mhd_poll(void *handle, int wait_ms) {
     struct server *server = handle;
@@ -363,7 +518,9 @@ int xeno_mhd_poll(void *handle, int wait_ms) {
             wait_ms = 0;
         } else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) return 0;
     }
-    return MHD_run_wait(server->daemon, wait_ms) == MHD_YES;
+    if (MHD_run_wait(server->daemon, wait_ms) != MHD_YES) return 0;
+    judge_connections(server);
+    return 1;
 }
 /* Duplicates share this listener, but every daemon and every accepted
  * connection is polled by exactly one Ada task. No foreign thread enters Ada. */

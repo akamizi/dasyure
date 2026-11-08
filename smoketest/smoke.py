@@ -1243,6 +1243,101 @@ def blocked_left_out(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     wait({"federated": False, "thread": False} | ({"others": True} if others else {}), "after the block")
 
 
+def slow_clients(xeno: Stabbypossum) -> None:
+    """A worker serves one connection at a time, so a client that
+    trickles holds one.  Straight to the server, past the TLS fixture:
+    a silent connection, headers a line every half second, a body that
+    never starts, one at 100 bytes a second are all dropped and warned
+    about; a body at 600 bytes a second is served; the hundredth request
+    on one connection is answered with Connection: close."""
+    import concurrent.futures
+
+    def connect() -> socket.socket:
+        return socket.create_connection(("127.0.0.1", xeno.port), timeout=10)
+
+    def closed(sock: socket.socket, start: float, feed=None, limit: float = 10.0):
+        """Seconds until the server closed the connection, feeding it
+        every half second; None if it was still open after limit, the
+        reply's first line if the server answered."""
+        sock.settimeout(0.5)
+        while time.monotonic() - start < limit:
+            if feed:
+                try:
+                    sock.sendall(feed())
+                except OSError:
+                    return round(time.monotonic() - start, 1)
+            try:
+                data = sock.recv(4096)
+            except socket.timeout:
+                continue
+            except OSError:
+                return round(time.monotonic() - start, 1)
+            if not data:
+                return round(time.monotonic() - start, 1)
+            return data.split(b"\r\n", 1)[0].decode(errors="replace")
+        return None
+
+    def silent():
+        with connect() as sock:
+            return closed(sock, time.monotonic())
+
+    def trickled_headers():
+        with connect() as sock:
+            start = time.monotonic()
+            sock.sendall(f"GET /api/v1/instance HTTP/1.1\r\nHost: {xeno.host}\r\n".encode())
+            return closed(sock, start, lambda: b"X-Slow: x\r\n")
+
+    def body_never():
+        with connect() as sock:
+            start = time.monotonic()
+            sock.sendall(f"POST /inbox HTTP/1.1\r\nHost: {xeno.host}\r\nContent-Type: "
+                         f"application/activity+json\r\nContent-Length: 10000\r\n\r\n".encode())
+            return closed(sock, start)
+
+    def body(size: int, per_half_second: int):
+        with connect() as sock:
+            start = time.monotonic()
+            sock.sendall(f"POST /inbox HTTP/1.1\r\nHost: {xeno.host}\r\nContent-Type: "
+                         f"application/activity+json\r\nContent-Length: {size}\r\n\r\n".encode())
+            left = [size]
+
+            def feed() -> bytes:
+                chunk = min(left[0], per_half_second)
+                left[0] -= chunk
+                return b" " * chunk
+            return closed(sock, start, feed)
+
+    with concurrent.futures.ThreadPoolExecutor(5) as pool:
+        runs = {"silent": pool.submit(silent), "headers": pool.submit(trickled_headers),
+                "body-never": pool.submit(body_never), "body-100": pool.submit(body, 100_000, 50),
+                "body-600": pool.submit(body, 3_000, 300)}
+        got = {name: run.result() for name, run in runs.items()}
+    dropped = {"silent": (0.5, 8.0), "headers": (4.5, 7.0), "body-never": (1.5, 4.0),
+               "body-100": (2.0, 5.0)}
+    for name, (low, high) in dropped.items():
+        if not isinstance(got[name], float) or not low <= got[name] <= high:
+            raise AssertionError(f"{name}: expected a drop within {low}-{high} s, got {got[name]!r} ({got})")
+    if not isinstance(got["body-600"], str) or not got["body-600"].startswith("HTTP/1.1 "):
+        raise AssertionError(f"a body at 600 B/s was not served: {got}")
+
+    connection = http.client.HTTPConnection("127.0.0.1", xeno.port, timeout=10)
+    try:
+        for count in range(1, 101):
+            connection.request("GET", "/api/v1/instance", headers={"Host": xeno.host})
+            response = connection.getresponse()
+            response.read()
+            closing = (response.getheader("Connection") or "").lower() == "close"
+            if closing != (count == 100):
+                raise AssertionError(f"request {count} on one connection: Connection {response.getheader('Connection')!r}")
+    finally:
+        connection.close()
+
+    log = xeno.log()
+    for reason in ("headers_late", "body_late", "body_too_slow"):
+        if not re.search(r'"level":"warn".*"info":"slow-client-dropped","reason":"' + reason + '"', log):
+            raise AssertionError(f"no warning for {reason} in the log")
+
+
 def authorized_fetch(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """FEP-d556 and authorized fetch.  /actor has a key and WebFinger
     filters by rel.  With the admin's box ticked an unsigned GET of a
@@ -3985,6 +4080,9 @@ def main() -> int:
 
             authorized_fetch(xeno, stub, cookie)
             phase("authorized fetch: signed GETs only, key-only actors, blocked signers refused, keys fetched as /actor")
+
+            slow_clients(xeno)
+            phase("slow clients: silent, trickled headers, late or slow bodies dropped; 100 requests per connection")
 
             follow_again(xeno, stub, cookie)
             phase("a follower who follows again gets its Accept again")

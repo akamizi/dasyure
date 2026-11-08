@@ -5,9 +5,12 @@ with Stabbypossum_HTTP_Request_Gate;
 with Stabbypossum_HTTP_Strict_Helpers;
 with Stabbypossum_HTTP_Fields;
 with Stabbypossum_HTTP_In_Helpers;
+with Stabbypossum_Slow_Client_Helpers;
 with Native_HTTP_Uploads;
 with Ada.Streams;
 with Ada.Exceptions;
+with Ada.Characters.Handling;
+with Ada.Strings.Fixed;
 with Stabbypossum_Log;
 package body Native_HTTP_Server is
    package C renames Interfaces.C;
@@ -27,12 +30,16 @@ package body Native_HTTP_Server is
    type Dispatch_Callback is access function
      (Context, Connection : System.Address; Method, Target, Version, Data : CS.chars_ptr;
       Size : C.size_t) return C.int with Convention => C;
+   type Judge_Callback is access function
+     (Context : System.Address; Phase : C.int; Elapsed_MS : C.long_long;
+      Received : C.unsigned_long_long; Peer : CS.chars_ptr) return C.unsigned
+     with Convention => C;
    type Header_Callback is access function
      (Context : System.Address; Name, Value : CS.chars_ptr) return C.int
      with Convention => C;
    function Native_Start
      (Bound_Port : out C.unsigned_short; Dispatch : Dispatch_Callback; Admit : Admission_Callback;
-      Context : System.Address; Max_Body, Max_Target : C.size_t;
+      Judge : Judge_Callback; Context : System.Address; Max_Body, Max_Target : C.size_t;
       Host : System.Address; Requested_Port : C.unsigned_short;
       Shared_Listener : C.int; Connections : C.unsigned) return System.Address
      with Import, Convention => C, External_Name => "xeno_mhd_start";
@@ -103,6 +110,71 @@ package body Native_HTTP_Server is
    exception
       when others => return 400;
    end Admit;
+   --  A connection too slow to keep is dropped, with a warning: the
+   --  server defending a worker, not a fault.
+   function Judge
+     (Context : System.Address; Phase : C.int; Elapsed_MS : C.long_long;
+      Received : C.unsigned_long_long; Peer : CS.chars_ptr) return C.unsigned
+     with Convention => C;
+   function Judge
+     (Context : System.Address; Phase : C.int; Elapsed_MS : C.long_long;
+      Received : C.unsigned_long_long; Peer : CS.chars_ptr) return C.unsigned
+   is
+      pragma Unreferenced (Context);
+      package Slow renames Stabbypossum_Slow_Client_Helpers;
+      use type C.long_long;
+      use type C.unsigned_long_long;
+      use type Slow.Verdict;
+      Elapsed : constant Slow.Milliseconds :=
+        (if Elapsed_MS <= 0 then 0
+         elsif Elapsed_MS >= C.long_long (Slow.Milliseconds'Last)
+         then Slow.Milliseconds'Last
+         else Slow.Milliseconds (Elapsed_MS));
+      Bytes : constant Slow.Byte_Count :=
+        (if Received >= C.unsigned_long_long (Slow.Byte_Count'Last)
+         then Slow.Byte_Count'Last
+         else Slow.Byte_Count (Received));
+      Verdict : Slow.Verdict;
+   begin
+      if Phase not in 0 .. Slow.Phase'Pos (Slow.Phase'Last) then
+         return 0;
+      end if;
+      Verdict := Slow.Judge (Slow.Phase'Val (Phase), Elapsed, Bytes);
+      if Verdict = Slow.Keep then
+         return 0;
+      end if;
+      declare
+         Reason : constant String :=
+           Ada.Characters.Handling.To_Lower (Slow.Verdict'Image (Verdict));
+         Extra : constant String :=
+           Stabbypossum_Log.Field ("peer", CS.Value (Peer))
+           & Stabbypossum_Log.Field
+               ("phase", Ada.Characters.Handling.To_Lower
+                  (Slow.Phase'Image (Slow.Phase'Val (Phase))))
+           & Stabbypossum_Log.Field
+               ("elapsed-ms", Ada.Strings.Fixed.Trim (Elapsed'Image, Ada.Strings.Left))
+           & Stabbypossum_Log.Field
+               ("received-bytes", Ada.Strings.Fixed.Trim (Bytes'Image, Ada.Strings.Left))
+           & Stabbypossum_Log.Field ("retry", "false");
+         File : constant String := "src/native-boundaries/native_http_server.adb";
+         Site : constant String := "xulf-845dac37-b915-4a0f-ba77-a2e7c5e5b45a";
+      begin
+         --  A pooled connection left idle is what keep-alive expiry looks
+         --  like, not a slow client: only the others are warnings.
+         if Verdict = Slow.Idle_Too_Long then
+            Stabbypossum_Log.Debug_XULF
+              ("http.server", "slow-client-dropped", Reason, File, 1, Site,
+               Extra, "peer,phase,retry");
+         else
+            Stabbypossum_Log.Warn_XULF
+              ("http.server", "slow-client-dropped", Reason, File, 1, Site,
+               Extra, "peer,phase,retry");
+         end if;
+      end;
+      return C.unsigned (Slow.Verdict'Pos (Verdict));
+   exception
+      when others => return 0;
+   end Judge;
    function Dispatch
      (Context, Connection : System.Address; Method, Target, Version, Data : CS.chars_ptr;
       Size : C.size_t) return C.int with Convention => C;
@@ -221,7 +293,8 @@ package body Native_HTTP_Server is
       Item.Upload_Root := To_Unbounded_String (Upload_Root);
       Item.Max_Body := Max_Body_Bytes;
       Item.Handle := Native_Start
-        (Bound_Port, Dispatch'Access, Admit'Access, Item'Address, C.size_t (Max_Body_Bytes),
+        (Bound_Port, Dispatch'Access, Admit'Access, Judge'Access, Item'Address,
+         C.size_t (Max_Body_Bytes),
          Stabbypossum_HTTP_Strict_Helpers.Max_URI_Length, Host'Address,
          C.unsigned_short (Listen_Port), C.int (Shared_Listener), C.unsigned (Connection_Limit));
       Item.Bound_Port := Natural (Bound_Port);
