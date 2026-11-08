@@ -217,7 +217,9 @@ static void *capture_target(void *cls, const char *uri,
 static void completed(void *cls, struct MHD_Connection *connection,
                       void **context, enum MHD_RequestTerminationCode reason) {
     (void)cls; (void)reason;
-    enter(watch_of(connection), NEXT_REQUEST);
+    struct watch *watch = watch_of(connection);
+    if (watch) watch->received = 0;
+    enter(watch, NEXT_REQUEST);
     struct request *request = *context;
     if (request) {
         free(request->target);
