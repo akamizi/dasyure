@@ -287,6 +287,12 @@ def profile_images(xeno: Stabbypossum) -> None:
         status, _, picture = http_json("GET", url, {"Host": xeno.host, "Accept": "image/*"})
         if status != 200 or picture != PNG_1X1:
             raise AssertionError(f"the uploaded {field} does not serve: {status} {len(picture)} bytes")
+    # A client's broken srcset asked for the picture with ", url" glued
+    # on: the '/' in that name raised Name_Error, a 500 and an ERR line.
+    status, _, _ = http_json("GET", f"{url}%20undefinedw,%20https:/{xeno.host}/{UID}/s/x.png",
+                             {"Host": xeno.host, "Accept": "image/*"})
+    if status != 404:
+        raise AssertionError(f"a media name holding a '/' answers {status}, not 404")
 
     # The bio is the owner's HTML: the public profile shows it as HTML,
     # through the sanitizer -- a <br> breaks the line, a script is gone.

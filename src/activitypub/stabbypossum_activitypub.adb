@@ -254,16 +254,19 @@ package body Stabbypossum_ActivityPub is
    is
       Root : constant String :=
         Ada.Directories.Compose (To_String (User.Basedir), "static");
-      Path : constant String := Ada.Directories.Compose (Root, Name);
+      --  Compose raises Name_Error on a name with a '/', so the name is
+      --  judged before it is joined to the root.
+      Safe : constant Boolean :=
+        Stabbypossum_Path_Safety_Helpers.Is_Safe_Static_Name (Name);
+      Path : constant String :=
+        (if Safe then Ada.Directories.Compose (Root, Name) else "");
    begin
-      if not Stabbypossum_Path_Safety_Helpers.Is_Safe_Static_Name (Name)
-        or else not Stabbypossum_FS.Exists_Under (Root, Path)
-      then
+      if not Safe or else not Stabbypossum_FS.Exists_Under (Root, Path) then
          Stabbypossum_Log.Debug_XULF
            (Context => "activitypub.static_media",
             Event   => "asset-rejected",
             Reason  =>
-              (if not Stabbypossum_Path_Safety_Helpers.Is_Safe_Static_Name (Name)
+              (if not Safe
                then "unsafe-static-name"
                else "file-not-found-under-user-static-root"),
             File    => "src/activitypub/stabbypossum_activitypub.adb",
