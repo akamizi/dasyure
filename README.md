@@ -29,7 +29,7 @@ Also, it is fun.
 
 ## Current Status
 
-Current version: `Stabbypossum/1.4.22+navaja`.
+Current version: `Stabbypossum/1.4.22+kirpan`.
 
 Stabbypossum runs live instances and is the software behind the author's own.
 

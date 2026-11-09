@@ -662,7 +662,11 @@ package body Stabbypossum_S2S_HTTP is
       Stabbypossum_Log.Error_XULF
         (Context => "s2s.http",
          Event   => "url-rejected",
-         Reason  => "unsafe-outbound-url",
+         Reason  =>
+           (if Stabbypossum_HTTP_Out_Helpers.Has_Dangerous_Percent_Encoding
+                 (URL)
+            then "url-has-encoded-dot-slash-or-backslash"
+            else "unsafe-outbound-url"),
          File    => "src/activitypub/stabbypossum_s2s_http.adb",
          Line    => 603,
          Extra   =>
