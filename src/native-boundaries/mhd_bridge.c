@@ -46,6 +46,7 @@ struct watch {
     unsigned long long received;
     unsigned int requests;
     int dropped;
+    int target_too_long;
     char peer[INET6_ADDRSTRLEN];
 };
 struct server {
@@ -196,6 +197,16 @@ static void library_message(void *cls, const char *format, va_list ap) {
                 "xulf-8f11b468-9a2f-4b60-af40-c942d2ef8a43", text);
 }
 
+/* A request this bridge cannot take, with the client and the size that
+ * decided it: libmicrohttpd only says "internal error" when the
+ * connection is closed instead. */
+static void refused(struct watch *watch, const char *reason, const char *site,
+                    unsigned long long size) {
+    char text[128];
+    snprintf(text, sizeof text, "peer %s, %llu bytes",
+             watch && watch->peer[0] ? watch->peer : "unknown", size);
+    bridge_warn("request-refused", reason, site, text);
+}
 static void *capture_target(void *cls, const char *uri,
                             struct MHD_Connection *connection) {
     struct server *server = cls;
@@ -203,14 +214,27 @@ static void *capture_target(void *cls, const char *uri,
     if (watch) {
         watch->requests++;
         watch->received = 0;
+        watch->target_too_long = 0;
         enter(watch, READING_HEADERS);
     }
     size_t size = strlen(uri);
-    if (size > server->max_target) return NULL;
+    if (size > server->max_target) {
+        /* Answered 414 by receive, which finds no request. */
+        if (watch) watch->target_too_long = 1;
+        refused(watch, "target-too-long", "xulf-13fa690e-a8e7-4b42-802e-25bcbdf8ad52", size);
+        return NULL;
+    }
     struct request *request = calloc(1, sizeof *request);
-    if (!request) return NULL;
+    if (!request) {
+        refused(watch, "out-of-memory", "xulf-ba8ea283-e5ed-4f20-88c4-0395f47b9c22", size);
+        return NULL;
+    }
     request->target = malloc(size + 1);
-    if (!request->target) { free(request); return NULL; }
+    if (!request->target) {
+        refused(watch, "out-of-memory", "xulf-b587ed74-160c-4a4f-b29f-1b038bce314c", size);
+        free(request);
+        return NULL;
+    }
     memcpy(request->target, uri, size + 1);
     return request;
 }
@@ -235,7 +259,8 @@ static enum MHD_Result receive(void *cls, struct MHD_Connection *connection,
     struct server *server = cls;
     struct request *request = *context;
     struct watch *watch = watch_of(connection);
-    if (!request) return MHD_NO;
+    if (!request)
+        return empty_response(connection, watch && watch->target_too_long ? 414 : 503);
     if (!request->initialized) {
         request->initialized = 1;
         unsigned int status = server->admit
@@ -275,7 +300,10 @@ static enum MHD_Result receive(void *cls, struct MHD_Connection *connection,
                     ? server->max_body : capacity * 2;
             }
             char *body = realloc(request->body, capacity);
-            if (!body) return MHD_NO;
+            if (!body) {
+                refused(watch, "body-out-of-memory", "xulf-1a3cb131-8eff-4d5e-b2d6-f93b18f57890", capacity);
+                return MHD_NO;
+            }
             request->body = body;
             request->capacity = capacity;
         }

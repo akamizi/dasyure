@@ -1249,6 +1249,25 @@ def blocked_left_out(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     wait({"federated": False, "thread": False} | ({"others": True} if others else {}), "after the block")
 
 
+def long_target(xeno: Stabbypossum) -> None:
+    """A request line longer than the server takes is answered 414 and
+    warned about with the client: it used to be closed unanswered, and
+    libmicrohttpd logged only an "internal error"."""
+    with socket.create_connection(("127.0.0.1", xeno.port), timeout=10) as sock:
+        sock.sendall(b"GET /" + b"a" * 5000 + b" HTTP/1.1\r\nHost: " + xeno.host.encode()
+                     + b"\r\nConnection: close\r\n\r\n")
+        answer = b""
+        while chunk := sock.recv(4096):
+            answer += chunk
+    if not answer.startswith(b"HTTP/1.1 414"):
+        raise AssertionError(f"an over-long target answers {answer[:40]!r}, not 414")
+    log = xeno.log()
+    if '"reason":"target-too-long"' not in log:
+        raise AssertionError("the over-long target left no warning")
+    if "Application reported internal error" in log:
+        raise AssertionError("libmicrohttpd still reports an internal error")
+
+
 def slow_clients(xeno: Stabbypossum) -> None:
     """A worker serves one connection at a time, so a client that
     trickles holds one.  Straight to the server, past the TLS fixture:
@@ -1677,11 +1696,16 @@ def unfetchable_boost(xeno: Stabbypossum, stub: PeerStub) -> None:
 def consistency_removes_broken(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """The six-hourly consistency run: an entry of the federated timeline
     whose post is no longer stored, and was first seen broken more than
-    three days ago, is removed -- what the API shows has to open."""
+    three days ago, is removed -- what the API shows has to open.  So is
+    the notification of the post's mention: it was asked for again every
+    six hours for ever."""
     marker = f"consistency-{time.time_ns()}"
     note = stub.note("alice", f"soon broken {marker}", ident=marker)
+    note["tag"] = [{"type": "Mention", "href": xeno.actor}]
+    note["to"] = [PUBLIC, xeno.actor]
     code, _ = stub.deliver("alice", xeno.inbox,
-                           stub.activity("alice", "Create", note, ident=f"{marker}-create"))
+                           stub.activity("alice", "Create", note, ident=f"{marker}-create",
+                                         to=[PUBLIC, xeno.actor]))
     if code not in (200, 202):
         raise AssertionError(f"note delivery: {code}")
 
@@ -1695,12 +1719,29 @@ def consistency_removes_broken(xeno: Stabbypossum, stub: PeerStub, token: str) -
     if not in_federated():
         raise AssertionError("the note never reached the federated timeline")
 
+    def notification_id() -> str:
+        status, listed = xeno.api("GET", "/api/v1/notifications?limit=80", token)
+        for item in listed if status == 200 else []:
+            if marker in ((item.get("status") or {}).get("content") or ""):
+                return item["id"]
+        return ""
+
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not notification_id():
+        time.sleep(0.5)
+    mention = notification_id()
+    if not mention:
+        raise AssertionError("the note's mention never became a notification")
+
     # Broken for four days already, and a run is due.
     obj = xeno.data / "object" / (hashlib.md5(note["id"].encode()).hexdigest() + ".json")
     obj.unlink()
     root = xeno.data / "consistency"
     (root / "federated").mkdir(parents=True, exist_ok=True)
     (root / "federated" / hashlib.md5(note["id"].encode()).hexdigest()).write_text(
+        str(int(time.time()) - 4 * 24 * 3600))
+    (root / f"{UID}-notifications").mkdir(parents=True, exist_ok=True)
+    (root / f"{UID}-notifications" / hashlib.md5(mention.encode()).hexdigest()).write_text(
         str(int(time.time()) - 4 * 24 * 3600))
     (root / "last-run").write_text(str(int(time.time()) - 7 * 3600))
 
@@ -1709,6 +1750,11 @@ def consistency_removes_broken(xeno: Stabbypossum, stub: PeerStub, token: str) -
         time.sleep(1)
     if in_federated():
         raise AssertionError("an entry broken for days was not removed from the federated timeline")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and notification_id():
+        time.sleep(1)
+    if notification_id():
+        raise AssertionError("a notification whose post was broken for days was not removed")
     if '"broken-three-days"' not in xeno.log():
         raise AssertionError("the removal left no line in the log")
 
@@ -4089,6 +4135,8 @@ def main() -> int:
 
             slow_clients(xeno)
             phase("slow clients: silent, trickled headers, late or slow bodies dropped; 100 requests per connection")
+            long_target(xeno)
+            phase("an over-long request target is answered 414 and warned about")
 
             follow_again(xeno, stub, cookie)
             phase("a follower who follows again gets its Accept again")
@@ -4102,7 +4150,7 @@ def main() -> int:
             phase("a boost of an object we never fetch is let go")
 
             consistency_removes_broken(xeno, stub, cookie)
-            phase("the consistency run removes an entry broken for days")
+            phase("the consistency run removes an entry and a notification broken for days")
 
             cases = expand_cases(build_cases(xeno, stub, local_uris, local_id, args.settle_ms))
             status, before = xeno.api("GET", "/api/v1/notifications?limit=80", cookie)

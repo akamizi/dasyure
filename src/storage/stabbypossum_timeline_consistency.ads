@@ -14,8 +14,9 @@ with Stabbypossum_Sweep_Schedule;
 --  An entry still broken three days after it was first seen broken is
 --  removed, the way the purge removes an entry; one whose post is a
 --  Tombstone, or whose author's server has said for good that it is gone,
---  is removed at once.  Notifications are repaired, not removed: the
---  activity a notification is keyed by is not in what the API reads.
+--  is removed at once.  A notification is removed by the same rules,
+--  found by its id among the stored ones: otherwise a post deleted at
+--  its origin was asked for again every six hours for ever.
 package Stabbypossum_Timeline_Consistency is
 
    Every : constant Stabbypossum_Sweep_Schedule.Interval_Seconds :=

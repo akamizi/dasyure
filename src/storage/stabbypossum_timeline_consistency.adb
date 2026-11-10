@@ -203,7 +203,10 @@ package body Stabbypossum_Timeline_Consistency is
                  Entry_ID        => Entry_ID,
                  Object_ID       => Entry_ID,
                  Revision        => "",
-                 Projection_Type => Stabbypossum_Local_Delivery.Status_Projection,
+                 Projection_Type =>
+                   (if Timeline = Stabbypossum_Local_Delivery.Notifications_Timeline
+                    then Stabbypossum_Local_Delivery.Notification_Projection
+                    else Stabbypossum_Local_Delivery.Status_Projection),
                  Projection      => Stabbypossum_JSON.Create_Object)
             then
                Total.Removed := Total.Removed + 1;
@@ -235,6 +238,39 @@ package body Stabbypossum_Timeline_Consistency is
                   Required_Fields => "timeline,entry,retry");
             end if;
          end Remove;
+
+         --  A notification is shown by its id and stored by the activity it
+         --  is about; any other entry is shown and stored by its post.
+         procedure Remove_Shown (Shown_ID : String; Why : String) is
+            Stored : Unbounded_String;
+            Found  : Stabbypossum_Local_Delivery.Window_Status;
+         begin
+            if Timeline /= Stabbypossum_Local_Delivery.Notifications_Timeline then
+               Remove (Shown_ID, Why);
+               return;
+            end if;
+            Stabbypossum_Local_Delivery.Find_Notification
+              (Target, Shown_ID, Stored, Found);
+            if Found = Stabbypossum_Local_Delivery.Window_Read then
+               Remove (To_String (Stored), Why);
+            elsif Found /= Stabbypossum_Local_Delivery.Window_Empty then
+               Total.Failed := Total.Failed + 1;
+               Stabbypossum_Log.Error_XULF
+                 (Context => "timeline.consistency",
+                  Event   => "entry-not-removed",
+                  Reason  => "notification-not-found",
+                  File    => "src/storage/stabbypossum_timeline_consistency.adb",
+                  Line    => 1,
+                  Extra   =>
+                    Stabbypossum_Log.Field ("timeline", Tag)
+                    & Stabbypossum_Log.Field ("entry", Shown_ID)
+                    & Stabbypossum_Log.Field
+                      ("status",
+                       Stabbypossum_Local_Delivery.Window_Status'Image (Found))
+                    & Stabbypossum_Log.Field ("retry", "true"),
+                  Required_Fields => "timeline,entry,status,retry");
+            end if;
+         end Remove_Shown;
 
          --  One shown status: does its post open, and its author?
          procedure Check_Status (Entry_ID : String; Status : Stabbypossum_JSON.Value) is
@@ -276,7 +312,7 @@ package body Stabbypossum_Timeline_Consistency is
             if not May_Remove or else Entry_ID = "" then
                return;
             elsif Gone then
-               Remove (Entry_ID, "gone-for-good");
+               Remove_Shown (Entry_ID, "gone-for-good");
                if Stabbypossum_FS.Exists (Mark) then
                   Ada.Directories.Delete_File (Mark);
                end if;
@@ -289,7 +325,7 @@ package body Stabbypossum_Timeline_Consistency is
                         Total.Waiting := Total.Waiting + 1;
                      end if;
                   elsif Long_Long_Integer (Now_Epoch) - First_Seen >= Grace_Seconds then
-                     Remove (Entry_ID, "broken-three-days");
+                     Remove_Shown (Entry_ID, "broken-three-days");
                      Ada.Directories.Delete_File (Mark);
                   else
                      Total.Waiting := Total.Waiting + 1;
@@ -326,7 +362,8 @@ package body Stabbypossum_Timeline_Consistency is
                   begin
                      if Timeline = Stabbypossum_Local_Delivery.Notifications_Timeline then
                         if Stabbypossum_JSON.Kind (Shown) = Stabbypossum_JSON.Object_Value then
-                           Check_Status ("", Shown);
+                           Check_Status
+                             (Stabbypossum_JSON.String_Field (Item, "id"), Shown);
                         end if;
                      elsif Stabbypossum_JSON.Kind (Reblog) = Stabbypossum_JSON.Object_Value then
                         Check_Status
@@ -400,7 +437,7 @@ package body Stabbypossum_Timeline_Consistency is
                     (Stabbypossum_Local_Delivery.User_Target
                        (User, Stabbypossum_Local_Delivery.Notifications_Timeline),
                      UID, Stabbypossum_Local_Delivery.Notifications_Timeline,
-                     UID & "-notifications", User, True, May_Remove => False);
+                     UID & "-notifications", User, True, May_Remove => True);
                end if;
             end;
          end loop;
