@@ -328,7 +328,7 @@ package body Stabbypossum_Image_Optimizer is
            (Checked_Path, Kind, Pass, Compress, Resize);
       end Transform;
    begin
-      return Stabbypossum_FS.Transform_File_Under
+      return Stabbypossum_FS.Transform_Private_File_Under
         (Root, Path, Transform'Access);
    end Run_Mogrify;
 

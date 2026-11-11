@@ -32,11 +32,14 @@ procedure Stabbypossum_Timeline_Purge_Selftest is
       end if;
    end Check;
 
+   --  Read once: a key read from the clock at every call changed when a
+   --  second ticked between two calls meant to name the same moment.
+   Now_Seconds : constant Long_Long_Integer :=
+     Long_Long_Integer
+       (Ada.Calendar.Conversions.To_Unix_Time (Ada.Calendar.Clock));
+
    --  A queue id of the moment Days_Ago days ago, as entry keys are.
    function Key (Days_Ago : Natural; Sequence : Natural) return String is
-      Now_Seconds : constant Long_Long_Integer :=
-        Long_Long_Integer
-          (Ada.Calendar.Conversions.To_Unix_Time (Ada.Calendar.Clock));
       Micros : constant Long_Long_Integer :=
         (Now_Seconds - Long_Long_Integer (Days_Ago) * 86_400) * 1_000_000
         + Long_Long_Integer (Sequence);

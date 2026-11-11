@@ -124,10 +124,12 @@ package Stabbypossum_FS is
    function Read_Raw_Prefix_Under
      (Root, Path : String;
       Maximum    : Positive) return String;
-   --  Run one checked in-place file transformation under the canonical
-   --  storage mutation gate.  Transform is invoked exactly once: arbitrary
+   --  Run one checked in-place transformation of a file no other task can
+   --  reach yet, a fresh upload, outside the storage mutation gate: an image
+   --  conversion takes seconds, and every other write in the process waited
+   --  on it until one gave up.  Transform is invoked exactly once: arbitrary
    --  transformations are not assumed to be safely retryable.
-   function Transform_File_Under
+   function Transform_Private_File_Under
      (Root, Path : String;
       Transform  : not null access function (Path : String) return Boolean)
       return Boolean;

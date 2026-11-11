@@ -1486,36 +1486,23 @@ package body Stabbypossum_FS is
       return "";
    end Read_Raw_Prefix_Under;
 
-   function Transform_File_Under
+   function Transform_Private_File_Under
      (Root, Path : String;
       Transform  : not null access function (Path : String) return Boolean)
       return Boolean
    is
-      Locked : Boolean := False;
-      Result : Boolean := False;
    begin
       if not Check_Path ("transform-file", Root, Path) then
          return False;
       end if;
-
-      if not Try_Acquire (Operation => "transform-file") then
-         return False;
-      end if;
-      Locked := True;
-      Result := Transform (Path);
-      Release;
-      Locked := False;
-      return Result;
+      return Transform (Path);
    exception
       when Error : others =>
-         if Locked then
-            Release;
-         end if;
          Log_Retry
            ("transform-file-failed", Path, 1,
             Ada.Exceptions.Exception_Name (Error));
          return False;
-   end Transform_File_Under;
+   end Transform_Private_File_Under;
 
    function Read_Text_File_Under (Root, Path : String) return String is
    begin

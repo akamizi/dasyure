@@ -43,10 +43,13 @@ procedure Stabbypossum_Maildir_Selftest is
    end Check;
 
    --  A key Days_Ago days back, plus Sequence microseconds.
+   --  Read once: a key read from the clock at every call changed when a
+   --  second ticked between two calls, and a replay was taken for news.
+   Now_Seconds : constant Long_Long_Integer :=
+     Long_Long_Integer
+       (Ada.Calendar.Conversions.To_Unix_Time (Ada.Calendar.Clock));
+
    function Key_At (Days_Ago : Natural; Sequence : Natural := 0) return String is
-      Now_Seconds : constant Long_Long_Integer :=
-        Long_Long_Integer
-          (Ada.Calendar.Conversions.To_Unix_Time (Ada.Calendar.Clock));
       Micros : constant Long_Long_Integer :=
         (Now_Seconds - Long_Long_Integer (Days_Ago) * 86_400) * 1_000_000
         + Long_Long_Integer (Sequence);
