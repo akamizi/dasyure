@@ -1,4 +1,5 @@
 with Ada.Containers.Indefinite_Vectors;
+with Ada.Real_Time;
 with Ada.Task_Identification;
 with Ada.Exceptions;
 with Ada.IO_Exceptions;
@@ -196,26 +197,35 @@ package body Stabbypossum_FS is
    end Atomic_Replace_Native;
 
    protected type Reentrant_Mutation_Gate is
-      entry Acquire_Free (Caller : Ada.Task_Identification.Task_Id);
+      entry Acquire_Free
+        (Caller : Ada.Task_Identification.Task_Id; Operation : String);
       procedure Acquire_Reentrant (Caller : Ada.Task_Identification.Task_Id);
       procedure Release (Caller : Ada.Task_Identification.Task_Id);
       function Is_Owner
         (Caller : Ada.Task_Identification.Task_Id) return Boolean;
+      --  What holds the gate and since when, for a waiter that gives up.
+      function Holder return String;
+      function Held_Since return Ada.Real_Time.Time;
    private
       Busy : Boolean := False;
       Owner : Ada.Task_Identification.Task_Id :=
         Ada.Task_Identification.Null_Task_Id;
       Depth : Natural := 0;
+      Holder_Operation : Unbounded_String;
+      Since : Ada.Real_Time.Time := Ada.Real_Time.Time_First;
    end Reentrant_Mutation_Gate;
 
    protected body Reentrant_Mutation_Gate is
       entry Acquire_Free
-        (Caller : Ada.Task_Identification.Task_Id) when not Busy is
+        (Caller : Ada.Task_Identification.Task_Id; Operation : String)
+        when not Busy is
       begin
          if Stabbypossum_FS_Helpers.Mutex_Can_Acquire_Free (Busy) then
             Busy := True;
             Owner := Caller;
             Depth := Stabbypossum_FS_Helpers.Mutex_Depth_After_Free_Acquire;
+            Holder_Operation := To_Unbounded_String (Operation);
+            Since := Ada.Real_Time.Clock;
          end if;
       end Acquire_Free;
 
@@ -260,6 +270,11 @@ package body Stabbypossum_FS is
       begin
          return Busy and then Owner = Caller;
       end Is_Owner;
+
+      function Holder return String is
+        (if Busy then To_String (Holder_Operation) else "none");
+
+      function Held_Since return Ada.Real_Time.Time is (Since);
    end Reentrant_Mutation_Gate;
 
    Storage_Gate : Reentrant_Mutation_Gate;
@@ -267,17 +282,27 @@ package body Stabbypossum_FS is
 
    procedure Log_Mutex_Timeout
      (Context   : String;
+      Gate      : in out Reentrant_Mutation_Gate;
       Operation : String;
       Timeout   : Duration;
       Attempt   : Positive;
       Line      : Natural;
       Site      : String)
    is
+      use type Ada.Real_Time.Time;
       Retry : constant Boolean :=
         Stabbypossum_FS_Helpers.Retry_After_Failure
           (Attempt, IO_Attempts);
+      Holder : constant String := Gate.Holder;
+      --  Time_First when nobody holds it: never subtracted then.
+      Held : constant String :=
+        (if Holder = "none" then "0"
+         else Duration'Image
+           (Ada.Real_Time.To_Duration (Ada.Real_Time.Clock - Gate.Held_Since)));
       Extra : constant String :=
         Stabbypossum_Log.Field ("operation", Operation)
+        & Stabbypossum_Log.Field ("held-by", Holder)
+        & Stabbypossum_Log.Field ("held-seconds", Held)
         & Stabbypossum_Log.Field ("timeout_seconds", Duration'Image (Timeout))
         & Stabbypossum_Log.Field ("attempt", Attempt)
         & Stabbypossum_Log.Field ("max-attempts", IO_Attempts)
@@ -321,12 +346,13 @@ package body Stabbypossum_FS is
       else
          for Attempt in 1 .. IO_Attempts loop
             select
-               Storage_Gate.Acquire_Free (Caller);
+               Storage_Gate.Acquire_Free (Caller, Operation);
                return True;
             or
                delay Timeout;
                Log_Mutex_Timeout
                  (Context   => "fs.mutex",
+                  Gate      => Storage_Gate,
                   Operation => Operation,
                   Timeout   => Timeout,
                   Attempt   => Attempt,
@@ -373,12 +399,13 @@ package body Stabbypossum_FS is
 
       for Attempt in 1 .. IO_Attempts loop
          select
-            Keystore_Gate.Acquire_Free (Caller);
+            Keystore_Gate.Acquire_Free (Caller, Operation);
             return True;
          or
             delay Timeout;
             Log_Mutex_Timeout
               (Context   => "fs.keystore-mutex",
+               Gate      => Keystore_Gate,
                Operation => Operation,
                Timeout   => Timeout,
                Attempt   => Attempt,

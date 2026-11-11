@@ -100,13 +100,23 @@ package body Stabbypossum_JSON is
    begin
       Free (Item.Data);
    end Finalize;
+   --  Most documents fit in this; the full limit is asked only for one that
+   --  does not.  A 4 MiB scratch at every call, thousands of them at once
+   --  when deliveries fan out, kept the heap hundreds of MB above its use.
+   First_Scratch : constant := 65_536;
+
    function Write (Item : Value) return String is
       Buffer : Scratch;
       Last : Natural;
       Status : Parse_Result;
    begin
-      Buffer.Data := new String (1 .. JSON_Limits.Max_Input);
+      Buffer.Data := new String (1 .. First_Scratch);
       Serialize (Item, Buffer.Data.all, Last, Status);
+      if Status = Native_JSON.Output_Limit then
+         Free (Buffer.Data);
+         Buffer.Data := new String (1 .. JSON_Limits.Max_Input);
+         Serialize (Item, Buffer.Data.all, Last, Status);
+      end if;
       if Status /= Parse_OK then
          raise Resource_Limit with "JSON serialization failed";
       end if;
