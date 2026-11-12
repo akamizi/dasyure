@@ -169,6 +169,15 @@ package Stabbypossum_Queue is
       Actor       : String;
       Tell_Remote : Boolean := True);
 
+   --  Actor no longer follows User: told with a Reject of their Follow
+   --  when Tell_Remote, then forgotten.  Not a block: they may follow
+   --  again.  False when Actor was not a follower or could not be
+   --  forgotten.
+   function Remove_Follower
+     (User        : Stabbypossum_Storage.User;
+      Actor       : String;
+      Tell_Remote : Boolean := True) return Boolean;
+
    --  A block asked for by the reader, from a client or from an
    --  imported list: a row with a maximum of 0 on the reader's table,
    --  "Client Block" unless the caller names another reason, then every

@@ -2208,12 +2208,46 @@ function renderStatus(inputStatus, depth = 0) {
       );
       app.append(node("h1", "ui header xeno-section-title", "Followers"));
       const followerList = node("section", "xeno-people");
-      app.append(followerList);
       if (!followers.length) {
+        app.append(followerList);
         followerList.append(emptyState("No followers"));
-      } else {
-        followers.forEach(account => followerList.append(accountCard(account)));
+        return;
       }
+      //  All of them come at once: a box narrows them by name or server,
+      //  so one on a closed instance can be found among thousands.
+      const filterForm = node("form", "ui form xeno-people-search");
+      const filter = document.createElement("input");
+      filter.type = "search";
+      filter.placeholder = "Filter by name or server";
+      filter.setAttribute("aria-label", "Filter followers");
+      filterForm.append(filter);
+      filterForm.addEventListener("submit", event => event.preventDefault());
+      app.append(filterForm, followerList);
+      followers.forEach(account => {
+        const remove = node("button", "ui basic compact button", "Remove");
+        remove.type = "button";
+        remove.addEventListener("click", () => {
+          if (!window.confirm(`Remove @${account.acct} from your followers?`)) return;
+          perform(remove, async () => {
+            await api(
+              `/api/v1/accounts/${encodeURIComponent(account.id)}/remove_from_followers`,
+              { method: "POST", body: "{}" }
+            );
+            remove.closest(".xeno-person")?.remove();
+            toast(`@${account.acct} no longer follows you`);
+          });
+        });
+        const card = accountCard(account, [remove]);
+        card.dataset.filter = [account.acct, account.display_name, account.username]
+          .filter(Boolean).join(" ").toLowerCase();
+        followerList.append(card);
+      });
+      filter.addEventListener("input", () => {
+        const wanted = filter.value.trim().toLowerCase();
+        followerList.querySelectorAll(".xeno-person").forEach(card => {
+          card.hidden = wanted !== "" && !card.dataset.filter.includes(wanted);
+        });
+      });
     } catch (error) {
       app.append(errorState(error));
     }

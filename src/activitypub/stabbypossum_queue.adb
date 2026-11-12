@@ -3985,6 +3985,57 @@ package body Stabbypossum_Queue is
    end Unfollow_Actor;
 
 
+   function Remove_Follower
+     (User        : Stabbypossum_Storage.User;
+      Actor       : String;
+      Tell_Remote : Boolean := True) return Boolean
+   is
+      Done : Boolean;
+   begin
+      if Actor = "" or else not Stabbypossum_Storage.Is_Follower (User, Actor) then
+         return False;
+      end if;
+
+      --  Tell them before forgetting, so a delivery that still has them
+      --  as a follower is the one carrying the Reject.  An instance that
+      --  is dead gets nothing: the queue does not send there.
+      Done :=
+        not Tell_Remote
+        or else Stabbypossum_Storage.Enqueue_Message
+          (User, Msg_Reject_Follow (User, Actor));
+      if not Done then
+         Stabbypossum_Log.Error_XULF
+           (Context => "queue.block",
+            Event   => "sever-failed",
+            Reason  => "reject-enqueue-failed",
+            File    => "src/activitypub/stabbypossum_queue.adb",
+            Line    => 2,
+            Site    => "xulf-9d21b6c4-7f30-4a58-b9e2-4c0a7d51f836",
+            Extra   =>
+              Stabbypossum_Log.Field ("uid", To_String (User.UID))
+              & Stabbypossum_Log.Field ("actor", Actor)
+              & Stabbypossum_Log.Field ("retry", "true"),
+            Required_Fields => "uid,actor,retry");
+      end if;
+
+      Done := Stabbypossum_Storage.Delete_Follower (User, Actor);
+      if not Done then
+         Stabbypossum_Log.Error_XULF
+           (Context => "queue.block",
+            Event   => "sever-failed",
+            Reason  => "delete-follower-failed",
+            File    => "src/activitypub/stabbypossum_queue.adb",
+            Line    => 3,
+            Site    => "xulf-9d21b6c4-7f30-4a58-b9e2-4c0a7d51f836",
+            Extra   =>
+              Stabbypossum_Log.Field ("uid", To_String (User.UID))
+              & Stabbypossum_Log.Field ("actor", Actor)
+              & Stabbypossum_Log.Field ("retry", "true"),
+            Required_Fields => "uid,actor,retry");
+      end if;
+      return Done;
+   end Remove_Follower;
+
    procedure Sever_Follows
      (Config      : Stabbypossum_Server_Config.Server_Config;
       User        : Stabbypossum_Storage.User;
@@ -4018,44 +4069,8 @@ package body Stabbypossum_Queue is
          end if;
       end if;
 
-      --  Theirs: tell them before forgetting, so a delivery that still
-      --  has them as a follower is the one carrying the Reject.
-      if Stabbypossum_Storage.Is_Follower (User, Actor) then
-         Done :=
-           not Tell_Remote
-           or else Stabbypossum_Storage.Enqueue_Message
-             (User, Msg_Reject_Follow (User, Actor));
-         if not Done then
-            Stabbypossum_Log.Error_XULF
-              (Context => "queue.block",
-               Event   => "sever-failed",
-               Reason  => "reject-enqueue-failed",
-               File    => "src/activitypub/stabbypossum_queue.adb",
-               Line    => 2,
-               Site    => "xulf-9d21b6c4-7f30-4a58-b9e2-4c0a7d51f836",
-               Extra   =>
-                 Stabbypossum_Log.Field ("uid", To_String (User.UID))
-                 & Stabbypossum_Log.Field ("actor", Actor)
-                 & Stabbypossum_Log.Field ("retry", "true"),
-               Required_Fields => "uid,actor,retry");
-         end if;
-
-         Done := Stabbypossum_Storage.Delete_Follower (User, Actor);
-         if not Done then
-            Stabbypossum_Log.Error_XULF
-              (Context => "queue.block",
-               Event   => "sever-failed",
-               Reason  => "delete-follower-failed",
-               File    => "src/activitypub/stabbypossum_queue.adb",
-               Line    => 3,
-               Site    => "xulf-9d21b6c4-7f30-4a58-b9e2-4c0a7d51f836",
-               Extra   =>
-                 Stabbypossum_Log.Field ("uid", To_String (User.UID))
-                 & Stabbypossum_Log.Field ("actor", Actor)
-                 & Stabbypossum_Log.Field ("retry", "true"),
-               Required_Fields => "uid,actor,retry");
-         end if;
-      end if;
+      --  Theirs: Remove_Follower does nothing when they are not one.
+      Done := Remove_Follower (User, Actor, Tell_Remote);
 
       --  A request still waiting for an answer is answered by the block.
       if Stabbypossum_Storage.Is_Pending_Follower (User, Actor) then

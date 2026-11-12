@@ -2432,6 +2432,11 @@ package body Stabbypossum_MastoAPI is
             OK := Stabbypossum_Queue.Block_Account (Config, User, Actor);
          elsif Op = "unblock" then
             OK := Stabbypossum_Storage.Unblock_Actor (User, Actor);
+         elsif Op = "remove_from_followers" then
+            --  Mastodon's: they stop following, are told so, and may
+            --  follow again.  The one addition to the client API, made
+            --  for a follower whose instance closed.
+            OK := Stabbypossum_Queue.Remove_Follower (User, Actor);
          end if;
       end;
 

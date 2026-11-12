@@ -1206,6 +1206,58 @@ def follow_again(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
             raise AssertionError(f"no Accept for {follow['id']}")
 
 
+def remove_follower(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """Removing a follower: the owner's one way to drop one whose instance
+    closed, which kept every post's receipt short of green.  They leave
+    the follower list, their server gets a Reject of their Follow, and
+    nothing else: they may follow again."""
+    marker = f"leaver-{time.time_ns()}"
+    stub.add_actor("leaver")
+    leaver = stub.actor_id("leaver")
+    follow = stub.activity("leaver", "Follow", xeno.actor, ident=marker, to=[xeno.actor], cc=[])
+    code, _ = stub.deliver("leaver", xeno.inbox, follow)
+    if code not in (200, 202):
+        raise AssertionError(f"leaver follow delivery: {code}")
+
+    me = hashlib.md5(xeno.actor.encode()).hexdigest()
+
+    def follower_ids() -> set:
+        status, listed = xeno.api("GET", f"/api/v1/accounts/{me}/followers", token)
+        return {item.get("id") for item in (listed if status == 200 else [])}
+
+    their_id = hashlib.md5(leaver.encode()).hexdigest()
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and their_id not in follower_ids():
+        time.sleep(0.5)
+    if their_id not in follower_ids():
+        raise AssertionError("the leaver never became a follower")
+
+    status, relationship = xeno.api("POST", f"/api/v1/accounts/{their_id}/remove_from_followers", token, "")
+    if status != 200 or not isinstance(relationship, dict) or relationship.get("followed_by") is not False:
+        raise AssertionError(f"remove_from_followers: {status} {relationship!r}")
+    if their_id in follower_ids():
+        raise AssertionError("a removed follower is still listed")
+
+    #  The Follow itself is not kept: the Reject names it by who asked
+    #  and who was asked, as a block's does.
+    def rejected() -> bool:
+        return any(isinstance(r["activity"].get("object"), dict)
+                   and r["activity"]["object"].get("type") == "Follow"
+                   and r["activity"]["object"].get("actor") == leaver
+                   and r["activity"]["object"].get("object") == xeno.actor
+                   for r in stub.received("Reject", actor=xeno.actor))
+
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not rejected():
+        time.sleep(0.5)
+    if not rejected():
+        raise AssertionError("the removed follower's server got no Reject of its Follow")
+
+    status, _ = xeno.api("POST", f"/api/v1/accounts/{their_id}/remove_from_followers", token, "")
+    if status != 404:
+        raise AssertionError(f"removing one who no longer follows answers {status}, not 404")
+
+
 def blocked_left_out(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """Whom the user blocked is left out, for the user, of the federated
     timeline and of a thread; who did not block them still sees them."""
@@ -4140,6 +4192,8 @@ def main() -> int:
 
             follow_again(xeno, stub, cookie)
             phase("a follower who follows again gets its Accept again")
+            remove_follower(xeno, stub, cookie)
+            phase("a follower removed by the owner leaves the list and gets a Reject")
 
             unfetched_author(xeno, stub, cookie)
             phase("a post and an author never fetched both open")
