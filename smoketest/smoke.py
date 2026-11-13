@@ -3736,6 +3736,28 @@ def broadcast_declined(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError("a declined broadcast was logged as a failed delivery")
 
 
+def same_activity_at_once(xeno: Stabbypossum, stub: PeerStub) -> None:
+    """One Announce delivered at the same moment to the shared inbox and
+    to the user's two inbox paths, as a Pleroma sends it: the publishers
+    race for its logical identity, the loser finds the marker moved, and
+    that is the race the spool expects, not an error line."""
+    import concurrent.futures
+    inboxes = (xeno.inbox, f"{xeno.base}/{UID}/inbox", f"{xeno.base}/users/{UID}/inbox")
+    for round_ in range(40):
+        marker = f"thrice-{time.time_ns()}-{round_}"
+        note = stub.note("alice", f"announced thrice {marker}", ident=marker)
+        boost = stub.activity("alice", "Announce", note["id"], ident=f"{marker}-boost")
+        with concurrent.futures.ThreadPoolExecutor(len(inboxes)) as pool:
+            codes = list(pool.map(lambda inbox: stub.deliver("alice", inbox, boost)[0], inboxes))
+        if any(code not in (200, 202) for code in codes):
+            raise AssertionError(f"an Announce sent to three inboxes at once: {codes}")
+    time.sleep(3)
+    lost = [line for line in xeno.log().splitlines()
+            if '"no-replace-failed"' in line and '"level":"error"' in line]
+    if lost:
+        raise AssertionError(f"a lost spool race was logged as an error: {lost[0][:200]}")
+
+
 def protocol_health(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """A domain that answers ActivityPub badly more than once in ten, over
     at least 30 answers on 3 days, gets a "Malformed ActivityPub" row on
@@ -4297,6 +4319,8 @@ def main() -> int:
             phase("a follower who follows again gets its Accept again")
             remove_follower(xeno, stub, cookie)
             phase("a follower removed by the owner leaves the list and gets a Reject")
+            same_activity_at_once(xeno, stub)
+            phase("one Announce at three inboxes at once: no error for the race")
             optional_garbage_quiet(xeno, stub, cookie)
             phase("an optional count answered with HTML is quiet, at debug")
 

@@ -111,7 +111,8 @@ package body Stabbypossum_FS is
    function Rename_No_Replace_Native
      (Source : String;
       Target : String;
-      Error  : out Integer) return Boolean;
+      Error  : out Integer;
+      Quiet_If_Missing : Boolean := False) return Boolean;
 
    --  Quiet_If_Missing: a file that is not there is the caller's to
    --  judge, and is not logged.
@@ -2960,7 +2961,8 @@ package body Stabbypossum_FS is
    function Rename_No_Replace_Native
      (Source : String;
       Target : String;
-      Error  : out Integer) return Boolean
+      Error  : out Integer;
+      Quiet_If_Missing : Boolean := False) return Boolean
    is
       Native_Source : C_Strings.chars_ptr := C_Strings.New_String (Source);
       Native_Target : C_Strings.chars_ptr := C_Strings.New_String (Target);
@@ -2998,7 +3000,24 @@ package body Stabbypossum_FS is
             end if;
          end if;
       end if;
-      if Result /= 0 and then Error = Error_Already_Exists then
+      if Result /= 0 and then Quiet_If_Missing and then Error = Error_No_Entry
+      then
+         --  A spool transition whose file another task moved first: the
+         --  loser of the race the DFA expects, which its caller reads as
+         --  Source_Missing.  Not a fault.
+         Stabbypossum_Log.Debug_XULF
+           (Context => "fs.rename",
+            Event => "no-replace-source-gone",
+            Reason => "moved-by-another-task",
+            File => "src/helpers/stabbypossum_fs.adb",
+            Line => 1,
+            Site => "xulf-7c2d9e41-5a8b-4f36-b0e7-3d1a6c9f2e58",
+            Extra => Stabbypossum_Log.Field ("action", "rename-no-replace")
+              & Stabbypossum_Log.Field ("source", Source)
+              & Stabbypossum_Log.Field ("target", Target)
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "action,source,target,retry");
+      elsif Result /= 0 and then Error = Error_Already_Exists then
          --  A no-replace create finding its target is an answer, not a
          --  fault: callers compare the existing content and decide, and
          --  say so themselves when it is one.
@@ -3519,7 +3538,9 @@ package body Stabbypossum_FS is
       then
          return;
       end if;
-      if not Rename_No_Replace_Native (Source, Target, Error) then
+      if not Rename_No_Replace_Native
+        (Source, Target, Error, Quiet_If_Missing => True)
+      then
          Status :=
            (if Error = Error_Already_Exists then Target_Exists
             elsif Error = Error_No_Entry or else Error = Error_Not_Directory
