@@ -110,6 +110,9 @@ class PeerStub:
         # Paths this peer serves only to a signed GET, 401 otherwise, as a
         # server in authorized fetch does.
         self.signed_only: set[str] = set()
+        # Paths answered as given, (status, content type, body): a peer
+        # that answers with something other than ActivityPub.
+        self.raw: dict[str, tuple] = {}
         #  What the three instance-policy probes say about us.  "clear"
         #  means this peer is not blocking us; "silence" and "suspend"
         #  are the two measures it can have taken; "opaque" answers
@@ -314,6 +317,8 @@ class PeerStub:
                 "type": "OrderedCollection", "totalItems": len(items), "orderedItems": items}
 
     def _route(self, path: str, query: dict):
+        if path in self.raw:
+            return self.raw[path]
         base = self.base
         if path == "/.well-known/webfinger":
             resource = (query.get("resource") or [""])[0]

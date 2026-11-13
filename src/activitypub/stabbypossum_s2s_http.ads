@@ -54,7 +54,8 @@ package Stabbypossum_S2S_HTTP is
       Timeout : Duration := 0.0;
       Accept_Header : String := "application/activity+json";
       RFC9421 : Boolean := False;
-      Sync    : String := "") return HTTP_Result;
+      Sync    : String := "";
+      Optional : Boolean := False) return HTTP_Result;
 
    --  A delivery: POST Payload to Inbox, signed RFC 9421 when the server
    --  behind it declares it (FEP-844e) and draft-cavage otherwise.  A 401
@@ -88,6 +89,18 @@ package Stabbypossum_S2S_HTTP is
       User    : Stabbypossum_Storage.User;
       URL     : String;
       Data    : out Stabbypossum_JSON.Value) return Integer;
+
+   --  The same, and Garbage when a 2xx brought a body that is not an
+   --  ActivityPub document.
+   function ActivityPub_Request
+     (Config  : Stabbypossum_Server_Config.Server_Config;
+      User    : Stabbypossum_Storage.User;
+      URL     : String;
+      Data    : out Stabbypossum_JSON.Value;
+      Garbage : out Boolean;
+      --  A request we can do without: garbage in its answer is logged
+      --  at debug, not as a warning.
+      Optional : Boolean := False) return Integer;
 
    function Plain_Post_JSON
      (URL     : String;

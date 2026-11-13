@@ -70,13 +70,30 @@ package body Native_HTTP_Server is
    function Capture_Header
      (Context : System.Address; Name, Value : CS.chars_ptr) return C.int
      with Convention => C;
+   function Truncated (Text : String) return String is
+     (Text (Text'First .. Text'First - 1 + Natural'Min (Text'Length, 64)));
+
    function Capture_Header
      (Context : System.Address; Name, Value : CS.chars_ptr) return C.int
    is
       Result : Add_Result;
+      Headers : List renames Header_Pointers.To_Pointer (Context).all;
    begin
-      Try_Add (Header_Pointers.To_Pointer (Context).all,
-               CS.Value (Name), CS.Value (Value), Result);
+      Try_Add (Headers, CS.Value (Name), CS.Value (Value), Result);
+      if Result /= Added then
+         --  The request is answered 431: say which header, never its
+         --  value, which may be a credential.
+         Stabbypossum_Log.Warn_XULF
+           ("http.server", "header-refused", Add_Result'Image (Result),
+            "src/native-boundaries/native_http_server.adb", 1,
+            "xulf-ef5c3a0f-7a64-4b6b-99de-19b72055b1dc",
+            Stabbypossum_Log.Field
+              ("name", Truncated (CS.Value (Name)))
+            & Stabbypossum_Log.Field ("value-bytes", Natural (CS.Strlen (Value)))
+            & Stabbypossum_Log.Field ("headers-before", Count (Headers))
+            & Stabbypossum_Log.Field ("retry", "false"),
+            "name,value-bytes,headers-before,retry");
+      end if;
       return (if Result = Added then 1 else 0);
    exception
       when others => return 0;

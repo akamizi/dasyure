@@ -115,6 +115,8 @@ one message is enough to do harm, the maximum is 0.
 | Client Block | 30 days | 0 |
 | Client Mute | 30 days | 0 |
 | Unresponsive | 7 days | 10 / day |
+| Not ActivityPub | 30 days | 0 |
+| Malformed ActivityPub | 20 days | 1 / week |
 
 Every reason is in the menu. "Antisocial" marks the rows converted from
 the old block lists and the ones the code writes when a remote account
@@ -390,6 +392,41 @@ removed follows are not put back by us; either side can follow again.
   follow that fails, or three refused deliveries give an "Antisocial" row,
   30 days and 0, on that local user's page.
 - **Unanswered follow:** see above.
+
+## Protocol check
+
+A domain can answer on 443 without speaking ActivityPub: a server turned
+into a blog, a domain that changed hands, an implementation still in
+development. Whether it speaks the protocol is judged from the requests
+every ActivityPub server must answer: an actor's document, an object
+that server pointed us to, and a delivery to an inbox.
+
+- **Good:** a 2xx whose body is an ActivityPub document, or a delivery
+  taken.
+- **Bad:** a 2xx whose body is something else (HTML, text, JSON that is
+  not a document), or an inbox that answers 404, 405 or 410.
+- **Not counted:** timeouts, 5xx and 429, which are the network or the
+  load; 401 and 403, which are authorized fetch; a 404 or 410 on a post,
+  which was deleted; a refusal of the message itself, such as Lemmy's
+  400 for a post outside its communities.
+
+Requests we can do without, such as counting an actor's collections,
+are not evidence: garbage in their answer is logged at debug.
+
+Each domain keeps its outcomes by day for a week, in its own file
+(`protocol-health/<md5 of the host>.json`). Once it has at least 30 of
+them on at least 3 days:
+
+- none good: a "Not ActivityPub" row, a block;
+- more than one in ten bad: a "Malformed ActivityPub" row, 20 days and
+  1 / week, in both directions;
+- otherwise nothing.
+
+The row goes on the instance's table as the admin would write it, with
+origin `protocol-check`. It is not an automatic row: it stays until
+somebody removes it, so an instance that grows up can be let back in. A
+domain that already has a row is never touched, and nothing is sent to
+it.
 
 ## Conversion of the remaining stores
 

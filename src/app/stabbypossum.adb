@@ -29,6 +29,7 @@ with Stabbypossum_FS;
 with Stabbypossum_Local_Delivery;
 with Stabbypossum_HTTP;
 with Stabbypossum_Host_Resources;
+with Stabbypossum_Protocol_Health;
 with Stabbypossum_Log;
 with Stabbypossum_Misc_Format_Helpers;
 with Stabbypossum_Number_Format_Helpers;
@@ -773,6 +774,7 @@ procedure Stabbypossum is
                      Next_User_Purge := Next_Midnight;
                   end if;
                   Stabbypossum_Host_Resources.Return_Free_Memory;
+                  Stabbypossum_Protocol_Health.Run (Config);
                end if;
 
                if Ada.Calendar.Clock > Next_Purge then

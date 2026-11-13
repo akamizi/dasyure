@@ -1258,38 +1258,36 @@ def remove_follower(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"removing one who no longer follows answers {status}, not 404")
 
 
-def server_actor_not_counted(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
-    """A server's own actor, an Application like Pleroma's internal.fetch,
-    has no posts to count: resolving it asks none of its collections,
-    which answered an HTML page at every refresh.  A person resolved the
-    same way has its outbox counted, so the check is not vacuous."""
-    marker = time.time_ns()
-    person, service = f"counted{marker}", f"svcbot{marker}"
-    stub.add_actor(person)
-    stub.add_actor(service)
-    stub.actors[service]["type"] = "Application"
+def optional_garbage_quiet(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """Counting an actor's collections is a request we can do without:
+    when they answer an HTML page, as a Pleroma's internal.fetch does,
+    the count is missing and the log says so at debug, not as a warning
+    every half hour.  The collections are still asked for, so the check
+    is not vacuous."""
+    name = f"garbled{time.time_ns()}"
+    stub.add_actor(name)
+    page = (200, "text/html; charset=utf-8", "<html><body>not here</body></html>")
+    for collection in ("outbox", "following", "followers"):
+        stub.raw[f"/{collection}/{name}"] = page
+    note = stub.note(name, f"garbled collections {name}", ident=f"{name}-note")
+    status, _ = xeno.api("GET", "/api/v2/search?resolve=true&limit=1&q="
+                         + urllib.parse.quote(note["id"]), token)
+    if status != 200:
+        raise AssertionError(f"resolving a post of {name}: {status}")
 
-    def asked(name: str) -> bool:
-        return any(item["method"] == "GET"
-                   and item["path"].split("?")[0] in (f"/outbox/{name}", f"/following/{name}")
+    def asked() -> bool:
+        return any(item["method"] == "GET" and item["path"].split("?")[0] == f"/outbox/{name}"
                    for item in list(stub.served))
 
-    #  Searching for a post fetches its author through Actor_Request, the
-    #  path that counts collections -- the one a signer's refresh takes.
-    for name in (person, service):
-        note = stub.note(name, f"counted or not {marker}", ident=f"{name}-note")
-        status, _ = xeno.api("GET", "/api/v2/search?resolve=true&limit=1&q="
-                             + urllib.parse.quote(note["id"]), token)
-        if status != 200:
-            raise AssertionError(f"resolving a post of {name}: {status}")
     deadline = time.monotonic() + 15
-    while time.monotonic() < deadline and not asked(person):
+    while time.monotonic() < deadline and not asked():
         time.sleep(0.5)
-    if not asked(person):
-        raise AssertionError("a person resolved had none of its collections counted")
-    if asked(service):
-        raise AssertionError("a server's own actor had its collections asked for")
-
+    if not asked():
+        raise AssertionError("the actor's collections were not counted at all")
+    warned = [line for line in xeno.log().splitlines()
+              if name in line and '"untrusted-response-payload"' in line and '"level":"warn"' in line]
+    if warned:
+        raise AssertionError(f"an optional count's garbage was a warning: {warned[0][:200]}")
 
 def blocked_left_out(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """Whom the user blocked is left out, for the user, of the federated
@@ -3738,6 +3736,78 @@ def broadcast_declined(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError("a declined broadcast was logged as a failed delivery")
 
 
+def protocol_health(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """A domain that answers ActivityPub badly more than once in ten, over
+    at least 30 answers on 3 days, gets a "Malformed ActivityPub" row on
+    the instance's table, written as the admin would (origin
+    protocol-check); a row that stands is never changed after.  Run last:
+    the stub's one domain is the one flagged."""
+    folder = xeno.data / "protocol-health"
+
+    def resolve() -> None:
+        marker = f"health-{time.time_ns()}"
+        stub.add_actor(marker)
+        note = stub.note(marker, marker, ident=f"{marker}-note")
+        status, _ = xeno.api("GET", "/api/v2/search?resolve=true&limit=1&q="
+                             + urllib.parse.quote(note["id"]), token)
+        if status != 200:
+            raise AssertionError(f"resolving a post of the stub: {status}")
+
+    def stub_history():
+        for path in folder.glob("*.json") if folder.exists() else []:
+            doc = json.loads(path.read_text())
+            if doc.get("host", "").startswith("localhost.localdomain"):
+                return path, doc
+        return None, None
+
+    def seed(path: Path, doc: dict, good: int, bad: int) -> None:
+        today = int(time.time()) // 86400
+        doc["days"] = [day for day in doc["days"] if day[0] == today] + \
+            [[today - back, good, bad] for back in (1, 2, 3)]
+        path.write_text(json.dumps(doc))
+
+    def row():
+        path = xeno.data / "policy" / (hashlib.md5(host.encode()).hexdigest() + ".json")
+        return json.loads(path.read_text()) if path.exists() else None
+
+    resolve()
+    deadline = time.monotonic() + 90
+    path, doc = stub_history()
+    while time.monotonic() < deadline and path is None:
+        time.sleep(1)
+        path, doc = stub_history()
+    if path is None:
+        raise AssertionError("an actor fetched from the stub left no protocol-health history")
+    host = doc["host"]
+    # Earlier checks left their own row on the stub's domain: the admin
+    # removes it, as one would before the domain is judged afresh.
+    standing = xeno.data / "policy" / (hashlib.md5(host.encode()).hexdigest() + ".json")
+    if standing.exists():
+        standing.unlink()
+
+    # Three past days answering badly: whatever today's good answers, over
+    # the week more than one in ten is bad, and some are good.
+    seed(path, doc, 1, 100)
+    resolve()
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline and row() is None:
+        time.sleep(1)
+    flagged = row()
+    if not flagged or flagged.get("reason") != "Malformed ActivityPub" \
+            or flagged.get("origin") != "protocol-check":
+        raise AssertionError(f"a domain answering mostly badly got the row {flagged!r}")
+    if '"info":"flagged"' not in xeno.log():
+        raise AssertionError("flagging a domain left no line in the log")
+
+    # Judged again: the standing row is left exactly as it is.
+    path, doc = stub_history()
+    seed(path, doc, 1, 100)
+    resolve()
+    time.sleep(75)
+    if row() != flagged:
+        raise AssertionError(f"a standing row was rewritten by the protocol check: {row()!r}")
+
+
 def nuclei_dast(xeno: Stabbypossum, token: str, status_id: str, artifacts: Path) -> list[str]:
     """Fuzz the parameters a reader and a client actually send -- public
     lookups, the OAuth door, the authenticated C2S reads -- with the DAST
@@ -4227,8 +4297,8 @@ def main() -> int:
             phase("a follower who follows again gets its Accept again")
             remove_follower(xeno, stub, cookie)
             phase("a follower removed by the owner leaves the list and gets a Reject")
-            server_actor_not_counted(xeno, stub, cookie)
-            phase("a server's own actor is not counted, a person is")
+            optional_garbage_quiet(xeno, stub, cookie)
+            phase("an optional count answered with HTML is quiet, at debug")
 
             unfetched_author(xeno, stub, cookie)
             phase("a post and an author never fetched both open")
@@ -4414,9 +4484,11 @@ def main() -> int:
 
             # A malformed Cookie header makes libmicrohttpd say so; what it
             # says is an XULF line like every other, not bare text.
-            for cookie in ("a=b c", 'a="b', ";;=;", "a=b;c", "\x01=\x02"):
+            # Not "cookie": that name holds the OAuth token the checks
+            # after this one sign with.
+            for bad_cookie in ("a=b c", 'a="b', ";;=;", "a=b;c", "\x01=\x02"):
                 try:
-                    http_json("GET", f"{xeno.base}/", {"Host": xeno.host, "Cookie": cookie})
+                    http_json("GET", f"{xeno.base}/", {"Host": xeno.host, "Cookie": bad_cookie})
                 except (OSError, ValueError):
                     pass
             time.sleep(1)
@@ -4427,6 +4499,12 @@ def main() -> int:
             if "is not the first option" in xeno.log():
                 policy_failures.append("libmicrohttpd: the logger is not its first option")
             phase(f"library messages: {len(library)} as XULF, {len(bare)} bare")
+
+            try:
+                protocol_health(xeno, stub, cookie)
+                phase("a domain answering badly more than one time in ten is flagged Malformed ActivityPub, once")
+            except AssertionError as error:
+                policy_failures.append(str(error))
 
             failures = list(policy_failures)
             try:

@@ -32,6 +32,7 @@ with Stabbypossum_HTTP_Signature_Helpers;
 with Stabbypossum_IP_Safety_Helpers;
 with Stabbypossum_Log;
 with Stabbypossum_Peer_Capabilities;
+with Stabbypossum_Protocol_Health;
 with Stabbypossum_Remote_Failure;
 with Stabbypossum_Spool_Envelope_Helpers;
 with Stabbypossum_Remote_Emoji_Helpers;
@@ -844,7 +845,8 @@ package body Stabbypossum_S2S_HTTP is
       Headers      : Stabbypossum_HTTP_Fields.List;
       Timeouts     : Duration;
       Payload      : String := "";
-      Content_Type : String := "") return Guarded_Fetch_Outcome
+      Content_Type : String := "";
+      Optional     : Boolean := False) return Guarded_Fetch_Outcome
    is
       Raw : constant Guarded_Raw_Outcome :=
         Guarded_Raw_Fetch
@@ -885,8 +887,24 @@ package body Stabbypossum_S2S_HTTP is
              (Last_Modified, Limit => 1024);
       begin
          --  A remote that answers with what we will not take is the
-         --  remote's fault; refusing it is the guard working.
-         if not Payload_OK then
+         --  remote's fault; refusing it is the guard working.  For a
+         --  request we can do without, a count for instance, it is not
+         --  worth a warning: whoever needs to know is told by the protocol
+         --  check of the requests that are not optional.
+         if not Payload_OK and then Optional then
+            Stabbypossum_Log.Debug_XULF
+              (Context => "s2s.http",
+               Event   => "response-rejected",
+               Reason  => "untrusted-response-payload",
+               File    => "src/activitypub/stabbypossum_s2s_http.adb",
+               Line    => 561,
+               Site    => "xulf-b4ca242f-aa17-4734-86ec-c4f0567df638",
+               Extra   =>
+                 Stabbypossum_Log.Field ("operation", Operation)
+                 & Stabbypossum_Log.Field ("url", URL)
+                 & Stabbypossum_Log.Field ("optional", "true")
+                 & Stabbypossum_Log.Field ("retry", "false"));
+         elsif not Payload_OK then
             Stabbypossum_Log.Warn_XULF
               (Context => "s2s.http",
                Event   => "response-rejected",
@@ -951,7 +969,8 @@ package body Stabbypossum_S2S_HTTP is
       Timeout : Duration := 0.0;
       Accept_Header : String := "application/activity+json";
       RFC9421 : Boolean := False;
-      Sync    : String := "") return HTTP_Result
+      Sync    : String := "";
+      Optional : Boolean := False) return HTTP_Result
    is
       T : constant Duration :=
         (if Timeout = 0.0 then 0.0
@@ -1034,7 +1053,8 @@ package body Stabbypossum_S2S_HTTP is
                Headers      => H_List,
                Timeouts     => T,
                Payload      => Payload,
-               Content_Type => "application/activity+json");
+               Content_Type => "application/activity+json",
+               Optional     => Optional);
          else
             Outcome := Guarded_HTTP_Fetch
               (Method    => "GET",
@@ -1042,7 +1062,8 @@ package body Stabbypossum_S2S_HTTP is
                Operation => "signed-" & Method,
                Kind      => Response_Kind,
                Headers   => H_List,
-               Timeouts  => T);
+               Timeouts  => T,
+               Optional  => Optional);
          end if;
       end;
 
@@ -1276,6 +1297,7 @@ package body Stabbypossum_S2S_HTTP is
    begin
       if not Modern or else Result.Status not in 401 | 403 then
          Note_Problem (Inbox, Result);
+         Stabbypossum_Protocol_Health.Note_Delivery (Inbox, Result.Status);
          return Result;
       end if;
       --  It said it verifies them and did not take this one: theirs or
@@ -1297,6 +1319,7 @@ package body Stabbypossum_S2S_HTTP is
            (Config, User, "POST", Inbox, Payload, Timeout, Sync => Sync);
       begin
          Note_Problem (Inbox, Again);
+         Stabbypossum_Protocol_Health.Note_Delivery (Inbox, Again.Status);
          return Again;
       end;
    end Deliver;
@@ -1864,7 +1887,8 @@ package body Stabbypossum_S2S_HTTP is
          return 400;
    end Webfinger_Request;
 
-   function Unsigned_GET (URL : String) return HTTP_Result is
+   function Unsigned_GET
+     (URL : String; Optional : Boolean := False) return HTTP_Result is
       Headers : Stabbypossum_HTTP_Fields.List := Stabbypossum_HTTP_Fields.Empty_List;
    begin
       Stabbypossum_HTTP_Fields.Add
@@ -1878,7 +1902,8 @@ package body Stabbypossum_S2S_HTTP is
          Operation => "unsigned-get",
          Kind      => Stabbypossum_HTTP_Out_Helpers.Activity_JSON_Response,
          Headers   => Headers,
-         Timeouts  => 0.0).Result;
+         Timeouts  => 0.0,
+         Optional  => Optional).Result;
    exception
       when others =>
          return Empty_HTTP_Result;
@@ -2352,38 +2377,59 @@ package body Stabbypossum_S2S_HTTP is
       URL     : String;
       Data    : out Stabbypossum_JSON.Value) return Integer
    is
+      Garbage : Boolean;
+   begin
+      return ActivityPub_Request (Config, User, URL, Data, Garbage);
+   end ActivityPub_Request;
+
+   function ActivityPub_Request
+     (Config  : Stabbypossum_Server_Config.Server_Config;
+      User    : Stabbypossum_Storage.User;
+      URL     : String;
+      Data    : out Stabbypossum_JSON.Value;
+      Garbage : out Boolean;
+      Optional : Boolean := False) return Integer
+   is
       Result : HTTP_Result :=
-        Signed_Request (Config, User, "GET", URL);
+        Signed_Request (Config, User, "GET", URL, Optional => Optional);
    begin
       Data := Stabbypossum_JSON.Create_Null;
+      Garbage := False;
 
       --  An error of the server's own is asked again unsigned.  A timeout
       --  (599) or no answer at all (0) is not: a host that did not answer
       --  the first time would only be waited on a second time.
       if Result.Status >= 500 and then Result.Status <= 598 then
-         Result := Unsigned_GET (URL);
+         Result := Unsigned_GET (URL, Optional);
       end if;
 
+      --  A 2xx whose body is not an ActivityPub document is the remote
+      --  answering with something else: Garbage says so to the callers
+      --  that judge whether it speaks the protocol.
       if Valid_Status (Result.Status) then
          if To_String (Result.Content_Type) = ""
            or else To_String (Result.Payload) = ""
          then
+            Garbage := True;
             return 400;
          end if;
 
          if not Stabbypossum_HTTP_In_Helpers.Is_Activity_JSON_Content_Type
            (To_String (Result.Content_Type))
          then
+            Garbage := True;
             return 500;
          end if;
 
          Data := Read (To_String (Result.Payload));
+         Garbage := Stabbypossum_JSON.Kind (Data) /= Stabbypossum_JSON.Object_Value;
       end if;
 
       return Result.Status;
    exception
       when others =>
          Data := Stabbypossum_JSON.Create_Null;
+         Garbage := Valid_Status (Result.Status);
          return 400;
    end ActivityPub_Request;
 
@@ -2427,12 +2473,14 @@ package body Stabbypossum_S2S_HTTP is
          URL : constant String := To_String (Slots (Index).URL);
          Collection : Stabbypossum_JSON.Value;
          Status : Integer;
+         Garbage : Boolean;
       begin
          if URL = "" then
             return;
          end if;
 
-         Status := ActivityPub_Request (Config, User, URL, Collection);
+         Status := ActivityPub_Request
+           (Config, User, URL, Collection, Garbage, Optional => True);
 
          if Valid_Status (Status)
            and then Stabbypossum_JSON.Kind (Collection) = Stabbypossum_JSON.Object_Value
@@ -2449,12 +2497,6 @@ package body Stabbypossum_S2S_HTTP is
       end Fetch_Count;
    begin
       if Stabbypossum_JSON.Kind (Result) /= Stabbypossum_JSON.Object_Value then
-         return Result;
-      end if;
-      --  A server's own actor, Application or Service (Pleroma's
-      --  internal.fetch, a relay), has no posts to count: its
-      --  collections answered an HTML page, asked again at every refresh.
-      if String_Field (Result, "type") in "Application" | "Service" then
          return Result;
       end if;
 
@@ -2500,7 +2542,7 @@ package body Stabbypossum_S2S_HTTP is
             return;
          end if;
 
-         Response := Unsigned_GET (URL);
+         Response := Unsigned_GET (URL, Optional => True);
 
          if Valid_Status (Response.Status)
            and then Stabbypossum_HTTP_In_Helpers.Is_Activity_JSON_Content_Type
@@ -2523,12 +2565,6 @@ package body Stabbypossum_S2S_HTTP is
       end Fetch_Count;
    begin
       if Stabbypossum_JSON.Kind (Result) /= Stabbypossum_JSON.Object_Value then
-         return Result;
-      end if;
-      --  A server's own actor, Application or Service (Pleroma's
-      --  internal.fetch, a relay), has no posts to count: its
-      --  collections answered an HTML page, asked again at every refresh.
-      if String_Field (Result, "type") in "Application" | "Service" then
          return Result;
       end if;
 
@@ -2588,6 +2624,7 @@ package body Stabbypossum_S2S_HTTP is
       Data   : out Stabbypossum_JSON.Value) return Integer
    is
       Status : Integer;
+      Garbage : Boolean;
    begin
       Status := Local_Actor_Request (Config, Actor, Data);
       if Status /= 0 then
@@ -2662,7 +2699,10 @@ package body Stabbypossum_S2S_HTTP is
          end if;
       end if;
 
-      Status := ActivityPub_Request (Config, User, Actor, Data);
+      --  An actor's document is what every ActivityPub server answers:
+      --  whether it did counts for its domain.
+      Status := ActivityPub_Request (Config, User, Actor, Data, Garbage);
+      Stabbypossum_Protocol_Health.Note_Fetch (Actor, Status, Garbage);
       Stabbypossum_Log.Debug_XULF
         (Context => "s2s.actor",
          Event   => "request",

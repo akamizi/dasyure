@@ -7,6 +7,7 @@ with Stabbypossum_Followers_Sync;
 with Stabbypossum_Groups.Federation;
 with Stabbypossum_HTTP_Out_Helpers;
 with Stabbypossum_JSON;
+with Stabbypossum_Protocol_Health;
 with Stabbypossum_Spool_Retention;
 separate (Stabbypossum_Queue)
    procedure Process_Queue_Item
@@ -1299,8 +1300,16 @@ separate (Stabbypossum_Queue)
                   Status := 200;
                   Outcome := Publish_Requested_Home;
                else
-                  Status := Stabbypossum_S2S_HTTP.ActivityPub_Request
-                    (Config, User, Target, Data);
+                  declare
+                     Garbage : Boolean;
+                  begin
+                     Status := Stabbypossum_S2S_HTTP.ActivityPub_Request
+                       (Config, User, Target, Data, Garbage);
+                     --  An object a remote pointed us to: whether its
+                     --  server answered with ActivityPub counts for it.
+                     Stabbypossum_Protocol_Health.Note_Fetch
+                       (Target, Status, Garbage);
+                  end;
                   if Status >= 200 and then Status <= 299 then
                      Outcome := Admit_Fetched_Content;
                   else

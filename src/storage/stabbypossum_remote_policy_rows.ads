@@ -91,6 +91,9 @@ package Stabbypossum_Remote_Policy_Rows is
    Origin_Automatic  : constant String := "automatic";
    Origin_Probe      : constant String := "probe";
    Origin_Unanswered_Follow : constant String := "unanswered-follow";
+   --  Written by the protocol check as the administrator would write it:
+   --  not automatic, so it stays until somebody removes it.
+   Origin_Protocol_Check : constant String := "protocol-check";
    --  The events that write a block on a user's table, named as they
    --  happened: a refused delivery, a Block from them, a follow that
    --  failed.  These are the automatic ones, with Origin_Automatic and

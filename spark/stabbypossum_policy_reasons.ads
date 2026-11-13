@@ -31,8 +31,13 @@ is
       --  whose probe failed.
       Unresponsive,
       --  An instance with neither an instance actor nor an admin to name
-      --  in a report: it does not speak ActivityPub as it should.
-      Not_ActivityPub);
+      --  in a report, or one whose every answer is not ActivityPub: it
+      --  does not speak ActivityPub as it should.
+      Not_ActivityPub,
+      --  An instance that speaks ActivityPub only now and then: one in
+      --  development, or a domain that changed hands.  Slow and rare
+      --  until somebody removes the row.
+      Malformed_ActivityPub);
 
    Hour : constant := 60 * 60;
    Day  : constant := 24 * Hour;
@@ -52,7 +57,8 @@ is
       Client_Block    => (30 * Day, 0, Per_Day, 0),
       Client_Mute     => (30 * Day, 0, Per_Day, 0),
       Unresponsive    => (7 * Day, 10, Per_Day, Day),
-      Not_ActivityPub => (30 * Day, 0, Per_Day, 0));
+      Not_ActivityPub => (30 * Day, 0, Per_Day, 0),
+      Malformed_ActivityPub => (20 * Day, 1, Per_Week, Day));
 
    --  The name a row is stored and shown with.
    function Name (Item : Reason) return String is
@@ -69,7 +75,8 @@ is
         when Client_Block    => "Client Block",
         when Client_Mute     => "Client Mute",
         when Unresponsive    => "Unresponsive",
-        when Not_ActivityPub => "Not ActivityPub");
+        when Not_ActivityPub => "Not ActivityPub",
+        when Malformed_ActivityPub => "Malformed ActivityPub");
 
    --  The name rows were stored with until 2026-10-22.
    function Old_Name (Item : Reason) return String is
@@ -86,7 +93,9 @@ is
         when Client_Block    => "client block",
         when Client_Mute     => "client mute",
         when Unresponsive    => "unanswered follow",
-        when Not_ActivityPub => "not activitypub");
+        when Not_ActivityPub => "not activitypub",
+        --  Made after the rename: it never had another name.
+        when Malformed_ActivityPub => "Malformed ActivityPub");
 
    --  The names rows were stored with until 2026-10-22, still read with
    --  the new one.  Unresponsive also takes in the failed probe, a flag
