@@ -2,7 +2,7 @@
   "use strict";
 
   // The admin shell is one page per subject now, and most of them carry
-  // no settings form at all -- the dead instances are buttons only.
+  // no settings form at all.
   // Returning here when the form is missing left every handler below
   // unattached on those pages: the buttons did nothing at all when
   // clicked, with no error anywhere.
@@ -21,46 +21,6 @@
     }
     window.alert(message);
   }
-
-  async function deadInstanceAction(button, host, dead) {
-    if (!host) return;
-    if (dead && !window.confirm(`Declare ${host} dead?`)) return;
-
-    button.disabled = true;
-    button.classList.add("loading");
-    try {
-      const response = await fetch("/api/v1/stabbypossum/dead-instance", {
-        method: "POST",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-          "X-Instance-UI": "1"
-        },
-        credentials: "same-origin",
-        body: JSON.stringify({ host, dead })
-      });
-      if (!response.ok) {
-        throw new Error(`${dead ? "Declare dead" : "Resurrect"} failed (${response.status})`);
-      }
-      window.location.reload();
-    } catch (error) {
-      report(error.message || String(error));
-      button.disabled = false;
-      button.classList.remove("loading");
-    }
-  }
-
-  document.querySelectorAll(".xeno-dead-resurrect").forEach(button => {
-    button.addEventListener("click", () =>
-      deadInstanceAction(button, button.dataset.host || "", false));
-  });
-
-  document.querySelectorAll(".xeno-dead-declare").forEach(button => {
-    button.addEventListener("click", () => {
-      const field = button.parentElement.querySelector(".xeno-dead-declare-host");
-      deadInstanceAction(button, (field ? field.value : "").trim(), true);
-    });
-  });
 
   const aliasInput = document.getElementById("xeno-alias-input");
   const aliasResult = form.querySelector(".xeno-alias-result");

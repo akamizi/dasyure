@@ -37,7 +37,12 @@ is
       --  An instance that speaks ActivityPub only now and then: one in
       --  development, or a domain that changed hands.  Slow and rare
       --  until somebody removes the row.
-      Malformed_ActivityPub);
+      Malformed_ActivityPub,
+      --  An instance that has not answered at all for days: no name, no
+      --  route, no connection.  Nothing is sent to it or asked of it until
+      --  somebody removes the row; it is no penalty, so what it sends
+      --  passes and no follow is ended.
+      Missing_Host);
 
    Hour : constant := 60 * 60;
    Day  : constant := 24 * Hour;
@@ -58,7 +63,9 @@ is
       Client_Mute     => (30 * Day, 0, Per_Day, 0),
       Unresponsive    => (7 * Day, 10, Per_Day, Day),
       Not_ActivityPub => (30 * Day, 0, Per_Day, 0),
-      Malformed_ActivityPub => (20 * Day, 1, Per_Week, Day));
+      Malformed_ActivityPub => (20 * Day, 1, Per_Week, Day),
+      --  No penalty, as No_Penalty: the row only marks the host missing.
+      Missing_Host    => (0, Max_Count, Per_Day, Default_Expiry_Seconds));
 
    --  The name a row is stored and shown with.
    function Name (Item : Reason) return String is
@@ -76,7 +83,8 @@ is
         when Client_Mute     => "Client Mute",
         when Unresponsive    => "Unresponsive",
         when Not_ActivityPub => "Not ActivityPub",
-        when Malformed_ActivityPub => "Malformed ActivityPub");
+        when Malformed_ActivityPub => "Malformed ActivityPub",
+        when Missing_Host => "Missing Host");
 
    --  The name rows were stored with until 2026-10-22.
    function Old_Name (Item : Reason) return String is
@@ -95,7 +103,8 @@ is
         when Unresponsive    => "unanswered follow",
         when Not_ActivityPub => "not activitypub",
         --  Made after the rename: it never had another name.
-        when Malformed_ActivityPub => "Malformed ActivityPub");
+        when Malformed_ActivityPub => "Malformed ActivityPub",
+        when Missing_Host => "Missing Host");
 
    --  The names rows were stored with until 2026-10-22, still read with
    --  the new one.  Unresponsive also takes in the failed probe, a flag

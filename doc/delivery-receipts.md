@@ -53,7 +53,7 @@ changes state. No other job opens it, and no file counts the others.
 A job back in `egress` from `deferred` keeps `retry` until its next
 answer: what the user wants to know is that the remote failed once.
 
-An inbox of an instance in the dead-instances registry gets no job, but
+An inbox of an instance with a "Missing Host" row gets no job, but
 its receipt is written as `failed`: the post did not reach it. So does a
 recipient stopped by a block before any inbox is asked, or one whose
 inbox cannot be found; its receipt is named after the actor, since there
@@ -114,6 +114,6 @@ user's days, as the names show.
   order.
 - **The road**: a post to a remote that answers ends `sent`; one held in
   rate shows `rate`; a delivery that fails shows `retry`, then `failed`
-  when exhausted; a dead instance shows `failed`.
+  when exhausted; a Missing Host shows `failed`.
 - **Smoke**: the endpoint answers green for a post delivered to the
   stub peer, and purple for one held in rate.

@@ -4700,14 +4700,9 @@ package body Stabbypossum_S2S_HTTP is
         Verify_Signature_Unguarded
           (Config, Request, Key_ID, Error, Require_Fresh, Fetch_UID)
       do
+         --  A missing host that speaks is let in; its row stays until
+         --  somebody removes it.
          Stabbypossum_Dead_Instances.Set_Bypass (Was_Bypassed);
-         --  A valid signature is the instance speaking: it is alive.
-         if Result = Signature_Verified
-           and then Stabbypossum_Dead_Instances.Resurrect
-             (To_String (Key_ID), "signed-request")
-         then
-            null;
-         end if;
       end return;
    exception
       when others =>

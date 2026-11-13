@@ -1,5 +1,5 @@
 --  The register of dead instances: a failure only suspects, an answer
---  forgives, and death needs the threshold.  Time is moved by writing an
+--  forgives, and a "Missing Host" row needs the threshold.  Time is moved by writing an
 --  older first failure into the suspect's file, the way the smoke test
 --  backdates its markers.
 
@@ -15,6 +15,7 @@ with Interfaces.C;
 with GNAT.MD5;
 
 with Stabbypossum_Dead_Instances;
+with Stabbypossum_Server_Config;
 
 procedure Stabbypossum_Dead_Instances_Selftest is
 
@@ -64,11 +65,33 @@ procedure Stabbypossum_Dead_Instances_Selftest is
       Ada.Text_IO.Close (File);
    end Backdate;
 
-   Listed : Natural := 0;
+   Row : constant String :=
+     Base & "/policy/" & GNAT.MD5.Digest (Host) & ".json";
+
+   function Content (Path : String) return String is
+      File : Ada.Text_IO.File_Type;
+      Text : Ada.Strings.Unbounded.Unbounded_String;
+   begin
+      Ada.Text_IO.Open (File, Ada.Text_IO.In_File, Path);
+      while not Ada.Text_IO.End_Of_File (File) loop
+         Ada.Strings.Unbounded.Append (Text, Ada.Text_IO.Get_Line (File));
+      end loop;
+      Ada.Text_IO.Close (File);
+      return Ada.Strings.Unbounded.To_String (Text);
+   end Content;
+
+   function Has (Path, Part : String) return Boolean is
+     (Ada.Directories.Exists (Path)
+      and then Ada.Strings.Fixed.Index (Content (Path), Part) > 0);
+
+   Config : Stabbypossum_Server_Config.Server_Config;
 
 begin
    if Ada.Directories.Exists (Base & "/dead-instance") then
       Ada.Directories.Delete_Tree (Base & "/dead-instance");
+   end if;
+   if Ada.Directories.Exists (Base & "/policy") then
+      Ada.Directories.Delete_Tree (Base & "/policy");
    end if;
    Ada.Directories.Create_Path (Base);
 
@@ -97,55 +120,67 @@ begin
    --  Four days: dead.
    Backdate (4);
    Stabbypossum_Dead_Instances.Record_Failure (URL, "http-502");
-   Check (Stabbypossum_Dead_Instances.Is_Dead (URL), "four days of silence kills");
-   Check (Stabbypossum_Dead_Instances.Is_Dead (Host), "dead by bare host too");
-   Check (not Ada.Directories.Exists (Suspect), "the suspicion moved to dead");
+   Check (Stabbypossum_Dead_Instances.Is_Dead (URL), "four days of silence: missing");
+   Check (Stabbypossum_Dead_Instances.Is_Dead (Host), "missing by bare host too");
+   Check (not Ada.Directories.Exists (Suspect), "the suspicion is done with");
+   Check (Has (Row, "Missing Host") and then Has (Row, "protocol-check"),
+          "a Missing Host row, written as the admin would");
 
-   --  An answer does not raise the dead; only the three ways do.
+   --  An answer does not remove the row; only somebody removing it does.
    Stabbypossum_Dead_Instances.Record_Answer (URL);
-   Check (Stabbypossum_Dead_Instances.Is_Dead (URL), "an answer raises nobody");
-
-   declare
-      procedure Count (Item : Stabbypossum_Dead_Instances.Dead_Host) is
-      begin
-         Listed := Listed + 1;
-         Check (Ada.Strings.Unbounded.To_String (Item.Host) = Host,
-                "listed host");
-         Check (Ada.Strings.Unbounded.To_String (Item.Authority)
-                  = "gone.example:8443", "listed authority keeps the port");
-         Check (Ada.Strings.Unbounded.To_String (Item.Reason) = "http-502",
-                "listed reason");
-         Check (Item.Failures = 6, "listed failures");
-      end Count;
-   begin
-      Check (Stabbypossum_Dead_Instances.Scan_Dead (Count'Access), "scan reads");
-      Check (Listed = 1, "one dead host listed");
-   end;
+   Check (Stabbypossum_Dead_Instances.Is_Dead (URL), "an answer removes no row");
 
    --  One line a day, however much was meant for it.
    Check (Stabbypossum_Dead_Instances.Should_Log_Drop (Host), "first drop logs");
    Check (not Stabbypossum_Dead_Instances.Should_Log_Drop (URL),
           "second drop the same day is quiet");
 
-   --  Raised, then declared dead by hand.
-   Check (Stabbypossum_Dead_Instances.Resurrect (URL, "selftest"), "resurrect");
-   Check (not Stabbypossum_Dead_Instances.Is_Dead (URL), "raised is alive");
-   Check (not Stabbypossum_Dead_Instances.Resurrect (URL, "selftest"),
-          "raising the living is not a resurrection");
-   Check (Stabbypossum_Dead_Instances.Declare_Dead (Host, "administrator"),
-          "declare dead");
-   Check (Stabbypossum_Dead_Instances.Is_Dead (URL), "declared is dead");
+   --  Removed by hand: reachable again.
+   Ada.Directories.Delete_File (Row);
+   Check (not Stabbypossum_Dead_Instances.Is_Dead (URL), "row removed, host back");
+
+   --  A row of another kind stands: the threshold does not replace it.
+   declare
+      File : Ada.Text_IO.File_Type;
+   begin
+      Ada.Text_IO.Create (File, Ada.Text_IO.Out_File, Row);
+      Ada.Text_IO.Put
+        (File,
+         "{""schema"":1,""target"":""" & Host & """,""reason"":""Spam"","
+         & """origin"":""hand"",""resurrected"":false,""created"":"
+         & Image (Now) & ",""changed"":" & Image (Now) & "}");
+      Ada.Text_IO.Close (File);
+   end;
+   Backdate (4);
+   Stabbypossum_Dead_Instances.Record_Failure (URL, "timeout");
+   Check (Has (Row, """Spam""") and then not Has (Row, "Missing Host"),
+          "a standing row is never replaced");
+   Check (not Stabbypossum_Dead_Instances.Is_Dead (URL), "a Spam row is not missing");
+   Ada.Directories.Delete_File (Row);
+
+   --  The old register's dead folder becomes rows, and goes.
+   Ada.Directories.Create_Path (Base & "/dead-instance/dead");
+   declare
+      File : Ada.Text_IO.File_Type;
+   begin
+      Ada.Text_IO.Create
+        (File, Ada.Text_IO.Out_File,
+         Base & "/dead-instance/dead/" & GNAT.MD5.Digest (Host) & ".json");
+      Ada.Text_IO.Put
+        (File,
+         "{""schema"":1,""host"":""" & Host & """,""last_reason"":""timeout""}");
+      Ada.Text_IO.Close (File);
+   end;
+   Stabbypossum_Dead_Instances.Migrate (Config);
+   Check (Stabbypossum_Dead_Instances.Is_Dead (URL), "a migrated dead host is missing");
+   Check (not Ada.Directories.Exists (Base & "/dead-instance/dead"),
+          "the dead folder is gone");
 
    --  The bypass is the calling task's alone.
    Check (not Stabbypossum_Dead_Instances.Bypassed, "no bypass by default");
    Stabbypossum_Dead_Instances.Set_Bypass (True);
    Check (Stabbypossum_Dead_Instances.Bypassed, "bypass set");
    Stabbypossum_Dead_Instances.Set_Bypass (False);
-
-   --  The weekly marker.
-   Stabbypossum_Dead_Instances.Note_Probe;
-   Check (Stabbypossum_Dead_Instances.Seconds_Since_Probe < 60,
-          "probe just noted");
 
    if Failures = 0 then
       Ada.Text_IO.Put_Line ("dead instances selftest OK");

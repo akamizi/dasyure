@@ -2120,8 +2120,8 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
     item = row(instances, "limited.example")
     if status != 200 or not item or item.get("reason") != "Antisocial" or "maximum" in item:
         raise AssertionError(f"an instance flagged, numbers ignored: {status} {item!r}")
-    if 'data-target="limited.example"' not in text or "Dead instances" not in text:
-        raise AssertionError("the instance page lacks the row or the dead instances")
+    if 'data-target="limited.example"' not in text or '<option value="Missing Host"' not in text:
+        raise AssertionError("the instance page lacks the row or the Missing Host flag")
     if '<a href="https://limited.example/" target="_blank" rel="noopener noreferrer">limited.example</a>' not in text:
         raise AssertionError("the flagged instance is not a link to it in a new tab")
     # A row with numbers of its own keeps them while its reason is kept.
@@ -3612,37 +3612,16 @@ NUCLEI_FAILING = ("low", "medium", "high", "critical")
 
 
 def dead_instances(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
-    """The register of dead instances, end to end.  An instance is taken
-    for dead after three days without an answer -- that arithmetic is
-    stabbypossum_dead_instances_selftest's; here an administrator's word puts
-    the peer there, which is the same state.  While dead nothing goes to
-    it; a signed activity from it raises it, and so does the weekly
-    nodeinfo probe.  Run after the cases, because the stub is the one
+    """A "Missing Host" row, end to end.  The register writes it after
+    three days without an answer -- that arithmetic is
+    stabbypossum_dead_instances_selftest's; here the admin writes it, which
+    is the same row.  While it stands nothing goes to the host; what the
+    host sends still comes in, and the row stays; removed by hand, the host
+    hears from us again.  Run after the cases, because the stub is the one
     peer every case talks to."""
-    login = base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()
-
-    def admin(host: str, dead: bool) -> int:
-        status, _, _ = http_json(
-            "POST", f"{xeno.base}/api/v1/stabbypossum/dead-instance",
-            {"Host": xeno.host, "Accept": "application/json", "Authorization": f"Bearer {token}",
-             "x-instance-ui": "1", "Content-Type": "application/json"},
-            json.dumps({"host": host, "dead": dead}).encode())
-        return status
-
-    def moderation() -> str:
-        status, _, page = http_json(
-            "GET", f"{xeno.base}/{UID}/admin/settings/remote-instances",
-            {"Host": xeno.host, "Authorization": f"Basic {login}", "Cookie": xeno.guard,
-             "Accept": "text/html"})
-        if status != 200:
-            raise AssertionError(f"remote instances page: {status}")
-        return page.decode("utf-8", "replace")
-
-    def listed(host: str) -> bool:
-        return f'data-host="{host}"' in moderation()
-
     peer = stub.authority_host
-    dead_file = xeno.data / "dead-instance" / "dead" / (hashlib.md5(peer.encode()).hexdigest() + ".json")
+    table = xeno.data / "policy"
+    row = table / (hashlib.md5(peer.encode()).hexdigest() + ".json")
 
     def post(marker: str) -> str:
         status, posted = xeno.api("POST", "/api/v1/statuses", token,
@@ -3654,48 +3633,38 @@ def dead_instances(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     def delivered(marker: str) -> bool:
         return any(marker in json.dumps(item["activity"]) for item in stub.received("Create", actor=xeno.actor))
 
-    # By hand: listed on the remote instances page, and raised from it.
-    if admin("gone.example", True) != 200 or not listed("gone.example"):
-        raise AssertionError("a host declared dead is not listed")
-    if admin("gone.example", False) != 200 or listed("gone.example"):
-        raise AssertionError("a host raised by hand is still listed")
-    if admin("never-dead.example", False) != 404:
-        raise AssertionError("raising a host that is not dead is not a 404")
+    table.mkdir(parents=True, exist_ok=True)
+    row.write_text(json.dumps({"schema": 1, "target": peer, "reason": "Missing Host",
+                               "origin": "hand", "resurrected": False,
+                               "created": int(time.time()), "changed": int(time.time())}))
 
-    # Dead: nothing is sent to it.
-    if admin(stub.authority, True) != 200 or not dead_file.exists():
-        raise AssertionError("the peer could not be declared dead")
-    silent = f"to-the-dead-{time.time_ns()}"
+    # Missing: nothing is sent to it.
+    silent = f"to-the-missing-{time.time_ns()}"
     silent_uri = post(silent)
     time.sleep(3)
     if delivered(silent):
-        raise AssertionError("a post was delivered to a dead instance")
+        raise AssertionError("a post was delivered to a missing host")
     if '"dead-instance"' not in xeno.log():
-        raise AssertionError("holding back a dead instance left no line in the log")
+        raise AssertionError("holding back a missing host left no line in the log")
 
-    # A signed activity from it: it is alive, and hears from us again.
+    # It speaks: what it sends comes in, and the row stays.
     like = stub.activity("alice", "Like", silent_uri, ident=f"alive-{time.time_ns()}",
                          to=[xeno.actor], cc=[])
     code, _ = stub.deliver("alice", xeno.inbox, like)
-    if code not in (200, 202) or dead_file.exists():
-        raise AssertionError(f"a signed activity did not raise the dead peer: {code}")
-    heard = f"back-from-the-dead-{time.time_ns()}"
+    if code not in (200, 202):
+        raise AssertionError(f"a signed activity from a missing host was refused: {code}")
+    if not row.exists():
+        raise AssertionError("a signed activity removed the Missing Host row")
+
+    # Removed by hand: it hears from us again.
+    row.unlink()
+    heard = f"back-from-missing-{time.time_ns()}"
     post(heard)
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline and not delivered(heard):
         time.sleep(0.5)
     if not delivered(heard):
-        raise AssertionError("a raised instance was not delivered to")
-
-    # The weekly probe: its nodeinfo says ActivityPub, so it is raised.
-    if admin(stub.authority, True) != 200 or not dead_file.exists():
-        raise AssertionError("the peer could not be declared dead again")
-    (xeno.data / "dead-instance" / "last-probe").write_text(str(int(time.time()) - 8 * 24 * 3600))
-    deadline = time.monotonic() + 90
-    while time.monotonic() < deadline and dead_file.exists():
-        time.sleep(1)
-    if dead_file.exists():
-        raise AssertionError("the weekly probe did not raise a peer that speaks ActivityPub")
+        raise AssertionError("a host whose row was removed was not delivered to")
 
 
 def broadcast_declined(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
@@ -4444,7 +4413,7 @@ def main() -> int:
             phase(f"vjm finished exit={result.returncode}")
 
             dead_instances(xeno, stub, cookie)
-            phase("a dead instance is not contacted, and comes back by a signature or the weekly probe")
+            phase("a Missing Host is not contacted, what it sends comes in, and its row is removed by hand")
 
             broadcast_declined(xeno, stub, cookie)
             phase("a broadcast the peer refuses is tried once and let go")

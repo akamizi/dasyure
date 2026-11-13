@@ -39,7 +39,6 @@ with Stabbypossum_MastoAPI;
 with Stabbypossum_Local_Delivery;
 with Stabbypossum_Mental_Health;
 with Stabbypossum_Content_Type_Helpers;
-with Stabbypossum_Dead_Instances;
 with Stabbypossum_Misc_Format_Helpers;
 with Stabbypossum_Number_Format_Helpers;
 with Stabbypossum_Path_Safety_Helpers;
@@ -322,73 +321,6 @@ package body Stabbypossum_UI is
    end Checked;
 
 
-
-
-   function Dead_Instances_Card return String is
-      Items : Unbounded_String;
-      Count : Natural := 0;
-
-      function Day_Of (Epoch : Natural) return String is
-        (Ada.Calendar.Formatting.Image
-           (Ada.Calendar.Conversions.To_Ada_Time
-              (Interfaces.C.long (Epoch)))
-           (1 .. 10));
-
-      procedure Append_Host (Item : Stabbypossum_Dead_Instances.Dead_Host) is
-         Host : constant String := To_String (Item.Host);
-      begin
-         Append
-           (Items,
-            "<div class=""item xeno-dead-instance-item"">"
-            & "<i class=""unlink icon""></i>"
-            & "<div class=""content""><div class=""header"">"
-            & HTML_String (Host) & "</div><div class=""description"">"
-            & "Dead since " & HTML_String (Day_Of (Item.Since))
-            & " | last failure: " & HTML_String (To_String (Item.Reason))
-            & " | failures: " & HTML_String
-              (Ada.Strings.Fixed.Trim
-                 (Natural'Image (Item.Failures), Ada.Strings.Both))
-            & "</div><button type=""button"" class=""ui tiny basic "
-            & "positive button xeno-dead-resurrect"" data-host="""
-            & HTML_String (Host) & """>Resurrect</button></div></div>");
-         Count := Count + 1;
-      end Append_Host;
-
-      Scan_OK : constant Boolean :=
-        Stabbypossum_Dead_Instances.Scan_Dead (Append_Host'Access);
-   begin
-      return
-        "<section class=""xeno-csv-card xeno-advanced-left"">"
-        & "<div class=""header""><i class=""unlink icon""></i> "
-        & "Dead instances</div>"
-        & "<p class=""hint"">Instances that have not answered for days. "
-        & "Nothing is sent to them and nothing is fetched from them: this "
-        & "is not a penalty, only a machine that is not there. One comes "
-        & "back by itself when it sends us a signed activity, or when its "
-        & "nodeinfo, asked once a week, says it speaks ActivityPub.</p>"
-        & (if not Scan_OK then
-             "<div class=""ui small warning message"">The dead instance "
-             & "list could not be read completely.</div>"
-           elsif Count = 0 then
-             "<div class=""ui small message"">No dead instances.</div>"
-           else
-             "<div class=""ui relaxed divided list "
-             & "xeno-dead-instance-list"">" & To_String (Items) & "</div>")
-        & "<div class=""ui action input xeno-dead-declare-form"">"
-        & "<input type=""text"" class=""xeno-dead-declare-host"" "
-        & "placeholder=""instance.example"" autocomplete=""off"">"
-        & "<button type=""button"" class=""ui basic negative button "
-        & "xeno-dead-declare"">Declare dead</button></div>"
-        & "</section>";
-   exception
-      when others =>
-         return
-           "<section class=""xeno-csv-card xeno-advanced-left"">"
-           & "<div class=""header""><i class=""unlink icon""></i> "
-           & "Dead instances</div>"
-           & "<div class=""ui small warning message"">The dead instance "
-           & "list could not be read.</div></section>";
-   end Dead_Instances_Card;
 
 
    function Followed_Groups_Card
@@ -3095,8 +3027,6 @@ package body Stabbypossum_UI is
               & (if Instance
                  then "<div class=""xeno-settings-panel"">"
                    & Authorized_Fetch_Card (User, Config) & "</div>"
-                   & "<div class=""xeno-settings-panel"">"
-                   & Dead_Instances_Card & "</div>"
                  else "")
               & "</section></main></div></body></html>");
       begin

@@ -117,6 +117,7 @@ one message is enough to do harm, the maximum is 0.
 | Unresponsive | 7 days | 10 / day |
 | Not ActivityPub | 30 days | 0 |
 | Malformed ActivityPub | 20 days | 1 / week |
+| Missing Host | none | no limit |
 
 Every reason is in the menu. "Antisocial" marks the rows converted from
 the old block lists and the ones the code writes when a remote account
@@ -293,7 +294,8 @@ The Block and Mute buttons leave the web UI.
 
 - The Bayesian tarpit stays, on instances only. It acts only where it
   is harsher than the row already there, number by number.
-- The dead-instances registry stays as it is. It is not a sanction.
+- The count of failures that makes a host missing stays (see Missing
+  Host below); its folder of dead hosts became rows.
 
 ## What goes
 
@@ -427,6 +429,26 @@ origin `protocol-check`. It is not an automatic row: it stays until
 somebody removes it, so an instance that grows up can be let back in. A
 domain that already has a row is never touched, and nothing is sent to
 it.
+
+## Missing Host
+
+A host that does not answer at all for days, for its own reason (no
+name, no route, refused, TLS, timeout, 408, 429 or 5xx), gets a
+"Missing Host" row. Each failure opens or extends a suspicion, one file
+per host in `dead-instance/suspect/`; any other answer, a 404 or a 403
+included, ends it. A suspicion that lasts the threshold (3 days by
+default) becomes the row.
+
+The row is written as the admin would write it, with origin
+`protocol-check`, and stays until somebody removes it. While it stands
+nothing is sent to the host and nothing is asked of it: deliveries are
+not queued, and their receipts say `failed`. It is no penalty: what the
+host sends comes in as before, and no follow is ended, so removing the
+row gives everything back.
+
+A host that already has a row of any kind keeps it. The register of dead
+instances this replaced, with its weekly probe and its page, is gone;
+at the first start its dead hosts became Missing Host rows.
 
 ## Conversion of the remaining stores
 

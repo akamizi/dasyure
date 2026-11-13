@@ -20,7 +20,6 @@ with Stabbypossum_Account_Import_Helpers;
 with Stabbypossum_Account_Lists;
 with Stabbypossum_Content_Type_Helpers;
 with Stabbypossum_CLI_Spool_Boundary;
-with Stabbypossum_Dead_Instance_Probe;
 with Stabbypossum_Dead_Instances;
 with Stabbypossum_Stats;
 with Stabbypossum_Durable_Spool.V2;
@@ -911,6 +910,7 @@ procedure Stabbypossum is
       Stabbypossum_Dead_Instances.Configure
         (Ada.Strings.Unbounded.To_String (Config.Basedir),
          Config.Dead_Instance_Days);
+      Stabbypossum_Dead_Instances.Migrate (Config);
       Stabbypossum_Stats.Configure
         (Ada.Strings.Unbounded.To_String (Config.Basedir));
       Stabbypossum_Emoji_Content.Start_Bundled_Emoji_Catalog_Load;
@@ -1681,46 +1681,6 @@ procedure Stabbypossum is
                delay 86_400.0;
             end loop;
          end Group_Refresh_Worker;
-
-         --  Once a week every dead instance is asked whether it is back.
-         --  The time of the last round is on disk, so a server restarted
-         --  every few minutes still probes weekly; checking it is one
-         --  read a minute.
-         task Dead_Instance_Prober;
-
-         task body Dead_Instance_Prober is
-         begin
-            delay 60.0;
-            loop
-               begin
-                  if Stabbypossum_Sweep_Schedule.Is_Due
-                    (Stabbypossum_Dead_Instances.Seconds_Since_Probe,
-                     Stabbypossum_Sweep_Schedule.Weekly)
-                  then
-                     --  The marker goes first: a round that dies half way
-                     --  is not retried in a loop.
-                     Stabbypossum_Dead_Instances.Note_Probe;
-                     Stabbypossum_Dead_Instance_Probe.Run;
-                  end if;
-               exception
-                  when Error : others =>
-                     Stabbypossum_Log.Error_XULF
-                       (Context => "instance.dead",
-                        Event   => "probe-failed",
-                        Reason  => "exception",
-                        File    => "src/app/stabbypossum.adb",
-                        Line    => 1,
-                        Site    => "xulf-8b5d3a90-2e7c-4f14-a6d1-9c0e4b7f3a52",
-                        Extra   =>
-                          Stabbypossum_Log.Field
-                            ("exception",
-                             Ada.Exceptions.Exception_Name (Error))
-                          & Stabbypossum_Log.Field ("retry", "next-minute"),
-                        Required_Fields => "exception,retry");
-               end;
-               delay 60.0;
-            end loop;
-         end Dead_Instance_Prober;
 
          --  The Stats page's counts go to disk every five minutes, so a
          --  restart loses at most that much.

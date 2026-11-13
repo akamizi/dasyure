@@ -1,6 +1,6 @@
 name = "stabbypossum"
 description = "Tiny and safe ActivityPub server inspired by snac2, written in Ada"
-version = "1.4.24"
+version = "1.4.25"
 
 authors = ["Uriel Fanelli"]
 maintainers = ["Uriel Fanelli <uriel@keinpfusch.net>"]

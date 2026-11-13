@@ -25,14 +25,11 @@ with Stabbypossum_Escaping_Helpers;
 with Stabbypossum_Form_Boundary;
 with Stabbypossum_Form_Helpers;
 with Stabbypossum_Feeds;
-with Stabbypossum_Dead_Instances;
 with Stabbypossum_Delivery_Receipts;
 with Stabbypossum_FS;
 with Stabbypossum_HTTP_In_Boundary;
 with Stabbypossum_HTTP_In_Helpers;
 with Stabbypossum_Image_Optimizer;
-with Stabbypossum_Instance_Health_Helpers;
-with Stabbypossum_Instance_Policy_Helpers;
 with Stabbypossum_JSON_Helpers;
 with Stabbypossum_Keystore;
 with Stabbypossum_Local_Delivery;
@@ -9006,59 +9003,7 @@ package body Stabbypossum_MastoAPI is
          return HTML_Unauthorized;
       end if;
 
-      if URI = "/api/v1/stabbypossum/dead-instance" then
-         --  An administrator raises a dead instance, or declares one dead.
-         declare
-            Raw_Host : constant String :=
-              Post_Parameter (Request, Payload, Data, "host");
-            Host : constant String :=
-              Stabbypossum_URL_Helpers.Normalize_Host (Raw_Host);
-            Dead_Text : constant String :=
-              Post_Parameter (Request, Payload, Data, "dead");
-            Declare_It : constant Boolean :=
-              Boolean_Field (Data, "dead") or else Dead_Text = "true";
-            Is_Admin : constant Boolean :=
-              Stabbypossum_Instance_Health_Helpers.Is_Instance_Admin
-                (Auth_UID, To_String (Config.Admin_Account));
-            Done : Boolean := False;
-         begin
-            if not Is_Admin
-              or else not Stabbypossum_Request_Auth.Is_Private_UI_Request
-                (Request)
-            then
-               return Stabbypossum_HTTP_Response.Acknowledge
-                 (Stabbypossum_HTTP_Messages.S403, "{}", "application/json");
-            elsif not Stabbypossum_Instance_Policy_Helpers.Valid_Probe_Host
-              (Host)
-              or else Host = Stabbypossum_URL_Helpers.Normalize_Host
-                (To_String (Config.Host))
-            then
-               return Stabbypossum_HTTP_Response.Acknowledge
-                 (Stabbypossum_HTTP_Messages.S422, "{}", "application/json");
-            elsif not Declare_It
-              and then not Stabbypossum_Dead_Instances.Is_Dead (Host)
-            then
-               return Stabbypossum_HTTP_Response.Acknowledge
-                 (Stabbypossum_HTTP_Messages.S404, "{}", "application/json");
-            end if;
-
-            Done :=
-              (if Declare_It
-               then Stabbypossum_Dead_Instances.Declare_Dead
-                 (Raw_Host, "administrator")
-               else Stabbypossum_Dead_Instances.Resurrect
-                 (Host, "administrator"));
-            if not Done then
-               return Stabbypossum_HTTP_Response.Acknowledge
-                 (Stabbypossum_HTTP_Messages.S500, "{}", "application/json");
-            end if;
-            return Stabbypossum_HTTP_Response.Build
-              ("application/json",
-               "{""host"":" & JSON_String (Host)
-               & ",""dead"":" & (if Declare_It then "true" else "false")
-               & "}");
-         end;
-      elsif URI = "/api/v1/stabbypossum/feeds/create" then
+      if URI = "/api/v1/stabbypossum/feeds/create" then
          declare
             URL : constant String :=
               Post_Parameter (Request, Payload, Data, "url");

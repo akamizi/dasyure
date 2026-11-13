@@ -3,6 +3,7 @@ with Ada.Calendar.Conversions;
 with Ada.Characters.Handling;
 with Ada.Directories;
 with Ada.Strings.Fixed;
+with Ada.Strings.Unbounded;
 with Ada.Task_Attributes;
 with Interfaces.C;
 
@@ -12,6 +13,8 @@ with Stabbypossum_Dead_Instance_Helpers;
 with Stabbypossum_FS;
 with Stabbypossum_JSON; use Stabbypossum_JSON;
 with Stabbypossum_Log;
+with Stabbypossum_Policy_Reasons;
+with Stabbypossum_Remote_Policy_Rows;
 with Stabbypossum_URL_Helpers;
 with Native_JSON_Values;
 use type Native_JSON_Values.Value_Kind;
@@ -120,6 +123,7 @@ package body Stabbypossum_Dead_Instances is
    function Suspect_Dir (Base : String) return String is
      (Ada.Directories.Compose (Root (Base), "suspect"));
 
+   --  The folder of the register this replaced, read once by Migrate.
    function Dead_Dir (Base : String) return String is
      (Ada.Directories.Compose (Root (Base), "dead"));
 
@@ -127,10 +131,7 @@ package body Stabbypossum_Dead_Instances is
      (Ada.Directories.Compose
         (Suspect_Dir (Base), GNAT.MD5.Digest (Host) & ".json"));
 
-   function Dead_Path (Base, Host : String) return String is
-     (Ada.Directories.Compose
-        (Dead_Dir (Base), GNAT.MD5.Digest (Host) & ".json"));
-
+   --  The weekly probe's marker, gone with the probe.
    function Probe_Marker (Base : String) return String is
      (Ada.Directories.Compose (Root (Base), "last-probe"));
 
@@ -177,16 +178,60 @@ package body Stabbypossum_Dead_Instances is
       Settings.Set (Base, Helpers.Effective_Days (Days));
    end Configure;
 
+   procedure Log_Store_Failure (Action, Host : String);
+
+   Missing : constant String :=
+     Stabbypossum_Policy_Reasons.Name (Stabbypossum_Policy_Reasons.Missing_Host);
+
+   --  The row file is looked for before it is read: almost no host has one.
    function Is_Dead (URL_Or_Host : String) return Boolean is
+      package Rows renames Stabbypossum_Remote_Policy_Rows;
       Base : constant String := Settings.Base;
       Host : constant String := Host_Of (URL_Or_Host);
+      Item : Rows.Row;
    begin
       return Base /= "" and then Host /= ""
-        and then Stabbypossum_FS.Exists_Under (Base, Dead_Path (Base, Host));
+        and then Stabbypossum_FS.Exists_Under
+          (Base, Ada.Directories.Compose
+             (Rows.Instance_Table (Base), GNAT.MD5.Digest (Host) & ".json"))
+        and then Rows.Active (Base, Rows.Instance_Table (Base), Host, Item)
+        and then To_String (Item.Reason) = Missing;
    exception
       when others =>
          return False;
    end Is_Dead;
+
+   --  The row a host earns, as the administrator would write it; a host
+   --  that has a row of any kind keeps it.
+   procedure Flag_Missing (Base, Host, Reason : String) is
+      package Rows renames Stabbypossum_Remote_Policy_Rows;
+      Table : constant String := Rows.Instance_Table (Base);
+      Item  : Rows.Row;
+   begin
+      if Rows.Find (Base, Table, Host, Item) then
+         return;
+      end if;
+      if Rows.Put (Base, Table, Host,
+                   Reason   => Missing,
+                   Origin   => Rows.Origin_Protocol_Check,
+                   Instance => True)
+      then
+         Stabbypossum_Log.Warn_XULF
+           (Context => "instance.dead",
+            Event   => "flagged",
+            Reason  => "missing-host",
+            File    => "src/storage/stabbypossum_dead_instances.adb",
+            Line    => 1,
+            Site    => "xulf-0b7d2f94-3e61-4a8c-b5f2-9c4e1a6d8073",
+            Extra   =>
+              Stabbypossum_Log.Field ("host", Host)
+              & Stabbypossum_Log.Field ("last-reason", Reason)
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "host,last-reason,retry");
+      else
+         Log_Store_Failure ("flag-missing-host", Host);
+      end if;
+   end Flag_Missing;
 
    function Load (Base, Path : String) return Value is
       Raw    : Unbounded_String;
@@ -245,7 +290,7 @@ package body Stabbypossum_Dead_Instances is
       Gate.Seize;
       Seized := True;
 
-      if Stabbypossum_FS.Exists_Under (Base, Dead_Path (Base, Host)) then
+      if Is_Dead (Host) then
          Gate.Release;
          return;
       end if;
@@ -280,27 +325,12 @@ package body Stabbypossum_Dead_Instances is
          Set_Field (Item, "last_reason", Reason);
 
          if Step = Helpers.Declare_Dead then
-            Set_Field (Item, "dead_since", Now);
-            if Store (Base, Dead_Dir (Base), Dead_Path (Base, Host), Item) then
-               if not Stabbypossum_FS.Delete_File_Under (Base, Suspect) then
-                  null;
-               end if;
-               Stabbypossum_Log.Warn_XULF
-                 (Context => "instance.dead",
-                  Event   => "declared",
-                  Reason  => "unreachable-for-days",
-                  File    => "src/storage/stabbypossum_dead_instances.adb",
-                  Line    => 1,
-                  Site    => "xulf-0b7d2f94-3e61-4a8c-b5f2-9c4e1a6d8073",
-                  Extra   =>
-                    Stabbypossum_Log.Field ("host", Host)
-                    & Stabbypossum_Log.Field ("first-failure", First)
-                    & Stabbypossum_Log.Field ("failures", Failures + 1)
-                    & Stabbypossum_Log.Field ("last-reason", Reason)
-                    & Stabbypossum_Log.Field ("retry", "false"),
-                  Required_Fields => "host,first-failure,failures,last-reason,retry");
-            else
-               Log_Store_Failure ("declare-dead", Host);
+            --  The suspicion has done its work: the row says the rest.
+            Flag_Missing (Base, Host, Reason);
+            if Has_Suspect
+              and then not Stabbypossum_FS.Delete_File_Under (Base, Suspect)
+            then
+               Log_Store_Failure ("clear-suspect", Host);
             end if;
          elsif not Store (Base, Suspect_Dir (Base), Suspect, Item) then
             Log_Store_Failure ("record-failure", Host);
@@ -340,153 +370,6 @@ package body Stabbypossum_Dead_Instances is
          Log_Store_Failure ("clear-suspect", Host);
    end Record_Answer;
 
-   function Resurrect (URL_Or_Host : String; Cause : String) return Boolean is
-      Base   : constant String := Settings.Base;
-      Host   : constant String := Host_Of (URL_Or_Host);
-      Seized : Boolean := False;
-      Was    : Boolean := False;
-   begin
-      if Base = "" or else Host = ""
-        or else not Stabbypossum_FS.Exists_Under (Base, Dead_Path (Base, Host))
-      then
-         return False;
-      end if;
-      Gate.Seize;
-      Seized := True;
-      Was := Stabbypossum_FS.Delete_File_Under (Base, Dead_Path (Base, Host));
-      if Stabbypossum_FS.Exists_Under (Base, Suspect_Path (Base, Host))
-        and then not Stabbypossum_FS.Delete_File_Under
-          (Base, Suspect_Path (Base, Host))
-      then
-         null;
-      end if;
-      Gate.Release;
-      Seized := False;
-
-      if Was then
-         Stabbypossum_Log.Info_XULF
-           (Context => "instance.dead",
-            Event   => "resurrected",
-            Reason  => Cause,
-            File    => "src/storage/stabbypossum_dead_instances.adb",
-            Line    => 1,
-            Site    => "xulf-7e3a9c15-6d82-4b40-a1f7-3b5d8e2c9f06",
-            Extra   =>
-              Stabbypossum_Log.Field ("host", Host)
-              & Stabbypossum_Log.Field ("retry", "false"),
-            Required_Fields => "host,retry");
-      else
-         Log_Store_Failure ("resurrect", Host);
-      end if;
-      return Was;
-   exception
-      when others =>
-         if Seized then
-            Gate.Release;
-         end if;
-         Log_Store_Failure ("resurrect", Host);
-         return False;
-   end Resurrect;
-
-   function Declare_Dead (URL_Or_Host : String; Cause : String) return Boolean
-   is
-      Base   : constant String := Settings.Base;
-      Host   : constant String := Host_Of (URL_Or_Host);
-      Now    : constant Natural := Now_Seconds;
-      Item   : Value := Create_Object;
-      Seized : Boolean := False;
-      Stored : Boolean := False;
-   begin
-      if Base = "" or else Host = "" then
-         return False;
-      end if;
-      Set_Field (Item, "schema", Integer'(Schema));
-      Set_Field (Item, "host", Host);
-      Set_Field (Item, "authority", Authority_Of (URL_Or_Host));
-      Set_Field (Item, "first_failure", Now);
-      Set_Field (Item, "last_failure", Now);
-      Set_Field (Item, "failures", 0);
-      Set_Field (Item, "last_reason", Cause);
-      Set_Field (Item, "dead_since", Now);
-
-      Gate.Seize;
-      Seized := True;
-      Stored := Store (Base, Dead_Dir (Base), Dead_Path (Base, Host), Item);
-      if Stored
-        and then Stabbypossum_FS.Exists_Under (Base, Suspect_Path (Base, Host))
-        and then not Stabbypossum_FS.Delete_File_Under
-          (Base, Suspect_Path (Base, Host))
-      then
-         null;
-      end if;
-      Gate.Release;
-      Seized := False;
-
-      if Stored then
-         Stabbypossum_Log.Info_XULF
-           (Context => "instance.dead",
-            Event   => "declared",
-            Reason  => Cause,
-            File    => "src/storage/stabbypossum_dead_instances.adb",
-            Line    => 1,
-            Site    => "xulf-2d9f6b40-1a37-4c85-8e0b-6f4a2c7d1e59",
-            Extra   =>
-              Stabbypossum_Log.Field ("host", Host)
-              & Stabbypossum_Log.Field ("retry", "false"),
-            Required_Fields => "host,retry");
-      else
-         Log_Store_Failure ("declare-dead", Host);
-      end if;
-      return Stored;
-   exception
-      when others =>
-         if Seized then
-            Gate.Release;
-         end if;
-         Log_Store_Failure ("declare-dead", Host);
-         return False;
-   end Declare_Dead;
-
-   function Scan_Dead
-     (Process : not null access procedure (Item : Dead_Host)) return Boolean
-   is
-      Base    : constant String := Settings.Base;
-      Read_OK : Boolean := True;
-
-      procedure Visit (Path : String) is
-         Item : constant Value := Load (Base, Path);
-         Host : constant String := String_Field (Item, "host");
-      begin
-         if Host = "" then
-            Read_OK := False;
-            return;
-         end if;
-         Process
-           ((Host      => To_Unbounded_String (Host),
-             Authority => To_Unbounded_String
-               (String_Field (Item, "authority", Host)),
-             Reason    => To_Unbounded_String
-               (String_Field (Item, "last_reason")),
-             Since     => Natural_Field (Item, "dead_since", 0),
-             Failures  => Natural_Field (Item, "failures", 0)));
-      exception
-         when others =>
-            Read_OK := False;
-      end Visit;
-   begin
-      if Base = "" then
-         return False;
-      elsif not Stabbypossum_FS.Exists_Under (Base, Dead_Dir (Base)) then
-         return True;
-      end if;
-      return Stabbypossum_FS.Scan_Immediate_Files_Under
-          (Dead_Dir (Base), Visit'Access)
-        and then Read_OK;
-   exception
-      when others =>
-         return False;
-   end Scan_Dead;
-
    function Should_Log_Drop (Host : String) return Boolean is
       Granted : Boolean;
    begin
@@ -502,57 +385,44 @@ package body Stabbypossum_Dead_Instances is
 
    function Bypassed return Boolean is (Bypass_Flag.Value);
 
-   function Seconds_Since_Probe return Stabbypossum_Sweep_Schedule.Clock_Seconds
-   is
-      Never : constant Stabbypossum_Sweep_Schedule.Clock_Seconds :=
-        Stabbypossum_Sweep_Schedule.Clock_Seconds'Last;
-      Base  : constant String := Settings.Base;
-      Raw   : Unbounded_String;
-      Got   : Boolean := False;
-   begin
-      if Base = "" then
-         return 0;
-      end if;
-      Stabbypossum_FS.Read_Exact_File_Under (Base, Probe_Marker (Base), Raw, Got);
-      if not Got then
-         return Never;
-      end if;
-      declare
-         Then_At : constant Long_Long_Integer :=
-           Long_Long_Integer'Value
-             (Ada.Strings.Fixed.Trim (To_String (Raw), Ada.Strings.Both));
-      begin
-         if Then_At < 0
-           or else Then_At > Stabbypossum_Sweep_Schedule.Epoch_Seconds'Last
-         then
-            return Never;
-         end if;
-         return Stabbypossum_Sweep_Schedule.Elapsed
-           (Stabbypossum_Sweep_Schedule.Epoch_Seconds (Then_At),
-            Stabbypossum_Sweep_Schedule.Epoch_Seconds (Now_Seconds));
-      end;
-   exception
-      --  A marker we cannot read means we cannot tell when we last
-      --  probed, and probing is the safe answer.
-      when others =>
-         return Never;
-   end Seconds_Since_Probe;
-
-   procedure Note_Probe is
+   procedure Migrate (Config : Stabbypossum_Server_Config.Server_Config) is
       Base : constant String := Settings.Base;
+      Left : Natural := 0;
+
+      procedure Visit (Path : String) is
+         Item : constant Value := Load (Base, Path);
+         Host : constant String := String_Field (Item, "host");
+      begin
+         if Host /= "" then
+            Flag_Missing (Base, Host, String_Field (Item, "last_reason", "dead"));
+         end if;
+         if not Stabbypossum_FS.Delete_File_Under (Base, Path) then
+            Left := Left + 1;
+         end if;
+      exception
+         when others =>
+            Left := Left + 1;
+      end Visit;
+      pragma Unreferenced (Config);
    begin
-      if Base = "" then
+      if Base = ""
+        or else not Stabbypossum_FS.Exists_Under (Base, Dead_Dir (Base))
+      then
          return;
       end if;
-      if not
-        (Stabbypossum_FS.Create_Path_Under (Base, Root (Base))
-         and then Stabbypossum_FS.Write_Text_File_Under
-           (Base, Probe_Marker (Base),
-            Ada.Strings.Fixed.Trim
-              (Natural'Image (Now_Seconds), Ada.Strings.Both)))
+      if not Stabbypossum_FS.Scan_Immediate_Files_Under
+          (Dead_Dir (Base), Visit'Access)
+        or else Left > 0
       then
-         Log_Store_Failure ("note-probe", "n/a");
+         Log_Store_Failure ("migrate-dead-folder", "n/a");
+      else
+         Stabbypossum_FS.Delete_Directory (Dead_Dir (Base));
       end if;
-   end Note_Probe;
+      if Stabbypossum_FS.Exists_Under (Base, Probe_Marker (Base))
+        and then not Stabbypossum_FS.Delete_File_Under (Base, Probe_Marker (Base))
+      then
+         Log_Store_Failure ("migrate-probe-marker", "n/a");
+      end if;
+   end Migrate;
 
 end Stabbypossum_Dead_Instances;
