@@ -1258,6 +1258,39 @@ def remove_follower(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"removing one who no longer follows answers {status}, not 404")
 
 
+def server_actor_not_counted(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """A server's own actor, an Application like Pleroma's internal.fetch,
+    has no posts to count: resolving it asks none of its collections,
+    which answered an HTML page at every refresh.  A person resolved the
+    same way has its outbox counted, so the check is not vacuous."""
+    marker = time.time_ns()
+    person, service = f"counted{marker}", f"svcbot{marker}"
+    stub.add_actor(person)
+    stub.add_actor(service)
+    stub.actors[service]["type"] = "Application"
+
+    def asked(name: str) -> bool:
+        return any(item["method"] == "GET"
+                   and item["path"].split("?")[0] in (f"/outbox/{name}", f"/following/{name}")
+                   for item in list(stub.served))
+
+    #  Searching for a post fetches its author through Actor_Request, the
+    #  path that counts collections -- the one a signer's refresh takes.
+    for name in (person, service):
+        note = stub.note(name, f"counted or not {marker}", ident=f"{name}-note")
+        status, _ = xeno.api("GET", "/api/v2/search?resolve=true&limit=1&q="
+                             + urllib.parse.quote(note["id"]), token)
+        if status != 200:
+            raise AssertionError(f"resolving a post of {name}: {status}")
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline and not asked(person):
+        time.sleep(0.5)
+    if not asked(person):
+        raise AssertionError("a person resolved had none of its collections counted")
+    if asked(service):
+        raise AssertionError("a server's own actor had its collections asked for")
+
+
 def blocked_left_out(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """Whom the user blocked is left out, for the user, of the federated
     timeline and of a thread; who did not block them still sees them."""
@@ -4194,6 +4227,8 @@ def main() -> int:
             phase("a follower who follows again gets its Accept again")
             remove_follower(xeno, stub, cookie)
             phase("a follower removed by the owner leaves the list and gets a Reject")
+            server_actor_not_counted(xeno, stub, cookie)
+            phase("a server's own actor is not counted, a person is")
 
             unfetched_author(xeno, stub, cookie)
             phase("a post and an author never fetched both open")

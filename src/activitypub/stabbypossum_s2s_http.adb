@@ -2451,6 +2451,12 @@ package body Stabbypossum_S2S_HTTP is
       if Stabbypossum_JSON.Kind (Result) /= Stabbypossum_JSON.Object_Value then
          return Result;
       end if;
+      --  A server's own actor, Application or Service (Pleroma's
+      --  internal.fetch, a relay), has no posts to count: its
+      --  collections answered an HTML page, asked again at every refresh.
+      if String_Field (Result, "type") in "Application" | "Service" then
+         return Result;
+      end if;
 
       for Index in Slots'Range loop
          if not Numeric_Field (Count_Of (Index)) then
@@ -2517,6 +2523,12 @@ package body Stabbypossum_S2S_HTTP is
       end Fetch_Count;
    begin
       if Stabbypossum_JSON.Kind (Result) /= Stabbypossum_JSON.Object_Value then
+         return Result;
+      end if;
+      --  A server's own actor, Application or Service (Pleroma's
+      --  internal.fetch, a relay), has no posts to count: its
+      --  collections answered an HTML page, asked again at every refresh.
+      if String_Field (Result, "type") in "Application" | "Service" then
          return Result;
       end if;
 
