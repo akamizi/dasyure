@@ -2840,6 +2840,24 @@ package body Stabbypossum_Queue is
       return "";
    end Object_ID;
 
+   procedure Set_Content_Warning
+     (Note : in out Stabbypossum_JSON.Value; Warning : String)
+   is
+      Title : constant String := Ada.Strings.Fixed.Trim (Warning, Ada.Strings.Both);
+   begin
+      if String_Field (Note, "type") = "Page" then
+         if Title /= "" then
+            Stabbypossum_JSON.Set_Field
+              (Note, "name",
+               (if Title'Length > 200
+                then Title (Title'First .. Title'First + 199) else Title));
+         end if;
+      else
+         Stabbypossum_JSON.Set_Field (Note, "summary", Warning);
+         Stabbypossum_JSON.Set_Field (Note, "sensitive", True);
+      end if;
+   end Set_Content_Warning;
+
    function Object_Target (Value : Stabbypossum_JSON.Value) return String is
    begin
       if Stabbypossum_JSON.Kind (Value) = Stabbypossum_JSON.Object_Value then
@@ -4565,8 +4583,7 @@ package body Stabbypossum_Queue is
       end if;
 
       if Content_Warning /= "" then
-         Stabbypossum_JSON.Set_Field (Note, "summary", Content_Warning);
-         Stabbypossum_JSON.Set_Field (Note, "sensitive", True);
+         Set_Content_Warning (Note, Content_Warning);
       end if;
 
       if Published /= "" then

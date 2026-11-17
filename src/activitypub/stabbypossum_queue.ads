@@ -387,4 +387,10 @@ package Stabbypossum_Queue is
       ID     : String) return Boolean;
 
    function Object_ID (Value : Stabbypossum_JSON.Value) return String;
+
+   --  A content warning: the title of a new post for a community (a
+   --  Page), since Lemmy shows summary + sensitive as NSFW; elsewhere
+   --  summary + sensitive.
+   procedure Set_Content_Warning
+     (Note : in out Stabbypossum_JSON.Value; Warning : String);
 end Stabbypossum_Queue;

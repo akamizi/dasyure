@@ -5580,8 +5580,7 @@ package body Stabbypossum_MastoAPI is
       end if;
 
       if Summary /= "" then
-         Stabbypossum_JSON.Set_Field (Note, "sensitive", True);
-         Stabbypossum_JSON.Set_Field (Note, "summary", Summary);
+         Stabbypossum_Queue.Set_Content_Warning (Note, Summary);
       end if;
 
       if Scheduled_At /= "" then
@@ -5705,8 +5704,7 @@ package body Stabbypossum_MastoAPI is
                           Content_Type,
                           Community => Community);
                      if Summary /= "" then
-                        Stabbypossum_JSON.Set_Field (Copy, "sensitive", True);
-                        Stabbypossum_JSON.Set_Field (Copy, "summary", Summary);
+                        Stabbypossum_Queue.Set_Content_Warning (Copy, Summary);
                      end if;
                      if Scheduled_At /= "" then
                         Stabbypossum_JSON.Set_Field (Copy, "published", Scheduled_At);

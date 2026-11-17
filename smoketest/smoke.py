@@ -2671,6 +2671,33 @@ def group_post(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     if "language" in obj and not isinstance(obj["language"], dict):
         raise AssertionError(f"a community post carries a scalar language: {obj['language']!r}")
 
+    def sent(text: str, warning: str) -> dict:
+        marker = f"cw{time.time_ns()}"
+        form = (f"status={urllib.parse.quote(text.format(marker=marker))}"
+                f"&spoiler_text={urllib.parse.quote(warning)}&visibility=public")
+        status, _ = xeno.api("POST", "/api/v1/statuses", token, form)
+        if status != 200:
+            raise AssertionError(f"post with a content warning: {status}")
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            for item in stub.received("Create", actor=xeno.actor):
+                if marker in json.dumps(item.get("activity", {})):
+                    return item["activity"].get("object", {})
+            time.sleep(0.5)
+        raise AssertionError(f"the post with a content warning never arrived: {text!r}")
+
+    # Lemmy shows summary + sensitive as NSFW: in a community the content
+    # warning is the post's title instead.
+    obj = sent(f"Prima riga {{marker}}\n\n@economia@{stub.authority} corpo", "Il titolo vero")
+    if obj.get("name") != "Il titolo vero" or obj.get("sensitive") or obj.get("summary"):
+        raise AssertionError(f"community content warning not the title: {obj.get('name')!r} "
+                             f"sensitive={obj.get('sensitive')!r} summary={obj.get('summary')!r}")
+    # Anywhere else it stays a content warning.
+    obj = sent(f"@alice@{stub.authority} niente comunità {{marker}}", "Attenzione")
+    if obj.get("type") == "Page" or obj.get("summary") != "Attenzione" or obj.get("sensitive") is not True:
+        raise AssertionError(f"ordinary content warning changed: {obj.get('type')!r} "
+                             f"summary={obj.get('summary')!r} sensitive={obj.get('sensitive')!r}")
+
 
 def group_timeline(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """A community's messages have their own timeline.  The post that opens
