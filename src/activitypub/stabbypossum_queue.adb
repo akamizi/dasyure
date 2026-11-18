@@ -6,6 +6,7 @@ with Ada.Containers.Indefinite_Hashed_Sets;
 with Ada.Containers.Indefinite_Vectors;
 with Ada.Exceptions;
 with Ada.Strings.Fixed;
+with Ada.Strings.Maps;
 with Stabbypossum_Purge;
 with Stabbypossum_Remote_Policy_Rows;
 with Ada.Strings.Hash;
@@ -1942,6 +1943,29 @@ package body Stabbypossum_Queue is
         & "</a></span></small></p>";
    end With_Group_Footer;
 
+   --  The title of a post in a community: the first line of its text,
+   --  at a new post and at every edit alike.
+   function Page_Title (Content : String) return String is
+      Line_End : constant Natural :=
+        Ada.Strings.Fixed.Index (Content, (1 => ASCII.LF));
+      First_Line : constant String :=
+        Ada.Strings.Fixed.Trim
+          ((if Line_End = 0 then Content
+            else Content (Content'First .. Line_End - 1)),
+           Ada.Strings.Both);
+      Title : constant String :=
+        Ada.Strings.Fixed.Trim
+          (Ada.Strings.Fixed.Trim
+             (First_Line, Ada.Strings.Maps.To_Set ("#*_ "),
+              Ada.Strings.Maps.Null_Set),
+           Ada.Strings.Both);
+   begin
+      return
+        (if Title'Length > 200
+         then Title (Title'First .. Title'First + 199)
+         elsif Title = "" then "(untitled)" else Title);
+   end Page_Title;
+
    function Msg_Note
      (Config      : Stabbypossum_Server_Config.Server_Config;
       User        : Stabbypossum_Storage.User;
@@ -2204,7 +2228,8 @@ package body Stabbypossum_Queue is
            "@now",
            Object);
    begin
-      if Type_Name = "Note" then
+      --  A Page is a post in a community: its edit goes where it went.
+      if Type_Name in "Note" | "Page" then
          Stabbypossum_JSON.Set_Field (Msg, "to", Object_Field (Object, "to"));
          Stabbypossum_JSON.Set_Field (Msg, "cc", Object_Field (Object, "cc"));
          if Stabbypossum_JSON.Kind (Object_Field (Object, "audience")) /=
@@ -2267,6 +2292,9 @@ package body Stabbypossum_Queue is
       Stabbypossum_JSON.Set_Field (Result, "sourceContent", Content);
       Stabbypossum_JSON.Set_Field (Result, "content", Fresh_Content);
       Stabbypossum_JSON.Set_Field (Result, "updated", ISO_UTC_Now);
+      if String_Field (Object, "type") = "Page" then
+         Stabbypossum_JSON.Set_Field (Result, "name", Page_Title (Content));
+      end if;
       --  The tags come from the new text, but an edit does not change
       --  whom the post is addressed to: a mention of someone it still
       --  goes to stays.  The reply's author and its group are mentioned
@@ -3991,8 +4019,13 @@ package body Stabbypossum_Queue is
       end if;
 
       declare
+         --  Until the Accept comes the record is the Follow itself, and
+         --  the Undo is of it; once accepted, the Accept carries it.
          Undo : constant Stabbypossum_JSON.Value :=
-           Msg_Undo (User, Object_Field (Follow, "object"));
+           Msg_Undo
+             (User,
+              (if String_Field (Follow, "type") = "Follow" then Follow
+               else Object_Field (Follow, "object")));
       begin
          --  Written down first: the graph repair never follows back
          --  someone the user left.

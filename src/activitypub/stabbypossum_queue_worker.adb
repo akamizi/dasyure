@@ -730,7 +730,7 @@ separate (Stabbypossum_Queue)
                          Is_Message_Mine (User, Object_ID (Message)),
                        Object_Is_Status        =>
                          Object_Type (Object) in
-                           "Note" | "Article" | "Question" | "Audio"
+                           "Note" | "Page" | "Article" | "Question" | "Audio"
                              | "Video" | "Event",
                        Object_Is_Owned         =>
                          Attributed_To (Object) = To_String (User.Actor),
@@ -1420,7 +1420,7 @@ separate (Stabbypossum_Queue)
                  Canonical_Read => Canonical_Read,
                  Owned_Status =>
                    Object_Type (Object) in
-                     "Note" | "Article" | "Question" | "Audio" | "Video" | "Event"
+                     "Note" | "Page" | "Article" | "Question" | "Audio" | "Video" | "Event"
                    and then Attributed_To (Object) = To_String (User.Actor)
                    and then Is_Message_Mine (User, ID));
          begin

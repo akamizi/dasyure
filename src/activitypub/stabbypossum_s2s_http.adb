@@ -2621,7 +2621,8 @@ package body Stabbypossum_S2S_HTTP is
      (Config : Stabbypossum_Server_Config.Server_Config;
       User   : Stabbypossum_Storage.User;
       Actor  : String;
-      Data   : out Stabbypossum_JSON.Value) return Integer
+      Data   : out Stabbypossum_JSON.Value;
+      Fresh  : Boolean := False) return Integer
    is
       Status : Integer;
       Garbage : Boolean;
@@ -2647,7 +2648,9 @@ package body Stabbypossum_S2S_HTTP is
          return Status;
       end if;
 
-      if Stabbypossum_Storage.Get_Object (Config, Actor, Data) then
+      if not Fresh
+        and then Stabbypossum_Storage.Get_Object (Config, Actor, Data)
+      then
          if Cached_Actor_Valid (Data) then
             declare
                Baseurl : constant String := To_String (Config.Baseurl);
@@ -2754,7 +2757,8 @@ package body Stabbypossum_S2S_HTTP is
    function Actor_Request_Unsigned
      (Config : Stabbypossum_Server_Config.Server_Config;
       Actor  : String;
-      Data   : out Stabbypossum_JSON.Value) return Integer
+      Data   : out Stabbypossum_JSON.Value;
+      Fresh  : Boolean := False) return Integer
    is
       Result : HTTP_Result;
       Status : Integer;
@@ -2782,7 +2786,9 @@ package body Stabbypossum_S2S_HTTP is
          return Status;
       end if;
 
-      if Stabbypossum_Storage.Get_Object (Config, Actor, Data) then
+      if not Fresh
+        and then Stabbypossum_Storage.Get_Object (Config, Actor, Data)
+      then
          if Cached_Actor_Valid (Data) then
             Stabbypossum_Log.Debug_XULF
               (Context => "s2s.actor",
@@ -2942,10 +2948,11 @@ package body Stabbypossum_S2S_HTTP is
      (Config        : Stabbypossum_Server_Config.Server_Config;
       Preferred_UID : String;
       Actor         : String;
-      Data          : out Stabbypossum_JSON.Value) return Integer
+      Data          : out Stabbypossum_JSON.Value;
+      Fresh         : Boolean := False) return Integer
    is
       Unsigned_Status : constant Integer :=
-        Actor_Request_Unsigned (Config, Actor, Data);
+        Actor_Request_Unsigned (Config, Actor, Data, Fresh);
       Signer : Stabbypossum_Storage.User;
       Signer_UID : Unbounded_String := To_Unbounded_String (Preferred_UID);
       Signer_Available : Boolean := False;
@@ -3004,7 +3011,7 @@ package body Stabbypossum_S2S_HTTP is
          return Unsigned_Status;
       end if;
 
-      Signed_Status := Actor_Request (Config, Signer, Actor, Data);
+      Signed_Status := Actor_Request (Config, Signer, Actor, Data, Fresh);
       Stabbypossum_Log.Debug_XULF
         (Context => "s2s.signature.actor-key",
          Event   =>
@@ -4275,7 +4282,8 @@ package body Stabbypossum_S2S_HTTP is
       Key_ID  : out Stabbypossum_Storage.Text;
       Error   : out Stabbypossum_Storage.Text;
       Require_Fresh : Boolean := True;
-      Fetch_UID : String := "")
+      Fetch_UID : String := "";
+      Fresh_Key : Boolean := False)
       return Signature_Verification_Result
    is
       use Stabbypossum_HTTP_Signature_Boundary;
@@ -4305,6 +4313,29 @@ package body Stabbypossum_S2S_HTTP is
       Signed     : Unbounded_String;
       Public_Key : Unbounded_String;
       Key_Owner  : Unbounded_String;
+      Key_Was_Cached : Boolean := False;
+
+      --  A key that came from the cache and does not verify may be one
+      --  the peer has since rotated: its actor is fetched once more and
+      --  the signature checked again, once, against what it now says.
+      function Verify_With_Fresh_Key return Signature_Verification_Result is
+      begin
+         Stabbypossum_Log.Info_XULF
+           (Context => "s2s.signature",
+            Event   => "key-refetch",
+            Reason  => "cached-key-failed",
+            File    => "src/activitypub/stabbypossum_s2s_http.adb",
+            Line    => 4320,
+            Site    => "xulf-6c1d2f8e-4a7b-4e19-9f3c-2b8d5e1a7c40",
+            Extra   =>
+              Stabbypossum_Log.Field ("actor", Actor_ID)
+              & Stabbypossum_Log.Field ("keyid", Raw_Key_ID)
+              & Stabbypossum_Log.Field ("error", To_String (Error)),
+            Required_Fields => "actor,keyid,error");
+         return Verify_Signature_Unguarded
+           (Config, Request, Key_ID, Error, Require_Fresh, Fetch_UID,
+            Fresh_Key => True);
+      end Verify_With_Fresh_Key;
    begin
       Key_ID := To_Unbounded_String (Actor_ID);
       Error := Null_Unbounded_String;
@@ -4506,14 +4537,19 @@ package body Stabbypossum_S2S_HTTP is
          Required_Fields =>
            "keyid,actor,headers-present,signature-bytes");
 
-      Status := Actor_Key_Request (Config, Fetch_UID, Actor_ID, Actor);
+      Key_Was_Cached :=
+        not Fresh_Key
+        and then Stabbypossum_Storage.Object_Exists (Config, Actor_ID);
+      Status := Actor_Key_Request
+        (Config, Fetch_UID, Actor_ID, Actor, Fresh_Key);
       if not Valid_Status (Status) and then Query_Pos > 0 then
          Status :=
            Actor_Key_Request
              (Config,
               Fetch_UID,
               Actor_ID (Actor_ID'First .. Query_Pos - 1),
-              Actor);
+              Actor,
+              Fresh_Key);
       end if;
 
       if not Valid_Status (Status) then
@@ -4597,6 +4633,9 @@ package body Stabbypossum_S2S_HTTP is
                Required_Fields =>
                  "actor-fetch-url,keyid,declared-keyid,declared-owner,"
                  & "document-actor,retry");
+            if Key_Was_Cached then
+               return Verify_With_Fresh_Key;
+            end if;
             return Signature_Invalid;
          end if;
 
@@ -4640,6 +4679,9 @@ package body Stabbypossum_S2S_HTTP is
               & Stabbypossum_Log.Field ("keyid", Raw_Key_ID)
               & Stabbypossum_Log.Field ("retry", "false"),
             Required_Fields => "actor,keyid,retry");
+         if Key_Was_Cached then
+            return Verify_With_Fresh_Key;
+         end if;
          return Signature_Invalid;
       end if;
 

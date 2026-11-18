@@ -6178,6 +6178,12 @@ package body Stabbypossum_MastoAPI is
 
       Msg := Stabbypossum_Queue.Msg_Update_Note_Content
         (Config, User, Msg, Content);
+      --  The title of a post in a community is its content warning, as
+      --  when it was written.
+      if String_Field (Msg, "type") = "Page" then
+         Stabbypossum_Queue.Set_Content_Warning
+           (Msg, Post_Parameter (Request, Payload, Data, "spoiler_text"));
+      end if;
 
       declare
          ID : constant String := String_Field (Msg, "id");

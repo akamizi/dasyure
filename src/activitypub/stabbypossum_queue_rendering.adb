@@ -1,4 +1,3 @@
-with Ada.Strings.Maps;
 with Stabbypossum_JSON;
 separate (Stabbypossum_Queue)
    function Msg_Note
@@ -418,26 +417,8 @@ separate (Stabbypossum_Queue)
             Append_Unique_JSON (To_List, Public_Address);
             Append_Unique_JSON
               (CC_List, To_String (User.Actor) & "/followers");
-            declare
-               Line_End : constant Natural :=
-                 Ada.Strings.Fixed.Index (Content, (1 => ASCII.LF));
-               First_Line : constant String :=
-                 Ada.Strings.Fixed.Trim
-                   ((if Line_End = 0 then Content
-                     else Content (Content'First .. Line_End - 1)),
-                    Ada.Strings.Both);
-               Title : constant String :=
-                 Ada.Strings.Fixed.Trim
-                   (Ada.Strings.Fixed.Trim (First_Line, Ada.Strings.Maps.To_Set ("#*_ "), Ada.Strings.Maps.Null_Set),
-                    Ada.Strings.Both);
-            begin
-               Stabbypossum_JSON.Set_Field (Msg, "type", "Page");
-               Stabbypossum_JSON.Set_Field
-                 (Msg, "name",
-                  (if Title'Length > 200
-                   then Title (Title'First .. Title'First + 199)
-                   elsif Title = "" then "(untitled)" else Title));
-            end;
+            Stabbypossum_JSON.Set_Field (Msg, "type", "Page");
+            Stabbypossum_JSON.Set_Field (Msg, "name", Page_Title (Content));
          end if;
       end if;
 

@@ -100,6 +100,8 @@ class PeerStub:
             ["openssl", "pkey", "-in", str(self.private_key), "-pubout"],
             check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
         self.actors: dict[str, dict] = {}
+        # Actors that sign with a key of their own (rotate_key), not the stub's.
+        self.actor_keys: dict[str, Path] = {}
         self.objects: dict[str, dict] = {}
         # What an actor's outbox lists; empty unless a test fills it.
         self.outboxes: dict[str, list] = {}
@@ -194,8 +196,21 @@ class PeerStub:
 
     # ----- client side --------------------------------------------------
     def signed_headers(self, name: str, method: str, path: str, host: str, body: bytes, **shape) -> dict:
-        return sign_headers(self.private_key, self.actor_id(name) + "#main-key",
+        return sign_headers(self.actor_keys.get(name, self.private_key), self.actor_id(name) + "#main-key",
                             method, path, host, body, **shape)
+
+    def rotate_key(self, name: str, *, publish: bool = True) -> None:
+        """A new key for one actor, as a server that rotated it; with
+        publish=False the actor document keeps the old one (a forger)."""
+        key = Path(self.keys.name) / f"key-{name}-{time.time_ns()}.pem"
+        subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt",
+                        "rsa_keygen_bits:2048", "-out", str(key)],
+                       check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.actor_keys[name] = key
+        if publish:
+            self.actors[name]["publicKey"]["publicKeyPem"] = subprocess.run(
+                ["openssl", "pkey", "-in", str(key), "-pubout"],
+                check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
 
     def deliver(self, name: str, inbox_url: str, activity: dict,
                 extra: dict | None = None) -> tuple[int, bytes]:

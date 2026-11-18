@@ -2000,6 +2000,91 @@ def unanswered_follow(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     os.utime(sent, None)
 
 
+def pending_unfollow(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """An unfollow before the Accept undoes the Follow that was sent, to
+    the account; the Undo had the account itself as object."""
+    stub.add_actor("shy")
+    stub.silent_follow.add("shy")
+    shy = stub.actor_id("shy")
+    status, found = xeno.api("GET", f"/api/v2/search?q=shy@{stub.authority}&type=accounts&resolve=true", token)
+    if status != 200 or not found.get("accounts"):
+        raise AssertionError(f"cannot resolve shy: {status} {found!r}")
+    account = found["accounts"][0]["id"]
+    status, _ = xeno.api("POST", f"/api/v1/accounts/{account}/follow", token)
+    if status != 200:
+        raise AssertionError(f"follow shy: {status}")
+    follows: list = []
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not follows:
+        time.sleep(0.5)
+        follows = [item["activity"] for item in stub.received("Follow", actor=xeno.actor)
+                   if item["activity"].get("object") == shy]
+    if not follows:
+        raise AssertionError("the Follow to shy never arrived")
+    follow_id = follows[-1].get("id")
+    status, _ = xeno.api("POST", f"/api/v1/accounts/{account}/unfollow", token)
+    if status != 200:
+        raise AssertionError(f"unfollow shy: {status}")
+
+    def undone() -> list:
+        found = []
+        for item in stub.received("Undo", actor=xeno.actor):
+            obj = item["activity"].get("object")
+            if obj == shy or obj == follow_id or (isinstance(obj, dict) and obj.get("id") == follow_id) \
+                    or (isinstance(obj, dict) and obj.get("object") == shy):
+                found.append(item["activity"])
+        return found
+
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not undone():
+        time.sleep(0.5)
+    if not undone():
+        raise AssertionError("no Undo of the pending follow reached shy")
+    undo = undone()[-1]
+    obj = undo.get("object")
+    if not (isinstance(obj, dict) and obj.get("type") == "Follow" and obj.get("id") == follow_id
+            and obj.get("object") == shy):
+        raise AssertionError(f"the Undo of a pending follow is not of the Follow: {obj!r}")
+    to = undo.get("to")
+    if shy not in (to if isinstance(to, list) else [to]):
+        raise AssertionError(f"the Undo of a pending follow is not addressed to the account: {to!r}")
+
+
+def rotated_key(xeno: Stabbypossum, stub: PeerStub) -> None:
+    """A peer that rotated its key is believed after one fresh read of
+    its actor; a key the actor does not publish is still refused."""
+    stub.add_actor("rotor")
+
+    def send(label: str) -> int:
+        tag = f"{label}-{time.time_ns()}"
+        note = stub.note("rotor", f"key {tag}", ident=tag)
+        note["to"] = [xeno.actor]
+        note["cc"] = []
+        note["tag"] = [{"type": "Mention", "href": xeno.actor}]
+        code, _ = stub.deliver("rotor", f"{xeno.actor}/inbox",
+                               stub.activity("rotor", "Create", note, ident=f"{tag}-create",
+                                             to=[xeno.actor], cc=[]))
+        return code
+
+    code = send("first")
+    if code not in (200, 202):
+        raise AssertionError(f"rotor's first delivery: {code}")
+    stub.rotate_key("rotor")
+    code = send("rotated")
+    if code not in (200, 202):
+        raise AssertionError(f"a delivery signed with the rotated key was refused: {code}")
+    if '"key-refetch"' not in xeno.log():
+        raise AssertionError("the fresh read of the rotated key left no line in the log")
+    reads = sum(1 for item in stub.served if str(item.get("path", "")).endswith("/actors/rotor"))
+    stub.rotate_key("rotor", publish=False)
+    code = send("forged")
+    if code != 401:
+        raise AssertionError(f"a key the actor does not publish was accepted: {code}")
+    again = sum(1 for item in stub.served if str(item.get("path", "")).endswith("/actors/rotor"))
+    if again - reads > 1:
+        raise AssertionError(f"a bad signature read the actor {again - reads} times, not once")
+
+
 def spool_files_with(xeno: Stabbypossum, state: str, tag: str) -> list:
     """The payloads in one spool folder that carry tag, cleaned or raw."""
     found = []
@@ -2644,7 +2729,7 @@ def group_post(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     group = stub.actor_id("economia")
     tag = f"grouppost{time.time_ns()}"
     text = urllib.parse.quote(f"Titolo {tag}\n\n@economia@{stub.authority} il corpo del post")
-    status, _ = xeno.api("POST", "/api/v1/statuses", token, f"status={text}&visibility=public&language=it")
+    status, posted = xeno.api("POST", "/api/v1/statuses", token, f"status={text}&visibility=public&language=it")
     if status != 200:
         raise AssertionError(f"group post: {status}")
     deadline = time.monotonic() + 30
@@ -2670,6 +2755,29 @@ def group_post(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     # clients read made it refuse the whole post with a 400.
     if "language" in obj and not isinstance(obj["language"], dict):
         raise AssertionError(f"a community post carries a scalar language: {obj['language']!r}")
+
+    # The edit of a post in a community goes to the community as the post
+    # did, and its title is the edited first line; it went to Public only,
+    # without the community, with the old title.
+    status, _ = xeno.api("PUT", f"/api/v1/statuses/{posted['id']}", token,
+                         urllib.parse.urlencode({"status": f"Nuovo titolo {tag}\n\n@economia@{stub.authority} corpo rivisto"}))
+    if status != 200:
+        raise AssertionError(f"edit of the group post: {status}")
+    deadline = time.monotonic() + 30
+    edits = []
+    while time.monotonic() < deadline and not edits:
+        edits = [item for item in stub.received("Update", actor=xeno.actor)
+                 if f"Nuovo titolo {tag}" in json.dumps(item.get("activity", {}))]
+        time.sleep(0.5)
+    if not edits:
+        raise AssertionError("the edit of the group post never arrived")
+    update = edits[-1]["activity"]
+    addressed = list(update.get("to", [])) + list(update.get("cc", []))
+    if group not in addressed or update.get("audience") != group:
+        raise AssertionError(f"the edit of a community post lost the community: to={update.get('to')!r} "
+                             f"cc={update.get('cc')!r} audience={update.get('audience')!r}")
+    if update.get("object", {}).get("name") != f"Nuovo titolo {tag}":
+        raise AssertionError(f"the edit kept the old title: {update.get('object', {}).get('name')!r}")
 
     def sent(text: str, warning: str) -> dict:
         marker = f"cw{time.time_ns()}"
@@ -4233,6 +4341,10 @@ def main() -> int:
             phase("following a person brings the last posts of their outbox, links fetched together")
             unanswered_follow(xeno, stub, cookie)
             phase("a follow unanswered for three days puts the account in the tarpit")
+            pending_unfollow(xeno, stub, cookie)
+            phase("an unfollow before the Accept undoes the Follow sent, to the account")
+            rotated_key(xeno, stub)
+            phase("a rotated key is read again once and believed; a key not published stays refused")
             remote_policy(xeno, stub, cookie)
             phase("a sender over its maximum waits in rate; a blocked one stops in terminal and loses its follow")
             policy_pages(xeno, stub)
