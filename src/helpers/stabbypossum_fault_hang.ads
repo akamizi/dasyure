@@ -8,7 +8,8 @@
 --
 --      <point>:<match>:<after-seconds>:<hang-seconds>
 --
---  where point is list, journal-fsync, rename or storage-write, match is
+--  where point is list, journal-fsync, journal-write, rename or
+--  storage-write, match is
 --  a substring of the path the call is about ("" for any), and the call
 --  that hangs is the first one at that point, on such a path, at least
 --  after-seconds after arming.  Production sets nothing, and then Hang
@@ -16,7 +17,7 @@
 
 package Stabbypossum_Fault_Hang is
 
-   type Point is (List, Journal_Fsync, Rename, Storage_Write);
+   type Point is (List, Journal_Fsync, Journal_Write, Rename, Storage_Write);
 
    Max_Specs : constant := 8;
 
@@ -33,6 +34,11 @@ package Stabbypossum_Fault_Hang is
    --  Blocks for the armed time if this call is the one; returns at once
    --  otherwise.
    procedure Hang (At_Point : Point; Path : String);
+
+   --  True if this call is the one armed: the caller then fails it, as
+   --  the disk would, instead of hanging.  Returns False at once when
+   --  nothing is armed.
+   function Fails (At_Point : Point; Path : String) return Boolean;
 
    --  How many armed hangs have started and ended: for the selftest.
    function Started return Natural;

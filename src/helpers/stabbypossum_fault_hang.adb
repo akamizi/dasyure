@@ -136,6 +136,8 @@ package body Stabbypossum_Fault_Hang is
                   Which := List;
                elsif Name_Of = "journal-fsync" then
                   Which := Journal_Fsync;
+               elsif Name_Of = "journal-write" then
+                  Which := Journal_Write;
                elsif Name_Of = "rename" then
                   Which := Rename;
                elsif Name_Of = "storage-write" then
@@ -212,6 +214,30 @@ package body Stabbypossum_Fault_Hang is
            & Stabbypossum_Log.Field ("retry", "false"),
          Required_Fields => "point,path,retry");
    end Hang;
+
+   function Fails (At_Point : Point; Path : String) return Boolean is
+      Hang_For : Duration;
+      Got      : Boolean;
+   begin
+      if not Armed then
+         return False;
+      end if;
+      Book.Claim (At_Point, Path, Ada.Real_Time.Clock, Hang_For, Got);
+      if Got then
+         Started_Count := Started_Count + 1;
+         Ended_Count := Ended_Count + 1;
+         Stabbypossum_Log.Warn_XULF
+           (Context => "fs.fault-hang", Event => "fail",
+            Reason  => "test-fault",
+            File    => "src/helpers/stabbypossum_fault_hang.adb", Line => 1,
+            Site    => "xulf-5c3e8a17-2f94-4b6d-9e0a-7d1b4c6f8a23",
+            Extra   => Stabbypossum_Log.Field ("point", Point'Image (At_Point))
+              & Stabbypossum_Log.Field ("path", Path)
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "point,path,retry");
+      end if;
+      return Got;
+   end Fails;
 
    function Started return Natural is (Started_Count);
    function Ended return Natural is (Ended_Count);

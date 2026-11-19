@@ -16,6 +16,10 @@
 --     (refused, the message stays where it was); an End (gone).  Each
 --     message is found in exactly one place.  The journal is one segment
 --     after the start, and a second start finds the same.
+--  E: a move between two memory states whose journal batch is refused
+--     whole did not happen: the message stays in its source, the target
+--     never had it; then it moves, ends in a folder, the process stops,
+--     and the start finds it in that folder only, nowhere in memory.
 --  C: the places bound a state; the watchdog's verdict; a line handed is
 --     durable within ten seconds (a wait, not a speed: it returns when the line is).
 --
@@ -32,6 +36,7 @@ with Interfaces;
 with Stabbypossum_JSON; use Stabbypossum_JSON;
 
 with Stabbypossum_Durable_Spool.V2;
+with Stabbypossum_Fault_Hang;
 with Stabbypossum_Sanitizer_Session;
 with Stabbypossum_Server_Config;
 with Stabbypossum_Spool_Envelope_Helpers;
@@ -251,6 +256,9 @@ procedure Stabbypossum_Spool_Memory_Selftest is
    IDs : array (1 .. 12) of Unbounded_String;
    Legacy_ID : Unbounded_String;
    Rewritten_ID : Unbounded_String;
+   Refused_ID : Unbounded_String;
+   Terminal_Dir : constant String :=
+     Q.V2_State_Directory_Name (Q.V2_Terminal);
 begin
    if Base = "" then
       Ada.Text_IO.Put_Line ("usage: spool_memory_selftest <empty-dir>");
@@ -419,6 +427,42 @@ begin
              "A: a replace in memory succeeds once its line is durable");
       IO.Abandon (Partition, Job);
       Check (not IO.Is_Claimed (Job), "A: given back, not held");
+   end;
+
+   --  E: the move validation -> ready, its batch refused whole (three
+   --  failed writes, the file cut back), did not happen.
+   declare
+      Taken : Durable.Queue_Handle;
+      Job : Durable.Claimed_Job;
+      Claim : Durable.Business_Claim_Status;
+      Done : Durable.Completion_Status;
+   begin
+      Publish ("https://lane-one.example/inbox", "e-refused", Refused_ID);
+      Stabbypossum_Sanitizer_Session.Route_One (Session, Config, Now_Us, Cycle);
+      Check (MQ.Places (MQ.Validation) = 1 and then MQ.Places (MQ.Ready) = 0,
+             "E: the message in validation's queue");
+      for Attempt in 1 .. 3 loop
+         Stabbypossum_Fault_Hang.Arm
+           (Stabbypossum_Fault_Hang.Journal_Write, "", 0.0, 0.0);
+      end loop;
+      Stabbypossum_Sanitizer_Session.Validate_One
+        (Session, Config, Now_Us, Cycle, Validated);
+      Stabbypossum_Fault_Hang.Disarm;
+      Check (Stabbypossum_Fault_Hang.Ended = 3,
+             "E: the three writes of the batch failed");
+      Check (MQ.Places (MQ.Validation) = 1 and then MQ.Places (MQ.Ready) = 0,
+             "E: a refused move did not happen: in validation, not in ready");
+      Stabbypossum_Sanitizer_Session.Validate_One
+        (Session, Config, Now_Us, Cycle, Validated);
+      Check (MQ.Places (MQ.Validation) = 0 and then MQ.Places (MQ.Ready) = 1,
+             "E: the move tried again and done");
+      Durable.Take_Next (Q.V2_Ready, 10.0, Taken, Job, Claim);
+      Check (Claim = Durable.Job_Ready, "E: taken from ready");
+      Durable.Fail (Taken, Job, Now_Us, Done);
+      Check (Done = Durable.Completion_Succeeded
+               and then MQ.Places (MQ.Ready) = 0
+               and then Find (Terminal_Dir, To_String (Refused_ID) & ".json") /= "",
+             "E: ended in terminal's folder");
    end;
 
    --  C: a line handed is durable within ten seconds.
@@ -624,6 +668,10 @@ begin
                         (Ada.Directories.Compose (Partition_Root, "logical"),
                          (1 .. 64 => 'b'))),
                    "B: the marker of a live message kept, a stale one removed" & Tag);
+            Check (not (for some S of Live => S'Length > 20
+                          and then S (S'Last - 19 .. S'Last) = To_String (Refused_ID))
+                     and then Find (Terminal_Dir, To_String (Refused_ID) & ".json") /= "",
+                   "E: after the stop, in terminal's folder only" & Tag);
             Check (Natural (Live.Length) = 12 and then Drained_Count = 6,
                    "B: exactly the six live messages, each once" & Tag);
             Check (Count (J.Directory (Base)) = 1,

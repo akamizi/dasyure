@@ -633,7 +633,10 @@ package body Stabbypossum_Spool_Journal is
             G.Doing (G.G_Journal, G.Op_Journal_Write);
             if FD >= 0 then
                Dirty := True;
-               if Write_All (FD, To_String (Text)) then
+               if Write_All (FD, To_String (Text))
+                 and then not Stabbypossum_Fault_Hang.Fails
+                   (Stabbypossum_Fault_Hang.Journal_Write, Path_Of (Current))
+               then
                   G.Doing (G.G_Journal, G.Op_Journal_Fsync);
                   Stabbypossum_Fault_Hang.Hang
                     (Stabbypossum_Fault_Hang.Journal_Fsync, Path_Of (Current));

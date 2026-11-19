@@ -1629,12 +1629,20 @@ package body Stabbypossum_Spool_IO.V2 is
       Status := Transition_IO_Failure;
       if Memory_Rule.Is_Memory (Source) and then Memory_Rule.Is_Memory (Target)
       then
-         --  memory -> memory.
+         --  memory -> memory.  The move happens once its line is on the
+         --  disk, never before: a line refused never happened, so the
+         --  place in the target is given back and the job stays the
+         --  caller's, in the source, where the journal still has it.
          Reserve_Holding (Target, Job, Bytes);
          Submit_Holding
            (Line ("move", Queue_ID, To_String (Partition.Name), Source,
                   Target, Reason_Name, Due_Us, Payload),
             Job.Record_Seq, True, Job, Ticket);
+         if not Await_Durable (Ticket, Job) then
+            Memory_Queues.Release (Memory_Of (Target), Bytes);
+            Status := Transition_IO_Failure;
+            return;
+         end if;
          Memory_Queues.Put
            (Memory_Of (Target),
             Element_Of (Partition, Job, Target, Due_Us, Payload, Ticket,
