@@ -1709,6 +1709,9 @@ package body Stabbypossum_Spool_IO.V2 is
             Job.Due_Value := Due_Us;
             Job.Payload_Data := To_Unbounded_String (Payload);
             Job.In_Memory := False;
+            --  The file is its folder's now, and that folder's worker's:
+            --  this worker holds it no longer.
+            Job.Valid := False;
             Status := Transition_Succeeded;
             Announce (Partition, Target);
             Stabbypossum_Delivery_Receipts.Follow
