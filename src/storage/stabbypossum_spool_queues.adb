@@ -1,16 +1,42 @@
-with Ada.Containers.Bounded_Synchronized_Queues;
-with Ada.Containers.Synchronized_Queue_Interfaces;
-with System;
+with Stabbypossum_Ring;
 
 package body Stabbypossum_Spool_Queues is
 
-   package Interfaces_Of_Messages is
-     new Ada.Containers.Synchronized_Queue_Interfaces
-       (Element_Type => Message);
+   --  The FIFO of a state, proved (spark/stabbypossum_ring.ads): order,
+   --  nothing lost, nothing copied, bounded.  One ring is as large as
+   --  the largest state; each state's places keep it to its own limit.
+   package Message_Rings is new Stabbypossum_Ring
+     (Element  => Message,
+      Default  => (others => <>),
+      Capacity => 20_000);
 
-   package Bounded is new Ada.Containers.Bounded_Synchronized_Queues
-     (Queue_Interfaces => Interfaces_Of_Messages,
-      Default_Capacity => 20_000);
+   --  Excludes and waits, nothing more: every change of the ring is one
+   --  call of the proved package.  Enqueue waits while the ring is full,
+   --  which a held place makes impossible.
+   protected type Queue_Box is
+      entry Enqueue (Item : Message);
+      entry Dequeue (Item : out Message);
+      function Current_Use return Natural;
+   private
+      Items : Message_Rings.Ring;
+   end Queue_Box;
+
+   protected body Queue_Box is
+      entry Enqueue (Item : Message)
+        when not Message_Rings.Is_Full (Items) is
+      begin
+         Message_Rings.Put (Items, Item);
+      end Enqueue;
+
+      entry Dequeue (Item : out Message)
+        when not Message_Rings.Is_Empty (Items) is
+      begin
+         Message_Rings.Take (Items, Item);
+      end Dequeue;
+
+      function Current_Use return Natural is
+        (Message_Rings.Length (Items));
+   end Queue_Box;
 
    --  The places of one state.  A message holds one from before it is
    --  written into the state until it has left it.
@@ -50,18 +76,10 @@ package body Stabbypossum_Spool_Queues is
 
    --  Four states, four queues, four place counts: separate objects, so
    --  a worker waiting on one state never queues behind another.
-   Ingress_Queue    : Bounded.Queue
-     (Ada.Containers.Count_Type (Max_Messages (Ingress)),
-      System.Priority'Last);
-   Validation_Queue : Bounded.Queue
-     (Ada.Containers.Count_Type (Max_Messages (Validation)),
-      System.Priority'Last);
-   Ready_Queue      : Bounded.Queue
-     (Ada.Containers.Count_Type (Max_Messages (Ready)),
-      System.Priority'Last);
-   Local_Queue      : Bounded.Queue
-     (Ada.Containers.Count_Type (Max_Messages (Local)),
-      System.Priority'Last);
+   Ingress_Queue    : Queue_Box;
+   Validation_Queue : Queue_Box;
+   Ready_Queue      : Queue_Box;
+   Local_Queue      : Queue_Box;
 
    Ingress_Places    : Place_Count
      (Max_Messages (Ingress), Max_Bytes (Ingress));
@@ -196,10 +214,10 @@ package body Stabbypossum_Spool_Queues is
    function Queued (State : Memory_State) return Natural is
    begin
       case State is
-         when Ingress    => return Natural (Ingress_Queue.Current_Use);
-         when Validation => return Natural (Validation_Queue.Current_Use);
-         when Ready      => return Natural (Ready_Queue.Current_Use);
-         when Local      => return Natural (Local_Queue.Current_Use);
+         when Ingress    => return Ingress_Queue.Current_Use;
+         when Validation => return Validation_Queue.Current_Use;
+         when Ready      => return Ready_Queue.Current_Use;
+         when Local      => return Local_Queue.Current_Use;
       end case;
    end Queued;
 

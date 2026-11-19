@@ -2,8 +2,9 @@
 --  local -- each one bounded queue: a channel from whoever moves a
 --  message into the state to the state's one worker, nothing more.
 --
---  A queue is Ada.Containers.Bounded_Synchronized_Queues behind this
---  interface (a proved FIFO is to replace it behind the same interface).
+--  A queue is a FIFO proved in SPARK (spark/stabbypossum_ring.ads:
+--  order, nothing lost, nothing copied, bounded) inside a protected
+--  object that only excludes and waits.
 --  Next to each queue is its place count: a message holds one place of
 --  its state from before it is written into the state until after it has
 --  left it, so the move into a state can never find the queue full once

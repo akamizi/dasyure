@@ -20,7 +20,8 @@
 --     whole did not happen: the message stays in its source, the target
 --     never had it; then it moves, ends in a folder, the process stops,
 --     and the start finds it in that folder only, nowhere in memory.
---  C: the places bound a state; the watchdog's verdict; a line handed is
+--  C: the places bound a state; a state filled to its limit empties in
+--     order; the watchdog's verdict; a line handed is
 --     durable within ten seconds (a wait, not a speed: it returns when the line is).
 --
 --  Runs against an empty directory given as the only argument.
@@ -691,6 +692,33 @@ begin
          MQ.Release (MQ.Ingress, 10);
       end loop;
       Check (MQ.Places (MQ.Ingress) = 0, "C: places given back");
+   end;
+
+   --  C: a state filled to its limit gives its messages back in the
+   --  order they went in, each once.
+   declare
+      Granted, Got : Boolean;
+      Item : MQ.Message;
+      In_Order : Boolean := True;
+      Limit : constant Positive := MQ.Max_Messages (MQ.Validation);
+   begin
+      for I in 1 .. Limit loop
+         MQ.Reserve (MQ.Validation, 1, 0.0, Granted);
+         exit when not Granted;
+         MQ.Put (MQ.Validation,
+                 (Queue_ID => To_Unbounded_String (I'Image), others => <>));
+      end loop;
+      Check (MQ.Queued (MQ.Validation) = Limit,
+             "C: validation filled to its limit");
+      for I in 1 .. Limit loop
+         MQ.Take (MQ.Validation, Item, 0.0, Got);
+         In_Order := In_Order and then Got
+           and then To_String (Item.Queue_ID) = I'Image;
+         MQ.Release (MQ.Validation, 1);
+      end loop;
+      MQ.Take (MQ.Validation, Item, 0.0, Got);
+      Check (In_Order and then not Got and then MQ.Places (MQ.Validation) = 0,
+             "C: emptied in the order filled, each once, nothing left");
    end;
    Check (Stabbypossum_Spool_Watchdog.Stalled (1, 60.0)
             and then not Stabbypossum_Spool_Watchdog.Stalled (0, 600.0)
