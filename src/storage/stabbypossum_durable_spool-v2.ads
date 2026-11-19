@@ -148,6 +148,37 @@ package Stabbypossum_Durable_Spool.V2 is
       Status : out Completion_Status);
 
    function Is_Claimed (Job : Claimed_Job) return Boolean;
+
+   --  The oldest message of a memory state (ingress, validation, ready,
+   --  local), waiting up to Wait: No_Eligible_Job when none came.  The
+   --  queue handle is the message's partition's.  One that does not
+   --  decode stops in terminal, as a claim does.
+   procedure Take_Next
+     (Stage  : Stabbypossum_Spool_Helpers.V2_Worker_Folder;
+      Wait   : Duration;
+      Queue  : out Queue_Handle;
+      Job    : out Claimed_Job;
+      Status : out Business_Claim_Status);
+
+   --  No queue and no job: the defaults of a caller that has none.
+   No_Queue : constant Queue_Handle;
+   No_Job   : constant Claimed_Job;
+
+   --  The partition a queue handle is on.
+   function Partition_Name (Queue : Queue_Handle) return String;
+
+   --  A job not finished and not moved goes back where it was taken
+   --  from: into its memory state's queue, or nowhere for a folder's.
+   procedure Abandon (Queue : Queue_Handle; Job : in out Claimed_Job);
+
+   --  A local delivery whose timeline is not ready yet waits in stalled
+   --  until Due_Us, its attempts not counted: the timeline is moving
+   --  from its earlier store, not failing.
+   procedure Hold_Local
+     (Queue  : in out Queue_Handle;
+      Job    : in out Claimed_Job;
+      Due_Us : Stabbypossum_Spool_Helpers.V2_Timestamp;
+      Status : out Completion_Status);
    function Queue_ID (Job : Claimed_Job) return String;
    function Envelope
      (Job : Claimed_Job)
@@ -228,4 +259,6 @@ private
       Decoded : Stabbypossum_Spool_Envelope.V2.Decoded_Envelope;
       Valid   : Boolean := False;
    end record;
+   No_Queue : constant Queue_Handle := (others => <>);
+   No_Job   : constant Claimed_Job := (Raw => <>, Decoded => <>, Valid => False);
 end Stabbypossum_Durable_Spool.V2;

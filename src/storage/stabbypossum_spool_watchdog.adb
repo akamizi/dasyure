@@ -1,0 +1,122 @@
+with Ada.Exceptions;
+with Ada.Real_Time;
+
+with Stabbypossum_Log;
+
+package body Stabbypossum_Spool_Watchdog is
+   package G renames Stabbypossum_Spool_Gauges;
+   use type Ada.Real_Time.Time;
+   use type G.Count;
+
+   --  Written by the watchdog task alone, read by the selftest.
+   Alert_Count : Natural := 0 with Atomic;
+   Alerted     : G.Gauge := G.G_Journal with Atomic;
+
+   function Alerts return Natural is (Alert_Count);
+   function Last_Alert return G.Gauge is (Alerted);
+
+   task body Watchdog is
+      type Seen_Row is array (G.Gauge) of G.Count;
+      type Time_Row is array (G.Gauge) of Ada.Real_Time.Time;
+      type Flag_Row is array (G.Gauge) of Boolean;
+      Seen      : Seen_Row := [others => 0];
+      Moved_At  : Time_Row := [others => Ada.Real_Time.Clock];
+      Said_At   : Time_Row := [others => Ada.Real_Time.Time_First];
+      Raised    : Flag_Row := [others => False];
+      Next      : Ada.Real_Time.Time;
+   begin
+      accept Start;
+      Next := Ada.Real_Time.Clock;
+      for Which in G.Gauge loop
+         Seen (Which) := G.Progress (Which);
+      end loop;
+      loop
+         Next := Next + Ada.Real_Time.To_Time_Span (Period);
+         delay until Next;
+         begin
+            declare
+               Now : constant Ada.Real_Time.Time := Ada.Real_Time.Clock;
+            begin
+               for Which in G.Gauge loop
+                  declare
+                     Progress : constant G.Count := G.Progress (Which);
+                     Backlog  : constant Natural := G.Backlog (Which);
+                     Without  : Duration;
+                  begin
+                     if Progress /= Seen (Which) or else Backlog = 0 then
+                        if Raised (Which) and then Progress /= Seen (Which)
+                        then
+                           Stabbypossum_Log.Info_XULF
+                             (Context => "spool.watchdog",
+                              Event   => "state-recovered",
+                              Reason  => "progress",
+                              File    =>
+                                "src/storage/stabbypossum_spool_watchdog.adb",
+                              Line    => 1,
+                              Site    =>
+                                "xulf-3e9a1c57-0b4d-4f28-9c61-7d2e5a8b0f13",
+                              Extra   =>
+                                Stabbypossum_Log.Field ("state", G.Name (Which))
+                                & Stabbypossum_Log.Field ("backlog", Backlog)
+                                & Stabbypossum_Log.Field ("retry", "false"),
+                              Required_Fields => "state,backlog,retry");
+                        end if;
+                        Seen (Which) := Progress;
+                        Moved_At (Which) := Now;
+                        Raised (Which) := False;
+                     else
+                        Without := Ada.Real_Time.To_Duration
+                          (Now - Moved_At (Which));
+                        if Stalled (Backlog, Without)
+                          and then (Said_At (Which) = Ada.Real_Time.Time_First
+                                    or else Ada.Real_Time.To_Duration
+                                      (Now - Said_At (Which)) >= Stall_After)
+                        then
+                           Said_At (Which) := Now;
+                           Raised (Which) := True;
+                           Alerted := Which;
+                           Alert_Count := Alert_Count + 1;
+                           Stabbypossum_Log.Error_XULF
+                             (Context => "spool.watchdog",
+                              Event   => "state-stalled",
+                              Reason  => "no-progress-with-backlog",
+                              File    =>
+                                "src/storage/stabbypossum_spool_watchdog.adb",
+                              Line    => 1,
+                              Site    =>
+                                "xulf-8b2d6f40-5c1e-4a97-b3d8-1f6e0c9a2d75",
+                              Extra   =>
+                                Stabbypossum_Log.Field ("state", G.Name (Which))
+                                & Stabbypossum_Log.Field
+                                  ("operation",
+                                   G.Operation_Name (G.Current (Which)))
+                                & Stabbypossum_Log.Field ("backlog", Backlog)
+                                & Stabbypossum_Log.Field
+                                  ("seconds", Natural (Without))
+                                & Stabbypossum_Log.Field ("retry", "true"),
+                              Required_Fields =>
+                                "state,operation,backlog,seconds,retry");
+                        end if;
+                     end if;
+                  end;
+               end loop;
+            end;
+         exception
+            when Error : others =>
+               Stabbypossum_Log.Error_XULF
+                 (Context => "spool.watchdog",
+                  Event   => "cycle-failed",
+                  Reason  => "exception",
+                  File    => "src/storage/stabbypossum_spool_watchdog.adb",
+                  Line    => 1,
+                  Site    => "xulf-5f0c3a81-9e2b-4d64-a7c1-2b8e6d4f9a03",
+                  Extra   =>
+                    Stabbypossum_Log.Field
+                      ("exception", Ada.Exceptions.Exception_Name (Error))
+                    & Stabbypossum_Log.Field ("retry", "true"),
+                  Required_Fields => "exception,retry");
+         end;
+      end loop;
+   end Watchdog;
+
+end Stabbypossum_Spool_Watchdog;

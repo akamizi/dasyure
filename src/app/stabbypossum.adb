@@ -58,6 +58,11 @@ with Stabbypossum_Spool_V2_Runtime;
 with Stabbypossum_Spool_Retention;
 with Stabbypossum_Spool_Helpers;
 with Stabbypossum_Spool_IO.V2;
+with Stabbypossum_Spool_Gauges;
+with Stabbypossum_Spool_Journal;
+with Stabbypossum_Spool_Queues;
+with Stabbypossum_Spool_Watchdog;
+with Stabbypossum_Fault_Hang;
 with Stabbypossum_Instance_Reputation;
 with Stabbypossum_Storage;
 with Stabbypossum_URL_Helpers;
@@ -518,6 +523,13 @@ procedure Stabbypossum is
                       Stabbypossum_Queue_Worker_Helpers.Decide_Cycle (Count);
                begin
                   Cycle := Cycle + 1;
+                  if Count > 0 then
+                     Stabbypossum_Spool_Gauges.Advance
+                       (Stabbypossum_Spool_Gauges.Of_State (Folder));
+                  end if;
+                  Stabbypossum_Spool_Gauges.Doing
+                    (Stabbypossum_Spool_Gauges.Of_State (Folder),
+                     Stabbypossum_Spool_Gauges.Op_Waiting_For_Work);
                   Stabbypossum_Log.Debug_XULF
                     (Context => Context,
                      Event   => "cycle",
@@ -583,10 +595,82 @@ procedure Stabbypossum is
          end loop;
       end Run_Work_Folder;
 
+      --  A memory state's thread: it first takes into its queue what an
+      --  earlier release left in its folders, a batch at a time between
+      --  batches of work, then waits on its queue and nothing else.
+      procedure Run_Memory_Folder
+        (Folder  : Stabbypossum_Spool_Helpers.V2_Worker_Folder;
+         Context : String)
+      is
+         package Gauges renames Stabbypossum_Spool_Gauges;
+         Which : constant Gauges.Gauge := Gauges.Of_State (Folder);
+         Memory : constant Stabbypossum_Spool_Queues.Memory_State :=
+           (if Folder in Stabbypossum_Spool_Helpers.V2_Ready
+            then Stabbypossum_Spool_Queues.Ready
+            else Stabbypossum_Spool_Queues.Local);
+         Legacy : Stabbypossum_Spool_IO.V2.Legacy_Cursor;
+         Drained : Boolean := False;
+         Moved : Natural;
+         Count : Natural;
+      begin
+         Stabbypossum_Log.Info_XULF
+           (Context => Context,
+            Event   => "started",
+            Reason  => "memory-worker-enabled",
+            File    => "src/app/stabbypossum.adb",
+            Line    => 1,
+            Site    => "xulf-3a7c1e58-2d9b-4f06-a4e1-8b5d0c7f2e93",
+            Extra   =>
+              Stabbypossum_Log.Field
+                ("folder",
+                 Stabbypossum_Spool_Helpers.V2_State_Directory_Name (Folder))
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "folder,retry");
+         loop
+            begin
+               if not Drained then
+                  Stabbypossum_Spool_IO.V2.Drain_Legacy
+                    (Legacy, Folder, 64, Moved, Drained);
+               end if;
+               for Turn in 1 .. 64 loop
+                  Gauges.Set_Backlog
+                    (Which, Stabbypossum_Spool_Queues.Places (Memory));
+                  Gauges.Doing (Which, Gauges.Op_Waiting_For_Work);
+                  Count := Stabbypossum_Queue.Process_Memory
+                    (Config, Folder,
+                     Wait => (if Drained then 60.0 else 0.0));
+                  exit when Count = 0;
+                  Gauges.Advance (Which);
+               end loop;
+            exception
+               when Error : others =>
+                  Gauges.Doing (Which, Gauges.Op_Retrying_After_Error);
+                  Stabbypossum_Log.Error_XULF
+                    (Context => Context,
+                     Event   => "cycle-failed",
+                     Reason  => "exception",
+                     File    => "src/app/stabbypossum.adb",
+                     Line    => 1,
+                     Site    => "xulf-9e4b2d71-6c0a-4f38-b5e2-1d7f3a8c6b04",
+                     Extra   =>
+                       Stabbypossum_Log.Field
+                         ("exception", Ada.Exceptions.Exception_Name (Error))
+                       & Stabbypossum_Log.Field ("retry", "true"),
+                     Required_Fields => "exception,retry");
+                  delay 1.0;
+            end;
+         end loop;
+      end Run_Memory_Folder;
+
       task body Ready_Worker is
       begin
          accept Start;
-         Run_Work_Folder (Stabbypossum_Spool_Helpers.V2_Ready, "spool.ready");
+         if Stabbypossum_Spool_IO.V2.Memory_Active then
+            Run_Memory_Folder
+              (Stabbypossum_Spool_Helpers.V2_Ready, "spool.ready");
+         else
+            Run_Work_Folder (Stabbypossum_Spool_Helpers.V2_Ready, "spool.ready");
+         end if;
       end Ready_Worker;
 
       task body Egress_Worker is
@@ -605,7 +689,12 @@ procedure Stabbypossum is
       task body Local_Worker is
       begin
          accept Start;
-         Run_Work_Folder (Stabbypossum_Spool_Helpers.V2_Local, "spool.local");
+         if Stabbypossum_Spool_IO.V2.Memory_Active then
+            Run_Memory_Folder
+              (Stabbypossum_Spool_Helpers.V2_Local, "spool.local");
+         else
+            Run_Work_Folder (Stabbypossum_Spool_Helpers.V2_Local, "spool.local");
+         end if;
       end Local_Worker;
 
       task body Migration_Worker is
@@ -935,8 +1024,17 @@ procedure Stabbypossum is
                ("STABBYPOSSUM_NO_BACKGROUND_QUEUE")
              and then Ada.Environment_Variables.Value
                ("STABBYPOSSUM_NO_BACKGROUND_QUEUE") = "1");
+      --  The journal of the memory states: one writer, the one object
+      --  every memory state's thread hands lines to.
+      Journal_Writer : Stabbypossum_Spool_Journal.Writer;
+      Journal_Start  : Stabbypossum_Spool_IO.V2.Writer_Start;
+      Memory_Started : Boolean := False;
+      --  Reads the spool's gauges, says which state stopped.
+      Spool_Watchdog : Stabbypossum_Spool_Watchdog.Watchdog;
    begin
       if Port = 0 then
+         abort Journal_Writer;
+         abort Spool_Watchdog;
          return;
       end if;
 
@@ -1195,6 +1293,50 @@ procedure Stabbypossum is
          end if;
       end;
 
+      Stabbypossum_Fault_Hang.Arm_From_Environment;
+      --  The memory states come back from their journal before any spool
+      --  thread runs: a thread that moved a message into one of them
+      --  before would write it into the folder the replay just left.
+      for Attempt in 1 .. 3 loop
+         Stabbypossum_Spool_IO.V2.Start_Memory
+           (Ada.Strings.Unbounded.To_String (Config.Basedir),
+            Stabbypossum_Spool_V2_Runtime.Generation,
+            Journal_Start, Memory_Started);
+         exit when Memory_Started;
+         Stabbypossum_Log.Error_XULF
+           (Context => "spool.memory",
+            Event   => "start-failed",
+            Reason  => "journal-not-replayed",
+            File    => "src/app/stabbypossum.adb",
+            Line    => 1,
+            Site    => "xulf-7b0e5c29-4f81-4d36-a9c2-3e6d1b8f0a57",
+            Extra   =>
+              Stabbypossum_Log.Field ("attempt", Attempt)
+              & Stabbypossum_Log.Field ("retry", "true"),
+            Required_Fields => "attempt,retry");
+         delay 2.0;
+      end loop;
+      if Memory_Started then
+         Journal_Writer.Start
+           (Ada.Strings.Unbounded.To_String (Config.Basedir),
+            Journal_Start.Segment, Journal_Start.First,
+            Journal_Start.Next_Seq, Journal_Start.Holding);
+      else
+         --  The folders still work as they did before the memory states:
+         --  serve on them, and say so.  The journal is left as it is and
+         --  read at the next start.
+         Stabbypossum_Log.Error_XULF
+           (Context => "spool.memory",
+            Event   => "starting-degraded",
+            Reason  => "memory-states-on-folders",
+            File    => "src/app/stabbypossum.adb",
+            Line    => 1,
+            Site    => "xulf-c1d84a3e-0b72-4e95-8f16-5a2e9d7b3c40",
+            Extra   => Stabbypossum_Log.Field ("retry", "next-start"),
+            Required_Fields => "retry");
+      end if;
+      Spool_Watchdog.Start;
+
       declare
          task Ingress_Worker is
             entry Start;
@@ -1213,12 +1355,46 @@ procedure Stabbypossum is
          task Delivered_Worker;
          task Terminal_Worker;
 
+         --  After each turn of a memory state's thread: its gauge, and
+         --  while its folders still hold what an earlier release left, one
+         --  more batch of them taken into its queue.
+         procedure Note_Memory_Turn
+           (Folder  : Stabbypossum_Spool_Helpers.V2_Worker_Folder;
+            Legacy  : in out Stabbypossum_Spool_IO.V2.Legacy_Cursor;
+            Drained : in out Boolean;
+            Moved_One : Boolean)
+         is
+            package Gauges renames Stabbypossum_Spool_Gauges;
+            Which : constant Gauges.Gauge := Gauges.Of_State (Folder);
+            Moved : Natural;
+         begin
+            if not Stabbypossum_Spool_IO.V2.Memory_Active then
+               return;
+            end if;
+            if Moved_One then
+               Gauges.Advance (Which);
+            end if;
+            if not Drained then
+               Stabbypossum_Spool_IO.V2.Drain_Legacy
+                 (Legacy, Folder, 64, Moved, Drained);
+            end if;
+            Gauges.Set_Backlog
+              (Which,
+               Stabbypossum_Spool_Queues.Places
+                 (if Folder in Stabbypossum_Spool_Helpers.V2_Ingress
+                  then Stabbypossum_Spool_Queues.Ingress
+                  else Stabbypossum_Spool_Queues.Validation));
+            Gauges.Doing (Which, Gauges.Op_Waiting_For_Work);
+         end Note_Memory_Turn;
+
          task body Ingress_Worker is
             use type Stabbypossum_Sanitizer_Session.Cycle_Status;
 
             State : Stabbypossum_Sanitizer_Session.Session;
             Cycle_Status : Stabbypossum_Sanitizer_Session.Cycle_Status;
             Result : Stabbypossum_Spool_Sanitizer.Sanitizer_Result;
+            Legacy : Stabbypossum_Spool_IO.V2.Legacy_Cursor;
+            Drained : Boolean := False;
          begin
             accept Start;
             Open_Session (Config, State);
@@ -1253,11 +1429,16 @@ procedure Stabbypossum is
                      delay 1.0;
                   elsif Cycle_Status =
                     Stabbypossum_Sanitizer_Session.Sanitizer_Idle
+                    and then not Stabbypossum_Spool_IO.V2.Memory_Active
                   then
                      Stabbypossum_Spool_Wakeup.Wait
                        (Stabbypossum_Spool_Helpers.V2_Ingress,
                         Stabbypossum_Spool_Wakeup.Rescan);
                   end if;
+                  Note_Memory_Turn
+                    (Stabbypossum_Spool_Helpers.V2_Ingress, Legacy, Drained,
+                     Cycle_Status =
+                       Stabbypossum_Sanitizer_Session.Sanitizer_Processed);
 
                --  The handler is inside the cycle: a folder whose thread
                --  has ended is never served again.
@@ -1302,6 +1483,8 @@ procedure Stabbypossum is
             State : Stabbypossum_Sanitizer_Session.Session;
             Cycle_Status : Stabbypossum_Sanitizer_Session.Cycle_Status;
             Result : Stabbypossum_Spool_Validator.Validator_Result;
+            Legacy : Stabbypossum_Spool_IO.V2.Legacy_Cursor;
+            Drained : Boolean := False;
          begin
             accept Start;
             Open_Session (Config, State);
@@ -1336,11 +1519,16 @@ procedure Stabbypossum is
                      delay 1.0;
                   elsif Cycle_Status =
                     Stabbypossum_Sanitizer_Session.Sanitizer_Idle
+                    and then not Stabbypossum_Spool_IO.V2.Memory_Active
                   then
                      Stabbypossum_Spool_Wakeup.Wait
                        (Stabbypossum_Spool_Helpers.V2_Validation,
                         Stabbypossum_Spool_Wakeup.Rescan);
                   end if;
+                  Note_Memory_Turn
+                    (Stabbypossum_Spool_Helpers.V2_Validation, Legacy, Drained,
+                     Cycle_Status =
+                       Stabbypossum_Sanitizer_Session.Sanitizer_Processed);
 
                --  The handler is inside the cycle: a folder whose thread
                --  has ended is never served again.
@@ -1429,6 +1617,15 @@ procedure Stabbypossum is
                      Stabbypossum_Durable_Spool.V2.Current_Unix_Microseconds,
                      Cycle_Status);
                   if Cycle_Status =
+                    Stabbypossum_Sanitizer_Session.Sanitizer_Processed
+                  then
+                     Stabbypossum_Spool_Gauges.Advance
+                       (Stabbypossum_Spool_Gauges.Of_State (Folder));
+                  end if;
+                  Stabbypossum_Spool_Gauges.Doing
+                    (Stabbypossum_Spool_Gauges.Of_State (Folder),
+                     Stabbypossum_Spool_Gauges.Op_Waiting_For_Work);
+                  if Cycle_Status =
                     Stabbypossum_Sanitizer_Session.Sanitizer_Partition_Invalid
                   then
                      delay 1.0;
@@ -1477,6 +1674,19 @@ procedure Stabbypossum is
                     (State, Config,
                      Stabbypossum_Durable_Spool.V2.Current_Unix_Microseconds,
                      Cycle_Status);
+                  if Cycle_Status =
+                    Stabbypossum_Sanitizer_Session.Sanitizer_Processed
+                  then
+                     Stabbypossum_Spool_Gauges.Advance
+                       (Stabbypossum_Spool_Gauges.G_Tmp);
+                  else
+                     --  Nothing left to route: nothing waits in tmp.
+                     Stabbypossum_Spool_Gauges.Set_Backlog
+                       (Stabbypossum_Spool_Gauges.G_Tmp, 0);
+                  end if;
+                  Stabbypossum_Spool_Gauges.Doing
+                    (Stabbypossum_Spool_Gauges.G_Tmp,
+                     Stabbypossum_Spool_Gauges.Op_Waiting_For_Work);
                   if Cycle_Status =
                     Stabbypossum_Sanitizer_Session.Sanitizer_Partition_Invalid
                   then
@@ -1532,6 +1742,15 @@ procedure Stabbypossum is
                     (State, Config,
                      Stabbypossum_Durable_Spool.V2.Current_Unix_Microseconds,
                      Cycle_Status);
+                  if Cycle_Status =
+                    Stabbypossum_Sanitizer_Session.Sanitizer_Processed
+                  then
+                     Stabbypossum_Spool_Gauges.Advance
+                       (Stabbypossum_Spool_Gauges.G_Rate);
+                  end if;
+                  Stabbypossum_Spool_Gauges.Doing
+                    (Stabbypossum_Spool_Gauges.G_Rate,
+                     Stabbypossum_Spool_Gauges.Op_Waiting_For_Work);
                   if Cycle_Status =
                     Stabbypossum_Sanitizer_Session.Sanitizer_Partition_Invalid
                   then
@@ -1907,6 +2126,8 @@ procedure Stabbypossum is
          abort Delivered_Worker;
          abort Terminal_Worker;
                   abort Queue_Worker;
+                  abort Journal_Writer;
+                  abort Spool_Watchdog;
                   raise;
             end;
             Stabbypossum_Log.Info_XULF
@@ -1949,6 +2170,10 @@ procedure Stabbypossum is
          abort Delivered_Worker;
          abort Terminal_Worker;
          abort Queue_Worker;
+         --  The workers are gone: what they handed is written by now or
+         --  never promised to anyone.
+         abort Journal_Writer;
+         abort Spool_Watchdog;
       exception
          when others =>
             abort Ingress_Worker;
@@ -1965,6 +2190,8 @@ procedure Stabbypossum is
          abort Delivered_Worker;
          abort Terminal_Worker;
             abort Queue_Worker;
+            abort Journal_Writer;
+            abort Spool_Watchdog;
             raise;
       end;
    end Serve;

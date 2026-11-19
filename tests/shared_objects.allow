@@ -1,0 +1,100 @@
+# Every package-level object of src/ and spark/ -- what more than one task
+# can reach -- as tools/shared_objects.pl lists it, and why it may be
+# shared.  The gate fails on any line missing here or left here.
+#
+# The spool's own rule (doc/spool-memory.md): between the workers of two
+# states nothing is shared but the queue of a state (a channel from its
+# producers to its one worker), the journal's hand-off (the declared
+# exception: hand a line, wait for it to be durable), and atomic cells
+# with one writer.  None of these is held across a filesystem call.
+#
+# Tags:
+#   [spool-channel]   a memory state's queue or place count: producers of
+#                     that state and its one worker, no I/O inside
+#   [spool-journal]   the declared exception
+#   [spool-atomic]    atomic, one writer, no lock
+#   [spool-once]      written once at start-up before any worker runs
+#   [test-only]       entered only once a test arms it; production reads
+#                     one atomic flag
+#   [no-io]           a protected object or variable used with no I/O
+#                     inside it: never held while a filesystem or network
+#                     call runs
+#   [job-io-lock]     held across filesystem I/O by the jobs that use it;
+#                     not taken by any spool transition, so a hang under
+#                     it stops the jobs of the states that reach it, not
+#                     the moves of the others.  Listed so it stays seen.
+
+# --- the spool ---------------------------------------------------------
+src/storage/stabbypossum_spool_queues.adb:Ingress_Queue  # [spool-channel] ingress
+src/storage/stabbypossum_spool_queues.adb:Ingress_Places  # [spool-channel] ingress
+src/storage/stabbypossum_spool_queues.adb:Validation_Queue  # [spool-channel] validation
+src/storage/stabbypossum_spool_queues.adb:Validation_Places  # [spool-channel] validation
+src/storage/stabbypossum_spool_queues.adb:Ready_Queue  # [spool-channel] ready
+src/storage/stabbypossum_spool_queues.adb:Ready_Places  # [spool-channel] ready
+src/storage/stabbypossum_spool_queues.adb:Local_Queue  # [spool-channel] local
+src/storage/stabbypossum_spool_queues.adb:Local_Places  # [spool-channel] local
+src/storage/stabbypossum_spool_journal.adb:Hand_Off  # [spool-journal] lines handed to the one writer task, and how far the disk has them; no I/O inside
+src/storage/stabbypossum_spool_gauges.ads:Backlogs  # [spool-atomic] one cell per worker, written by that worker only
+src/storage/stabbypossum_spool_gauges.ads:Progresses  # [spool-atomic] one cell per worker, written by that worker only
+src/storage/stabbypossum_spool_gauges.ads:Operations  # [spool-atomic] one cell per worker, written by that worker only
+src/storage/stabbypossum_spool_watchdog.adb:Alert_Count  # [spool-atomic] written by the watchdog task only
+src/storage/stabbypossum_spool_watchdog.adb:Alerted  # [spool-atomic] written by the watchdog task only
+src/storage/stabbypossum_spool_io-v2.adb:Active  # [spool-once] atomic; set by Start_Memory before the writer and the workers start
+src/storage/stabbypossum_spool_io-v2.adb:Memory_Base  # [spool-once] set by Start_Memory before any worker starts, read only after
+src/storage/stabbypossum_spool_io-v2.adb:Memory_Generation  # [spool-once] set by Start_Memory before any worker starts, read only after
+src/storage/stabbypossum_spool_wakeup.adb:Gates  # [spool-channel] one gate per folder state: its producers signal, its one worker waits
+src/storage/stabbypossum_durable_spool-v2.adb:Queue_ID_Generator  # [no-io] the next queue id, taken by whoever publishes; a counter, no I/O inside
+src/helpers/stabbypossum_fault_hang.adb:Armed  # [test-only] atomic flag
+src/helpers/stabbypossum_fault_hang.adb:Book  # [test-only] the armed hangs
+src/helpers/stabbypossum_fault_hang.adb:Started_Count  # [test-only] atomic
+src/helpers/stabbypossum_fault_hang.adb:Ended_Count  # [test-only] atomic
+src/helpers/stabbypossum_fs_test_hooks.adb:Any_Armed  # [test-only] atomic flag
+src/helpers/stabbypossum_fs_test_hooks.adb:Controller  # [test-only] entered only once Any_Armed
+src/helpers/stabbypossum_fs_test_hooks.adb:Stalls  # [test-only] entered only once Any_Armed
+
+# --- the filesystem layer ----------------------------------------------
+src/helpers/stabbypossum_fs.adb:Path_Locks  # [no-io] the table of held storage paths (1.4.30); touched to take or give back one path, never across I/O; spool primitives do not use it
+src/helpers/stabbypossum_fs.adb:Keystore_Gate  # [job-io-lock] the keystore file, used by key reads and writes; no spool transition takes it
+
+# --- jobs: locks held across I/O ---------------------------------------
+src/storage/stabbypossum_storage.adb:Account_Block_Mutex  # [job-io-lock] an account's block row and health file
+src/storage/stabbypossum_instance_auto_block.adb:State_Mutex  # [job-io-lock] the automatic-block counters of an instance
+src/storage/stabbypossum_dead_instances.adb:Gate  # [job-io-lock] a Missing Host row
+src/feeds/stabbypossum_feeds.adb:State_Gate  # [job-io-lock] the feed poller's state file
+src/storage/stabbypossum_webfinger_aliases.adb:State_Gate  # [job-io-lock] the aliases' state
+
+# --- jobs and HTTP: no I/O inside ---------------------------------------
+src/storage/stabbypossum_dead_instances.adb:Drop_Log  # [no-io] one log line per host and day
+src/storage/stabbypossum_dead_instances.adb:Settings  # [no-io] configured once at start-up
+src/storage/stabbypossum_instance_reputation.adb:Cache_Loaded  # [no-io] reputation cache flag (not the spool)
+src/storage/stabbypossum_instance_reputation.adb:Cached_At  # [no-io] reputation cache time (not the spool)
+src/storage/stabbypossum_instance_reputation.adb:Cached_Rate  # [no-io] reputation cache value (not the spool)
+src/storage/stabbypossum_storage.adb:Generator  # [no-io] random nonces
+src/storage/stabbypossum_storage.adb:Last_Tid_Micros  # [no-io] last time id handed out
+src/activitypub/stabbypossum_queue.adb:Last_Tid_Micros  # [no-io] last time id handed out
+src/activitypub/stabbypossum_queue.adb:Local_Timing  # [no-io] the local worker's hourly timing counts
+src/activitypub/stabbypossum_emoji_content.adb:Background_Loader  # task: loads the bundled emoji catalogue once
+src/activitypub/stabbypossum_emoji_content.adb:Bundled_Cache  # [no-io] the bundled emoji catalogue
+src/activitypub/stabbypossum_fetch_pool.adb:Board  # [no-io] the fetch pool's work board; callers wait with a deadline
+src/activitypub/stabbypossum_fetch_pool.adb:Crew  # tasks: the fetch pool's workers
+src/activitypub/stabbypossum_flag_notice.adb:Jobs  # [no-io] flag notices waiting for their task
+src/activitypub/stabbypossum_followers_sync.adb:Followers_Cache  # [no-io] FEP-8fcf headers noted at the inbox
+src/activitypub/stabbypossum_followers_sync.adb:Last_Run  # [no-io] when the sync last ran
+src/activitypub/stabbypossum_protocol_health.adb:Pending  # [no-io] protocol checks noted, written by the queue loop
+src/activitypub/stabbypossum_s2s_http.adb:Public_Verdict_Cache  # [no-io] DNS public/private verdicts
+src/activitypub/stabbypossum_s2s_http.adb:Recent_Timeouts  # [no-io] hosts that timed out lately
+src/app/stabbypossum_log.adb:Debug_Mode  # set once at start-up
+src/app/stabbypossum_log.adb:Log_Output  # one line to stderr at a time; the only lock the watchdog takes, to say what it found
+src/app/stabbypossum_stats.adb:Store  # [no-io] the stats counters; written to disk by their own flusher task
+src/helpers/stabbypossum_image_optimizer.adb:Wand_Initialization  # [no-io] ImageMagick initialised once
+src/helpers/stabbypossum_rsa_verification.adb:Resource_Observation  # [no-io] verification resource counts
+src/helpers/stabbypossum_unpredictable_token.adb:Entropy_Gate  # [no-io] the token generator
+src/http/stabbypossum_http.adb:Server_Config  # set once at start-up
+src/native-boundaries/client_fixture_handler.adb:Target_Port  # test fixture
+src/native-boundaries/stabbypossum_http_service.adb:Termination  # [no-io] SIGTERM flag
+src/native-boundaries/stabbypossum_name_resolver.adb:Board  # [no-io] the resolver pool's board; callers wait with a deadline
+src/native-boundaries/stabbypossum_name_resolver.adb:Crew  # tasks: the resolver pool
+src/native-boundaries/stabbypossum_name_resolver.ads:Before_Lookup  # test hook, set by the resolver selftest
+src/security/stabbypossum_c2s_congestion.adb:Window_Controller  # [no-io] the C2S congestion window
+src/security/stabbypossum_keystore_io.adb:Wallet_Cache  # [no-io] the opened keystore wallet
+src/security/stabbypossum_rate_limit.adb:Cookie_Table  # [no-io] login rate limits

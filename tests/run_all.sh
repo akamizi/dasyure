@@ -30,6 +30,10 @@ run() {
   fi
 }
 
+# Every object more than one task can reach is in the allow file, with
+# why; a new one, or one gone, fails here (tools/shared_objects.pl).
+perl tools/shared_objects.pl
+
 for project in ${projects}; do
   alr -n exec -- gprbuild -P "${project}.gpr" -p -j"${jobs}"
 done

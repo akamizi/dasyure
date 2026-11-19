@@ -1,0 +1,678 @@
+with Ada.Containers.Ordered_Sets;
+with Ada.Containers.Vectors;
+with Ada.Directories;
+with Ada.Exceptions;
+with Ada.Streams.Stream_IO;
+with Ada.Strings.Unbounded;
+with Interfaces.C;
+with Interfaces.C.Strings;
+with System;
+
+with GNAT.OS_Lib;
+
+with Stabbypossum_Fault_Hang;
+with Stabbypossum_Log;
+with Stabbypossum_Spool_Gauges;
+
+package body Stabbypossum_Spool_Journal is
+   use Ada.Strings.Unbounded;
+   package C renames Interfaces.C;
+   package G renames Stabbypossum_Spool_Gauges;
+   use type C.int;
+   use type C.long;
+
+   ---------------------------------------------------------------------
+   --  The system calls the journal needs, and nothing else.
+
+   O_RDONLY    : constant C.int := 0;
+   O_WRONLY    : constant C.int := 1;
+   O_CREAT     : constant C.int := 8#100#;
+   O_EXCL      : constant C.int := 8#200#;
+   O_APPEND    : constant C.int := 8#2000#;
+   O_DIRECTORY : constant C.int := 8#200000#;
+   O_CLOEXEC   : constant C.int := 8#2000000#;
+   SEEK_END    : constant C.int := 2;
+
+   function C_Open
+     (Path : C.Strings.chars_ptr; Flags : C.int; Mode : C.int) return C.int
+     with Import, Convention => C, External_Name => "open";
+   function C_Write
+     (FD : C.int; Buffer : System.Address; Count : C.size_t) return C.long
+     with Import, Convention => C, External_Name => "write";
+   function C_Fsync (FD : C.int) return C.int
+     with Import, Convention => C, External_Name => "fsync";
+   function C_Ftruncate (FD : C.int; Length : C.long) return C.int
+     with Import, Convention => C, External_Name => "ftruncate";
+   function C_Lseek (FD : C.int; Offset : C.long; Whence : C.int) return C.long
+     with Import, Convention => C, External_Name => "lseek";
+   function C_Close (FD : C.int) return C.int
+     with Import, Convention => C, External_Name => "close";
+   function C_Unlink (Path : C.Strings.chars_ptr) return C.int
+     with Import, Convention => C, External_Name => "unlink";
+
+   function Open_Path (Path : String; Flags : C.int) return C.int is
+      Native : C.Strings.chars_ptr := C.Strings.New_String (Path);
+      FD : constant C.int := C_Open (Native, Flags + O_CLOEXEC, 8#640#);
+   begin
+      C.Strings.Free (Native);
+      return FD;
+   end Open_Path;
+
+   function Sync_Directory (Path : String) return Boolean is
+      FD : constant C.int := Open_Path (Path, O_RDONLY + O_DIRECTORY);
+      Synced : Boolean;
+   begin
+      if FD < 0 then
+         return False;
+      end if;
+      Synced := C_Fsync (FD) = 0;
+      return C_Close (FD) = 0 and then Synced;
+   end Sync_Directory;
+
+   function Unlink (Path : String) return Boolean is
+      Native : C.Strings.chars_ptr := C.Strings.New_String (Path);
+      Result : constant C.int := C_Unlink (Native);
+   begin
+      C.Strings.Free (Native);
+      return Result = 0;
+   end Unlink;
+
+   --  Writes all of Data, however many calls it takes.
+   function Write_All (FD : C.int; Data : String) return Boolean is
+      Done : Natural := 0;
+   begin
+      while Done < Data'Length loop
+         declare
+            Wrote : constant C.long :=
+              C_Write (FD, Data (Data'First + Done)'Address,
+                       C.size_t (Data'Length - Done));
+         begin
+            if Wrote <= 0 then
+               return False;
+            end if;
+            Done := Done + Natural (Wrote);
+         end;
+      end loop;
+      return True;
+   end Write_All;
+
+   function Image (Value : Long_Long_Integer) return String is
+      Text : constant String := Long_Long_Integer'Image (Value);
+   begin
+      return Text (Text'First + 1 .. Text'Last);
+   end Image;
+
+   function Directory (Base : String) return String is
+     (Ada.Directories.Compose (Ada.Directories.Compose (Base, "spool"),
+                               "journal"));
+
+   function Staging_Directory (Base : String) return String is
+     (Ada.Directories.Compose (Directory (Base), "staging"));
+
+   function Segment_Name (Number : Positive) return String is
+      Digits_Of : constant String := Image (Long_Long_Integer (Number));
+   begin
+      return "segment-" & (1 .. 10 - Digits_Of'Length => '0') & Digits_Of
+        & ".log";
+   end Segment_Name;
+
+   --  The number of a segment's file name, 0 if it is not one.
+   function Segment_Number (Name : String) return Natural is
+   begin
+      if Name'Length /= 22
+        or else Name (Name'First .. Name'First + 7) /= "segment-"
+        or else Name (Name'Last - 3 .. Name'Last) /= ".log"
+      then
+         return 0;
+      end if;
+      for Ch of Name (Name'First + 8 .. Name'First + 17) loop
+         if Ch not in '0' .. '9' then
+            return 0;
+         end if;
+      end loop;
+      return Natural'Value (Name (Name'First + 8 .. Name'First + 17));
+   exception
+      when others =>
+         return 0;
+   end Segment_Number;
+
+   procedure Log_Error (Event, Reason, Path : String; Retry : String) is
+   begin
+      Stabbypossum_Log.Error_XULF
+        (Context => "spool.journal", Event => Event, Reason => Reason,
+         File    => "src/storage/stabbypossum_spool_journal.adb", Line => 1,
+         Site    => "xulf-2c7f9e14-5a3b-4d81-9e60-b4d1c8a7f325",
+         Extra   => Stabbypossum_Log.Field ("path", Path)
+           & Stabbypossum_Log.Field ("errno", GNAT.OS_Lib.Errno)
+           & Stabbypossum_Log.Field ("retry", Retry),
+         Required_Fields => "path,errno,retry");
+   end Log_Error;
+
+   ---------------------------------------------------------------------
+   --  The hand-off: lines waiting to be written, and how far the disk
+   --  has them.
+
+   type Pending is record
+      Ticket : Seq;
+      Prev   : Seq;
+      Holds  : Boolean;
+      Line   : Unbounded_String;
+   end record;
+
+   package Pending_Vectors is new Ada.Containers.Vectors
+     (Index_Type => Positive, Element_Type => Pending);
+
+   type Parity is mod 2;
+
+   protected Hand_Off is
+      entry Submit
+        (Line   : String;
+         Prev   : Seq;
+         Holds  : Boolean;
+         Ticket : out Seq);
+      entry Take (Batch : out Pending_Vectors.Vector);
+      procedure Mark_Durable (Upto : Seq);
+      procedure Set_Next (Next : Seq);
+      entry Await (Ticket : Seq);
+   private
+      entry Wait_Durable (Parity) (Ticket : Seq);
+      Lines   : Pending_Vectors.Vector;
+      Bytes   : Natural := 0;
+      Next    : Seq := 1;
+      Durable : Seq := 0;
+      Current : Parity := 0;
+   end Hand_Off;
+
+   protected body Hand_Off is
+      entry Submit
+        (Line   : String;
+         Prev   : Seq;
+         Holds  : Boolean;
+         Ticket : out Seq)
+        when Bytes < Max_Pending_Bytes is
+      begin
+         Ticket := Next;
+         Next := Next + 1;
+         Lines.Append (Pending'
+           (Ticket => Ticket, Prev => Prev, Holds => Holds,
+             Line => To_Unbounded_String (Line)));
+         Bytes := Bytes + Line'Length;
+      end Submit;
+
+      entry Take (Batch : out Pending_Vectors.Vector)
+        when not Lines.Is_Empty is
+      begin
+         Batch := Lines;
+         Lines.Clear;
+         Bytes := 0;
+      end Take;
+
+      procedure Mark_Durable (Upto : Seq) is
+      begin
+         if Upto > Durable then
+            Durable := Upto;
+         end if;
+         Current := Current + 1;
+      end Mark_Durable;
+
+      procedure Set_Next (Next : Seq) is
+      begin
+         Hand_Off.Next := Next;
+         Durable := Next - 1;
+      end Set_Next;
+
+      entry Await (Ticket : Seq) when True is
+      begin
+         if Durable < Ticket then
+            requeue Wait_Durable (Current) with abort;
+         end if;
+      end Await;
+
+      entry Wait_Durable (for P in Parity) (Ticket : Seq)
+        when P /= Current is
+      begin
+         if Durable < Ticket then
+            requeue Wait_Durable (Current) with abort;
+         end if;
+      end Wait_Durable;
+   end Hand_Off;
+
+   procedure Submit
+     (Line     : String;
+      Prev     : Seq;
+      Holds    : Boolean;
+      Wait     : Duration;
+      Ticket   : out Seq;
+      Accepted : out Boolean)
+   is
+   begin
+      Ticket := 0;
+      Accepted := False;
+      if Line'Length < 2 or else Line (Line'First) /= '{' then
+         return;
+      end if;
+      select
+         Hand_Off.Submit (Line, Prev, Holds, Ticket);
+         Accepted := True;
+      or
+         delay Wait;
+      end select;
+   end Submit;
+
+   procedure Await
+     (Ticket  : Seq;
+      Wait    : Duration;
+      Durable : out Boolean) is
+   begin
+      Durable := False;
+      select
+         Hand_Off.Await (Ticket);
+         Durable := True;
+      or
+         delay Wait;
+      end select;
+   end Await;
+
+   ---------------------------------------------------------------------
+   --  Start-up.
+
+   package Number_Sets is new Ada.Containers.Ordered_Sets (Positive);
+
+   function Segments (Base : String; Listed : out Boolean)
+     return Number_Sets.Set
+   is
+      Found : Number_Sets.Set;
+      Search : Ada.Directories.Search_Type;
+      Item : Ada.Directories.Directory_Entry_Type;
+   begin
+      Listed := False;
+      if not Ada.Directories.Exists (Directory (Base)) then
+         Listed := True;
+         return Found;
+      end if;
+      Ada.Directories.Start_Search
+        (Search, Directory (Base), "segment-*.log",
+         [Ada.Directories.Ordinary_File => True, others => False]);
+      while Ada.Directories.More_Entries (Search) loop
+         Ada.Directories.Get_Next_Entry (Search, Item);
+         declare
+            Number : constant Natural :=
+              Segment_Number (Ada.Directories.Simple_Name (Item));
+         begin
+            if Number > 0 then
+               Found.Include (Number);
+            end if;
+         end;
+      end loop;
+      Ada.Directories.End_Search (Search);
+      Listed := True;
+      return Found;
+   exception
+      when others =>
+         Listed := False;
+         return Found;
+   end Segments;
+
+   function Read_File (Path : String) return String is
+      use Ada.Streams.Stream_IO;
+      File : File_Type;
+   begin
+      Open (File, In_File, Path);
+      declare
+         Data : String (1 .. Natural (Size (File)));
+      begin
+         if Data'Length > 0 then
+            String'Read (Stream (File), Data);
+         end if;
+         Close (File);
+         return Data;
+      end;
+   exception
+      when others =>
+         if Is_Open (File) then
+            Close (File);
+         end if;
+         raise;
+   end Read_File;
+
+   procedure Read_All
+     (Base         : String;
+      Visit        : not null access procedure
+        (Line : String; Complete : Boolean);
+      Last_Segment : out Natural;
+      Success      : out Boolean)
+   is
+      Listed : Boolean;
+      Found : constant Number_Sets.Set := Segments (Base, Listed);
+   begin
+      Last_Segment := 0;
+      Success := False;
+      if not Listed then
+         Log_Error ("read-failed", "journal-not-listed", Directory (Base),
+                    "next-attempt");
+         return;
+      end if;
+      for Number of Found loop
+         declare
+            Path : constant String :=
+              Ada.Directories.Compose (Directory (Base), Segment_Name (Number));
+            Data : constant String := Read_File (Path);
+            First : Positive := Data'First;
+         begin
+            for Index in Data'Range loop
+               if Data (Index) = ASCII.LF then
+                  if Index > First then
+                     Visit (Data (First .. Index - 1), True);
+                  end if;
+                  First := Index + 1;
+               end if;
+            end loop;
+            if First <= Data'Last then
+               --  No newline: written while the process stopped.  It was
+               --  never confirmed to anybody.
+               Visit (Data (First .. Data'Last), False);
+            end if;
+            Last_Segment := Number;
+         end;
+      end loop;
+      Success := True;
+   exception
+      when Error : others =>
+         Success := False;
+         Log_Error ("read-failed", Ada.Exceptions.Exception_Name (Error),
+                    Directory (Base), "next-attempt");
+   end Read_All;
+
+   function Numbered (Ticket : Seq; Line : String) return String is
+     ("{""s"":" & Image (Ticket)
+      & (if Line'Length > 2 then "," else "")
+      & Line (Line'First + 1 .. Line'Last) & ASCII.LF);
+
+   procedure Write_Checkpoint
+     (Base         : String;
+      Last_Segment : Natural;
+      First_Seq    : Seq;
+      Lines        : Line_Vectors.Vector;
+      Segment      : out Positive;
+      Success      : out Boolean)
+   is
+      Dir : constant String := Directory (Base);
+      Path : constant String :=
+        Ada.Directories.Compose (Dir, Segment_Name (Last_Segment + 1));
+      FD : C.int;
+      Text : Unbounded_String;
+      Ticket : Seq := First_Seq;
+      Written : Boolean;
+   begin
+      Segment := Last_Segment + 1;
+      Success := False;
+      Ada.Directories.Create_Path (Staging_Directory (Base));
+      for Line of Lines loop
+         Append (Text, Numbered (Ticket, Line));
+         Ticket := Ticket + 1;
+      end loop;
+      FD := Open_Path (Path, O_WRONLY + O_CREAT + O_EXCL);
+      if FD < 0 then
+         Log_Error ("checkpoint-failed", "open", Path, "next-attempt");
+         return;
+      end if;
+      Written := Write_All (FD, To_String (Text)) and then C_Fsync (FD) = 0;
+      Written := (C_Close (FD) = 0) and then Written;
+      if not Written or else not Sync_Directory (Dir) then
+         Log_Error ("checkpoint-failed", "write-or-sync", Path, "next-attempt");
+         if not Unlink (Path) then
+            Log_Error ("checkpoint-failed", "unlink-partial", Path, "next-start");
+         end if;
+         return;
+      end if;
+      --  The checkpoint holds every live message: what came before it can
+      --  go.  A segment that fails to go is read again at the next start
+      --  and changes nothing, since every line in it is older.
+      declare
+         Listed : Boolean;
+         Found : constant Number_Sets.Set := Segments (Base, Listed);
+      begin
+         for Number of Found loop
+            exit when Number >= Segment;
+            if not Unlink (Ada.Directories.Compose (Dir, Segment_Name (Number)))
+            then
+               Log_Error ("segment-not-removed", "unlink",
+                          Segment_Name (Number), "next-start");
+            end if;
+         end loop;
+         if not Sync_Directory (Dir) then
+            Log_Error ("segment-not-removed", "sync-directory", Dir,
+                       "next-start");
+         end if;
+      end;
+      Success := True;
+   exception
+      when Error : others =>
+         Success := False;
+         Log_Error ("checkpoint-failed", Ada.Exceptions.Exception_Name (Error),
+                    Path, "next-attempt");
+   end Write_Checkpoint;
+
+   ---------------------------------------------------------------------
+   --  The writer.
+
+   task body Writer is
+      Root : Unbounded_String;
+      --  Segment numbers are contiguous, Oldest .. Current; slot
+      --  Number mod Max_Segments holds its first line and its count of
+      --  lines that are still records.
+      type Segment_Row is array (0 .. Max_Segments - 1) of Seq;
+      type Count_Row is array (0 .. Max_Segments - 1) of Natural;
+      First_Of : Segment_Row := [others => 0];
+      Held     : Count_Row := [others => 0];
+      Oldest   : Positive := 1;
+      Current  : Positive := 1;
+      Size     : C.long := 0;
+      FD       : C.int := -1;
+      Batch    : Pending_Vectors.Vector;
+      Last_Written : Seq := 0;
+
+      function Slot (Number : Positive) return Natural is
+        (Number mod Max_Segments);
+
+      function Path_Of (Number : Positive) return String is
+        (Ada.Directories.Compose (Directory (To_String (Root)),
+                                  Segment_Name (Number)));
+
+      function Open_Current return Boolean is
+      begin
+         FD := Open_Path (Path_Of (Current), O_WRONLY + O_CREAT + O_APPEND);
+         if FD < 0 then
+            Log_Error ("open-failed", "open", Path_Of (Current), "true");
+            return False;
+         end if;
+         Size := C_Lseek (FD, 0, SEEK_END);
+         return Size >= 0;
+      end Open_Current;
+
+      --  The segment a line numbered Ticket was written in.
+      function Segment_Of (Ticket : Seq) return Natural is
+      begin
+         for Number in reverse Oldest .. Current loop
+            if First_Of (Slot (Number)) <= Ticket then
+               return Number;
+            end if;
+         end loop;
+         return 0;
+      end Segment_Of;
+
+      procedure Write_Batch is
+         Text : Unbounded_String;
+      begin
+         for Item of Batch loop
+            Append (Text, Numbered (Item.Ticket, To_String (Item.Line)));
+         end loop;
+         loop
+            G.Doing (G.G_Journal, G.Op_Journal_Write);
+            if FD >= 0
+              and then Write_All (FD, To_String (Text))
+            then
+               G.Doing (G.G_Journal, G.Op_Journal_Fsync);
+               Stabbypossum_Fault_Hang.Hang
+                 (Stabbypossum_Fault_Hang.Journal_Fsync, Path_Of (Current));
+               exit when C_Fsync (FD) = 0;
+            end if;
+            --  Nothing of this batch counts as written: cut what reached
+            --  the file, open again, try again.  The lines stay ours; the
+            --  workers waiting on them keep waiting, each a bounded wait
+            --  at a time, and say so.
+            Log_Error ("write-failed", "write-or-fsync", Path_Of (Current),
+                       "true");
+            G.Doing (G.G_Journal, G.Op_Retrying_After_Error);
+            if FD >= 0 then
+               if C_Ftruncate (FD, Size) /= 0 then
+                  Log_Error ("truncate-failed", "ftruncate",
+                             Path_Of (Current), "true");
+               end if;
+               if C_Close (FD) /= 0 then
+                  null;
+               end if;
+               FD := -1;
+            end if;
+            delay 1.0;
+            if not Open_Current then
+               FD := -1;
+            end if;
+         end loop;
+         Size := Size + C.long (Length (Text));
+         for Item of Batch loop
+            if Item.Prev > 0 then
+               declare
+                  Number : constant Natural := Segment_Of (Item.Prev);
+               begin
+                  if Number > 0 and then Held (Slot (Number)) > 0 then
+                     Held (Slot (Number)) := Held (Slot (Number)) - 1;
+                  else
+                     Stabbypossum_Log.Error_XULF
+                       (Context => "spool.journal", Event => "count-mismatch",
+                        Reason  => "previous-record-not-held",
+                        File    => "src/storage/stabbypossum_spool_journal.adb",
+                        Line    => 2,
+                        Site    => "xulf-6d3a0f82-1e9c-4b57-8a24-c5f7e0b3d916",
+                        Extra   => Stabbypossum_Log.Field
+                          ("prev", Image (Item.Prev))
+                          & Stabbypossum_Log.Field ("retry", "false"),
+                        Required_Fields => "prev,retry");
+                  end if;
+               end;
+            end if;
+            if Item.Holds then
+               Held (Slot (Current)) := Held (Slot (Current)) + 1;
+            end if;
+            Last_Written := Item.Ticket;
+         end loop;
+      end Write_Batch;
+
+      procedure Rotate is
+      begin
+         if Size < Segment_Limit_Bytes then
+            return;
+         end if;
+         if Current - Oldest + 1 >= Max_Segments then
+            Stabbypossum_Log.Error_XULF
+              (Context => "spool.journal", Event => "rotate-refused",
+               Reason  => "too-many-segments",
+               File    => "src/storage/stabbypossum_spool_journal.adb",
+               Line    => 3,
+               Site    => "xulf-9a4e1b70-2d6c-4f83-b5e1-7c0d9f2a6e48",
+               Extra   => Stabbypossum_Log.Field ("oldest", Oldest)
+                 & Stabbypossum_Log.Field ("current", Current)
+                 & Stabbypossum_Log.Field ("retry", "true"),
+               Required_Fields => "oldest,current,retry");
+            return;
+         end if;
+         G.Doing (G.G_Journal, G.Op_Journal_Rotate);
+         if C_Close (FD) /= 0 then
+            null;
+         end if;
+         FD := -1;
+         Current := Current + 1;
+         First_Of (Slot (Current)) := Last_Written + 1;
+         Held (Slot (Current)) := 0;
+         if not Open_Current then
+            FD := -1;
+         end if;
+         if not Sync_Directory (Directory (To_String (Root))) then
+            Log_Error ("rotate-failed", "sync-directory",
+                       Directory (To_String (Root)), "true");
+         end if;
+      end Rotate;
+
+      --  Segments nobody's record is in any more, oldest first, and only
+      --  while every older one is gone too: a line of a removed segment
+      --  must never be the last one left about a message.
+      procedure Remove_Spent is
+      begin
+         while Oldest < Current and then Held (Slot (Oldest)) = 0 loop
+            if not Unlink (Path_Of (Oldest)) then
+               Log_Error ("segment-not-removed", "unlink", Path_Of (Oldest),
+                          "next-batch");
+               exit;
+            end if;
+            Oldest := Oldest + 1;
+         end loop;
+      end Remove_Spent;
+   begin
+      accept Start
+        (Base     : String;
+         Segment  : Positive;
+         First    : Seq;
+         Next_Seq : Seq;
+         Holding  : Natural)
+      do
+         Root := To_Unbounded_String (Base);
+         Oldest := Segment;
+         Current := Segment;
+         First_Of (Slot (Segment)) := First;
+         Held (Slot (Segment)) := Holding;
+         Last_Written := Next_Seq - 1;
+         Hand_Off.Set_Next (Next_Seq);
+      end Start;
+      if not Open_Current then
+         FD := -1;
+      end if;
+      loop
+         begin
+            G.Doing (G.G_Journal, G.Op_Waiting_For_Work);
+            G.Set_Backlog (G.G_Journal, 0);
+            Hand_Off.Take (Batch);
+            G.Set_Backlog (G.G_Journal, Natural (Batch.Length));
+            Write_Batch;
+            Hand_Off.Mark_Durable (Last_Written);
+            G.Advance (G.G_Journal);
+            Batch.Clear;
+            Rotate;
+            Remove_Spent;
+         exception
+            when Error : others =>
+               --  A batch taken and not written is written on the next
+               --  turn: it is still in Batch.
+               Stabbypossum_Log.Error_XULF
+                 (Context => "spool.journal", Event => "cycle-failed",
+                  Reason  => Ada.Exceptions.Exception_Name (Error),
+                  File    => "src/storage/stabbypossum_spool_journal.adb",
+                  Line    => 4,
+                  Site    => "xulf-0f5b8e23-7c1a-4d96-a3e2-9b4c6d1f7a50",
+                  Extra   => Stabbypossum_Log.Field ("retry", "true"),
+                  Required_Fields => "retry");
+               delay 1.0;
+               if not Batch.Is_Empty then
+                  begin
+                     Write_Batch;
+                     Hand_Off.Mark_Durable (Last_Written);
+                     Batch.Clear;
+                  exception
+                     when others =>
+                        null;
+                  end;
+               end if;
+         end;
+      end loop;
+   end Writer;
+
+end Stabbypossum_Spool_Journal;

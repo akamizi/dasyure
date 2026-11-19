@@ -6422,9 +6422,18 @@ package body Stabbypossum_Queue is
       Folder   : Stabbypossum_Spool_Helpers.V2_Worker_Folder;
       Is_Local : Boolean := False;
       Timeline : Stabbypossum_Spool_Helpers.V2_Local_Timeline :=
-        Stabbypossum_Spool_Helpers.V2_Local_Federated)
+        Stabbypossum_Spool_Helpers.V2_Local_Federated;
+      --  A job already taken from a memory state's queue: worked alone,
+      --  on its queue handle, and never left held.
+      Is_Taken    : Boolean := False;
+      Given_Queue : Stabbypossum_Durable_Spool.V2.Queue_Handle :=
+        Stabbypossum_Durable_Spool.V2.No_Queue;
+      Given_Job   : Stabbypossum_Durable_Spool.V2.Claimed_Job :=
+        Stabbypossum_Durable_Spool.V2.No_Job)
       return Natural
    is
+      Job : Stabbypossum_Durable_Spool.V2.Claimed_Job;
+      Taken_Used : Boolean := False;
       use type Stabbypossum_Durable_Spool.V2.Business_Claim_Status;
       use type Stabbypossum_Durable_Spool.V2.Completion_Status;
       use type Stabbypossum_Spool_Helpers.Completion_Disposition;
@@ -6483,6 +6492,31 @@ package body Stabbypossum_Queue is
                       (User, Stabbypossum_Local_Delivery.Authored_Timeline));
          begin
             if not Stabbypossum_Local_Delivery.Ready (Target) then
+               if Is_Taken then
+                  --  Not ready yet: it waits in stalled a minute, its
+                  --  attempts not counted, rather than go round its queue.
+                  declare
+                     Held_Queue : Stabbypossum_Durable_Spool.V2.Queue_Handle :=
+                       Given_Queue;
+                     Held_Job : Stabbypossum_Durable_Spool.V2.Claimed_Job :=
+                       Given_Job;
+                     Held : Stabbypossum_Durable_Spool.V2.Completion_Status;
+                     use type Stabbypossum_Durable_Spool.V2.Completion_Status;
+                  begin
+                     Stabbypossum_Durable_Spool.V2.Hold_Local
+                       (Held_Queue, Held_Job,
+                        Stabbypossum_Durable_Spool.V2.Current_Unix_Microseconds
+                        + 60_000_000,
+                        Held);
+                     if Held /= Stabbypossum_Durable_Spool.V2.Completion_Succeeded
+                     then
+                        Stabbypossum_Durable_Spool.V2.Abandon
+                          (Held_Queue, Held_Job);
+                        Invalidate_Current ("hold-local-failed");
+                     end if;
+                  end;
+                  return 1;
+               end if;
                return 0;
             end if;
          end;
@@ -6493,7 +6527,10 @@ package body Stabbypossum_Queue is
          Opened : Stabbypossum_Durable_Spool.V2.Open_Status;
          use type Stabbypossum_Durable_Spool.V2.Open_Status;
       begin
-         if Is_Local then
+         if Is_Taken then
+            Queue := Given_Queue;
+            Opened := Stabbypossum_Durable_Spool.V2.Queue_Ready;
+         elsif Is_Local then
             Stabbypossum_Durable_Spool.V2.Open_Local_Queue
               (Base       => To_String (Config.Basedir),
                UID        => UID,
@@ -6536,14 +6573,20 @@ package body Stabbypossum_Queue is
             Taken := Taken + 1;
             declare
                Claim_Status : Stabbypossum_Durable_Spool.V2.Business_Claim_Status;
-               Job : Stabbypossum_Durable_Spool.V2.Claimed_Job;
             begin
-               Stabbypossum_Durable_Spool.V2.Claim_Next
-                 (Queue,
-                  Stage,
-                  Stabbypossum_Durable_Spool.V2.Current_Unix_Microseconds,
-                  Claim_Status,
-                  Job);
+               if Is_Taken then
+                  exit Stages when Taken_Used;
+                  Taken_Used := True;
+                  Job := Given_Job;
+                  Claim_Status := Stabbypossum_Durable_Spool.V2.Job_Ready;
+               else
+                  Stabbypossum_Durable_Spool.V2.Claim_Next
+                    (Queue,
+                     Stage,
+                     Stabbypossum_Durable_Spool.V2.Current_Unix_Microseconds,
+                     Claim_Status,
+                     Job);
+               end if;
                exit when Claim_Status =
                  Stabbypossum_Durable_Spool.V2.No_Eligible_Job;
 
@@ -6845,9 +6888,18 @@ package body Stabbypossum_Queue is
             end;
          end loop;
       end loop Stages;
+      --  A job taken from memory and neither finished nor moved goes back
+      --  into its queue: a held message is never let go.
+      if Is_Taken and then Stabbypossum_Durable_Spool.V2.Is_Claimed (Job) then
+         Stabbypossum_Durable_Spool.V2.Abandon (Queue, Job);
+         Invalidate_Current ("taken-job-returned");
+      end if;
       return Count;
    exception
       when Error : others =>
+         if Is_Taken and then Stabbypossum_Durable_Spool.V2.Is_Claimed (Job) then
+            Stabbypossum_Durable_Spool.V2.Abandon (Queue, Job);
+         end if;
          Invalidate_Current ("partition-exception");
          Stabbypossum_Log.Error_XULF
            (Context => "queue.worker",
@@ -6892,6 +6944,91 @@ package body Stabbypossum_Queue is
    begin
       return Work_Count + Local_Count;
    end Process_Global;
+
+   function Process_Memory
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      Folder : Stabbypossum_Spool_Helpers.V2_Worker_Folder;
+      Wait   : Duration) return Natural
+   is
+      use type Stabbypossum_Durable_Spool.V2.Business_Claim_Status;
+      use type Stabbypossum_Spool_Helpers.V2_Partition_Kind;
+      package H renames Stabbypossum_Spool_Helpers;
+      Queue : Stabbypossum_Durable_Spool.V2.Queue_Handle;
+      Job : Stabbypossum_Durable_Spool.V2.Claimed_Job;
+      Status : Stabbypossum_Durable_Spool.V2.Business_Claim_Status;
+   begin
+      Stabbypossum_Durable_Spool.V2.Take_Next (Folder, Wait, Queue, Job, Status);
+      if Status = Stabbypossum_Durable_Spool.V2.Invalid_Job_Quarantined then
+         return 1;
+      elsif Status = Stabbypossum_Durable_Spool.V2.Spool_IO_Failure then
+         --  Taken and given back, unworkable now (said where it failed):
+         --  a pause, so the worker does not turn on it.
+         delay 1.0;
+         return 0;
+      elsif Status /= Stabbypossum_Durable_Spool.V2.Job_Ready then
+         return 0;
+      end if;
+      declare
+         Name : constant String :=
+           Stabbypossum_Durable_Spool.V2.Partition_Name (Queue);
+         Kind : constant H.V2_Partition_Kind := H.Parse_V2_Partition (Name);
+         UID : constant String :=
+           (if Kind = H.V2_Invalid_Partition then ""
+            else H.V2_Partition_UID (Name));
+         User : Stabbypossum_Storage.User;
+         Has_User : Boolean := False;
+         Is_Local : constant Boolean :=
+           Kind in H.V2_Local_Federated_Partition | H.V2_Local_Home_Partition
+                 | H.V2_Local_Notifications_Partition
+                 | H.V2_Local_Groups_Partition | H.V2_Local_Authored_Partition;
+         Timeline : constant H.V2_Local_Timeline :=
+           (case Kind is
+              when H.V2_Local_Home_Partition => H.V2_Local_Home,
+              when H.V2_Local_Notifications_Partition =>
+                H.V2_Local_Notifications,
+              when H.V2_Local_Groups_Partition => H.V2_Local_Groups,
+              when H.V2_Local_Authored_Partition => H.V2_Local_Authored,
+              when others => H.V2_Local_Federated);
+      begin
+         if UID /= "" then
+            Has_User := Stabbypossum_Storage.Open_User (Config, UID, User);
+            if not Has_User then
+               --  The account is gone: nothing can be done for it, and it
+               --  stops in terminal like any job that cannot run.
+               declare
+                  Stopped : Stabbypossum_Durable_Spool.V2.Completion_Status;
+                  use type Stabbypossum_Durable_Spool.V2.Completion_Status;
+               begin
+                  Stabbypossum_Durable_Spool.V2.Fail
+                    (Queue, Job,
+                     Stabbypossum_Durable_Spool.V2.Current_Unix_Microseconds,
+                     Stopped);
+                  if Stopped /= Stabbypossum_Durable_Spool.V2.Completion_Succeeded
+                  then
+                     Stabbypossum_Durable_Spool.V2.Abandon (Queue, Job);
+                  end if;
+               end;
+               return 1;
+            end if;
+         end if;
+         return Process_Durable_Partition
+           (Config,
+            (if UID = "" then Stabbypossum_Spool_Envelope_Helpers.Global_Scope
+             else Stabbypossum_Spool_Envelope_Helpers.User_Scope),
+            UID, Has_User, User, Folder,
+            Is_Local    => Is_Local,
+            Timeline    => Timeline,
+            Is_Taken    => True,
+            Given_Queue => Queue,
+            Given_Job   => Job);
+      end;
+   exception
+      when others =>
+         if Stabbypossum_Durable_Spool.V2.Is_Claimed (Job) then
+            Stabbypossum_Durable_Spool.V2.Abandon (Queue, Job);
+         end if;
+         raise;
+   end Process_Memory;
 
    function Process_Global
      (Config : Stabbypossum_Server_Config.Server_Config) return Natural

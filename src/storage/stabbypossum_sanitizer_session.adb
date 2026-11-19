@@ -16,6 +16,10 @@ with Stabbypossum_Remote_Policy_Gate;
 package body Stabbypossum_Sanitizer_Session is
    package IO renames Stabbypossum_Spool_IO.V2;
 
+   --  How long a memory state's worker waits on its queue before it looks
+   --  round once (its gauge, its handler) and waits again.
+   Memory_Wait : constant Duration := 60.0;
+
    use type IO.Claim_Status;
    use type IO.Open_Status;
    use type Stabbypossum_FS_Helpers.Filesystem_Entry_Kind;
@@ -193,6 +197,35 @@ package body Stabbypossum_Sanitizer_Session is
       procedure Pass is new Round (Visit);
    begin
       Result := Stabbypossum_Spool_Sanitizer.No_Sanitization_Job;
+      if IO.Memory_Active then
+         declare
+            Partition : IO.Partition_Handle;
+            Got : Boolean;
+         begin
+            IO.Take (Stabbypossum_Spool_Helpers.V2_Ingress, Memory_Wait,
+                     Partition, Job, Got);
+            Status := Sanitizer_Idle;
+            if Got then
+               begin
+                  Stabbypossum_Spool_Sanitizer.Sanitize
+                    (Partition, Job, Now_Us, Result);
+               exception
+                  when others =>
+                     IO.Abandon (Partition, Job);
+                     raise;
+               end;
+               --  Not moved: back into its queue, and the worker pauses
+               --  before taking again rather than spin on it.
+               if IO.Is_Claimed (Job) then
+                  IO.Abandon (Partition, Job);
+                  Status := Sanitizer_Partition_Invalid;
+               else
+                  Status := Sanitizer_Processed;
+               end if;
+            end if;
+         end;
+         return;
+      end if;
       Pass (State, Status);
    exception
       when others =>
@@ -265,6 +298,33 @@ package body Stabbypossum_Sanitizer_Session is
       procedure Pass is new Round (Visit);
    begin
       Result := Stabbypossum_Spool_Validator.No_Validation_Job;
+      if IO.Memory_Active then
+         declare
+            Partition : IO.Partition_Handle;
+            Got : Boolean;
+         begin
+            IO.Take (Stabbypossum_Spool_Helpers.V2_Validation, Memory_Wait,
+                     Partition, Job, Got);
+            Status := Sanitizer_Idle;
+            if Got then
+               begin
+                  Stabbypossum_Spool_Validator.Validate
+                    (Config, Partition, Job, Now_Us, Result);
+               exception
+                  when others =>
+                     IO.Abandon (Partition, Job);
+                     raise;
+               end;
+               if IO.Is_Claimed (Job) then
+                  IO.Abandon (Partition, Job);
+                  Status := Sanitizer_Partition_Invalid;
+               else
+                  Status := Sanitizer_Processed;
+               end if;
+            end if;
+         end;
+         return;
+      end if;
       Pass (State, Status);
    exception
       when others =>

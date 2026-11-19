@@ -10,6 +10,7 @@ VJM run and the per-library report lands in the artifacts.
   XENO_IMAGE=stabbypossum:counters-amd64 python3 smoketest/smoke.py
 """
 import argparse
+import datetime
 import base64
 import email.utils
 import hashlib
@@ -185,6 +186,8 @@ class Stabbypossum:
         self.inbox = f"{self.base}/inbox"
         # The log of a container this run replaced (restart).
         self.earlier_log = ""
+        # Extra docker run arguments for the next start only (the stall test).
+        self.extra_env: list[str] = []
 
     def start(self) -> None:
         subprocess.run(["docker", "rm", "-f", CONTAINER], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -198,7 +201,7 @@ class Stabbypossum:
                     "/usr/local/bin/stabbypossum"] if tracer else []) + ["httpd", "/var/lib/stabbypossum/data"]
         run(["docker", "run", *AS_ME, "-d", "--name", CONTAINER, "--network", "host",
              "-e", "STABBYPOSSUM_CONFIG=/var/lib/stabbypossum/data/server.json",
-             "-e", "STABBYPOSSUM_ALLOW_LOOPBACK_OUTBOUND=1",
+             "-e", "STABBYPOSSUM_ALLOW_LOOPBACK_OUTBOUND=1", *self.extra_env,
              "-v", f"{self.hosts}:/etc/hosts:ro",
              "-v", f"{self.ca_bundle}:/etc/ssl/certs/ca-certificates.crt:ro",
              "-v", f"{self.data}:/var/lib/stabbypossum/data", *tracer, XENO_IMAGE, *command])
@@ -4236,11 +4239,243 @@ def nuclei_dast(xeno: Stabbypossum, token: str, status_id: str, artifacts: Path)
     return failures
 
 
+
+def log_lines_since(start: float) -> list[dict]:
+    """The current container's XULF lines at or after start (epoch s)."""
+    raw = subprocess.run(["docker", "logs", CONTAINER], text=True, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT).stdout
+    lines = []
+    for text in raw.splitlines():
+        if not text.startswith("{"):
+            continue
+        try:
+            item = json.loads(text)
+            stamp = datetime.datetime.strptime(item["timestamp"][:22], "%Y-%m-%d %H:%M:%S.%f")
+        except (ValueError, KeyError):
+            continue
+        item["t"] = stamp.replace(tzinfo=datetime.timezone.utc).timestamp()
+        if item["t"] >= start:
+            lines.append(item)
+    return lines
+
+
+def p99(values: list[float]) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    return ordered[min(len(ordered) - 1, int(len(ordered) * 0.99))]
+
+
+STALL_HANG_S = 30
+# Past the watchdog's minute, so it has to name the state.
+STORAGE_HANG_S = 70
+MEMORY_STATES = ("ingress", "validation", "ready", "local")
+
+
+def stall_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
+    """One blocked filesystem call blocks only the state that made it.
+
+    The server starts again with four hangs armed, one after the other:
+    the journal's fsync (30 s), the listing of one lane's door (30 s), the
+    rename that puts a delivery into that lane's door (30 s), and a write
+    of a timeline (70 s, past the watchdog's minute).  During each, posts
+    go out to four servers in four lanes and activities come in, two a
+    second, and the log's moves say how long each message stayed in each
+    memory state.  Every state the hang does not stand in front of keeps
+    moving (p99 under 2 s), the hung one moves again within 5 s of the
+    end, everything sent reaches its end, and the watchdog names the
+    state that stood still for a minute."""
+    failures: list[str] = []
+    hosts = LANE_HOSTS[:4]
+    owners = {f"stall-{index}": host for index, host in enumerate(hosts)}
+    lanes = {owner: fnv_lane(host) for owner, host in owners.items()}
+    hung_owner = "stall-0"
+    hung_lane = lanes[hung_owner]
+    known = [lane_inbox(xeno, stub, host, owner) for owner, host in owners.items()]
+    starts = {"journal": 30, "list": 90, "rename": 150, "storage": 210}
+    lengths = {"journal": STALL_HANG_S, "list": STALL_HANG_S, "rename": STALL_HANG_S,
+               "storage": STORAGE_HANG_S}
+    spec = ",".join([
+        f"journal-fsync::{starts['journal']}:{lengths['journal']}",
+        f"list:/egress-{hung_lane}:{starts['list']}:{lengths['list']}",
+        f"rename:/egress-{hung_lane}/:{starts['rename']}:{lengths['rename']}",
+        f"storage-write:maildir-v1/:{starts['storage']}:{lengths['storage']}"])
+    posts: dict[str, float] = {}
+    inbound: dict[str, float] = {}
+
+    def post(marker: str) -> None:
+        posts[marker] = time.time()
+        status, answer = xeno.api("POST", "/api/v1/statuses", token, f"status={marker}&visibility=public")
+        if status != 200:
+            failures.append(f"stall: post {marker}: {status} {answer!r}")
+
+    def deliver(marker: str) -> None:
+        inbound[marker] = time.time()
+        note = stub.note("alice", f"stall probe {marker}", ident=f"{marker}-note")
+        code, _ = stub.deliver("alice", xeno.inbox, stub.activity("alice", "Create", note, ident=marker))
+        if code not in (200, 202):
+            failures.append(f"stall: inbound {marker}: {code}")
+
+    try:
+        xeno.shutdown()
+        xeno.extra_env = ["-e", f"STABBYPOSSUM_FAULT_HANG={spec}"]
+        xeno.start()
+        t0 = time.time()
+        xeno.extra_env = []
+        for name, offset in starts.items():
+            while time.time() < t0 + offset - 6:
+                time.sleep(0.5)
+            if name == "journal":
+                # A slow lane holds work in its door, so a folder state has
+                # something to do while the journal hangs.
+                stub.inbox_delay["stall-1"] = 3.0
+                for index in range(6):
+                    post(f"stall-{name}-pre{index}-{time.time_ns()}")
+            while time.time() < t0 + offset + 2:
+                time.sleep(0.2)
+            while time.time() < t0 + offset + lengths[name] - 4:
+                post(f"stall-{name}-out-{time.time_ns()}")
+                deliver(f"stall-{name}-in-{time.time_ns()}")
+                time.sleep(0.5)
+            stub.inbox_delay.pop("stall-1", None)
+        while time.time() < t0 + starts["storage"] + lengths["storage"] + 30:
+            time.sleep(1)
+
+        lines = log_lines_since(t0 - 5)
+        hangs: dict[str, dict[str, float]] = {}
+        for item in lines:
+            if item.get("context") == "fs.fault-hang" and item.get("info") in ("hang-begin", "hang-end"):
+                hangs.setdefault(item.get("point", ""), {})[item["info"]] = item["t"]
+        points = {"journal": "JOURNAL_FSYNC", "list": "LIST", "rename": "RENAME", "storage": "STORAGE_WRITE"}
+        moves: dict[str, list[tuple[float, str, str]]] = {}
+        for item in lines:
+            if item.get("context") == "spool.memory" and item.get("info") == "moved":
+                moves.setdefault(item["queue-id"], []).append((item["t"], item["from"], item["to"]))
+        for steps in moves.values():
+            steps.sort()
+
+        def dwells(state: str, begin: float, end: float) -> list[float]:
+            """How long each message that entered state in [begin, end] stayed."""
+            found = []
+            for steps in moves.values():
+                for index, (t_in, _, to) in enumerate(steps):
+                    if to != state or not begin <= t_in <= end:
+                        continue
+                    leave = next((t for t, frm, _ in steps[index + 1:] if frm == state), None)
+                    found.append((leave if leave is not None else time.time()) - t_in)
+            return found
+
+        def first_move_from(states: tuple[str, ...], after: float) -> float | None:
+            times = [t for steps in moves.values() for t, frm, _ in steps if frm in states and t >= after]
+            return min(times) if times else None
+
+        def lane_latencies(lane_owners: list[str], begin: float, end: float) -> list[float]:
+            """Post to arrival at each of these servers, for posts made in [begin, end]."""
+            found = []
+            for marker, sent in posts.items():
+                if not begin <= sent <= end:
+                    continue
+                for owner in lane_owners:
+                    got = received_at(stub, owner, marker)
+                    found.append((got[0]["t"] if got else time.time()) - sent)
+            return found
+
+        # What each hang stands in front of; every other memory state must
+        # keep moving.  The journal is the one object every memory state
+        # shares; the rename into a lane's door is ready's own step.
+        hung_states: dict[str, tuple[str, ...]] = {
+            "journal": MEMORY_STATES, "list": (), "rename": ("ready",), "storage": ()}
+        for name in starts:
+            seen = hangs.get(points[name], {})
+            if "hang-begin" not in seen or "hang-end" not in seen:
+                failures.append(f"stall {name}: the hang never happened ({seen})")
+                continue
+            begin, end = seen["hang-begin"], seen["hang-end"]
+            report = []
+            if name == "storage":
+                # A timeline is written by whichever state's job writes it:
+                # that state, and only that one, may stand still.
+                slow = [state for state in MEMORY_STATES
+                        if p99(dwells(state, begin + 1, end - 3)) >= 2.0]
+                report.append(f"hung={slow}")
+                if len(slow) > 1:
+                    failures.append(f"stall storage: a timeline write held {slow}, more than its own state")
+                hung_states["storage"] = tuple(slow[:1])
+            for state in MEMORY_STATES:
+                if state in hung_states[name]:
+                    continue
+                values = dwells(state, begin + 1, end - 3)
+                report.append(f"{state} n={len(values)} p99={p99(values):.2f}s")
+                if not values:
+                    failures.append(f"stall {name}: nothing moved through {state} during the hang")
+                elif p99(values) >= 2.0:
+                    failures.append(f"stall {name}: {state} p99 {p99(values):.2f}s while another state hung")
+            if name in ("list", "storage"):
+                free = [o for o in owners if name != "list" or lanes[o] != hung_lane]
+                values = lane_latencies(free, begin + 1, end - 3)
+                report.append(f"free lanes n={len(values)} p99={p99(values):.2f}s")
+                if not values or p99(values) >= 2.0:
+                    failures.append(f"stall {name}: deliveries to free lanes p99 {p99(values):.2f}s (n={len(values)})")
+            if name == "journal":
+                during = [item for item in stub.inbox
+                          if item["path"] == "/inbox/stall-1" and begin + 1 <= item["t"] <= end - 1]
+                report.append(f"slow-lane deliveries during the hang={len(during)}")
+                if not during:
+                    failures.append("stall journal: no lane delivered what its door held while the journal hung")
+            if hung_states[name]:
+                again = first_move_from(hung_states[name], end)
+                report.append(f"recovered {'never' if again is None else f'{again - end:.2f}s'}")
+                if again is None or again - end > 5.0:
+                    failures.append(f"stall {name}: {hung_states[name]} did not move within 5 s of the hang's end")
+            if name == "list":
+                late = []
+                for marker, sent in posts.items():
+                    if begin + 1 <= sent <= end - 3:
+                        got = received_at(stub, hung_owner, marker)
+                        if not got or got[0]["t"] > end + 5.0:
+                            late.append(marker)
+                report.append(f"hung lane late={len(late)}")
+                if late:
+                    failures.append(f"stall list: {len(late)} deliveries of the hung lane came more than 5 s after the hang")
+            phase(f"stall {name}: " + ", ".join(report))
+
+        # Everything sent reached its end.
+        lost_out = [(marker, owner) for marker in posts for owner in owners
+                    if not received_at(stub, owner, marker)]
+        if lost_out:
+            failures.append(f"stall: {len(lost_out)} deliveries never arrived, e.g. {lost_out[:3]}")
+        # Each inbound activity is one id entering ingress; each such id
+        # must have left memory for an end (or a folder) by now.
+        entered = [qid for qid, steps in moves.items()
+                   if any(frm == "tmp" and to == "ingress" for _, frm, to in steps)]
+        lost_in = [qid for qid in entered if moves[qid][-1][2] in MEMORY_STATES]
+        if len(entered) < len(inbound):
+            failures.append(f"stall: {len(inbound)} activities delivered, {len(entered)} entered ingress")
+        if lost_in:
+            failures.append(f"stall: {len(lost_in)} inbound messages still in memory at the end, e.g. {lost_in[:3]}")
+        phase(f"stall: {len(posts)} posts to {len(owners)} lanes and {len(inbound)} inbound, "
+              f"{len(lost_out)} deliveries and {len(lost_in)} inbound missing")
+        alerts = [item for item in lines if item.get("info") == "state-stalled"]
+        phase(f"stall: watchdog raised {len(alerts)} alerts: "
+              + ", ".join(sorted({f"{a.get('state')}/{a.get('operation')}" for a in alerts})))
+        if not alerts:
+            failures.append(f"stall: the watchdog named no stalled state in a {STORAGE_HANG_S} s hang")
+        (Path(xeno.data).parent / "stall.log").write_text(
+            "\n".join(json.dumps(item) for item in lines))
+    finally:
+        stub.inbox_delay.pop("stall-1", None)
+        for path in known:
+            path.unlink(missing_ok=True)
+    return failures
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--settle-ms", type=int, default=6000, help="pause between S2S delivery and C2S check")
     parser.add_argument("--no-operf", action="store_true")
     parser.add_argument("--no-nuclei", action="store_true", help="skip the nuclei DAST stage")
+    parser.add_argument("--no-stall", action="store_true",
+                        help="skip the stall test (four hangs, about five minutes)")
     args = parser.parse_args()
     root = Path(os.environ.get("STABBYPOSSUM_SMOKE_ARTIFACTS", "/dev/shm"))
     artifacts = Path(tempfile.mkdtemp(prefix="stabbypossum-smoke-", dir=root))
@@ -4931,6 +5166,11 @@ def main() -> int:
 
             if not args.no_nuclei:
                 failures.extend(nuclei_dast(xeno, cookie, local_id, artifacts))
+
+            # Last: it restarts the server with hangs armed, and the errors
+            # those hangs make are what it is looking for.
+            if not args.no_stall:
+                failures.extend(stall_tests(xeno, stub, cookie))
 
             if profiler and (artifacts / "oprofile").exists():
                 session = ["--session-dir", str(artifacts / "oprofile")]

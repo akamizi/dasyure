@@ -1,3 +1,4 @@
+with Ada.Containers.Indefinite_Vectors;
 with Ada.Strings.Unbounded;
 
 with Stabbypossum_Spool_Helpers;
@@ -121,9 +122,13 @@ package Stabbypossum_Spool_IO.V2 is
    --  Without this a stage that raises leaves the claim held forever:
    --  held claims also block the index rebuild, so the control would
    --  stay invisible until the process restarts.
+   --  A job of a memory state goes back into its state's queue, on the
+   --  place it still holds; a folder's job needs nothing, its file never
+   --  left.  Either way the job is no longer claimed after, so a second
+   --  Abandon of the same job does nothing.
    procedure Abandon
      (Partition : Partition_Handle;
-      Job       : Physical_Job);
+      Job       : in out Physical_Job);
 
    function Is_Claimed (Job : Physical_Job) return Boolean;
    function Queue_ID (Job : Physical_Job) return String;
@@ -191,6 +196,62 @@ package Stabbypossum_Spool_IO.V2 is
 
    function Run_Phase_Two_Selftest (Base : String) return Boolean;
 
+   ------------------------------------------------------------------------
+   --  The memory states (doc/spool-memory.md).
+   --
+   --  Once Start_Memory has run, ingress, validation, ready and local are
+   --  queues in memory with a journal: no folder of theirs is listed or
+   --  written while the server runs, and a move into, inside or out of
+   --  them is a queue move and a journal line.  Before it -- the command
+   --  line tools and the folder selftests -- they are folders as before.
+
+   function Is_Memory_State (State : V2_State) return Boolean;
+   function Memory_Active return Boolean;
+
+   --  What the journal writer starts with.
+   type Writer_Start is record
+      Segment  : Positive := 1;
+      First    : Long_Long_Integer := 1;
+      Next_Seq : Long_Long_Integer := 1;
+      Holding  : Natural := 0;
+   end record;
+
+   --  Reads the journal, puts every message back in the state its lines
+   --  say, settles the moves a stop cut in half (a source file left after
+   --  its message entered memory is removed; a staging file whose Gone
+   --  line is written is renamed into its folder; one whose line is not
+   --  is removed), writes the live messages as one new segment and
+   --  removes the old ones.  One thread, before the writer and every
+   --  worker start.  On failure nothing is started and the caller tries
+   --  again.
+   procedure Start_Memory
+     (Base       : String;
+      Generation : String;
+      Writer     : out Writer_Start;
+      Success    : out Boolean);
+
+   --  The oldest message of a memory state, waiting up to Wait: the
+   --  state's worker's only way to find work.
+   procedure Take
+     (Stage     : V2_Stage;
+      Wait      : Duration;
+      Partition : out Partition_Handle;
+      Job       : out Physical_Job;
+      Got       : out Boolean);
+
+   --  The control files an earlier release left in a memory state's
+   --  folders, taken into that state's queue by that state's worker, a
+   --  batch at a time: each one written into the journal, the batch made
+   --  durable, then each file removed and its message queued.
+   type Legacy_Cursor is limited private;
+
+   procedure Drain_Legacy
+     (Cursor : in out Legacy_Cursor;
+      Stage  : V2_Stage;
+      Budget : Positive;
+      Moved  : out Natural;
+      Done   : out Boolean);
+
 private
    subtype Text is Ada.Strings.Unbounded.Unbounded_String;
 
@@ -208,5 +269,20 @@ private
       Due_Value    : V2_Timestamp := 0;
       Payload_Data : Text;
       Valid        : Boolean := False;
+      --  Held from a memory state's queue: the journal line that is its
+      --  record, and the bytes its place was taken for.
+      In_Memory    : Boolean := False;
+      Record_Seq   : Long_Long_Integer := 0;
+      Bytes        : Long_Long_Integer := 0;
+   end record;
+
+   package Legacy_Paths is new Ada.Containers.Indefinite_Vectors
+     (Index_Type => Positive, Element_Type => String);
+
+   type Legacy_Cursor is limited record
+      Listed     : Boolean := False;
+      Paths      : Legacy_Paths.Vector;
+      Partitions : Legacy_Paths.Vector;
+      Next       : Positive := 1;
    end record;
 end Stabbypossum_Spool_IO.V2;

@@ -827,6 +827,94 @@ package body Stabbypossum_Durable_Spool.V2 is
    end Claim_Next;
 
    function Is_Claimed (Job : Claimed_Job) return Boolean is (Job.Valid);
+
+   procedure Take_Next
+     (Stage  : Stabbypossum_Spool_Helpers.V2_Worker_Folder;
+      Wait   : Duration;
+      Queue  : out Queue_Handle;
+      Job    : out Claimed_Job;
+      Status : out Business_Claim_Status)
+   is
+      Raw : Stabbypossum_Spool_IO.V2.Physical_Job;
+      Partition : Stabbypossum_Spool_IO.V2.Partition_Handle;
+      Got : Boolean;
+      Decoded : Stabbypossum_Spool_Envelope.V2.Decoded_Envelope;
+      Decoded_Status : Stabbypossum_Spool_Envelope.V2.Envelope_Status;
+      Quarantine_Status : Completion_Status;
+   begin
+      Job := Empty_Claim;
+      Queue := (others => <>);
+      Stabbypossum_Spool_IO.V2.Take (Stage, Wait, Partition, Raw, Got);
+      if not Got then
+         Status := No_Eligible_Job;
+         return;
+      end if;
+      declare
+         Name : constant String :=
+           Stabbypossum_Spool_IO.V2.Partition_Name (Partition);
+         Kind : constant Stabbypossum_Spool_Helpers.V2_Partition_Kind :=
+           Stabbypossum_Spool_Helpers.Parse_V2_Partition (Name);
+         use type Stabbypossum_Spool_Helpers.V2_Partition_Kind;
+      begin
+         Queue :=
+           (Partition => Partition,
+            Scope     =>
+              (if Kind in Stabbypossum_Spool_Helpers.V2_Global_Work_Partition
+                        | Stabbypossum_Spool_Helpers.V2_Local_Federated_Partition
+               then Stabbypossum_Spool_Envelope_Helpers.Global_Scope
+               elsif Kind = Stabbypossum_Spool_Helpers.V2_Invalid_Partition
+               then Stabbypossum_Spool_Envelope_Helpers.Unknown_Scope
+               else Stabbypossum_Spool_Envelope_Helpers.User_Scope),
+            User_ID   =>
+              To_Unbounded_String
+                (if Kind = Stabbypossum_Spool_Helpers.V2_Invalid_Partition
+                 then ""
+                 else Stabbypossum_Spool_Helpers.V2_Partition_UID (Name)),
+            Ready     => Stabbypossum_Spool_IO.V2.Is_Open (Partition));
+      end;
+      if not Is_Ready (Queue) then
+         --  No step can name it; it goes back and its worker says so.
+         Stabbypossum_Spool_IO.V2.Abandon (Partition, Raw);
+         Status := Spool_IO_Failure;
+         return;
+      end if;
+      Stabbypossum_Spool_Envelope.V2.Decode
+        (Stabbypossum_Spool_IO.V2.Payload (Raw),
+         Stabbypossum_Spool_IO.V2.State (Raw),
+         Stabbypossum_Spool_IO.V2.Queue_ID (Raw), Decoded, Decoded_Status);
+      Job := (Raw => Raw, Decoded => Decoded, Valid => True);
+      if Decoded_Status /= Stabbypossum_Spool_Envelope.V2.Envelope_OK
+        or else not Stabbypossum_Spool_Envelope.V2.Is_Valid (Decoded)
+        or else Stabbypossum_Spool_Envelope.V2.Form (Decoded) /=
+          Stabbypossum_Spool_Envelope_Helpers.Canonical_Form
+      then
+         Quarantine
+           (Queue, Job, Current_Unix_Microseconds, Quarantine_Status);
+         if Quarantine_Status = Completion_Succeeded then
+            Status := Invalid_Job_Quarantined;
+         else
+            Abandon (Queue, Job);
+            Status := Spool_IO_Failure;
+         end if;
+         return;
+      end if;
+      Status := Job_Ready;
+   exception
+      when others =>
+         Abandon (Queue, Job);
+         Status := Spool_IO_Failure;
+   end Take_Next;
+
+   function Partition_Name (Queue : Queue_Handle) return String is
+     (Stabbypossum_Spool_IO.V2.Partition_Name (Queue.Partition));
+
+   procedure Abandon (Queue : Queue_Handle; Job : in out Claimed_Job) is
+   begin
+      if Job.Valid then
+         Stabbypossum_Spool_IO.V2.Abandon (Queue.Partition, Job.Raw);
+      end if;
+      Job.Valid := False;
+   end Abandon;
    function Queue_ID (Job : Claimed_Job) return String is
      (Stabbypossum_Spool_IO.V2.Queue_ID (Job.Raw));
    function Envelope
@@ -1263,4 +1351,26 @@ package body Stabbypossum_Durable_Spool.V2 is
         (Queue, Job, Stabbypossum_Spool_Helpers.V2_Terminal,
          Stabbypossum_Spool_Helpers.V2_Work_Invalid, Now_Us, Status);
    end Quarantine;
+   procedure Hold_Local
+     (Queue  : in out Queue_Handle;
+      Job    : in out Claimed_Job;
+      Due_Us : Stabbypossum_Spool_Helpers.V2_Timestamp;
+      Status : out Completion_Status)
+   is
+      Result : Stabbypossum_Spool_IO.V2.Transition_Status;
+   begin
+      if not Is_Ready (Queue) or else not Job.Valid then
+         Status := Completion_Invalid;
+         return;
+      end if;
+      Stabbypossum_Spool_IO.V2.Move_Claimed
+        (Queue.Partition, Job.Raw, Stabbypossum_Spool_Helpers.V2_Stalled,
+         Stabbypossum_Spool_Helpers.V2_Local_Storage_Unavailable, Due_Us,
+         Result);
+      Status := Map_Completion (Result);
+      if Status = Completion_Succeeded then
+         Job.Valid := False;
+      end if;
+   end Hold_Local;
+
 end Stabbypossum_Durable_Spool.V2;

@@ -16,6 +16,7 @@ with Interfaces.C;
 with Interfaces.C.Strings;
 with System;
 
+with Stabbypossum_Fault_Hang;
 with Stabbypossum_FS_Test_Hooks;
 with Stabbypossum_Log;
 
@@ -489,6 +490,10 @@ package body Stabbypossum_FS is
             loop
                Path_Locks.Try_Take (Path, Caller, Operation, Taken);
                if Taken then
+                  --  Test-only: a storage write that hangs holding its
+                  --  path, as one on a stuck NFS server does.
+                  Stabbypossum_Fault_Hang.Hang
+                    (Stabbypossum_Fault_Hang.Storage_Write, Path);
                   return True;
                end if;
                exit when Ada.Real_Time.Clock >= Deadline;
@@ -3608,6 +3613,7 @@ package body Stabbypossum_FS is
       Value      : String;
       Status     : out Mutation_Status) is
    begin
+      Stabbypossum_Fault_Hang.Hang (Stabbypossum_Fault_Hang.Rename, Target);
       if Value'Length > 0 then
          Durable_Replace_Exact_Spool_File_Under
            (Root, Source, Generation, Value, Status);

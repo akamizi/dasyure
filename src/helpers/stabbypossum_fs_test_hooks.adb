@@ -79,6 +79,11 @@ package body Stabbypossum_FS_Test_Hooks is
       end Take;
    end Stalls;
 
+   --  Set once a test arms anything.  Until then every spool step reads
+   --  this flag and nothing else: the two controllers are never entered,
+   --  so no state's step ever waits on another's here.
+   Any_Armed : Boolean := False with Atomic;
+
    function Selftest_Enabled return Boolean is
    begin
       return Ada.Environment_Variables.Exists
@@ -94,6 +99,7 @@ package body Stabbypossum_FS_Test_Hooks is
       if not Selftest_Enabled then
          raise Program_Error with "spool fault injection is disabled";
       end if;
+      Any_Armed := True;
       Controller.Arm (Point, Occurrence);
    end Arm;
 
@@ -105,6 +111,9 @@ package body Stabbypossum_FS_Test_Hooks is
    function Trip (Point : Fault_Point) return Boolean is
       Tripped : Boolean;
    begin
+      if not Any_Armed then
+         return False;
+      end if;
       Controller.Test (Point, Tripped);
       return Tripped;
    end Trip;
@@ -117,12 +126,16 @@ package body Stabbypossum_FS_Test_Hooks is
       if not Selftest_Enabled then
          raise Program_Error with "spool fault injection is disabled";
       end if;
+      Any_Armed := True;
       Stalls.Arm (Point, Match, Seconds);
    end Arm_Stall;
 
    procedure Stall (Point : Stall_Point; Path : String) is
       Wait : Duration;
    begin
+      if not Any_Armed then
+         return;
+      end if;
       Stalls.Take (Point, Path, Wait);
       if Wait > 0.0 then
          delay Wait;

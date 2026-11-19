@@ -1,0 +1,141 @@
+# Four states in memory
+
+Status: built in 1.4.31.  ingress, validation, ready and local are queues
+in memory with a journal; every other state is a folder, as before.  The
+long-term plan is doc/spool-journal.md; this is the step that runs.
+
+## The invariants
+
+1. Every state has one worker thread, and only it takes messages out of
+   its state.  A memory state's worker waits on its queue; nothing lists
+   a memory state's folder while the server runs.
+2. A transition is one act: one queue move and one journal line (memory),
+   one rename (folders).  A stop at any instant leaves the message in
+   exactly one state.
+3. Between the workers of two states nothing is shared but a state's
+   queue (a channel from its producers to its worker), the journal's
+   hand-off (hand a line, wait for it to be durable) and atomic cells
+   with one writer.  None is held across a filesystem call.
+4. A blocked call blocks the state that made it.
+5. Workers wait on their queue; they do not poll for work.
+6. Every external wait is bounded and, when it runs out, said.
+7. The queue is the state; the journal is read only at start-up.
+8. Every queue is bounded; a full state refuses a place and the producer
+   keeps the message, visibly.
+9. Deliveries, retries, lanes: unchanged.
+
+## The pieces
+
+| piece | file |
+|---|---|
+| queues and their places | src/storage/stabbypossum_spool_queues.ad[sb] |
+| the journal and its writer | src/storage/stabbypossum_spool_journal.ad[sb] |
+| the moves, Take, start-up, legacy drain | src/storage/stabbypossum_spool_io-v2.adb (Memory_Move, Take, Start_Memory, Drain_Legacy) |
+| the replay rule, proved | spark/stabbypossum_spool_memory_helpers.ad[sb] |
+| gauges and watchdog | src/storage/stabbypossum_spool_gauges.ad[sb], stabbypossum_spool_watchdog.ad[sb] |
+| test-only hangs | src/helpers/stabbypossum_fault_hang.ad[sb] |
+
+A queue is Ada.Containers.Bounded_Synchronized_Queues behind
+Stabbypossum_Spool_Queues; next to it is its place count.  A message
+takes a place in a state before anything about it is written into that
+state, and gives it back only once it has left; so putting a message into
+a queue never waits, and a full state is known before anything is
+promised.
+
+The journal is spool/journal/segment-NNNNNNNNNN.log: JSON lines, one
+writer task, group commit (the lines handed while the last batch was
+written and fsynced go in the next write and fsync).  The writer counts,
+per segment, the lines that are still some message's record (an enter,
+move, checkpoint or gone line, until the message's next line); a segment
+is removed when its count and every older segment's are zero.  It keeps
+no table of messages.
+
+## The crossings
+
+Exactly one thread holds a message at every step: the worker of the
+state it is in.
+
+**folder -> memory** (tmp, tarpit, rate, scheduling, deferred-k, stalled
+into a memory state), by the folder's worker:
+
+1. a place in the target (waited for, one bounded wait at a time: the
+   folder's worker stands on its file while the target is full);
+2. hand `enter` (content, source file) and wait until it is durable;
+3. remove the source file (until it is gone);
+4. put the message into the target's queue.
+
+A stop before 2 is durable: the message is in the folder.  After: it is
+in memory, and the start-up removes the source file if it is still
+there.  The file goes before the message is queued, so nothing
+downstream can end it while its file is still there.
+
+**memory -> memory**, by the source's worker: a place in the target; hand
+`move` (with the content); put; give back the source's place.  Not
+waited for: a stop before it is written leaves the message in the
+source, and the job runs again, which every job allows.
+
+**memory -> folder** (to tarpit, rate, scheduling, egress-k, deferred-k,
+stalled, terminal), by the source's worker:
+
+1. write the content as spool/journal/staging/<id>.json (no worker reads
+   that directory);
+2. hand `gone` (target file, staging file) and wait until it is durable;
+3. rename the staging file into the target folder (until it is there);
+4. hand `done`; give back the source's place.
+
+A stop before 2 is durable: the message is in memory, and the start-up
+removes the staging file.  After: it is in the folder; the start-up
+renames the staging file in if it is still there.  A staging file no
+`gone` line names is removed.  The staging file exists before the line is
+written, so a written `gone` with no staging file means the rename was
+done.
+
+**memory -> delivered**: `end`, no file.  If the stop comes first, the
+job runs again.
+
+**A legacy folder** of a memory state (what an earlier release left) is
+drained by that state's worker at start, a batch of 64 at a time between
+turns of work: each file a `checkpoint` line naming the file, one wait
+for the batch, then each file removed and queued.
+
+**Promised outside.**  Everything from outside -- an inbox, a client's
+post -- is written into tmp, a folder, durably, before it is answered;
+the journal is never on that path, so a hung journal never holds an HTTP
+task.  A full spool shows in the inbox's admission count (tmp +
+ingress + validation, from the gauges) and is answered as before.
+
+## Start-up
+
+Before any spool thread runs: read every segment, fold each message's
+lines through Step (spark/stabbypossum_spool_memory_helpers.ads, which
+applies a line only when V2_Transition_Allowed allows its move), settle
+the cut crossings as above, write the live messages as one new segment
+(`checkpoint` lines), remove the old segments, queue the live messages.
+On failure (three tries) the server serves on the folders as before and
+says so at ERROR; the journal is read at the next start.
+
+## Watching
+
+Each worker writes its row of gauges (backlog, progress, operation),
+atomic cells it alone writes.  The watchdog reads them every five
+seconds and says `spool.watchdog state-stalled` at ERROR for a state
+with a backlog and no progress for 60 s, naming the operation.
+
+## Tests
+
+- tests/stabbypossum_spool_memory_selftest.adb: the real writer and moves,
+  legacy drain; a stop at each instruction of each crossing, then two
+  starts; places, the watchdog's verdict, durability within a second.
+- smoketest/smoke.py `stall_tests`: the server with four hangs armed
+  (journal fsync, a lane's listing, a rename into a lane, a timeline
+  write), traffic through every state during each.
+- tools/shared_objects.pl with tests/shared_objects.allow: every
+  package-level object, each with why it may be shared.
+
+## Known limits
+
+- A logical identity whose control is in memory is not found by
+  Logical_Presence (it looks in folders): a duplicate arriving while the
+  first is in memory is taken in and run twice, which every job allows.
+- The sanitizer's attempt count is no longer written before parsing: a
+  message that crashed the process would be tried again at every start.

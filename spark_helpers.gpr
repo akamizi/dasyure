@@ -140,6 +140,8 @@ project Spark_Helpers is
       "stabbypossum_queue_worker_helpers.adb",
       "stabbypossum_spool_helpers.ads",
       "stabbypossum_spool_helpers.adb",
+      "stabbypossum_spool_memory_helpers.ads",
+      "stabbypossum_spool_memory_helpers.adb",
       "stabbypossum_spool_envelope_helpers.ads",
       "stabbypossum_spool_envelope_helpers.adb",
       "stabbypossum_local_delivery_helpers.ads",

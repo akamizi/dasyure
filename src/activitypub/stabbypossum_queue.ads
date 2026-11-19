@@ -18,6 +18,14 @@ package Stabbypossum_Queue is
 
    function Parse_ISO_UTC (Value : String) return Ada.Calendar.Time;
 
+   --  One message of a memory state (ready, local), taken from its
+   --  queue, waiting up to Wait for one, and worked.  The number of jobs
+   --  done: 0 when none came.
+   function Process_Memory
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      Folder : Stabbypossum_Spool_Helpers.V2_Worker_Folder;
+      Wait   : Duration) return Natural;
+
    function Process_Global
      (Config : Stabbypossum_Server_Config.Server_Config) return Natural;
 
