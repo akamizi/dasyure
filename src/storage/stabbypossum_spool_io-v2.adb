@@ -397,6 +397,123 @@ package body Stabbypossum_Spool_IO.V2 is
          return False;
    end Initialize;
 
+   --  The folders are made, and checked, at start-up: Normalize_Layout
+   --  runs Initialize on every partition.  During work nothing makes
+   --  them again.  It used to: every pass of every folder thread ran
+   --  Initialize on every partition, and every move made its target's
+   --  sixteen shards, each one a probe, a chmod and two fsyncs -- on NFS
+   --  a round trip to the NAS each, some twelve thousand a second for an
+   --  idle server.  A step that finds the folder it writes into missing
+   --  -- a minute bucket not used yet, or a folder somebody removed --
+   --  makes it then, says so, and is tried once more.
+
+   --  A directory made the first time it is needed and only looked at
+   --  after: one probe, no chmod and no fsync, for one that is there.
+   function Ensure_Directory (Base, Path : String) return Boolean is
+     (Stabbypossum_FS.Probe_Path_Under (Base, Path) =
+        Stabbypossum_FS.Probe_Present
+      or else Create_Directory (Base, Path));
+
+   --  Asked only after a step failed: is the folder the file was going
+   --  into missing?
+   function Folder_Missing
+     (Partition : Partition_Handle;
+      Path      : String) return Boolean is
+     (Stabbypossum_FS.Probe_Path_Under
+        (To_String (Partition.Base),
+         Ada.Directories.Containing_Directory (Path)) =
+      Stabbypossum_FS.Probe_Missing);
+
+   --  Makes the folder of State that Due_Us names, with its shards; when
+   --  more than that is gone, the partition's whole layout first, as at
+   --  start-up.  A minute bucket used for the first time is ordinary and
+   --  said at debug; any other folder found missing was removed while
+   --  the server ran, and is said as a warning.
+   function Repair_Folder
+     (Partition : Partition_Handle;
+      State     : V2_State;
+      Due_Us    : V2_Timestamp;
+      Path      : String) return Boolean
+   is
+      Base : constant String := To_String (Partition.Base);
+      New_Bucket : constant Boolean :=
+        Stabbypossum_Spool_Helpers.V2_State_Shape_Of (State) /=
+          Stabbypossum_Spool_Helpers.V2_Flat
+        and then Stabbypossum_FS.Probe_Path_Under
+          (Base, State_Root (Partition, State)) = Stabbypossum_FS.Probe_Present;
+      Whole : Partition_Handle;
+      Made : Boolean := Ensure_State_Leaf (Partition, State, Due_Us);
+   begin
+      if not Made then
+         Made := Initialize
+             (Base, To_String (Partition.Name),
+              To_String (Partition.Generation), Whole)
+           and then Ensure_State_Leaf (Partition, State, Due_Us);
+      end if;
+      if not Made then
+         Stabbypossum_Log.Error_XULF
+           (Context => "spool-v2.layout", Event => "folder-repair-failed",
+            Reason => "folder-not-creatable",
+            File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+            Site => "xulf-8e3b1d56-27c4-4f9a-a0d8-5c61e2b97f34",
+            Extra => Stabbypossum_Log.Field ("partition", To_String (Partition.Name))
+              & Stabbypossum_Log.Field ("folder", State_Name (State))
+              & Stabbypossum_Log.Field ("path", Path)
+              & Stabbypossum_Log.Field ("retry", "true"),
+            Required_Fields => "partition,folder,path,retry");
+      elsif New_Bucket then
+         Stabbypossum_Log.Debug_XULF
+           (Context => "spool-v2.layout", Event => "bucket-created",
+            Reason => "first-use",
+            File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+            Site => "xulf-1f7a9c42-6b3e-4d85-9e20-b4c8d1a63f57",
+            Extra => Stabbypossum_Log.Field ("partition", To_String (Partition.Name))
+              & Stabbypossum_Log.Field ("folder", State_Name (State))
+              & Stabbypossum_Log.Field ("path", Path)
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "partition,folder,path,retry");
+      else
+         Stabbypossum_Log.Warn_XULF
+           (Context => "spool-v2.layout", Event => "folder-repaired",
+            Reason => "folder-missing-at-move",
+            File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+            Site => "xulf-c94d2e17-5a8b-4f36-b1e9-7d03a6f2c58e",
+            Extra => Stabbypossum_Log.Field ("partition", To_String (Partition.Name))
+              & Stabbypossum_Log.Field ("folder", State_Name (State))
+              & Stabbypossum_Log.Field ("path", Path)
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "partition,folder,path,retry");
+      end if;
+      return Made;
+   end Repair_Folder;
+
+   --  The one move of a control between folders.  A target folder found
+   --  missing is made and the move tried once more; nothing else about
+   --  the move changes.
+   procedure Move_File
+     (Partition   : Partition_Handle;
+      Source      : String;
+      Target      : V2_State;
+      Target_Path : String;
+      Due_Us      : V2_Timestamp;
+      Value       : String;
+      Status      : out Stabbypossum_FS.Mutation_Status)
+   is
+      Base : constant String := To_String (Partition.Base);
+   begin
+      Stabbypossum_FS.Durable_Move_Spool_File_Under
+        (Base, Source, Target_Path, To_String (Partition.Generation), Value,
+         Status);
+      if Status = Stabbypossum_FS.Source_Missing
+        and then Folder_Missing (Partition, Target_Path)
+        and then Repair_Folder (Partition, Target, Due_Us, Target_Path)
+      then
+         Stabbypossum_FS.Durable_Move_Spool_File_Under
+           (Base, Source, Target_Path, To_String (Partition.Generation),
+            Value, Status);
+      end if;
+   end Move_File;
+
    procedure Publish_Typed
      (Partition : in out Partition_Handle;
       Queue_ID  : String;
@@ -441,7 +558,6 @@ package body Stabbypossum_Spool_IO.V2 is
         or else not Stabbypossum_Spool_Helpers.Valid_V2_Queue_ID (Queue_ID)
         or else not Stabbypossum_Spool_Helpers.V2_Transition_Allowed
           (Stabbypossum_Spool_Helpers.V2_Tmp, Target, Reason)
-        or else not Ensure_State_Leaf (Partition, Target, Due_Us)
       then
          Outcome := Invalid_Publication;
          return;
@@ -450,6 +566,14 @@ package body Stabbypossum_Spool_IO.V2 is
       Step := Write_Temporary;
       Stabbypossum_FS.Write_Durable_New_Spool_File_Under
         (To_String (Partition.Base), Tmp_Path, Value, Status);
+      if Status = Stabbypossum_FS.IO_Failure
+        and then Folder_Missing (Partition, Tmp_Path)
+        and then Repair_Folder
+          (Partition, Stabbypossum_Spool_Helpers.V2_Tmp, Due_Us, Tmp_Path)
+      then
+         Stabbypossum_FS.Write_Durable_New_Spool_File_Under
+           (To_String (Partition.Base), Tmp_Path, Value, Status);
+      end if;
       if Status = Stabbypossum_FS.Ambiguous_Result then
          --  Never an uncertain answer: the disk says whether the control
          --  entered tmp.  There, it was published; missing, it was not.
@@ -529,13 +653,11 @@ package body Stabbypossum_Spool_IO.V2 is
       if not Partition.Valid or else not Job.Valid
         or else not Stabbypossum_Spool_Helpers.V2_Transition_Allowed
           (Job.State_Value, Target, Reason)
-        or else not Ensure_State_Leaf (Partition, Target, Due_Us)
       then
          return False;
       end if;
-      Stabbypossum_FS.Durable_Move_Spool_File_Under
-        (To_String (Partition.Base), Source_Path, Target_Path,
-         To_String (Partition.Generation), "", Status);
+      Move_File
+        (Partition, Source_Path, Target, Target_Path, Due_Us, "", Status);
       if Status = Stabbypossum_FS.Mutation_Succeeded then
          Job.State_Value := Target;
          Job.Due_Value := Due_Us;
@@ -626,6 +748,13 @@ package body Stabbypossum_Spool_IO.V2 is
           not Stabbypossum_Spool_Helpers.Valid_V2_Partition (Partition)
       then
          Status := Invalid_Partition;
+      elsif Stabbypossum_FS.Probe_Path_Under
+          (Base, Join (Join (Base, "spool"), Partition)) /=
+        Stabbypossum_FS.Probe_Missing
+      then
+         --  There: its folders were made at start-up, or when it was
+         --  born, and a step that finds one gone makes it again.
+         Attach_Partition (Base, Partition, Generation, Handle, Status);
       elsif Initialize (Base, Partition, Generation, Handle) then
          Status := Partition_Opened;
       else
@@ -902,7 +1031,7 @@ package body Stabbypossum_Spool_IO.V2 is
       if Decision /= Stabbypossum_Spool_Helpers.V2_Logical_Available then
          return;
       end if;
-      if not Create_Directory (Base, Logical_Root (Partition)) then
+      if not Ensure_Directory (Base, Logical_Root (Partition)) then
          Decision := Stabbypossum_Spool_Helpers.V2_Invalid_Logical_Identity;
          return;
       end if;
@@ -977,7 +1106,7 @@ package body Stabbypossum_Spool_IO.V2 is
                  (Base, Marker, Mutation);
             end if;
          elsif Queue_ID /= "" then
-            if not Create_Directory (Base, Logical_Root (Partition)) then
+            if not Ensure_Directory (Base, Logical_Root (Partition)) then
                return;
             end if;
             if Exists then
@@ -1168,11 +1297,12 @@ package body Stabbypossum_Spool_IO.V2 is
    --  is kept in memory to drift away from the disk -- the operating
    --  system already caches the directory.
    procedure Claim
-     (Partition : in out Partition_Handle;
-      Stage     : V2_Stage;
-      Now_Us    : V2_Timestamp;
-      Status    : out Claim_Status;
-      Job       : out Physical_Job)
+     (Partition   : in out Partition_Handle;
+      Stage       : V2_Stage;
+      Now_Us      : V2_Timestamp;
+      Status      : out Claim_Status;
+      Job         : out Physical_Job;
+      Next_Due_Us : out V2_Timestamp)
    is
       package Path_Maps is new Ada.Containers.Indefinite_Ordered_Maps
         (Key_Type => String, Element_Type => String);
@@ -1187,6 +1317,15 @@ package body Stabbypossum_Spool_IO.V2 is
         (if Minute then Minute_Bucket (Now_Us)
          elsif Month then Month_Bucket (Now_Us) else "");
       Complete : Boolean := True;
+
+      --  The earliest hour seen that has not come yet.
+      procedure Note_Due (Due : V2_Timestamp) is
+      begin
+         if Due > Now_Us and then (Next_Due_Us = 0 or else Due < Next_Due_Us)
+         then
+            Next_Due_Us := Due;
+         end if;
+      end Note_Due;
 
       procedure Add_Control
         (Path : String;
@@ -1263,6 +1402,14 @@ package body Stabbypossum_Spool_IO.V2 is
          Was_Complete : constant Boolean := Complete;
       begin
          if Kind = Stabbypossum_FS_Helpers.Entry_Directory
+           and then Minute
+           and then Name'Length = Now_Bucket'Length
+           and then Name > Now_Bucket
+         then
+            --  Not listed: what it holds is due when its minute begins.
+            Note_Due (Minute_Bucket_Start (Name));
+         end if;
+         if Kind = Stabbypossum_FS_Helpers.Entry_Directory
            and then Name'Length = Now_Bucket'Length
            and then Name <= Now_Bucket
          then
@@ -1293,14 +1440,12 @@ package body Stabbypossum_Spool_IO.V2 is
          if Stabbypossum_Spool_Helpers.V2_Transition_Allowed
              (Stage, Stabbypossum_Spool_Helpers.V2_Terminal,
               Stabbypossum_Spool_Helpers.V2_Invalid)
-           and then Ensure_State_Leaf
-             (Partition, Stabbypossum_Spool_Helpers.V2_Terminal, Now_Us)
          then
-            Stabbypossum_FS.Durable_Move_Spool_File_Under
-              (Base, Path,
+            Move_File
+              (Partition, Path, Stabbypossum_Spool_Helpers.V2_Terminal,
                Queue_Path (Partition, Stabbypossum_Spool_Helpers.V2_Terminal,
                            Queue_ID, Now_Us),
-               To_String (Partition.Generation), "", Mutation);
+               Now_Us, "", Mutation);
          end if;
          Stabbypossum_Log.Error_XULF
            (Context => "spool-v2.io", Event => "claim-decode-failed",
@@ -1323,6 +1468,7 @@ package body Stabbypossum_Spool_IO.V2 is
       Listed : Boolean;
    begin
       Job := Empty_Job;
+      Next_Due_Us := 0;
       if not Partition.Valid then
          Status := Claim_IO_Failure;
          return;
@@ -1411,6 +1557,11 @@ package body Stabbypossum_Spool_IO.V2 is
                end if;
             end if;
             if Readable
+              and then Stabbypossum_Spool_Helpers.V2_Is_Timed (Stage)
+            then
+               Note_Due (Due);
+            end if;
+            if Readable
               and then Stabbypossum_Spool_Helpers.V2_Can_Claim
                 (Stage, Stage, Due, Now_Us)
             then
@@ -1439,6 +1590,18 @@ package body Stabbypossum_Spool_IO.V2 is
             Required_Fields => "partition,stage,retry");
          Job := Empty_Job;
          Status := Claim_IO_Failure;
+   end Claim;
+
+   procedure Claim
+     (Partition : in out Partition_Handle;
+      Stage     : V2_Stage;
+      Now_Us    : V2_Timestamp;
+      Status    : out Claim_Status;
+      Job       : out Physical_Job)
+   is
+      Next_Due_Us : V2_Timestamp;
+   begin
+      Claim (Partition, Stage, Now_Us, Status, Job, Next_Due_Us);
    end Claim;
 
    function Map_Transition
@@ -1558,7 +1721,6 @@ package body Stabbypossum_Spool_IO.V2 is
         or else not Job.Valid
         or else not Stabbypossum_Spool_Helpers.V2_Transition_Allowed
           (Job.State_Value, Target, Reason)
-        or else not Ensure_State_Leaf (Partition, Target, Due_Us)
       then
          Status := Transition_Invalid;
          return;
@@ -1567,9 +1729,9 @@ package body Stabbypossum_Spool_IO.V2 is
       --  replaces the old in place, then one rename moves it.  It used to
       --  be written into the target first and removed from the source
       --  after, so for a while it was in two states at once.
-      Stabbypossum_FS.Durable_Move_Spool_File_Under
-        (Base, Source_Path, Target_Path, To_String (Partition.Generation),
-         Payload, Mutation);
+      Move_File
+        (Partition, Source_Path, Target, Target_Path, Due_Us, Payload,
+         Mutation);
       if Mutation /= Stabbypossum_FS.Mutation_Succeeded then
          Fail;
          return;
@@ -3464,9 +3626,85 @@ package body Stabbypossum_Spool_IO.V2 is
          return False;
    end Bucket_Due_Test;
 
+   --  The folders are made at start-up and not again while the server
+   --  works.  A folder removed while it runs is made again by the step
+   --  that finds it missing, and the step then succeeds: a door, tmp,
+   --  and a timed folder with its minute buckets.
+   function Repair_On_Demand_Test (Base : String) return Boolean is
+      Generation : constant String := "1788361234567806-000";
+      Name : constant String :=
+        Stabbypossum_Spool_Helpers.V2_User_Partition ("phase-two-heal");
+      Due : constant V2_Timestamp := 1_788_361_234_600_000;
+      Handle : Partition_Handle;
+      Open_Result : Open_Status;
+      Job : Physical_Job;
+      Ready : Unbounded_String;
+   begin
+      Open_Partition (Base, Name, Generation, Handle, Open_Result);
+      if Open_Result /= Partition_Opened then
+         return False;
+      end if;
+      Ready := To_Unbounded_String
+        (State_Root (Handle, Stabbypossum_Spool_Helpers.V2_Ready));
+      Ada.Directories.Delete_Tree (To_String (Ready));
+      Ada.Directories.Delete_Tree
+        (State_Root (Handle, Stabbypossum_Spool_Helpers.V2_Tmp));
+      Ada.Directories.Delete_Tree
+        (State_Root (Handle, Stabbypossum_Spool_Helpers.V2_Scheduling));
+
+      --  Opening a partition that is there makes nothing.
+      Open_Partition (Base, Name, Generation, Handle, Open_Result);
+      if Open_Result /= Partition_Opened
+        or else Stabbypossum_FS.Exists (To_String (Ready))
+      then
+         return False;
+      end if;
+
+      --  tmp is gone: the publication makes it and is written.
+      if not Publish
+          (Handle, "1788361234600000-001", Due,
+           Stabbypossum_Spool_Helpers.V2_Validation,
+           Stabbypossum_Spool_Helpers.V2_Publish_Trusted_Ready,
+           "{""heal"":""door""}", Job)
+        or else not Move
+          (Handle, Job, Stabbypossum_Spool_Helpers.V2_Validation,
+           Stabbypossum_Spool_Helpers.V2_Publish_Trusted_Ready, Due)
+        --  ready is gone: the move makes it and lands.
+        or else not Move
+          (Handle, Job, Stabbypossum_Spool_Helpers.V2_Ready,
+           Stabbypossum_Spool_Helpers.V2_Validate_Passed, Due)
+        or else not Stabbypossum_FS.Exists
+          (Queue_Path (Handle, Stabbypossum_Spool_Helpers.V2_Ready,
+                       "1788361234600000-001", Due))
+      then
+         return False;
+      end if;
+
+      --  scheduling is gone, its buckets with it: the folder, the bucket
+      --  and its shards are made, and the control waits there.
+      return Publish
+          (Handle, "1788361234600001-001", Due,
+           Stabbypossum_Spool_Helpers.V2_Validation,
+           Stabbypossum_Spool_Helpers.V2_Publish_Trusted_Scheduled,
+           "{""heal"":""timed""}", Job)
+        and then Move
+          (Handle, Job, Stabbypossum_Spool_Helpers.V2_Validation,
+           Stabbypossum_Spool_Helpers.V2_Publish_Trusted_Scheduled, Due)
+        and then Move
+          (Handle, Job, Stabbypossum_Spool_Helpers.V2_Scheduling,
+           Stabbypossum_Spool_Helpers.V2_Validate_Scheduled, Due)
+        and then Stabbypossum_FS.Exists
+          (Queue_Path (Handle, Stabbypossum_Spool_Helpers.V2_Scheduling,
+                       "1788361234600001-001", Due));
+   exception
+      when others =>
+         return False;
+   end Repair_On_Demand_Test;
+
    function Run_Phase_Two_Selftest (Base : String) return Boolean is
    begin
       return Lifecycle_Test (Base)
+        and then Repair_On_Demand_Test (Base)
         and then Fault_Matrix_Test (Base)
         and then Shared_Disk_Test (Base)
         and then Startup_Repair_Test (Base)

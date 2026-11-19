@@ -198,6 +198,34 @@ still go one at a time and in order; eight servers are served at once.
 No folder is read by two threads. See
 [spool-state-machine.md](spool-state-machine.md#eight-lanes-out).
 
+## Sleeping, waking, and the folders themselves (1.4.29)
+
+"Sleep until signalled" is literal. Every step that puts a file in a
+folder signals that folder's thread after its rename; a signal given
+while the thread is busy is kept, so a file that lands after the thread
+looked and before it waits wakes it at once. A thread with nothing to
+do waits for that signal, and looks again after a minute without one:
+the net under the steps that do not signal, the start-up sweeps. A
+timed folder's thread knows, from its last look, the earliest hour any
+payload in it falls due -- the minute bucket it is in, or the due date
+of one in the current minute -- and sleeps until then, never longer
+than the minute.
+
+The folders are made, and checked, at start-up: every partition's
+whole layout, with its shards. During work nothing makes them again. A
+step that finds the folder it writes into missing makes it then and is
+tried once more: a minute bucket used for the first time, said at
+debug, or a folder removed while the server ran, said as a warning.
+
+Before 1.4.29 every pass of every folder thread made every partition's
+layout again -- about 240 directories each, every one a probe, a
+chmod and two fsyncs -- every move made its target's sixteen shards
+again, and the timed folders were looked at every second. On NFS each
+of those is a round trip to the NAS: an idle server asked about twelve
+thousand a second of it, and the deliveries waited behind them. The
+smoke counts the metadata calls of an idle server for thirty seconds
+and fails above a ceiling.
+
 ## One thread per folder, not per partition
 
 A folder exists once per partition (`p-g`, `p-u-<uid>`,

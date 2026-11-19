@@ -91,6 +91,12 @@ package Stabbypossum_Sanitizer_Session is
       Now_Us : Stabbypossum_Spool_IO.V2.V2_Timestamp;
       Status : out Cycle_Status);
 
+   --  After an idle Promote_One or Rate_One: the earliest hour at which
+   --  something in the folder falls due, over every partition; 0 when
+   --  the folder holds nothing that waits.
+   function Next_Due
+     (State : Session) return Stabbypossum_Spool_IO.V2.V2_Timestamp;
+
 private
    subtype Text is Ada.Strings.Unbounded.Unbounded_String;
 
@@ -100,5 +106,6 @@ private
       Base       : Text;
       Generation : Text;
       Last       : Text;
+      Next_Due   : Stabbypossum_Spool_IO.V2.V2_Timestamp := 0;
    end record;
 end Stabbypossum_Sanitizer_Session;

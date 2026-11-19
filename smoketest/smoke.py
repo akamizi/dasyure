@@ -81,6 +81,52 @@ def run(cmd: list[str], **kw) -> str:
                           stderr=subprocess.STDOUT, **kw).stdout
 
 
+# What an idle server may ask of its filesystem's metadata.  On NFS each of
+# these is a round trip to the NAS: the folders were made again, chmod'ed
+# and fsync'ed on every pass of every folder thread, and the timed folders
+# were listed every second, which kept a NAS busy with nothing to do.
+IDLE_SYSCALLS = ("openat,open,creat,chmod,fchmod,fchmodat,access,faccessat,faccessat2,"
+                 "stat,lstat,newfstatat,statx,getdents64,fsync,fdatasync,"
+                 "mkdir,mkdirat,rename,renameat,renameat2,unlink,unlinkat,rmdir")
+IDLE_WINDOW_S = 30
+IDLE_SETTLE_S = 10
+# Measured on this smoke's idle server: 1.4.28 made 373,091 calls in the
+# window (34,578 chmod, 69,168 fsync), 1.4.29 between 4,098 and 12,542,
+# none a chmod.  The ceiling leaves room for the maintenance loop, the
+# final folders' sweeps and the once-a-minute look of each folder
+# thread, not for a pass that remakes the layout.
+IDLE_CEILING = 40_000
+
+
+def idle_metadata_ops(seconds: int = IDLE_WINDOW_S) -> tuple[int | None, str]:
+    """Counts the server's metadata syscalls for `seconds`: strace -c -f,
+    attached from a sidecar in the server's pid namespace.  None when the
+    image carries no strace (the minima)."""
+    probe = subprocess.run(["docker", "exec", CONTAINER, "/usr/bin/strace", "-V"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if probe.returncode != 0:
+        return None, "no strace in the image"
+    traced = subprocess.run(
+        # As root: a capability added to a container whose user is not
+        # root never becomes effective, and Yama lets a plain user trace
+        # only its own children.  It writes nothing but its report.
+        ["docker", "run", "--user", "0", "--rm", "--pid", f"container:{CONTAINER}",
+         "--cap-add", "SYS_PTRACE", "--entrypoint", "/usr/bin/timeout", XENO_IMAGE,
+         "-s", "INT", str(seconds), "/usr/bin/strace", "-c", "-f", "-p", "1",
+         "-e", f"trace={IDLE_SYSCALLS}"],
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    report = traced.stdout
+    total = None
+    for line in report.splitlines():
+        fields = line.split()
+        if fields and fields[-1] == "total":
+            # % time, seconds, usecs/call, calls, [errors,] total
+            total = int(fields[3])
+    if total is None:
+        raise AssertionError(f"strace gave no summary (exit {traced.returncode}):\n{report}")
+    return total, report
+
+
 def free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -4223,6 +4269,21 @@ def main() -> int:
         try:
             xeno.start()
             phase("stabbypossum, tls fixture and stub up")
+            # An idle server leaves its filesystem alone: its first passes
+            # done, nothing arriving, the metadata calls it makes in a
+            # window are counted and must stay under the ceiling.
+            time.sleep(IDLE_SETTLE_S)
+            idle_calls, idle_report = idle_metadata_ops()
+            (artifacts / "idle-strace.txt").write_text(idle_report)
+            if idle_calls is None:
+                phase(f"idle metadata calls not counted: {idle_report}")
+            elif idle_calls > IDLE_CEILING:
+                raise AssertionError(
+                    f"an idle server made {idle_calls} metadata calls in {IDLE_WINDOW_S} s, "
+                    f"over the ceiling of {IDLE_CEILING}:\n{idle_report}")
+            else:
+                phase(f"an idle server made {idle_calls} metadata calls in {IDLE_WINDOW_S} s "
+                      f"(ceiling {IDLE_CEILING})")
             # Minute buckets emptied long ago are taken away while the
             # server runs, not only at its next start: each one left was
             # listed again, with its sixteen shards, on every pass.

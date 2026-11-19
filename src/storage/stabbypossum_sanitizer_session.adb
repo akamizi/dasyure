@@ -31,6 +31,18 @@ package body Stabbypossum_Sanitizer_Session is
       State.Last := Null_Unbounded_String;
    end Open;
 
+   function Next_Due (State : Session) return IO.V2_Timestamp is
+     (State.Next_Due);
+
+   --  The earlier of two hours, 0 being none.
+   procedure Note_Due (Earliest : in out IO.V2_Timestamp; Due : IO.V2_Timestamp)
+   is
+   begin
+      if Due /= 0 and then (Earliest = 0 or else Due < Earliest) then
+         Earliest := Due;
+      end if;
+   end Note_Due;
+
    package Name_Sets is new Ada.Containers.Indefinite_Ordered_Sets
      (Element_Type => String);
 
@@ -272,13 +284,17 @@ package body Stabbypossum_Sanitizer_Session is
       Move  : IO.Transition_Status;
       use type IO.Transition_Status;
       Job   : IO.Physical_Job;
+      Earliest : IO.V2_Timestamp := 0;
 
       procedure Visit
         (Partition : in out IO.Partition_Handle;
-         Outcome   : out Visit_Result) is
+         Outcome   : out Visit_Result)
+      is
+         Due : IO.V2_Timestamp;
       begin
          Outcome := Visit_Idle;
-         IO.Claim (Partition, Folder, Now_Us, Claim, Job);
+         IO.Claim (Partition, Folder, Now_Us, Claim, Job, Due);
+         Note_Due (Earliest, Due);
          if Claim = IO.Control_Claimed then
             declare
                use type Stabbypossum_Spool_Helpers.V2_Spool_State;
@@ -408,8 +424,10 @@ package body Stabbypossum_Sanitizer_Session is
       procedure Pass is new Round (Visit);
    begin
       Pass (State, Status);
+      State.Next_Due := Earliest;
    exception
       when others =>
+         State.Next_Due := 0;
          Status := Sanitizer_Partition_Invalid;
    end Promote_One;
 
@@ -425,15 +443,19 @@ package body Stabbypossum_Sanitizer_Session is
       Claim : IO.Claim_Status;
       Move  : IO.Transition_Status;
       Job   : IO.Physical_Job;
+      Earliest : IO.V2_Timestamp := 0;
 
       procedure Visit
         (Partition : in out IO.Partition_Handle;
-         Outcome   : out Visit_Result) is
+         Outcome   : out Visit_Result)
+      is
+         Due : IO.V2_Timestamp;
       begin
          Outcome := Visit_Idle;
          IO.Claim
            (Partition, Stabbypossum_Spool_Helpers.V2_Rate, Now_Us,
-            Claim, Job);
+            Claim, Job, Due);
+         Note_Due (Earliest, Due);
          if Claim = IO.Control_Claimed then
             begin
                declare
@@ -619,8 +641,10 @@ package body Stabbypossum_Sanitizer_Session is
       procedure Pass is new Round (Visit);
    begin
       Pass (State, Status);
+      State.Next_Due := Earliest;
    exception
       when others =>
+         State.Next_Due := 0;
          Status := Sanitizer_Partition_Invalid;
    end Rate_One;
 

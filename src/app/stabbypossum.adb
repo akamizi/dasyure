@@ -541,16 +541,22 @@ procedure Stabbypossum is
                        & Stabbypossum_Log.Field
                          ("processed-count", Integer (Count))
                        & Stabbypossum_Log.Field
-                         ("sleep-seconds", Integer (Decision.Sleep_Seconds))
+                         ("sleep-seconds",
+                          (if Stabbypossum_Queue_Worker_Helpers.Should_Sleep
+                                (Decision)
+                           then Integer (Stabbypossum_Spool_Wakeup.Rescan)
+                           else 0))
                        & Stabbypossum_Log.Field ("retry", "false"),
                      Required_Fields =>
                        "action,basedir,cycle,processed-count,"
                        & "sleep-seconds,retry");
 
+                  --  Nothing to do: wait to be woken by the step that
+                  --  puts a file in this folder.
                   if Stabbypossum_Queue_Worker_Helpers.Should_Sleep (Decision)
                   then
                      Stabbypossum_Spool_Wakeup.Wait
-                       (Folder, Duration (Decision.Sleep_Seconds));
+                       (Folder, Stabbypossum_Spool_Wakeup.Rescan);
                   end if;
                end;
             exception
@@ -1213,11 +1219,6 @@ procedure Stabbypossum is
             State : Stabbypossum_Sanitizer_Session.Session;
             Cycle_Status : Stabbypossum_Sanitizer_Session.Cycle_Status;
             Result : Stabbypossum_Spool_Sanitizer.Sanitizer_Result;
-            --  An empty folder is looked at less and less often (0.1 s
-            --  doubling up to 30 s).  Work that lands in it wakes the thread
-            --  at once; the look is only the net under a lost wake, and each
-            --  one reads every partition's shards over NFS.
-            Idle_Sleep : Duration := 0.1;
          begin
             accept Start;
             Open_Session (Config, State);
@@ -1253,10 +1254,9 @@ procedure Stabbypossum is
                   elsif Cycle_Status =
                     Stabbypossum_Sanitizer_Session.Sanitizer_Idle
                   then
-                     Stabbypossum_Spool_Wakeup.Wait (Stabbypossum_Spool_Helpers.V2_Ingress, Idle_Sleep);
-                     Idle_Sleep := Duration'Min (30.0, Idle_Sleep * 2);
-                  else
-                     Idle_Sleep := 0.1;
+                     Stabbypossum_Spool_Wakeup.Wait
+                       (Stabbypossum_Spool_Helpers.V2_Ingress,
+                        Stabbypossum_Spool_Wakeup.Rescan);
                   end if;
 
                --  The handler is inside the cycle: a folder whose thread
@@ -1302,11 +1302,6 @@ procedure Stabbypossum is
             State : Stabbypossum_Sanitizer_Session.Session;
             Cycle_Status : Stabbypossum_Sanitizer_Session.Cycle_Status;
             Result : Stabbypossum_Spool_Validator.Validator_Result;
-            --  An empty folder is looked at less and less often (0.1 s
-            --  doubling up to 30 s).  Work that lands in it wakes the thread
-            --  at once; the look is only the net under a lost wake, and each
-            --  one reads every partition's shards over NFS.
-            Idle_Sleep : Duration := 0.1;
          begin
             accept Start;
             Open_Session (Config, State);
@@ -1342,10 +1337,9 @@ procedure Stabbypossum is
                   elsif Cycle_Status =
                     Stabbypossum_Sanitizer_Session.Sanitizer_Idle
                   then
-                     Stabbypossum_Spool_Wakeup.Wait (Stabbypossum_Spool_Helpers.V2_Validation, Idle_Sleep);
-                     Idle_Sleep := Duration'Min (30.0, Idle_Sleep * 2);
-                  else
-                     Idle_Sleep := 0.1;
+                     Stabbypossum_Spool_Wakeup.Wait
+                       (Stabbypossum_Spool_Helpers.V2_Validation,
+                        Stabbypossum_Spool_Wakeup.Rescan);
                   end if;
 
                --  The handler is inside the cycle: a folder whose thread
@@ -1423,7 +1417,6 @@ procedure Stabbypossum is
             use type Stabbypossum_Sanitizer_Session.Cycle_Status;
             State : Stabbypossum_Sanitizer_Session.Session;
             Cycle_Status : Stabbypossum_Sanitizer_Session.Cycle_Status;
-            Idle_Sleep : Duration := 0.1;
          begin
             Open_Session (Config, State);
             loop
@@ -1442,10 +1435,14 @@ procedure Stabbypossum is
                   elsif Cycle_Status =
                     Stabbypossum_Sanitizer_Session.Sanitizer_Idle
                   then
-                     Stabbypossum_Spool_Wakeup.Wait (Folder, Idle_Sleep);
-                     Idle_Sleep := Duration'Min (1.0, Idle_Sleep * 2);
-                  else
-                     Idle_Sleep := 0.1;
+                     --  Until the next hour it holds comes, or something
+                     --  lands in the folder.
+                     Stabbypossum_Spool_Wakeup.Wait
+                       (Folder,
+                        Stabbypossum_Spool_Wakeup.Until_Due
+                          (Stabbypossum_Sanitizer_Session.Next_Due (State),
+                           Stabbypossum_Durable_Spool.V2
+                             .Current_Unix_Microseconds));
                   end if;
                exception
                   when Error : others =>
@@ -1472,7 +1469,6 @@ procedure Stabbypossum is
             use type Stabbypossum_Sanitizer_Session.Cycle_Status;
             State : Stabbypossum_Sanitizer_Session.Session;
             Cycle_Status : Stabbypossum_Sanitizer_Session.Cycle_Status;
-            Idle_Sleep : Duration := 0.1;
          begin
             Open_Session (Config, State);
             loop
@@ -1489,10 +1485,8 @@ procedure Stabbypossum is
                     Stabbypossum_Sanitizer_Session.Sanitizer_Idle
                   then
                      Stabbypossum_Spool_Wakeup.Wait
-                       (Stabbypossum_Spool_Helpers.V2_Tmp, Idle_Sleep);
-                     Idle_Sleep := Duration'Min (30.0, Idle_Sleep * 2);
-                  else
-                     Idle_Sleep := 0.1;
+                       (Stabbypossum_Spool_Helpers.V2_Tmp,
+                        Stabbypossum_Spool_Wakeup.Rescan);
                   end if;
                exception
                   when Error : others =>
@@ -1530,7 +1524,6 @@ procedure Stabbypossum is
             use type Stabbypossum_Sanitizer_Session.Cycle_Status;
             State : Stabbypossum_Sanitizer_Session.Session;
             Cycle_Status : Stabbypossum_Sanitizer_Session.Cycle_Status;
-            Idle_Sleep : Duration := 0.1;
          begin
             Open_Session (Config, State);
             loop
@@ -1547,10 +1540,11 @@ procedure Stabbypossum is
                     Stabbypossum_Sanitizer_Session.Sanitizer_Idle
                   then
                      Stabbypossum_Spool_Wakeup.Wait
-                       (Stabbypossum_Spool_Helpers.V2_Rate, Idle_Sleep);
-                     Idle_Sleep := Duration'Min (1.0, Idle_Sleep * 2);
-                  else
-                     Idle_Sleep := 0.1;
+                       (Stabbypossum_Spool_Helpers.V2_Rate,
+                        Stabbypossum_Spool_Wakeup.Until_Due
+                          (Stabbypossum_Sanitizer_Session.Next_Due (State),
+                           Stabbypossum_Durable_Spool.V2
+                             .Current_Unix_Microseconds));
                   end if;
                exception
                   when Error : others =>

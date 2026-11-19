@@ -6,9 +6,9 @@ is
    pragma Pure;
    use type Stabbypossum_FS_Helpers.Path_Probe_Status;
 
-   --  An idle folder thread is woken by the step that puts work in its
-   --  folder; this is only the net under a lost wake, and every look at
-   --  an empty folder reads every partition's shards over NFS.
+   --  The maintenance loop's pause between two rounds.  A folder thread
+   --  does not use it: it waits to be woken by the step that puts work
+   --  in its folder (Stabbypossum_Spool_Wakeup.Rescan).
    Worker_Idle_Sleep_Seconds : constant Natural := 30;
    --  Ceiling for the configured retry count.  The delay between two
    --  attempts is the Fibonacci number of the attempt times

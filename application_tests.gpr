@@ -20,6 +20,7 @@ project Application_Tests extends "stabbypossum.gpr" is
       "stabbypossum_spool_v2_remote_defer_selftest.adb",
       "stabbypossum_spool_v2_lanes_selftest.adb",
       "stabbypossum_spool_v2_heal_selftest.adb",
+      "stabbypossum_spool_v2_wakeup_selftest.adb",
       "stabbypossum_email_delivery_selftest.adb",
       "stabbypossum_native_config_selftest.adb",
       "stabbypossum_rsa_verification_selftest.adb",

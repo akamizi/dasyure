@@ -103,6 +103,17 @@ package Stabbypossum_Spool_IO.V2 is
       Status    : out Claim_Status;
       Job       : out Physical_Job);
 
+   --  The same, and for a timed folder the earliest hour, after Now_Us,
+   --  at which a control it holds falls due: 0 when it holds none.  Its
+   --  thread sleeps until then, or until something lands in the folder.
+   procedure Claim
+     (Partition   : in out Partition_Handle;
+      Stage       : V2_Stage;
+      Now_Us      : V2_Timestamp;
+      Status      : out Claim_Status;
+      Job         : out Physical_Job;
+      Next_Due_Us : out V2_Timestamp);
+
    --  Give a claimed control back to the scheduler without moving it.
    --  The claim is memory only and the file was never touched, so the
    --  control simply becomes claimable again and the stage runs it
