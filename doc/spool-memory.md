@@ -201,3 +201,18 @@ small; what is fast goes into memory.  Slow: tarpit, rate, terminal, and
 by the same rule the timed waits, deferred-0..7 (retries minutes to hours
 away) and scheduling (posts due later).  Fast: tmp, ingress, validation,
 ready, local, egress-0..7.
+
+## Roadmap, reset by the owner (2026-11-20)
+
+The blocks of 2026-11-19 had one cause: the hourly purge ran as a job of
+ready and held every delivery for 23 minutes; it now runs in a
+maintenance task of its own (1.4.31+tanto).  With that gone, the plan is:
+
+1. Watch the next purges: they must block nothing.
+2. Move into memory the fast states still on the disk -- egress-0..7 and
+   tmp -- and nothing slow (tarpit, rate, terminal, deferred-0..7 and
+   scheduling stay folders).  Test well (SIGKILL under load with full
+   queues included), publish.
+
+The strike limit and the Redis-like fsync are dropped from the plan; the
+journal keeps waiting for its lines as it does now.
