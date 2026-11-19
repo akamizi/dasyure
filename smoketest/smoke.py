@@ -4410,7 +4410,9 @@ def stall_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
                     failures.append(f"stall {name}: nothing moved through {state} during the hang")
                 elif p99(values) >= 2.0:
                     failures.append(f"stall {name}: {state} p99 {p99(values):.2f}s while another state hung")
-            if name in ("list", "storage"):
+            # Deliveries leave through ready: measured unless ready is the
+            # state the hang stands in front of.
+            if name in ("list", "storage") and "ready" not in hung_states[name]:
                 free = [o for o in owners if name != "list" or lanes[o] != hung_lane]
                 values = lane_latencies(free, begin + 1, end - 3)
                 report.append(f"free lanes n={len(values)} p99={p99(values):.2f}s")

@@ -2,6 +2,7 @@ with Ada.Containers.Ordered_Sets;
 with Ada.Containers.Vectors;
 with Ada.Directories;
 with Ada.Exceptions;
+with Ada.Real_Time;
 with Ada.Streams.Stream_IO;
 with Ada.Strings.Unbounded;
 with Interfaces.C;
@@ -18,6 +19,8 @@ package body Stabbypossum_Spool_Journal is
    use Ada.Strings.Unbounded;
    package C renames Interfaces.C;
    package G renames Stabbypossum_Spool_Gauges;
+   use type Ada.Real_Time.Time;
+   use type Ada.Real_Time.Time_Span;
    use type C.int;
    use type C.long;
 
@@ -471,6 +474,8 @@ package body Stabbypossum_Spool_Journal is
       FD       : C.int := -1;
       Batch    : Pending_Vectors.Vector;
       Last_Written : Seq := 0;
+      Opened_At : Ada.Real_Time.Time := Ada.Real_Time.Clock;
+      Got : Boolean;
 
       function Slot (Number : Positive) return Natural is
         (Number mod Max_Segments);
@@ -568,9 +573,17 @@ package body Stabbypossum_Spool_Journal is
          end loop;
       end Write_Batch;
 
+      --  A segment is closed when it is full, or when it has held lines
+      --  for Rotate_After: so what an ended message wrote leaves the disk
+      --  within seconds of the last record in its segment going, and a
+      --  purge is not kept waiting by a segment that is never full.
       procedure Rotate is
       begin
-         if Size < Segment_Limit_Bytes then
+         if Size = 0
+           or else (Size < Segment_Limit_Bytes
+                    and then Ada.Real_Time.Clock - Opened_At
+                      < Ada.Real_Time.To_Time_Span (Rotate_After))
+         then
             return;
          end if;
          if Current - Oldest + 1 >= Max_Segments then
@@ -592,6 +605,7 @@ package body Stabbypossum_Spool_Journal is
          end if;
          FD := -1;
          Current := Current + 1;
+         Opened_At := Ada.Real_Time.Clock;
          First_Of (Slot (Current)) := Last_Written + 1;
          Held (Slot (Current)) := 0;
          if not Open_Current then
@@ -640,12 +654,22 @@ package body Stabbypossum_Spool_Journal is
          begin
             G.Doing (G.G_Journal, G.Op_Waiting_For_Work);
             G.Set_Backlog (G.G_Journal, 0);
-            Hand_Off.Take (Batch);
-            G.Set_Backlog (G.G_Journal, Natural (Batch.Length));
-            Write_Batch;
-            Hand_Off.Mark_Durable (Last_Written);
-            G.Advance (G.G_Journal);
-            Batch.Clear;
+            --  Lines to write, or, after Rotate_After without any, a look
+            --  at whether the segment that has lines is due to close.
+            select
+               Hand_Off.Take (Batch);
+               Got := True;
+            or
+               delay Rotate_After;
+               Got := False;
+            end select;
+            if Got then
+               G.Set_Backlog (G.G_Journal, Natural (Batch.Length));
+               Write_Batch;
+               Hand_Off.Mark_Durable (Last_Written);
+               G.Advance (G.G_Journal);
+               Batch.Clear;
+            end if;
             Rotate;
             Remove_Spent;
          exception

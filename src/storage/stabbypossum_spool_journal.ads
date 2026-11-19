@@ -29,9 +29,13 @@ package Stabbypossum_Spool_Journal is
    --  A segment is closed and a new one begun past this size.
    Segment_Limit_Bytes : constant := 16 * 1024 * 1024;
 
+   --  A segment with lines is closed after this long, so the lines of
+   --  ended messages leave the disk soon after (a purge relies on it).
+   Rotate_After : constant Duration := 5.0;
+
    --  Segments kept at most; past it the last one keeps growing and the
    --  writer says so.
-   Max_Segments : constant := 1024;
+   Max_Segments : constant := 20_000;
 
    function Directory (Base : String) return String;
    function Staging_Directory (Base : String) return String;

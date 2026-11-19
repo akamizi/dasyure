@@ -166,12 +166,15 @@ procedure Stabbypossum_Spool_Memory_Selftest is
    function Line
      (Kind, Queue_ID, From, To, Reason : String;
       Payload : String := ""; Source : String := "";
-      Target : String := ""; Staging : String := "") return String
+      Target : String := ""; Staging : String := "";
+      Numbered : Boolean := True) return String
    is
       V : Value := Create_Object;
    begin
-      Next_Seq := Next_Seq + 1;
-      Set_Field (V, "s", Create (Interfaces.Integer_64 (Next_Seq)));
+      if Numbered then
+         Next_Seq := Next_Seq + 1;
+         Set_Field (V, "s", Create (Interfaces.Integer_64 (Next_Seq)));
+      end if;
       Set_Field (V, "k", Kind);
       Set_Field (V, "m", Queue_ID);
       Set_Field (V, "pt", "p-g");
@@ -348,7 +351,7 @@ begin
       Accepted, Durable_Now : Boolean;
    begin
       J.Submit (Line ("done", "1788361234567801-000", "ready", "egress-1",
-                      "V2_DISPATCH_REMOTE"),
+                      "V2_DISPATCH_REMOTE", Numbered => False),
                 0, False, 1.0, Ticket, Accepted);
       J.Await (Ticket, 1.0, Durable_Now);
       Check (Accepted and then Durable_Now, "C: a line handed is durable within a second");
