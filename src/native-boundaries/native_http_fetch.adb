@@ -1,12 +1,15 @@
 with Ada.Strings.Fixed;
 with Ada.Unchecked_Deallocation;
-with GNAT.Sockets;
 with Stabbypossum_URL_Helpers;
 with Stabbypossum_HTTP_Out_Helpers;
 with HTTP_Limits;
+with Stabbypossum_Name_Resolver;
 package body Native_HTTP_Fetch is
-   function Fetch
-     (URL : String; Verb : Native_HTTP_Client.Method;
+   --  With Pinned, Peer is the address, resolved by the caller; without,
+   --  the name is resolved here.
+   function Run
+     (URL : String; Pinned : Boolean; Peer_Given : GNAT.Sockets.Inet_Addr_Type;
+      Verb : Native_HTTP_Client.Method;
       Headers : Stabbypossum_HTTP_Fields.List; Body_Data, Content_Type : String;
       Timeout_MS, Capacity : Natural; Allow_Test_Loopback : Boolean := False;
       Sink : access Native_HTTP_Client.Stream'Class := null)
@@ -42,23 +45,25 @@ package body Native_HTTP_Fetch is
          then return Answer; end if;
          Answer.Status := Transport_Error;
          declare
-            Addresses : constant Address_Info_Array := Get_Address_Info
-              (Host, Ada.Strings.Fixed.Trim (Positive'Image (Port), Ada.Strings.Both),
-               Family => Family_Unspec, Mode => Socket_Stream);
+            Addresses : constant Stabbypossum_Name_Resolver.Answer :=
+              (if Pinned
+               then (Count => 1, Addresses => [1 => Peer_Given, others => <>],
+                     Timed_Out => False)
+               else Stabbypossum_Name_Resolver.Lookup (Host));
             Selected : Natural := 0;
          begin
             -- Prefer IPv4 like the former host lookup, using IPv6 for AAAA-only
             -- hosts. Never repeat a possibly transmitted POST on another peer.
-            for I in Addresses'Range loop
-               if Addresses (I).Addr.Family = Family_Inet then Selected := I; exit; end if;
-               if Selected = 0 and then Addresses (I).Addr.Family = Family_Inet6 then
+            for I in 1 .. Addresses.Count loop
+               if Addresses.Addresses (I).Family = Family_Inet then Selected := I; exit; end if;
+               if Selected = 0 and then Addresses.Addresses (I).Family = Family_Inet6 then
                   Selected := I;
                end if;
             end loop;
             if Selected = 0 then return Answer; end if;
             Buffer := new String (1 .. Capacity);
             declare
-               Peer : constant Inet_Addr_Type := Addresses (Selected).Addr.Addr;
+               Peer : constant Inet_Addr_Type := Addresses.Addresses (Selected);
             begin
                if Peer.Family = Family_Inet then
                   Request (Host, Target,
@@ -93,5 +98,28 @@ package body Native_HTTP_Fetch is
       when others =>
          Free (Buffer);
          return (Status => Native_HTTP_Client.Transport_Error, others => <>);
+   end Run;
+
+   function Fetch
+     (URL : String; Verb : Native_HTTP_Client.Method;
+      Headers : Stabbypossum_HTTP_Fields.List; Body_Data, Content_Type : String;
+      Timeout_MS, Capacity : Natural; Allow_Test_Loopback : Boolean := False;
+      Sink : access Native_HTTP_Client.Stream'Class := null)
+      return Outcome
+   is
+      Unused : GNAT.Sockets.Inet_Addr_Type;
+   begin
+      return Run (URL, False, Unused, Verb, Headers, Body_Data, Content_Type,
+                  Timeout_MS, Capacity, Allow_Test_Loopback, Sink);
    end Fetch;
+
+   function Fetch_Resolved
+     (URL : String; Peer : GNAT.Sockets.Inet_Addr_Type;
+      Verb : Native_HTTP_Client.Method;
+      Headers : Stabbypossum_HTTP_Fields.List; Body_Data, Content_Type : String;
+      Timeout_MS, Capacity : Natural; Allow_Test_Loopback : Boolean := False;
+      Sink : access Native_HTTP_Client.Stream'Class := null)
+      return Outcome is
+     (Run (URL, True, Peer, Verb, Headers, Body_Data, Content_Type,
+           Timeout_MS, Capacity, Allow_Test_Loopback, Sink));
 end Native_HTTP_Fetch;

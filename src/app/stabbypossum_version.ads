@@ -6,8 +6,8 @@ package Stabbypossum_Version is
 
    --  Semantic versioning: the codename rides as build metadata, which
    --  whoever compares versions ignores.
-   Version               : constant String := "1.4.27";
-   Codename              : constant String := "jambiya";
+   Version               : constant String := "1.4.28";
+   Codename              : constant String := "barong";
    Full_Version          : constant String := Version & "+" & Codename;
    Product_Token         : constant String := Product_Name & "/" & Full_Version;
 

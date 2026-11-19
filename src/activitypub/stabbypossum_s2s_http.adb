@@ -8,6 +8,7 @@ with Stabbypossum_HTTP_Fields;
 with Stabbypossum_Base64;
 
 with Ada.Calendar;
+with Ada.Real_Time;
 with Ada.Calendar.Formatting;
 with Ada.Environment_Variables;
 
@@ -31,6 +32,8 @@ with Stabbypossum_HTTP_Out_Helpers;
 with Stabbypossum_HTTP_Signature_Helpers;
 with Stabbypossum_IP_Safety_Helpers;
 with Stabbypossum_Log;
+with Stabbypossum_Name_Resolver;
+with Stabbypossum_Outbound_Timing;
 with Stabbypossum_Peer_Capabilities;
 with Stabbypossum_Protocol_Health;
 with Stabbypossum_Remote_Failure;
@@ -538,46 +541,70 @@ package body Stabbypossum_S2S_HTTP is
    --  depended on reaching it was given up for lost.
    type Host_Verdict is (Host_Public, Host_Not_Public, Host_Unresolved);
 
-   function Outbound_Host_Verdict (Host : String) return Host_Verdict is
+   --  One lookup, with the resolver's deadline, its time added to the
+   --  task's.  The verdict is on the IPv4 addresses, as when it came from
+   --  gethostbyname(3): every one must be public, and Peer is the first,
+   --  the address a request goes to.  A name with no IPv4 address, or
+   --  none within the deadline (Timed_Out), is unresolved.
+   procedure Resolve_Outbound_Host
+     (Host      : String;
+      Verdict   : out Host_Verdict;
+      Peer      : out GNAT.Sockets.Inet_Addr_Type;
+      Timed_Out : out Boolean)
+   is
       use GNAT.Sockets;
-      Bare_Host      : constant String :=
-        Stabbypossum_URL_Helpers.Strip_Port (Host);
+      use type Ada.Real_Time.Time;
       Allow_Loopback : constant Boolean := Loopback_Outbound_Allowed;
+      Started : constant Ada.Real_Time.Time := Ada.Real_Time.Clock;
+      Found   : constant Stabbypossum_Name_Resolver.Answer :=
+        Stabbypossum_Name_Resolver.Lookup
+          (Stabbypossum_URL_Helpers.Strip_Port (Host));
+      Have_IPv4 : Boolean := False;
+   begin
+      Stabbypossum_Outbound_Timing.Add_Resolve
+        (Ada.Real_Time.To_Duration (Ada.Real_Time.Clock - Started));
+      Timed_Out := Found.Timed_Out;
+      Verdict := Host_Public;
+      for N in 1 .. Found.Count loop
+         if Found.Addresses (N).Family = Family_Inet then
+            if not Have_IPv4 then
+               Peer := Found.Addresses (N);
+               Have_IPv4 := True;
+            end if;
+            if not Address_Is_Public (Found.Addresses (N), Allow_Loopback) then
+               Verdict := Host_Not_Public;
+            end if;
+         end if;
+      end loop;
+      if not Have_IPv4 then
+         Verdict := Host_Unresolved;
+      end if;
+   end Resolve_Outbound_Host;
+
+   function Outbound_Host_Verdict (Host : String) return Host_Verdict is
+      Bare_Host : constant String :=
+        Stabbypossum_URL_Helpers.Strip_Port (Host);
+      Verdict   : Host_Verdict;
+      Peer      : GNAT.Sockets.Inet_Addr_Type;
+      Timed_Out : Boolean;
    begin
       if Public_Verdict_Cache.Known (Bare_Host) then
          return Host_Public;
       end if;
-      declare
-         Info : constant Host_Entry_Type := Get_Host_By_Name (Bare_Host);
-      begin
-         if Addresses_Length (Info) = 0 then
-            return Host_Unresolved;
-         end if;
-
-         for N in 1 .. Addresses_Length (Info) loop
-            if not Address_Is_Public (Addresses (Info, N), Allow_Loopback)
-            then
-               return Host_Not_Public;
-            end if;
-         end loop;
-
+      Resolve_Outbound_Host (Bare_Host, Verdict, Peer, Timed_Out);
+      if Verdict = Host_Public then
          Public_Verdict_Cache.Remember (Bare_Host);
-         return Host_Public;
-      end;
-   exception
-      when GNAT.Sockets.Host_Error =>
-         return Host_Unresolved;
+      end if;
+      return Verdict;
    end Outbound_Host_Verdict;
 
-   -- Cheap, fail-fast pre-check only: it resolves Host itself (via
-   -- gethostbyname(3), see Outbound_Host_Verdict) purely to reject
-   -- obviously-bad targets early and to produce a clear XULF rejection
-   -- log. It is NOT the authority that a request is safe to send -- see
-   -- Guarded_HTTP_Fetch, which re-validates the address that is actually
-   -- connected (via getpeername(2) on the live socket, through a different
-   -- resolver call: getaddrinfo(3)) before any request bytes leave the
-   -- process. A hostname that passes this pre-check but whose connect-time
-   -- resolution differs (DNS rebinding) is still caught there.
+   -- A request resolves its host once (Check_Outbound_URL with Pin, from
+   -- Guarded_Raw_Fetch), with the resolver's deadline.  The address it
+   -- checked is the one pinned in libcurl (CURLOPT_RESOLVE), which never
+   -- resolves on its own, and Native_HTTP_Client checks that address
+   -- again before it connects: with no second lookup, a name that changes
+   -- its answer (DNS rebinding) cannot send the request elsewhere.  The
+   -- other callers of Outbound_URL_Allowed only check, before work.
    --  The traffic the register of dead instances counts and holds back:
    --  deliveries, actor and object fetches, webfinger.  Feeds, webhooks,
    --  previews and emoji are not ActivityPub peers.
@@ -619,25 +646,39 @@ package body Stabbypossum_S2S_HTTP is
       return True;
    end Dead_Host_Held_Back;
 
-   function Outbound_URL_Allowed
+   --  With Pin, the name is resolved here whatever the cache says, and
+   --  Peer is the checked address the request is to go to: one lookup
+   --  per request.  Without, a public verdict of the last minute does.
+   procedure Check_Outbound_URL
      (URL       : String;
-      Operation : String) return Boolean
+      Operation : String;
+      Pin       : Boolean;
+      Allowed   : out Boolean;
+      Peer      : out GNAT.Sockets.Inet_Addr_Type)
    is
       Held_Back : constant Boolean := Dead_Host_Held_Back (URL, Operation);
       Host : constant String :=
         (if Held_Back then ""
          else Stabbypossum_URL_Helpers.Hostname_From_URL (URL));
-      Verdict : constant Host_Verdict :=
-        (if not Held_Back
-           and then Stabbypossum_HTTP_Out_Helpers.Is_Safe_Remote_URL (URL)
-           and then Host /= ""
-         then Outbound_Host_Verdict (Host)
-         else Host_Not_Public);
+      Verdict   : Host_Verdict := Host_Not_Public;
+      Timed_Out : Boolean := False;
    begin
+      Allowed := False;
+      if not Held_Back
+        and then Stabbypossum_HTTP_Out_Helpers.Is_Safe_Remote_URL (URL)
+        and then Host /= ""
+      then
+         if Pin then
+            Resolve_Outbound_Host (Host, Verdict, Peer, Timed_Out);
+         else
+            Verdict := Outbound_Host_Verdict (Host);
+         end if;
+      end if;
       if Held_Back then
-         return False;
+         return;
       elsif Verdict = Host_Public then
-         return True;
+         Allowed := True;
+         return;
       elsif Verdict = Host_Unresolved then
          --  The remote is unreachable for now, not refused: whatever
          --  needed it is tried again.
@@ -655,9 +696,11 @@ package body Stabbypossum_S2S_HTTP is
               Stabbypossum_Log.Field ("operation", Operation)
               & Stabbypossum_Log.Field ("url", URL)
               & Stabbypossum_Log.Field ("host", Host)
+              & Stabbypossum_Log.Field
+                ("lookup", (if Timed_Out then "timed-out" else "no-address"))
               & Stabbypossum_Log.Field ("retry", "true"),
-            Required_Fields => "operation,url,host,retry");
-         return False;
+            Required_Fields => "operation,url,host,lookup,retry");
+         return;
       end if;
 
       Stabbypossum_Log.Error_XULF
@@ -674,7 +717,17 @@ package body Stabbypossum_S2S_HTTP is
            Stabbypossum_Log.Field ("operation", Operation)
            & Stabbypossum_Log.Field ("url", URL)
            & Stabbypossum_Log.Field ("retry", "false"));
-      return False;
+   end Check_Outbound_URL;
+
+   function Outbound_URL_Allowed
+     (URL       : String;
+      Operation : String) return Boolean
+   is
+      Allowed : Boolean;
+      Unused  : GNAT.Sockets.Inet_Addr_Type;
+   begin
+      Check_Outbound_URL (URL, Operation, False, Allowed, Unused);
+      return Allowed;
    end Outbound_URL_Allowed;
    -- The native boundary pins a validated numeric destination in libcurl,
    -- preserving the original Host/SNI and forbidding hidden redirects/proxies.
@@ -723,8 +776,11 @@ package body Stabbypossum_S2S_HTTP is
         (if Seconds <= 0.0 or else Seconds >= Duration (Natural'Last / 1_000)
          then 0 else Natural (Seconds * 1_000));
       Counted : constant Boolean := Is_ActivityPub_Operation (Operation);
+      Allowed : Boolean;
+      Peer    : GNAT.Sockets.Inet_Addr_Type;
    begin
-      if not Outbound_URL_Allowed (URL, Operation) then return (others => <>); end if;
+      Check_Outbound_URL (URL, Operation, True, Allowed, Peer);
+      if not Allowed then return (others => <>); end if;
       if Recent_Timeouts.Holding (Stabbypossum_URL_Helpers.Hostname_From_URL (URL)) then
          Stabbypossum_Remote_Failure.Note
            ("timeout", Stabbypossum_URL_Helpers.Hostname_From_URL (URL));
@@ -742,13 +798,18 @@ package body Stabbypossum_S2S_HTTP is
                  Actual_Length => Method'Length + 8, others => <>);
       end if;
       declare
-         Raw : constant Native_HTTP_Fetch.Outcome := Native_HTTP_Fetch.Fetch
-           (URL, (if Method = "POST" then Native_HTTP_Client.Post
-                  elsif Method = "HEAD" then Native_HTTP_Client.Head
-                  else Native_HTTP_Client.Get),
+         use type Ada.Real_Time.Time;
+         Started : constant Ada.Real_Time.Time := Ada.Real_Time.Clock;
+         Raw : constant Native_HTTP_Fetch.Outcome := Native_HTTP_Fetch.Fetch_Resolved
+           (URL, Peer,
+            (if Method = "POST" then Native_HTTP_Client.Post
+             elsif Method = "HEAD" then Native_HTTP_Client.Head
+             else Native_HTTP_Client.Get),
             Headers, Payload, Content_Type, Milliseconds, Cap,
             Allow_Test_Loopback => Loopback_Outbound_Allowed);
       begin
+         Stabbypossum_Outbound_Timing.Add_HTTP
+           (Ada.Real_Time.To_Duration (Ada.Real_Time.Clock - Started));
          if Raw.Status = Native_HTTP_Client.Forbidden_Address then
             Stabbypossum_Log.Error_XULF
               (Context => "s2s.http", Event => "url-rejected",
@@ -983,10 +1044,8 @@ package body Stabbypossum_S2S_HTTP is
          else Stabbypossum_HTTP_Out_Helpers.Generic_JSON_Response);
       Outcome : Guarded_Fetch_Outcome;
    begin
-      if not Outbound_URL_Allowed (URL, "signed-" & Method) then
-         return Empty_HTTP_Result;
-      end if;
-
+      --  The guarded fetch checks the URL, with the one lookup the
+      --  request makes; a check here as well resolved the name twice.
       declare
          Headers : Stabbypossum_JSON.Value :=
            (if RFC9421

@@ -3957,6 +3957,20 @@ def eight_lanes(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
                 "four servers in four lanes were not delivered to at the same time: "
                 f"last start {max(starts) - min(starts):.2f}s after the first, first answer after "
                 f"{min(ends) - min(starts):.2f}s")
+        # The delivery line says where the time went: the name, from the
+        # hosts file, at once; the exchange, the server's two seconds.
+        delivered = [json.loads(line) for line in xeno.log().splitlines()
+                     if '"delivered"' in line
+                     and any(f"/inbox/{owner}" in line for owner in owners)]
+        if len(delivered) < len(owners) * len(markers):
+            raise AssertionError(f"too few delivered lines for the lane servers: {len(delivered)}")
+        for line in delivered:
+            if not all(isinstance(line.get(field), int)
+                       for field in ("resolve-ms", "http-ms", "http-requests", "deliver-ms")):
+                raise AssertionError(f"a delivered line without its timings: {line}")
+            if line["resolve-ms"] >= 1000 or line["http-ms"] < 1500 or line["http-requests"] < 1 \
+                    or line["deliver-ms"] < line["http-ms"]:
+                raise AssertionError(f"delivery timings out of place: {line}")
     finally:
         for owner in owners:
             stub.inbox_delay.pop(owner, None)

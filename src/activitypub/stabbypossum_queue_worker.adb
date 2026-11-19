@@ -1,3 +1,4 @@
+with Ada.Real_Time;
 with Stabbypossum_Actor;
 with Stabbypossum_Legacy_Fields;
 with Stabbypossum_Account_Lists;
@@ -7,6 +8,7 @@ with Stabbypossum_Followers_Sync;
 with Stabbypossum_Groups.Federation;
 with Stabbypossum_HTTP_Out_Helpers;
 with Stabbypossum_JSON;
+with Stabbypossum_Outbound_Timing;
 with Stabbypossum_Protocol_Health;
 with Stabbypossum_Spool_Retention;
 separate (Stabbypossum_Queue)
@@ -1799,6 +1801,7 @@ separate (Stabbypossum_Queue)
             Delivery_Result :
               Stabbypossum_Queue_Worker_Helpers.Output_Delivery_Result;
             Delivery : Stabbypossum_S2S_HTTP.HTTP_Result;
+            Deliver_Spent : Duration := 0.0;
             Out_User : Stabbypossum_Storage.User;
             Effective_Retry_Max : constant Natural :=
               Stabbypossum_Queue_Worker_Helpers.Effective_Output_Retry_Max
@@ -1895,8 +1898,11 @@ separate (Stabbypossum_Queue)
             end if;
 
             declare
+               use type Ada.Real_Time.Time;
                Delivery_Message : constant Stabbypossum_JSON.Value := Message;
+               Started : constant Ada.Real_Time.Time := Ada.Real_Time.Clock;
             begin
+               Stabbypossum_Outbound_Timing.Reset;
                Delivery := Stabbypossum_S2S_HTTP.Deliver
                  (Config,
                   Out_User,
@@ -1905,6 +1911,8 @@ separate (Stabbypossum_Queue)
                   Timeout,
                   Sync => Stabbypossum_Followers_Sync.Header_For
                     (Config, Out_User, Delivery_Message, Inbox));
+               Deliver_Spent :=
+                 Ada.Real_Time.To_Duration (Ada.Real_Time.Clock - Started);
             end;
             Status := Delivery.Status;
             Delivery_Result :=
@@ -1959,6 +1967,21 @@ separate (Stabbypossum_Queue)
                  & Stabbypossum_Log.Field
                    ("max-retry-count", Effective_Retry_Max)
                  & Stabbypossum_Log.Field ("timeout-seconds", Integer (Timeout))
+                 --  Where the time went: resolving names, the HTTP
+                 --  exchanges (more than one when the peer's signature
+                 --  support was looked up or a signature was retried),
+                 --  and the whole of it.
+                 & Stabbypossum_Log.Field
+                   ("resolve-ms", Stabbypossum_Outbound_Timing.Resolve_MS)
+                 & Stabbypossum_Log.Field
+                   ("http-ms", Stabbypossum_Outbound_Timing.HTTP_MS)
+                 & Stabbypossum_Log.Field
+                   ("http-requests", Stabbypossum_Outbound_Timing.HTTP_Requests)
+                 & Stabbypossum_Log.Field
+                   ("deliver-ms",
+                    (if Deliver_Spent >= Duration (Natural'Last / 1_000)
+                     then Natural'Last
+                     else Natural (Deliver_Spent * 1_000)))
                  & Stabbypossum_Log.Field
                    ("content-type", To_String (Delivery.Content_Type))
                  & Stabbypossum_Log.Field
@@ -1985,7 +2008,8 @@ separate (Stabbypossum_Queue)
                Delivery_Required : constant String :=
                  "action,uid,actor,keyid,activity-type,activity-id,object-id,"
                  & "object-type,inbox,status,previous-status,retry-count,"
-                 & "max-retry-count,timeout-seconds,content-type,"
+                 & "max-retry-count,timeout-seconds,resolve-ms,http-ms,"
+                 & "http-requests,deliver-ms,content-type,"
                  & "response-bytes,retry";
             begin
                if Delivery_Result in
