@@ -1032,8 +1032,8 @@ package body Stabbypossum_Spool_IO.V2 is
             --  Not in any folder: in a memory state, where no file shows
             --  it.  The marker is the identity's, and taken, until the
             --  message ends: the end removes it, once the end is on the
-            --  disk, and the start-up removes one whose message the
-            --  journal and the folders no longer hold.
+            --  disk; one a stop left behind keeps refusing a duplicate
+            --  of a message that ended.
             return Stabbypossum_Spool_Helpers.V2_Logical_Live;
          end if;
          Stabbypossum_FS.Read_Exact_File_Under
@@ -2208,127 +2208,12 @@ package body Stabbypossum_Spool_IO.V2 is
          return;
       end if;
 
-      --  Logical identities: a marker naming a message that is neither in
-      --  memory (the journal just read) nor in a folder belongs to one
-      --  that ended before its marker went -- the stop came between the
-      --  end and the removal -- and goes now.  A marker of a live message
-      --  stays: it was written at publication, before the message could
-      --  enter memory, and only an end removes it.
-      declare
-         Root : constant String := Join (Base, "spool");
-         Removed : Natural := 0;
-
-         procedure One_Partition
-           (Path : String;
-            Name : String;
-            Kind : Stabbypossum_FS.Filesystem_Entry_Kind)
-         is
-            Handle : Partition_Handle;
-            Opened : Open_Status;
-
-            procedure One_Marker
-              (Marker_Path_Of : String;
-               Marker_Name    : String;
-               Marker_Kind    : Stabbypossum_FS.Filesystem_Entry_Kind)
-            is
-               Exists : Boolean;
-               Found : Boolean;
-               State : V2_State;
-               Where : Unbounded_String;
-               Mutation : Stabbypossum_FS.Mutation_Status;
-            begin
-               if Marker_Kind /= Stabbypossum_FS_Helpers.Entry_Ordinary_File
-                 or else not Stabbypossum_Spool_Helpers.Valid_V2_Logical_ID
-                   (Marker_Name)
-               then
-                  return;
-               end if;
-               declare
-                  Content : constant String :=
-                    Read_Marker (Handle, Marker_Name, Exists);
-               begin
-                  if not Exists
-                    or else not Stabbypossum_Spool_Helpers.Valid_V2_Queue_ID
-                      (Content)
-                  then
-                     return;
-                  end if;
-                  if Book.Contains (Content)
-                    and then Book.Element (Content).Slot.Where in
-                      Memory_Rule.In_Memory | Memory_Rule.Leaving
-                  then
-                     return;
-                  end if;
-                  Locate_Control (Handle, Content, Found, State, Where);
-                  if Found then
-                     return;
-                  end if;
-                  Stabbypossum_FS.Durable_Unlink_Spool_File_Under
-                    (Base, Marker_Path_Of, Mutation);
-                  if Mutation = Stabbypossum_FS.Mutation_Succeeded then
-                     Removed := Removed + 1;
-                  elsif Mutation /= Stabbypossum_FS.Source_Missing then
-                     --  A stale marker refuses a duplicate it should take:
-                     --  safe, and tried again at the next start.
-                     Stabbypossum_Log.Error_XULF
-                       (Context => "spool.memory", Event => "marker-not-removed",
-                        Reason => Stabbypossum_FS.Mutation_Status'Image (Mutation),
-                        File => "src/storage/stabbypossum_spool_io-v2.adb",
-                        Line => 13,
-                        Site => "xulf-4c7e1a92-8d35-4f60-b2e9-5a1d3c8f7b06",
-                        Extra => Stabbypossum_Log.Field ("path", Marker_Path_Of)
-                          & Stabbypossum_Log.Field ("retry", "next-start"),
-                        Required_Fields => "path,retry");
-                  end if;
-               end;
-            end One_Marker;
-         begin
-            if Kind /= Stabbypossum_FS_Helpers.Entry_Directory
-              or else not Stabbypossum_Spool_Helpers.Valid_V2_Partition (Name)
-            then
-               return;
-            end if;
-            Attach_Partition (Base, Name, Generation, Handle, Opened);
-            if Opened = Partition_Opened
-              and then Ada.Directories.Exists (Logical_Root (Handle))
-              and then not Stabbypossum_FS.Scan_Immediate_Entries_Under
-                (Logical_Root (Handle), One_Marker'Access)
-            then
-               Stabbypossum_Log.Error_XULF
-                 (Context => "spool.memory", Event => "markers-not-listed",
-                  Reason => "logical-folder-unreadable",
-                  File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 14,
-                  Site => "xulf-9b2d6e41-0c73-4a58-8f1e-3d7a5c9b2e60",
-                  Extra => Stabbypossum_Log.Field ("partition", Name)
-                    & Stabbypossum_Log.Field ("retry", "next-start"),
-                  Required_Fields => "partition,retry");
-            end if;
-            pragma Unreferenced (Path);
-         end One_Partition;
-      begin
-         if Ada.Directories.Exists (Root)
-           and then not Stabbypossum_FS.Scan_Immediate_Entries_Under
-             (Root, One_Partition'Access)
-         then
-            Stabbypossum_Log.Error_XULF
-              (Context => "spool.memory", Event => "markers-not-listed",
-               Reason => "spool-root-unreadable",
-               File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 15,
-               Site => "xulf-2a8f5c13-6e94-4d07-b3a1-7c0e9d4f2b85",
-               Extra => Stabbypossum_Log.Field ("retry", "next-start"),
-               Required_Fields => "retry");
-         end if;
-         if Removed > 0 then
-            Stabbypossum_Log.Info_XULF
-              (Context => "spool.memory", Event => "settled",
-               Reason => "stale-logical-markers-removed",
-               File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 16,
-               Site => "xulf-6d1b9e57-3f20-4c84-a5d6-0e8b2c7f4a13",
-               Extra => Stabbypossum_Log.Field ("removed", Removed)
-                 & Stabbypossum_Log.Field ("retry", "false"),
-               Required_Fields => "removed,retry");
-         end if;
-      end;
+      --  Logical markers are not swept here: telling a stale one from a
+      --  live one means looking for its message in every folder and
+      --  minute bucket, thousands of metadata calls per marker on NFS,
+      --  and the spool would wait hours to start.  A marker left by a
+      --  stop between a message's end and the marker's removal refuses a
+      --  duplicate of a message that ended: the safe side.
 
       --  The live messages, in the order their records were written, as
       --  one new segment.

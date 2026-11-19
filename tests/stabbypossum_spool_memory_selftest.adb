@@ -599,8 +599,7 @@ begin
          Append_Line (Line ("move", To_String (Orphan), "validation", "ready",
                             "V2_VALIDATE_PASSED", "payload-7"));
       end;
-      --  Markers: one naming the orphan, alive in ready, and one naming a
-      --  message that ended before its marker went.
+      --  A marker naming the orphan, alive in ready.
       declare
          Logical_Dir : constant String :=
            Ada.Directories.Compose (Partition_Root, "logical");
@@ -615,7 +614,6 @@ begin
          end Marker;
       begin
          Marker ((1 .. 64 => 'a'), To_String (Orphan));
-         Marker ((1 .. 64 => 'b'), "1788361234567899-000");
       end;
       --  Enter cut short by the stop: no newline.
       Append_Line (Line ("enter", To_String (Enter_Torn), "tmp", "validation",
@@ -662,12 +660,8 @@ begin
             Check (Ada.Directories.Exists
                      (Ada.Directories.Compose
                         (Ada.Directories.Compose (Partition_Root, "logical"),
-                         (1 .. 64 => 'a')))
-                   and then not Ada.Directories.Exists
-                     (Ada.Directories.Compose
-                        (Ada.Directories.Compose (Partition_Root, "logical"),
-                         (1 .. 64 => 'b'))),
-                   "B: the marker of a live message kept, a stale one removed" & Tag);
+                         (1 .. 64 => 'a'))),
+                   "B: the marker of a live message kept" & Tag);
             Check (not (for some S of Live => S'Length > 20
                           and then S (S'Last - 19 .. S'Last) = To_String (Refused_ID))
                      and then Find (Terminal_Dir, To_String (Refused_ID) & ".json") /= "",
