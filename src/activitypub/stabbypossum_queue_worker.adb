@@ -8,9 +8,9 @@ with Stabbypossum_Followers_Sync;
 with Stabbypossum_Groups.Federation;
 with Stabbypossum_HTTP_Out_Helpers;
 with Stabbypossum_JSON;
+with Stabbypossum_Maintenance;
 with Stabbypossum_Outbound_Timing;
 with Stabbypossum_Protocol_Health;
-with Stabbypossum_Spool_Retention;
 separate (Stabbypossum_Queue)
    procedure Process_Queue_Item
      (Config   : Stabbypossum_Server_Config.Server_Config;
@@ -1562,57 +1562,19 @@ separate (Stabbypossum_Queue)
          Count := Count + 1;
          return;
       elsif Type_Name = "purge" then
+         --  Not run here: a job of a spool state must not hold the state
+         --  for the minutes a purge takes.  Asked of the maintenance
+         --  task, and done.
+         Stabbypossum_Maintenance.Request_Purge (Config);
          Stabbypossum_Log.Info_XULF
            (Context => "queue.maintenance",
-            Event   => "started",
-            Reason  => "purge-start",
+            Event   => "requested",
+            Reason  => "purge-handed-to-maintenance",
             File    => "src/activitypub/stabbypossum_queue_worker.adb",
             Line    => 8193,
             Extra   =>
               Stabbypossum_Log.Field ("action", "purge")
-              & Stabbypossum_Log.Field ("basedir", To_String (Config.Basedir))
               & Stabbypossum_Log.Field ("retry", "false"));
-         if not Stabbypossum_Spool_Retention.Purge_Folder
-           (Config, Stabbypossum_Spool_Helpers.V2_Terminal,
-            Config.Spool_Terminal_Retention_Days) then
-            Outcome := Stabbypossum_Spool_Helpers.Transient_Error;
-            Stabbypossum_Log.Error_XULF
-              (Context => "queue.maintenance",
-               Event   => "failed",
-               Reason  => "spool-terminal-purge-failed",
-               File    => "src/activitypub/stabbypossum_queue_worker.adb",
-               Line    => 1,
-               Site    => "xulf-2e7a9c15-6b3d-4f80-a1c4-9d5e7f3b8a62",
-               Extra   =>
-                 Stabbypossum_Log.Field ("action", "purge")
-                 & Stabbypossum_Log.Field ("basedir", To_String (Config.Basedir))
-                 & Stabbypossum_Log.Field ("retry", "true"),
-               Required_Fields => "action,basedir,retry");
-         end if;
-         if not Stabbypossum_Storage.Purge_All (Config) then
-            Outcome := Stabbypossum_Spool_Helpers.Transient_Error;
-            Stabbypossum_Log.Error_XULF
-              (Context => "queue.maintenance",
-               Event   => "failed",
-               Reason  => "purge-failed",
-               File    => "src/activitypub/stabbypossum_queue_worker.adb",
-               Line    => 8195,
-               Extra   =>
-                 Stabbypossum_Log.Field ("action", "purge")
-                 & Stabbypossum_Log.Field ("basedir", To_String (Config.Basedir))
-                 & Stabbypossum_Log.Field ("retry", "true"));
-         end if;
-         Stabbypossum_Log.Info_XULF
-           (Context => "queue.maintenance",
-            Event   => "finished",
-            Reason  => "purge-end",
-            File    => "src/activitypub/stabbypossum_queue_worker.adb",
-            Line    => 8197,
-            Extra   =>
-              Stabbypossum_Log.Field ("action", "purge")
-              & Stabbypossum_Log.Field ("basedir", To_String (Config.Basedir))
-              & Stabbypossum_Log.Field ("retry", "false"));
-
          Count := Count + 1;
          return;
       elsif Type_Name = "fsck" then

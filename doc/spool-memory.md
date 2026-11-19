@@ -169,8 +169,9 @@ the message alive in the journal, and its marker with it.
 Only `tarpit` and `rate` stay on the storage, as folders: they use it
 well.  Everything else possible goes into memory (owner, same day):
 `tmp` too (the HTTP handler's publication becomes a journal line it
-waits durable for, before answering 202), and `terminal` as a ring of
-1024 messages per partition recorded in the journal.  A worker that
+waits durable for, before answering 202).  `terminal` stays a folder
+too (owner: a crash must not lose what is kept to be looked at), kept 7
+days or 1024 per partition, whichever is fewer.  A worker that
 blocks its state on one message is bounded: a verifiable limit of how
 many times one message can block a queue, kept in the journal and
 proved in SPARK.  Their messages
@@ -194,3 +195,9 @@ with a test that kills the process with SIGKILL at random moments under
 load, starts it again on that disk, and finds: the start-up finishes in
 bounded time on a production-size spool, every message is in exactly one
 state, and the spool moves again.
+
+The rule behind it (owner): what is slow stays on the disk, and is kept
+small; what is fast goes into memory.  Slow: tarpit, rate, terminal, and
+by the same rule the timed waits, deferred-0..7 (retries minutes to hours
+away) and scheduling (posts due later).  Fast: tmp, ingress, validation,
+ready, local, egress-0..7.

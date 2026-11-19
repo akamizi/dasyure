@@ -10,6 +10,8 @@ project Application_Tests extends "stabbypossum.gpr" is
    for Exec_Dir use "bin";
    for Main use
       ("stabbypossum_spool_v2_activation_selftest.adb",
+      "stabbypossum_terminal_cap_selftest.adb",
+      "stabbypossum_maintenance_selftest.adb",
       "stabbypossum_upgrade_durability_selftest.adb",
       "stabbypossum_legacy_fields_selftest.adb",
       "stabbypossum_spool_v2_phase_three_selftest.adb",

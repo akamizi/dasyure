@@ -33,6 +33,9 @@ package Stabbypossum_Server_Config is
       --  Days a terminal spool job (quarantine/failed/exhausted) is kept
       --  before the nightly purge removes it; 0 keeps them forever.
       Spool_Terminal_Retention_Days : Natural := 7;
+      --  At most this many terminal jobs per spool partition; the oldest
+      --  past it go at the hourly purge.  0 means no count limit.
+      Spool_Terminal_Max_Items : Natural := 1024;
       Min_Account_Age : Natural := 0;
       Propagate_Local_Purge : Boolean := False;
       Keep_Replied_Posts : Boolean := False;

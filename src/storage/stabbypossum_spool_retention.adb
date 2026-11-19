@@ -1,4 +1,5 @@
 with Ada.Calendar;
+with Ada.Containers.Vectors;
 with Ada.Directories;
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
@@ -29,6 +30,23 @@ package body Stabbypossum_Spool_Retention is
       Removed  : Natural := 0;
       Retained : Natural := 0;
       Failures : Natural := 0;
+      --  Terminal also keeps at most this many per partition: past it,
+      --  the oldest go, whatever their age.
+      Max_Items : constant Natural :=
+        (if Folder = Stabbypossum_Spool_Helpers.V2_Terminal
+         then Config.Spool_Terminal_Max_Items else 0);
+
+      type Kept_Item is record
+         Path     : Unbounded_String;
+         Modified : Ada.Calendar.Time;
+      end record;
+      function Older (Left, Right : Kept_Item) return Boolean is
+        (Left.Modified < Right.Modified);
+      package Kept_Vectors is new Ada.Containers.Vectors
+        (Index_Type => Positive, Element_Type => Kept_Item);
+      package Kept_Sorting is new Kept_Vectors.Generic_Sorting (Older);
+      --  What one partition's walk kept, for its count limit.
+      Kept : Kept_Vectors.Vector;
       --  A payload about a row with Purge does not wait for its age.
       Purged : constant Stabbypossum_Purge.Target_Vectors.Vector :=
         (if Folder = Stabbypossum_Spool_Helpers.V2_Terminal
@@ -68,6 +86,9 @@ package body Stabbypossum_Spool_Retention is
          begin
             if Modified > Cutoff and then not Purged_Payload (Path) then
                Retained := Retained + 1;
+               if Max_Items > 0 then
+                  Kept.Append (Kept_Item'(To_Unbounded_String (Path), Modified));
+               end if;
             elsif Stabbypossum_FS.Durable_Delete_File_Under (Base, Path) then
                Removed := Removed + 1;
                Stabbypossum_Log.Info_XULF
@@ -136,11 +157,41 @@ package body Stabbypossum_Spool_Retention is
          if not Stabbypossum_FS.Exists (Root) then
             return;
          end if;
+         Kept.Clear;
          if not Stabbypossum_FS.Scan_Immediate_Subdirectories_Under
            (Root, Walk_Bucket'Access)
          then
             Failures := Failures + 1;
          end if;
+         if Max_Items > 0 and then Natural (Kept.Length) > Max_Items then
+            Kept_Sorting.Sort (Kept);
+            for Index in 1 .. Natural (Kept.Length) - Max_Items loop
+               declare
+                  Path : constant String := To_String (Kept (Index).Path);
+               begin
+                  if Stabbypossum_FS.Durable_Delete_File_Under (Base, Path)
+                  then
+                     Removed := Removed + 1;
+                     Retained := Retained - 1;
+                  else
+                     Failures := Failures + 1;
+                     Stabbypossum_Log.Error_XULF
+                       (Context => Context_Name,
+                        Event   => "remove-failed",
+                        Reason  => "delete-failed",
+                        File    => "src/storage/stabbypossum_spool_retention.adb",
+                        Line    => 2,
+                        Site    => "xulf-2e7c4a91-5d38-4b06-9f1a-8c3e6b0d4f57",
+                        Extra   =>
+                          Stabbypossum_Log.Field ("path", Path)
+                          & Stabbypossum_Log.Field ("max-items", Max_Items)
+                          & Stabbypossum_Log.Field ("retry", "true"),
+                        Required_Fields => "path,max-items,retry");
+                  end if;
+               end;
+            end loop;
+         end if;
+         Kept.Clear;
       end Walk_Partition;
    begin
       if not Stabbypossum_FS.Exists (Spool_Root) then

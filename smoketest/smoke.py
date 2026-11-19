@@ -16,6 +16,7 @@ import hashlib
 import html
 import http.client
 import json
+import random
 import os
 import re
 import shutil
@@ -4494,11 +4495,114 @@ def stall_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
     return failures
 
 
+CRASH_START_S = 60
+
+
+def crash_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
+    """After any stop the server comes back up with a recoverable state.
+
+    The disk is made to look like a production one -- a few thousand
+    terminal jobs and logical markers, thousands of minute buckets in the
+    timed folders -- then posts go out to two servers and activities come
+    in, two a second, and the process is killed with SIGKILL at a moment
+    of that load.  On the same disk it starts again and must: finish its
+    start (spool.memory started) within CRASH_START_S, refuse no journal
+    line (every message in exactly one state), and move again: posts made
+    after the start reach both servers."""
+    failures: list[str] = []
+    hosts = LANE_HOSTS[:2]
+    owners = {f"crash-{index}": host for index, host in enumerate(hosts)}
+    known = [lane_inbox(xeno, stub, host, owner) for owner, host in owners.items()]
+    spool = Path(xeno.data) / "spool" / "p-g"
+    made: list[Path] = []
+    try:
+        # A production-size disk: what the start walks, or must not.
+        for index in range(3000):
+            shard = spool / "terminal" / "202611" / "abcdef0123456789"[index % 16]
+            shard.mkdir(parents=True, exist_ok=True)
+            path = shard / f"17951{index:011d}-000.json"
+            path.write_text("{}")
+            made.append(path)
+        for index in range(2000):
+            logical = spool / "logical"
+            logical.mkdir(parents=True, exist_ok=True)
+            path = logical / f"{index:064x}"
+            path.write_text(f"17952{index:011d}-000")
+            made.append(path)
+        # Minute buckets of the last two days, as twenty days of tarpit
+        # leave them: empty, named as the server names them.
+        for index in range(3000):
+            minute = time.strftime("%Y%m%dT%H%MZ", time.gmtime(time.time() - 60 * (index + 2)))
+            bucket = spool / "deferred-0" / minute
+            bucket.mkdir(parents=True, exist_ok=True)
+            made.append(bucket)
+
+        def post(marker: str) -> None:
+            status, answer = xeno.api("POST", "/api/v1/statuses", token, f"status={marker}&visibility=public")
+            if status != 200:
+                failures.append(f"crash: post {marker}: {status} {answer!r}")
+
+        def deliver(marker: str) -> None:
+            note = stub.note("alice", f"crash probe {marker}", ident=f"{marker}-note")
+            code, _ = stub.deliver("alice", xeno.inbox, stub.activity("alice", "Create", note, ident=marker))
+            if code not in (200, 202):
+                failures.append(f"crash: inbound {marker}: {code}")
+
+        loaded = time.time()
+        killed_at = loaded + 8 + random.random() * 6
+        while time.time() < killed_at:
+            post(f"crash-before-{time.time_ns()}")
+            deliver(f"crash-before-in-{time.time_ns()}")
+            time.sleep(0.5)
+        subprocess.run(["docker", "kill", "-s", "KILL", CONTAINER],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        xeno.earlier_log = xeno.log()
+        restarted = time.time()
+        xeno.start()
+        started = None
+        while time.time() < restarted + CRASH_START_S + 5:
+            found = [item for item in log_lines_since(restarted - 1)
+                     if item.get("context") == "spool.memory" and item.get("info") in ("started", "start-failed")]
+            if found:
+                started = found[0]
+                break
+            time.sleep(0.5)
+        if started is None or started.get("info") != "started":
+            failures.append(f"crash: the spool did not start within {CRASH_START_S} s ({started})")
+            return failures
+        took = started["t"] - restarted
+        refused = int(started.get("refused", 0))
+        if took > CRASH_START_S:
+            failures.append(f"crash: the start took {took:.1f} s, over {CRASH_START_S}")
+        if refused:
+            failures.append(f"crash: the replay refused {refused} journal lines")
+        after = []
+        for index in range(4):
+            marker = f"crash-after-{index}-{time.time_ns()}"
+            after.append(marker)
+            post(marker)
+        deadline = time.time() + 60
+        missing = [(m, o) for m in after for o in owners]
+        while missing and time.time() < deadline:
+            time.sleep(1)
+            missing = [(m, o) for m in after for o in owners if not received_at(stub, o, m)]
+        if missing:
+            failures.append(f"crash: {len(missing)} deliveries after the restart never arrived")
+        phase(f"crash: killed under load, spool started in {took:.1f} s, "
+              f"{started.get('live')} live, {refused} refused, {started.get('torn')} torn, "
+              f"{len(after) * len(owners) - len(missing)}/{len(after) * len(owners)} delivered after")
+    finally:
+        for path in known:
+            path.unlink(missing_ok=True)
+    return failures
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--settle-ms", type=int, default=6000, help="pause between S2S delivery and C2S check")
     parser.add_argument("--no-operf", action="store_true")
     parser.add_argument("--no-nuclei", action="store_true", help="skip the nuclei DAST stage")
+    parser.add_argument("--no-crash", action="store_true", help="skip the SIGKILL-under-load restart")
     parser.add_argument("--no-stall", action="store_true",
                         help="skip the stall test (four hangs, about five minutes)")
     args = parser.parse_args()
@@ -5196,6 +5300,9 @@ def main() -> int:
             # those hangs make are what it is looking for.
             if not args.no_stall:
                 failures.extend(stall_tests(xeno, stub, cookie))
+            # After the hangs: a SIGKILL under load, and the start again.
+            if not args.no_crash:
+                failures.extend(crash_tests(xeno, stub, cookie))
 
             if profiler and (artifacts / "oprofile").exists():
                 session = ["--session-dir", str(artifacts / "oprofile")]

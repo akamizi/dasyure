@@ -185,6 +185,8 @@ timelines reached and skipped.
 
 Jobs in `quarantine`, `failed` and `exhausted` never move again. The nightly
 `purge` maintenance job (and the `purge` CLI command) deletes those older
-than `spool_terminal_retention_days` (default 7; 0 keeps them forever) from
+than `spool_terminal_retention_days` (default 7; 0 keeps them forever), and
+the oldest past `spool_terminal_max_items` per partition (default 1024; 0
+means no count limit), from
 every partition, logging `spool.retention removed` per file and a
 `finished` summary with the removed/retained counts.

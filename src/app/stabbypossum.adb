@@ -48,6 +48,7 @@ with Stabbypossum_Queue_Worker_Helpers;
 with Stabbypossum_S2S_HTTP;
 with Stabbypossum_Sanitizer_Session;
 with Stabbypossum_Server_Config;
+with Stabbypossum_Maintenance;
 with Stabbypossum_Spool_Envelope_Helpers;
 with Stabbypossum_Spool_Selftest;
 with Stabbypossum_Spool_Sanitizer;
@@ -1951,6 +1952,9 @@ procedure Stabbypossum is
          --  be read and settled, the spool waits and says so, each
          --  attempt, and the HTTP server serves (what comes in waits,
          --  durable, in tmp).
+         --  Purges beside the spool: a purge job only asks it.
+         Maintenance : Stabbypossum_Maintenance.Runner;
+
          task Spool_Starter;
 
          task body Spool_Starter is
@@ -2128,6 +2132,7 @@ procedure Stabbypossum is
          abort Delivered_Worker;
          abort Terminal_Worker;
                   abort Spool_Starter;
+                  abort Maintenance;
                   abort Queue_Worker;
                   abort Journal_Writer;
                   abort Spool_Watchdog;
@@ -2173,6 +2178,7 @@ procedure Stabbypossum is
          abort Delivered_Worker;
          abort Terminal_Worker;
          abort Spool_Starter;
+         abort Maintenance;
                   abort Queue_Worker;
          --  The workers are gone: what they handed is written by now or
          --  never promised to anyone.
@@ -2194,6 +2200,7 @@ procedure Stabbypossum is
          abort Delivered_Worker;
          abort Terminal_Worker;
             abort Spool_Starter;
+            abort Maintenance;
                   abort Queue_Worker;
             abort Journal_Writer;
             abort Spool_Watchdog;

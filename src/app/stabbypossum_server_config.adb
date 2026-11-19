@@ -121,6 +121,8 @@ package body Stabbypossum_Server_Config is
         Natural_Field (JSON, "local_purge_days", 0);
       Spool_Terminal_Retention_Days : constant Natural :=
         Natural_Field (JSON, "spool_terminal_retention_days", 7);
+      Spool_Terminal_Max_Items : constant Natural :=
+        Natural_Field (JSON, "spool_terminal_max_items", 1024);
       Min_Account_Age : constant Natural :=
         Natural_Field (JSON, "min_account_age", 0);
       Propagate_Local_Purge : constant Boolean :=
@@ -180,6 +182,7 @@ package body Stabbypossum_Server_Config is
          Timeline_Purge_Days => Timeline_Purge_Days,
          Local_Purge_Days => Local_Purge_Days,
          Spool_Terminal_Retention_Days => Spool_Terminal_Retention_Days,
+         Spool_Terminal_Max_Items => Spool_Terminal_Max_Items,
          Min_Account_Age => Min_Account_Age,
          Propagate_Local_Purge => Propagate_Local_Purge,
          Keep_Replied_Posts => Keep_Replied_Posts,
