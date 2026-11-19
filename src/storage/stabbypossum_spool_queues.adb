@@ -10,13 +10,23 @@ package body Stabbypossum_Spool_Queues is
       Default  => (others => <>),
       Capacity => 20_000);
 
+   --  What the stats page and the watchdog read: one cell per state for
+   --  each figure, written only inside that state's own protected
+   --  operations, read with no lock at all.
+   type Count_Cells is array (Memory_State) of Natural
+     with Atomic_Components;
+   type Byte_Cells is array (Memory_State) of Long_Long_Integer
+     with Atomic_Components;
+   Places_Cell : Count_Cells := [others => 0];
+   Bytes_Cell  : Byte_Cells := [others => 0];
+   Queued_Cell : Count_Cells := [others => 0];
+
    --  Excludes and waits, nothing more: every change of the ring is one
    --  call of the proved package.  Enqueue waits while the ring is full,
    --  which a held place makes impossible.
-   protected type Queue_Box is
+   protected type Queue_Box (Which : Memory_State) is
       entry Enqueue (Item : Message);
       entry Dequeue (Item : out Message);
-      function Current_Use return Natural;
    private
       Items : Message_Rings.Ring;
    end Queue_Box;
@@ -26,28 +36,26 @@ package body Stabbypossum_Spool_Queues is
         when not Message_Rings.Is_Full (Items) is
       begin
          Message_Rings.Put (Items, Item);
+         Queued_Cell (Which) := Message_Rings.Length (Items);
       end Enqueue;
 
       entry Dequeue (Item : out Message)
         when not Message_Rings.Is_Empty (Items) is
       begin
          Message_Rings.Take (Items, Item);
+         Queued_Cell (Which) := Message_Rings.Length (Items);
       end Dequeue;
-
-      function Current_Use return Natural is
-        (Message_Rings.Length (Items));
    end Queue_Box;
 
    --  The places of one state.  A message holds one from before it is
    --  written into the state until it has left it.
    protected type Place_Count
-     (Limit  : Positive;
+     (Which  : Memory_State;
+      Limit  : Positive;
       Budget : Long_Long_Integer)
    is
       entry Reserve (Bytes : Long_Long_Integer);
       procedure Release (Bytes : Long_Long_Integer);
-      function Taken return Natural;
-      function Held_Bytes return Long_Long_Integer;
    private
       Count : Natural := 0;
       Used  : Long_Long_Integer := 0;
@@ -59,6 +67,8 @@ package body Stabbypossum_Spool_Queues is
       begin
          Count := Count + 1;
          Used := Used + Long_Long_Integer'Max (Bytes, 0);
+         Places_Cell (Which) := Count;
+         Bytes_Cell (Which) := Used;
       end Reserve;
 
       procedure Release (Bytes : Long_Long_Integer) is
@@ -68,27 +78,27 @@ package body Stabbypossum_Spool_Queues is
          end if;
          Used := Long_Long_Integer'Max
            (Used - Long_Long_Integer'Max (Bytes, 0), 0);
+         Places_Cell (Which) := Count;
+         Bytes_Cell (Which) := Used;
       end Release;
 
-      function Taken return Natural is (Count);
-      function Held_Bytes return Long_Long_Integer is (Used);
    end Place_Count;
 
    --  Four states, four queues, four place counts: separate objects, so
    --  a worker waiting on one state never queues behind another.
-   Ingress_Queue    : Queue_Box;
-   Validation_Queue : Queue_Box;
-   Ready_Queue      : Queue_Box;
-   Local_Queue      : Queue_Box;
+   Ingress_Queue    : Queue_Box (Ingress);
+   Validation_Queue : Queue_Box (Validation);
+   Ready_Queue      : Queue_Box (Ready);
+   Local_Queue      : Queue_Box (Local);
 
    Ingress_Places    : Place_Count
-     (Max_Messages (Ingress), Max_Bytes (Ingress));
+     (Ingress, Max_Messages (Ingress), Max_Bytes (Ingress));
    Validation_Places : Place_Count
-     (Max_Messages (Validation), Max_Bytes (Validation));
+     (Validation, Max_Messages (Validation), Max_Bytes (Validation));
    Ready_Places      : Place_Count
-     (Max_Messages (Ready), Max_Bytes (Ready));
+     (Ready, Max_Messages (Ready), Max_Bytes (Ready));
    Local_Places      : Place_Count
-     (Max_Messages (Local), Max_Bytes (Local));
+     (Local, Max_Messages (Local), Max_Bytes (Local));
 
    procedure Reserve
      (State   : Memory_State;
@@ -192,33 +202,12 @@ package body Stabbypossum_Spool_Queues is
    end Take;
 
    function Places (State : Memory_State) return Natural is
-   begin
-      case State is
-         when Ingress    => return Ingress_Places.Taken;
-         when Validation => return Validation_Places.Taken;
-         when Ready      => return Ready_Places.Taken;
-         when Local      => return Local_Places.Taken;
-      end case;
-   end Places;
+     (Places_Cell (State));
 
    function Bytes (State : Memory_State) return Long_Long_Integer is
-   begin
-      case State is
-         when Ingress    => return Ingress_Places.Held_Bytes;
-         when Validation => return Validation_Places.Held_Bytes;
-         when Ready      => return Ready_Places.Held_Bytes;
-         when Local      => return Local_Places.Held_Bytes;
-      end case;
-   end Bytes;
+     (Bytes_Cell (State));
 
    function Queued (State : Memory_State) return Natural is
-   begin
-      case State is
-         when Ingress    => return Ingress_Queue.Current_Use;
-         when Validation => return Validation_Queue.Current_Use;
-         when Ready      => return Ready_Queue.Current_Use;
-         when Local      => return Local_Queue.Current_Use;
-      end case;
-   end Queued;
+     (Queued_Cell (State));
 
 end Stabbypossum_Spool_Queues;

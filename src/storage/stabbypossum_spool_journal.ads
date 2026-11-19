@@ -91,7 +91,9 @@ package Stabbypossum_Spool_Journal is
       Segment      : out Positive;
       Success      : out Boolean);
 
-   --  For the stats page and the gauge line, read without a lock: the
+   --  For the stats page and the gauge line, atomic cells read without
+   --  any lock (each written by one owner: the writer task, or Hand_Off
+   --  inside its own operations): the
    --  segments on the disk, the lines written since the start, how long
    --  the last fsync took, and the lines handed and not yet written.
    function Open_Segments return Natural;

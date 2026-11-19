@@ -40,6 +40,14 @@ src/storage/stabbypossum_spool_gauges.ads:Backlogs  # [spool-atomic] one cell pe
 src/storage/stabbypossum_spool_gauges.ads:Progresses  # [spool-atomic] one cell per worker, written by that worker only
 src/storage/stabbypossum_spool_gauges.ads:Operations  # [spool-atomic] one cell per worker, written by that worker only
 src/storage/stabbypossum_spool_watchdog.adb:Alert_Count  # [spool-atomic] written by the watchdog task only
+src/storage/stabbypossum_spool_watchdog.adb:Quiet  # [spool-atomic] seconds since each gauge moved; written by the watchdog task only
+src/storage/stabbypossum_spool_journal.adb:Fsync_Cell  # [spool-atomic] written by the writer task only
+src/storage/stabbypossum_spool_journal.adb:Segments_Cell  # [spool-atomic] written by the writer task only
+src/storage/stabbypossum_spool_journal.adb:Written_Cell  # [spool-atomic] written by the writer task only
+src/storage/stabbypossum_spool_journal.adb:Waiting_Cell  # [spool-atomic] written only inside Hand_Off's own operations
+src/storage/stabbypossum_spool_queues.adb:Places_Cell  # [spool-atomic] one component per state, written only inside that state's Place_Count operations
+src/storage/stabbypossum_spool_queues.adb:Bytes_Cell  # [spool-atomic] one component per state, written only inside that state's Place_Count operations
+src/storage/stabbypossum_spool_queues.adb:Queued_Cell  # [spool-atomic] one component per state, written only inside that state's Queue_Box operations
 src/storage/stabbypossum_spool_watchdog.adb:Alerted  # [spool-atomic] written by the watchdog task only
 src/storage/stabbypossum_spool_io-v2.adb:Active  # [spool-once] atomic; set by Start_Memory before the writer and the workers start
 src/storage/stabbypossum_spool_io-v2.adb:Memory_Base  # [spool-once] set by Start_Memory before any worker starts, read only after

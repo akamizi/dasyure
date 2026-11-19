@@ -14,6 +14,9 @@ is
    procedure Take (R : in out Ring; Item : out Element) is
    begin
       Item := R.Data (R.Head);
+      --  The slot holds nothing once taken, so a payload taken is not
+      --  kept in memory until the slot comes round again.
+      R.Data (R.Head) := Default;
       R.Head := (if R.Head = Capacity then 1 else R.Head + 1);
       R.Count := R.Count - 1;
    end Take;

@@ -194,6 +194,8 @@ package body Stabbypossum_Spool_Journal is
    Segments_Cell : Natural := 0 with Atomic;
    Written_Cell  : Long_Long_Integer := 0 with Atomic;
    Fsync_Cell    : Natural := 0 with Atomic;
+   --  Written only inside Hand_Off's own operations.
+   Waiting_Cell  : Natural := 0 with Atomic;
 
    function Open_Segments return Natural is (Segments_Cell);
    function Lines_Written return Long_Long_Integer is (Written_Cell);
@@ -206,7 +208,6 @@ package body Stabbypossum_Spool_Journal is
          Holds  : Boolean;
          Ticket : out Seq);
       entry Take (Batch : out Pending_Vectors.Vector);
-      function Waiting return Natural;
       --  Every ticket up to Upto is settled: on the disk, but for the
       --  refused ranges.
       procedure Mark_Durable (Upto : Seq);
@@ -238,9 +239,8 @@ package body Stabbypossum_Spool_Journal is
            (Ticket => Ticket, Prev => Prev, Holds => Holds,
              Line => To_Unbounded_String (Line)));
          Bytes := Bytes + Line'Length;
+         Waiting_Cell := Natural (Lines.Length);
       end Submit;
-
-      function Waiting return Natural is (Natural (Lines.Length));
 
       entry Take (Batch : out Pending_Vectors.Vector)
         when not Lines.Is_Empty is
@@ -248,6 +248,7 @@ package body Stabbypossum_Spool_Journal is
          Batch := Lines;
          Lines.Clear;
          Bytes := 0;
+         Waiting_Cell := 0;
       end Take;
 
       procedure Mark_Durable (Upto : Seq) is
@@ -820,6 +821,6 @@ package body Stabbypossum_Spool_Journal is
       end loop;
    end Writer;
 
-   function Pending_Lines return Natural is (Hand_Off.Waiting);
+   function Pending_Lines return Natural is (Waiting_Cell);
 
 end Stabbypossum_Spool_Journal;
