@@ -407,28 +407,6 @@ begin
              "D: the second arrival ended as well");
    end;
 
-   --  A payload replaced in memory is a rewrite line, durable before the
-   --  replace says it is done: the sanitizer counts its attempt so.
-   declare
-      Partition : IO.Partition_Handle;
-      Job : IO.Physical_Job;
-      Got : Boolean;
-      Replaced : IO.Transition_Status;
-      use type IO.Transition_Status;
-   begin
-      Publish ("https://lane-one.example/inbox", "memory-rewrite", Rewritten_ID);
-      Stabbypossum_Sanitizer_Session.Route_One (Session, Config, Now_Us, Cycle);
-      IO.Take (Q.V2_Validation, 10.0, Partition, Job, Got);
-      Check (Got and then IO.Queue_ID (Job) = To_String (Rewritten_ID),
-             "A: the message to rewrite taken from validation");
-      IO.Replace_Claimed (Partition, Job, "rewritten-payload", Replaced);
-      Check (Replaced = IO.Transition_Succeeded
-               and then IO.Payload (Job) = "rewritten-payload",
-             "A: a replace in memory succeeds once its line is durable");
-      IO.Abandon (Partition, Job);
-      Check (not IO.Is_Claimed (Job), "A: given back, not held");
-   end;
-
    --  E: the move validation -> ready, its batch refused whole (three
    --  failed writes, the file cut back), did not happen.
    declare
@@ -463,6 +441,28 @@ begin
                and then MQ.Places (MQ.Ready) = 0
                and then Find (Terminal_Dir, To_String (Refused_ID) & ".json") /= "",
              "E: ended in terminal's folder");
+   end;
+
+   --  A payload replaced in memory is a rewrite line, durable before the
+   --  replace says it is done: the sanitizer counts its attempt so.
+   declare
+      Partition : IO.Partition_Handle;
+      Job : IO.Physical_Job;
+      Got : Boolean;
+      Replaced : IO.Transition_Status;
+      use type IO.Transition_Status;
+   begin
+      Publish ("https://lane-one.example/inbox", "memory-rewrite", Rewritten_ID);
+      Stabbypossum_Sanitizer_Session.Route_One (Session, Config, Now_Us, Cycle);
+      IO.Take (Q.V2_Validation, 10.0, Partition, Job, Got);
+      Check (Got and then IO.Queue_ID (Job) = To_String (Rewritten_ID),
+             "A: the message to rewrite taken from validation");
+      IO.Replace_Claimed (Partition, Job, "rewritten-payload", Replaced);
+      Check (Replaced = IO.Transition_Succeeded
+               and then IO.Payload (Job) = "rewritten-payload",
+             "A: a replace in memory succeeds once its line is durable");
+      IO.Abandon (Partition, Job);
+      Check (not IO.Is_Claimed (Job), "A: given back, not held");
    end;
 
    --  C: a line handed is durable within ten seconds.
