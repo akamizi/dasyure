@@ -215,7 +215,11 @@ procedure Stabbypossum_Storage_Stall_Selftest is
          & Longest'Image & " s, receipts" & Natural'Image (Receipts_Sending (Post))
          & ", while the stalled call waits");
       Check (Moved = Controls, Name & ": every control moved");
-      Check (Longest < 1.0, Name & ": no step waited for the stalled call");
+      --  A step that waited for the stalled call would take close to its
+      --  30 s; a step on a slow, busy build machine took 1.4 s in Drone
+      --  (build 470) without waiting for anything.  Ten seconds tells the
+      --  two apart on any machine.
+      Check (Longest < 10.0, Name & ": no step waited for the stalled call");
       Check (Receipts_Sending (Post) = Controls,
              Name & ": every move wrote its receipt");
       Stuck.Finish (Took);
