@@ -1,4 +1,6 @@
 with Ada.Environment_Variables;
+with Ada.Strings.Fixed;
+with Ada.Strings.Unbounded;
 
 package body Stabbypossum_FS_Test_Hooks is
    protected Controller is
@@ -44,6 +46,39 @@ package body Stabbypossum_FS_Test_Hooks is
       end Test;
    end Controller;
 
+   protected Stalls is
+      procedure Arm (Point : Stall_Point; Match : String; Seconds : Duration);
+      --  The wait for Path at Point, 0.0 when none is armed for it.
+      procedure Take (Point : Stall_Point; Path : String; Wait : out Duration);
+   private
+      Armed   : Boolean := False;
+      At_Point : Stall_Point := Stall_Listing;
+      Pattern : Ada.Strings.Unbounded.Unbounded_String;
+      Length  : Duration := 0.0;
+   end Stalls;
+
+   protected body Stalls is
+      procedure Arm (Point : Stall_Point; Match : String; Seconds : Duration) is
+      begin
+         Armed := True;
+         At_Point := Point;
+         Pattern := Ada.Strings.Unbounded.To_Unbounded_String (Match);
+         Length := Seconds;
+      end Arm;
+
+      procedure Take (Point : Stall_Point; Path : String; Wait : out Duration) is
+      begin
+         Wait := 0.0;
+         if Armed and then At_Point = Point
+           and then Ada.Strings.Fixed.Index
+             (Path, Ada.Strings.Unbounded.To_String (Pattern)) > 0
+         then
+            Armed := False;
+            Wait := Length;
+         end if;
+      end Take;
+   end Stalls;
+
    function Selftest_Enabled return Boolean is
    begin
       return Ada.Environment_Variables.Exists
@@ -73,4 +108,24 @@ package body Stabbypossum_FS_Test_Hooks is
       Controller.Test (Point, Tripped);
       return Tripped;
    end Trip;
+
+   procedure Arm_Stall
+     (Point   : Stall_Point;
+      Match   : String;
+      Seconds : Duration) is
+   begin
+      if not Selftest_Enabled then
+         raise Program_Error with "spool fault injection is disabled";
+      end if;
+      Stalls.Arm (Point, Match, Seconds);
+   end Arm_Stall;
+
+   procedure Stall (Point : Stall_Point; Path : String) is
+      Wait : Duration;
+   begin
+      Stalls.Take (Point, Path, Wait);
+      if Wait > 0.0 then
+         delay Wait;
+      end if;
+   end Stall;
 end Stabbypossum_FS_Test_Hooks;

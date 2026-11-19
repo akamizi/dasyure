@@ -26,6 +26,9 @@ procedure Stabbypossum_Delete_Tree_Selftest is
 
    Base : constant String := Ada.Command_Line.Argument (1);
    Tree : constant String := Ada.Directories.Compose (Base, "tree");
+   --  The lock is per path: the writer takes one the removal takes too.
+   Probe : constant String :=
+     Ada.Directories.Compose (Ada.Directories.Compose (Tree, "d1"), "f2.json");
 
    function Img (N : Natural) return String is
      (Ada.Strings.Fixed.Trim (Natural'Image (N), Ada.Strings.Both));
@@ -63,10 +66,10 @@ procedure Stabbypossum_Delete_Tree_Selftest is
          declare
             T0 : constant Ada.Calendar.Time := Ada.Calendar.Clock;
          begin
-            if Stabbypossum_FS.Try_Acquire ("selftest-writer", Timeout => 10.0) then
+            if Stabbypossum_FS.Try_Acquire (Probe, "selftest-writer", Timeout => 10.0) then
                Longest_Wait := Duration'Max (Longest_Wait, Ada.Calendar.Clock - T0);
                Waits := Waits + 1;
-               Stabbypossum_FS.Release;
+               Stabbypossum_FS.Release (Probe);
             end if;
          end;
          delay 0.001;

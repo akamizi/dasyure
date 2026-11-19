@@ -22,4 +22,14 @@ package Stabbypossum_FS_Test_Hooks is
       Occurrence : Positive := 1);
    procedure Reset;
    function Trip (Point : Fault_Point) return Boolean;
+
+   --  A filesystem call that hangs, as one on a stuck NFS server does:
+   --  the next call at Point on a path containing Match waits Seconds
+   --  first.  Once, and for the self-tests only, as Arm.
+   type Stall_Point is (Stall_Listing, Stall_Rename);
+   procedure Arm_Stall
+     (Point   : Stall_Point;
+      Match   : String;
+      Seconds : Duration);
+   procedure Stall (Point : Stall_Point; Path : String);
 end Stabbypossum_FS_Test_Hooks;

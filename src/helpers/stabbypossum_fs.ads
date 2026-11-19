@@ -23,11 +23,17 @@ package Stabbypossum_FS is
       IO_Failure,
       Ambiguous_Result);
 
+   --  Storage mutations of one path are serialised; mutations of
+   --  different paths are not.  The holder of Path may take it again;
+   --  Release gives back one take.
    function Try_Acquire
-     (Operation : String := "filesystem-mutation";
+     (Path      : String;
+      Operation : String := "filesystem-mutation";
       Timeout   : Duration := Mutex_Timeout) return Boolean;
-   procedure Acquire (Operation : String := "filesystem-mutation");
-   procedure Release;
+   procedure Acquire
+     (Path      : String;
+      Operation : String := "filesystem-mutation");
+   procedure Release (Path : String);
 
    --  Keystore operations use a disjoint namespace and must not stall user
    --  storage mutations while keys are opened, decrypted, or closed.

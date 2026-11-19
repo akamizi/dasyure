@@ -1,4 +1,6 @@
+with Ada.Containers.Indefinite_Hashed_Maps;
 with Ada.Containers.Indefinite_Vectors;
+with Ada.Strings.Hash;
 with Ada.Real_Time;
 with Ada.Task_Identification;
 with Ada.Exceptions;
@@ -310,12 +312,116 @@ package body Stabbypossum_FS is
       function Held_Since return Ada.Real_Time.Time is (Since);
    end Reentrant_Mutation_Gate;
 
-   Storage_Gate : Reentrant_Mutation_Gate;
    Keystore_Gate : Reentrant_Mutation_Gate;
+
+   --  Storage mutations are serialised per path, not process-wide.  What
+   --  needs it is a read-modify-write of one file (Append_Line_Under,
+   --  Delete_Line_Under, a profile saved from what was read) against
+   --  another write of the same file.  One gate for every path, held
+   --  across mkdir, write, fsync and rename on NFS, made one slow or hung
+   --  call stop every other write of every task; the spool's moves wait
+   --  on it through their delivery receipts.  The table below is only
+   --  touched to take or give back a path, never across a filesystem
+   --  call; the path is what is held across it.
+   type Path_Hold is record
+      Owner     : Ada.Task_Identification.Task_Id;
+      Depth     : Positive;
+      Operation : Unbounded_String;
+      Since     : Ada.Real_Time.Time;
+   end record;
+
+   package Path_Hold_Maps is new Ada.Containers.Indefinite_Hashed_Maps
+     (Key_Type        => String,
+      Element_Type    => Path_Hold,
+      Hash            => Ada.Strings.Hash,
+      Equivalent_Keys => "=");
+
+   protected Path_Locks is
+      --  Takes Path for Caller when it is free or Caller's already.
+      procedure Try_Take
+        (Path      : String;
+         Caller    : Ada.Task_Identification.Task_Id;
+         Operation : String;
+         Taken     : out Boolean);
+      procedure Give_Back
+        (Path   : String;
+         Caller : Ada.Task_Identification.Task_Id);
+      function Holder (Path : String) return String;
+      function Held_Since (Path : String) return Ada.Real_Time.Time;
+   private
+      Held : Path_Hold_Maps.Map;
+   end Path_Locks;
+
+   protected body Path_Locks is
+      procedure Try_Take
+        (Path      : String;
+         Caller    : Ada.Task_Identification.Task_Id;
+         Operation : String;
+         Taken     : out Boolean)
+      is
+         Cursor : constant Path_Hold_Maps.Cursor := Held.Find (Path);
+      begin
+         if not Path_Hold_Maps.Has_Element (Cursor) then
+            Held.Insert
+              (Path,
+               (Owner     => Caller,
+                Depth     => 1,
+                Operation => To_Unbounded_String (Operation),
+                Since     => Ada.Real_Time.Clock));
+            Taken := True;
+         elsif Path_Hold_Maps.Element (Cursor).Owner = Caller
+           and then Path_Hold_Maps.Element (Cursor).Depth < Positive'Last
+         then
+            declare
+               Hold : Path_Hold := Path_Hold_Maps.Element (Cursor);
+            begin
+               Hold.Depth := Hold.Depth + 1;
+               Held.Replace_Element (Cursor, Hold);
+            end;
+            Taken := True;
+         else
+            Taken := False;
+         end if;
+      end Try_Take;
+
+      procedure Give_Back
+        (Path   : String;
+         Caller : Ada.Task_Identification.Task_Id)
+      is
+         Cursor : Path_Hold_Maps.Cursor := Held.Find (Path);
+      begin
+         if Path_Hold_Maps.Has_Element (Cursor)
+           and then Path_Hold_Maps.Element (Cursor).Owner = Caller
+         then
+            if Path_Hold_Maps.Element (Cursor).Depth = 1 then
+               Held.Delete (Cursor);
+            else
+               declare
+                  Hold : Path_Hold := Path_Hold_Maps.Element (Cursor);
+               begin
+                  Hold.Depth := Hold.Depth - 1;
+                  Held.Replace_Element (Cursor, Hold);
+               end;
+            end if;
+         end if;
+      end Give_Back;
+
+      function Holder (Path : String) return String is
+        (if Held.Contains (Path)
+         then To_String (Held.Element (Path).Operation) else "none");
+
+      function Held_Since (Path : String) return Ada.Real_Time.Time is
+        (if Held.Contains (Path) then Held.Element (Path).Since
+         else Ada.Real_Time.Time_First);
+   end Path_Locks;
+
+   --  How often a writer looks again at a path another task holds.
+   Path_Wait_Poll : constant Duration := 0.002;
 
    procedure Log_Mutex_Timeout
      (Context   : String;
-      Gate      : in out Reentrant_Mutation_Gate;
+      Holder    : String;
+      Since     : Ada.Real_Time.Time;
       Operation : String;
       Timeout   : Duration;
       Attempt   : Positive;
@@ -326,12 +432,11 @@ package body Stabbypossum_FS is
       Retry : constant Boolean :=
         Stabbypossum_FS_Helpers.Retry_After_Failure
           (Attempt, IO_Attempts);
-      Holder : constant String := Gate.Holder;
       --  Time_First when nobody holds it: never subtracted then.
       Held : constant String :=
         (if Holder = "none" then "0"
          else Duration'Image
-           (Ada.Real_Time.To_Duration (Ada.Real_Time.Clock - Gate.Held_Since)));
+           (Ada.Real_Time.To_Duration (Ada.Real_Time.Clock - Since)));
       Extra : constant String :=
         Stabbypossum_Log.Field ("operation", Operation)
         & Stabbypossum_Log.Field ("held-by", Holder)
@@ -367,56 +472,88 @@ package body Stabbypossum_FS is
    end Log_Mutex_Timeout;
 
    function Try_Acquire
-     (Operation : String := "filesystem-mutation";
+     (Path      : String;
+      Operation : String := "filesystem-mutation";
       Timeout   : Duration := Mutex_Timeout) return Boolean
    is
+      use type Ada.Real_Time.Time;
       Caller : constant Ada.Task_Identification.Task_Id :=
         Ada.Task_Identification.Current_Task;
+      Taken : Boolean;
    begin
-      if Storage_Gate.Is_Owner (Caller) then
-         Storage_Gate.Acquire_Reentrant (Caller);
-         return True;
-      else
-         for Attempt in 1 .. IO_Attempts loop
-            select
-               Storage_Gate.Acquire_Free (Caller, Operation);
-               return True;
-            or
-               delay Timeout;
-               Log_Mutex_Timeout
-                 (Context   => "fs.mutex",
-                  Gate      => Storage_Gate,
-                  Operation => Operation,
-                  Timeout   => Timeout,
-                  Attempt   => Attempt,
-                  Line      => 120,
-                  Site      => "xulf-556ea9dd-b20c-4d48-97c9-8ea65374fed4");
-            end select;
+      for Attempt in 1 .. IO_Attempts loop
+         declare
+            Deadline : constant Ada.Real_Time.Time :=
+              Ada.Real_Time.Clock + Ada.Real_Time.To_Time_Span (Timeout);
+         begin
+            loop
+               Path_Locks.Try_Take (Path, Caller, Operation, Taken);
+               if Taken then
+                  return True;
+               end if;
+               exit when Ada.Real_Time.Clock >= Deadline;
+               delay Path_Wait_Poll;
+            end loop;
+         end;
+         Log_Mutex_Timeout
+           (Context   => "fs.mutex",
+            Holder    => Path_Locks.Holder (Path),
+            Since     => Path_Locks.Held_Since (Path),
+            Operation => Operation,
+            Timeout   => Timeout,
+            Attempt   => Attempt,
+            Line      => 120,
+            Site      => "xulf-556ea9dd-b20c-4d48-97c9-8ea65374fed4");
 
-            if Stabbypossum_FS_Helpers.Retry_After_Failure
-              (Attempt, IO_Attempts)
-            then
-               delay IO_Retry_Delay;
-            end if;
-         end loop;
+         if Stabbypossum_FS_Helpers.Retry_After_Failure
+           (Attempt, IO_Attempts)
+         then
+            delay IO_Retry_Delay;
+         end if;
+      end loop;
 
-         return False;
-      end if;
+      return False;
    end Try_Acquire;
 
-   procedure Acquire (Operation : String := "filesystem-mutation") is
+   procedure Acquire
+     (Path      : String;
+      Operation : String := "filesystem-mutation") is
    begin
-      if not Try_Acquire (Operation => Operation) then
+      if not Try_Acquire (Path, Operation => Operation) then
          raise Program_Error with "filesystem mutex acquire timeout";
       end if;
    end Acquire;
 
-   procedure Release is
+   procedure Release (Path : String) is
       Caller : constant Ada.Task_Identification.Task_Id :=
         Ada.Task_Identification.Current_Task;
    begin
-      Storage_Gate.Release (Caller);
+      Path_Locks.Give_Back (Path, Caller);
    end Release;
+
+   --  A rename touches two names: both are taken, in one order for every
+   --  task, and given back together.
+   function Try_Acquire_Pair
+     (First, Second : String;
+      Operation     : String) return Boolean
+   is
+      Low  : constant String := (if First <= Second then First else Second);
+      High : constant String := (if First <= Second then Second else First);
+   begin
+      if not Try_Acquire (Low, Operation => Operation) then
+         return False;
+      elsif not Try_Acquire (High, Operation => Operation) then
+         Release (Low);
+         return False;
+      end if;
+      return True;
+   end Try_Acquire_Pair;
+
+   procedure Release_Pair (First, Second : String) is
+   begin
+      Release (First);
+      Release (Second);
+   end Release_Pair;
 
    function Try_Acquire_Keystore
      (Operation : String := "keystore-mutation";
@@ -438,7 +575,8 @@ package body Stabbypossum_FS is
             delay Timeout;
             Log_Mutex_Timeout
               (Context   => "fs.keystore-mutex",
-               Gate      => Keystore_Gate,
+               Holder    => Keystore_Gate.Holder,
+               Since     => Keystore_Gate.Held_Since,
                Operation => Operation,
                Timeout   => Timeout,
                Attempt   => Attempt,
@@ -559,7 +697,7 @@ package body Stabbypossum_FS is
 
       for Attempt in 1 .. IO_Attempts loop
          begin
-            if not Try_Acquire (Operation => "touch-file") then
+            if not Try_Acquire (Path, Operation => "touch-file") then
                raise Program_Error with "filesystem mutex acquire timeout";
             end if;
             Locked := True;
@@ -574,7 +712,7 @@ package body Stabbypossum_FS is
                end if;
 
                C_Strings.Free (C_Path);
-               Release;
+               Release (Path);
                Locked := False;
                return True;
             exception
@@ -587,7 +725,7 @@ package body Stabbypossum_FS is
          exception
             when Error : others =>
                if Locked then
-                  Release;
+                  Release (Path);
                   Locked := False;
                end if;
                -- Root is logged instead of Path because token filenames can
@@ -660,18 +798,18 @@ package body Stabbypossum_FS is
 
       for Attempt in 1 .. IO_Attempts loop
          begin
-            if not Try_Acquire (Operation => "create-path") then
+            if not Try_Acquire (Path, Operation => "create-path") then
                raise Program_Error with "filesystem mutex acquire timeout";
             end if;
             Locked := True;
             Ada.Directories.Create_Path (Path);
-            Release;
+            Release (Path);
             Locked := False;
             return;
          exception
             when Error : others =>
                if Locked then
-                  Release;
+                  Release (Path);
                   Locked := False;
                end if;
                Log_Retry
@@ -694,18 +832,18 @@ package body Stabbypossum_FS is
 
       for Attempt in 1 .. IO_Attempts loop
          begin
-            if not Try_Acquire (Operation => "delete-file") then
+            if not Try_Acquire (Path, Operation => "delete-file") then
                raise Program_Error with "filesystem mutex acquire timeout";
             end if;
             Locked := True;
             Ada.Directories.Delete_File (Path);
-            Release;
+            Release (Path);
             Locked := False;
             return;
          exception
             when Error : others =>
                if Locked then
-                  Release;
+                  Release (Path);
                   Locked := False;
                end if;
                Log_Retry
@@ -728,18 +866,18 @@ package body Stabbypossum_FS is
 
       for Attempt in 1 .. IO_Attempts loop
          begin
-            if not Try_Acquire (Operation => "delete-directory") then
+            if not Try_Acquire (Path, Operation => "delete-directory") then
                raise Program_Error with "filesystem mutex acquire timeout";
             end if;
             Locked := True;
             Ada.Directories.Delete_Directory (Path);
-            Release;
+            Release (Path);
             Locked := False;
             return;
          exception
             when Error : others =>
                if Locked then
-                  Release;
+                  Release (Path);
                   Locked := False;
                end if;
                Log_Retry
@@ -765,18 +903,18 @@ package body Stabbypossum_FS is
 
       for Attempt in 1 .. IO_Attempts loop
          begin
-            if not Try_Acquire (Operation => "rename") then
+            if not Try_Acquire_Pair (Source, Target, "rename") then
                raise Program_Error with "filesystem mutex acquire timeout";
             end if;
             Locked := True;
             Ada.Directories.Rename (Source, Target);
-            Release;
+            Release_Pair (Source, Target);
             Locked := False;
             return;
          exception
             when Error : others =>
                if Locked then
-                  Release;
+                  Release_Pair (Source, Target);
                   Locked := False;
                end if;
                Log_Retry
@@ -801,18 +939,18 @@ package body Stabbypossum_FS is
 
       for Attempt in 1 .. IO_Attempts loop
          begin
-            if not Try_Acquire (Operation => "copy-file") then
+            if not Try_Acquire_Pair (Source, Target, "copy-file") then
                raise Program_Error with "filesystem mutex acquire timeout";
             end if;
             Locked := True;
             Ada.Directories.Copy_File (Source, Target);
-            Release;
+            Release_Pair (Source, Target);
             Locked := False;
             return;
          exception
             when Error : others =>
                if Locked then
-                  Release;
+                  Release_Pair (Source, Target);
                   Locked := False;
                end if;
                Log_Retry
@@ -1010,6 +1148,8 @@ package body Stabbypossum_FS is
       Last   : Natural;
       Names  : Name_Vectors.Vector;
    begin
+      Stabbypossum_FS_Test_Hooks.Stall
+        (Stabbypossum_FS_Test_Hooks.Stall_Listing, Root);
       GNAT.Directory_Operations.Open (Dir, Root);
       begin
          loop
@@ -1054,7 +1194,7 @@ package body Stabbypossum_FS is
    procedure Delete_Tree (Path : String) is
       procedure Remove_Entry (Entry_Path : String; Is_Directory : Boolean) is
       begin
-         if not Try_Acquire (Operation => "delete-tree") then
+         if not Try_Acquire (Entry_Path, Operation => "delete-tree") then
             raise Program_Error with "filesystem mutex acquire timeout";
          end if;
          begin
@@ -1075,10 +1215,10 @@ package body Stabbypossum_FS is
                   end if;
                end;
             end if;
-            Release;
+            Release (Entry_Path);
          exception
             when others =>
-               Release;
+               Release (Entry_Path);
                raise;
          end;
       end Remove_Entry;
@@ -1332,18 +1472,18 @@ package body Stabbypossum_FS is
          return False;
       end if;
 
-      if not Try_Acquire (Operation => "create-path") then
+      if not Try_Acquire (Path, Operation => "create-path") then
          return False;
       end if;
       Locked := True;
       Ada.Directories.Create_Path (Path);
-      Release;
+      Release (Path);
       Locked := False;
       return True;
    exception
       when Error : others =>
          if Locked then
-            Release;
+            Release (Path);
          end if;
          Log_Retry ("create-path", Path, 1, Ada.Exceptions.Exception_Name (Error));
          return False;
@@ -1560,7 +1700,7 @@ package body Stabbypossum_FS is
          return False;
       end if;
 
-      if not Try_Acquire (Operation => "write-text") then
+      if not Try_Acquire (Path, Operation => "write-text") then
          return False;
       end if;
       Locked := True;
@@ -1597,7 +1737,7 @@ package body Stabbypossum_FS is
       Target_Existed := Ada.Directories.Exists (Path);
       if not Overwrite and then Target_Existed then
          Ada.Directories.Delete_File (Tmp);
-         Release;
+         Release (Path);
          Locked := False;
          return False;
       end if;
@@ -1632,14 +1772,14 @@ package body Stabbypossum_FS is
          if Ada.Directories.Exists (Tmp) then
             Ada.Directories.Delete_File (Tmp);
          end if;
-         Release;
+         Release (Path);
          Locked := False;
          Log_Retry
            ("write-text-rename-failed", Path, 1,
             Integer'Image (Rename_Error));
          return False;
       end if;
-      Release;
+      Release (Path);
       Locked := False;
       return True;
    exception
@@ -1649,7 +1789,7 @@ package body Stabbypossum_FS is
          end if;
 
          if Locked then
-            Release;
+            Release (Path);
          end if;
 
          Log_Retry
@@ -1675,7 +1815,7 @@ package body Stabbypossum_FS is
          return False;
       end if;
 
-      if not Try_Acquire (Operation => "write-secret") then
+      if not Try_Acquire (Path, Operation => "write-secret") then
          return False;
       end if;
       Locked := True;
@@ -1693,7 +1833,7 @@ package body Stabbypossum_FS is
          if Chmod_Result /= 0 then
             SIO.Close (File);
             Ada.Directories.Delete_File (Tmp);
-            Release;
+            Release (Path);
             Locked := False;
             Log_Retry ("write-secret-chmod-failed", Path, 1, "chmod");
             return False;
@@ -1723,7 +1863,7 @@ package body Stabbypossum_FS is
       Target_Existed := Ada.Directories.Exists (Path);
       if not Overwrite and then Target_Existed then
          Ada.Directories.Delete_File (Tmp);
-         Release;
+         Release (Path);
          Locked := False;
          return False;
       end if;
@@ -1758,14 +1898,14 @@ package body Stabbypossum_FS is
          if Ada.Directories.Exists (Tmp) then
             Ada.Directories.Delete_File (Tmp);
          end if;
-         Release;
+         Release (Path);
          Locked := False;
          Log_Retry
            ("write-secret-rename-failed", Path, 1,
             Integer'Image (Rename_Error));
          return False;
       end if;
-      Release;
+      Release (Path);
       Locked := False;
       return True;
    exception
@@ -1775,7 +1915,7 @@ package body Stabbypossum_FS is
          end if;
 
          if Locked then
-            Release;
+            Release (Path);
          end if;
 
          Log_Retry
@@ -1931,7 +2071,7 @@ package body Stabbypossum_FS is
          return False;
       end if;
 
-      if not Try_Acquire (Operation => "write-storage-durable") then
+      if not Try_Acquire (Path, Operation => "write-storage-durable") then
          return False;
       end if;
       Locked := True;
@@ -1958,7 +2098,7 @@ package body Stabbypossum_FS is
       Target_Existed := Ada.Directories.Exists (Path);
       if not Overwrite and then Target_Existed then
          Ada.Directories.Delete_File (Tmp);
-         Release;
+         Release (Path);
          Locked := False;
          return False;
       end if;
@@ -1992,7 +2132,7 @@ package body Stabbypossum_FS is
             if Ada.Directories.Exists (Tmp) then
                Ada.Directories.Delete_File (Tmp);
             end if;
-            Release;
+            Release (Path);
             Locked := False;
             Log_Retry
               ("write-storage-durable-rename-failed", Path, 1, "rename");
@@ -2002,7 +2142,7 @@ package body Stabbypossum_FS is
          if Ada.Directories.Exists (Tmp) then
             Ada.Directories.Delete_File (Tmp);
          end if;
-         Release;
+         Release (Path);
          Locked := False;
          Log_Retry
            ("write-storage-durable-no-replace-failed", Path, 1,
@@ -2013,13 +2153,13 @@ package body Stabbypossum_FS is
       if not Sync_Native_Path (Path)
         or else not Sync_Native_Path (Parent)
       then
-         Release;
+         Release (Path);
          Locked := False;
          Log_Retry ("write-storage-durable-sync-failed", Path, 1, "fsync");
          return False;
       end if;
 
-      Release;
+      Release (Path);
       Locked := False;
       return True;
    exception
@@ -2028,7 +2168,7 @@ package body Stabbypossum_FS is
             SIO.Close (File);
          end if;
          if Locked then
-            Release;
+            Release (Path);
          end if;
          Log_Retry
            ("write-storage-durable-failed", Path, 1,
@@ -2068,7 +2208,7 @@ package body Stabbypossum_FS is
          return;
       end if;
 
-      if not Try_Acquire (Operation => "write-storage-new") then
+      if not Try_Acquire (Path, Operation => "write-storage-new") then
          return;
       end if;
       Locked := True;
@@ -2094,7 +2234,7 @@ package body Stabbypossum_FS is
 
       if not Sync_Native_Path (Tmp) then
          Remove_Temporary;
-         Release;
+         Release (Path);
          Locked := False;
          return;
       end if;
@@ -2105,7 +2245,7 @@ package body Stabbypossum_FS is
             elsif Rename_Error = Error_No_Entry then Source_Missing
             else Ambiguous_Result);
          Remove_Temporary;
-         Release;
+         Release (Path);
          Locked := False;
          return;
       end if;
@@ -2115,13 +2255,13 @@ package body Stabbypossum_FS is
         or else not Sync_Native_Path (Parent)
       then
          Status := Ambiguous_Result;
-         Release;
+         Release (Path);
          Locked := False;
          return;
       end if;
 
       Status := Mutation_Succeeded;
-      Release;
+      Release (Path);
       Locked := False;
    exception
       when Error : others =>
@@ -2132,7 +2272,7 @@ package body Stabbypossum_FS is
             if not Published then
                Remove_Temporary;
             end if;
-            Release;
+            Release (Path);
          end if;
          Status := (if Published then Ambiguous_Result else IO_Failure);
          Log_Retry
@@ -2172,7 +2312,7 @@ package body Stabbypossum_FS is
          return False;
       end if;
 
-      if not Try_Acquire (Operation => "write-raw") then
+      if not Try_Acquire (Path, Operation => "write-raw") then
          return False;
       end if;
       Locked := True;
@@ -2212,7 +2352,7 @@ package body Stabbypossum_FS is
       Target_Existed := Ada.Directories.Exists (Path);
       if not Overwrite and then Target_Existed then
          Ada.Directories.Delete_File (Tmp);
-         Release;
+         Release (Path);
          Locked := False;
          return False;
       end if;
@@ -2247,14 +2387,14 @@ package body Stabbypossum_FS is
          if Ada.Directories.Exists (Tmp) then
             Ada.Directories.Delete_File (Tmp);
          end if;
-         Release;
+         Release (Path);
          Locked := False;
          Log_Retry
            ("write-raw-rename-failed", Path, 1,
             Integer'Image (Rename_Error));
          return False;
       end if;
-      Release;
+      Release (Path);
       Locked := False;
       return True;
    exception
@@ -2264,7 +2404,7 @@ package body Stabbypossum_FS is
          end if;
 
          if Locked then
-            Release;
+            Release (Path);
          end if;
 
          Log_Retry
@@ -2332,7 +2472,7 @@ package body Stabbypossum_FS is
          return False;
       end if;
 
-      if not Try_Acquire (Operation => "append-line") then
+      if not Try_Acquire (Path, Operation => "append-line") then
          return False;
       end if;
       Locked := True;
@@ -2378,7 +2518,7 @@ package body Stabbypossum_FS is
          if Ada.Directories.Exists (Tmp) then
             Ada.Directories.Delete_File (Tmp);
          end if;
-         Release;
+         Release (Path);
          Locked := False;
          Log_Retry
            ("append-line-rename-failed", Path, 1,
@@ -2386,7 +2526,7 @@ package body Stabbypossum_FS is
          return False;
       end if;
 
-      Release;
+      Release (Path);
       Locked := False;
       return True;
    exception
@@ -2399,7 +2539,7 @@ package body Stabbypossum_FS is
          end if;
 
          if Locked then
-            Release;
+            Release (Path);
          end if;
 
          Log_Retry
@@ -2421,14 +2561,14 @@ package body Stabbypossum_FS is
       procedure Unlock is
       begin
          if not Spool then
-            Release;
+            Release (Path);
          end if;
          Locked := False;
       end Unlock;
    begin
       if not Check_Pair (Operation, Root, Parent, Path)
         or else (Spool and then not Spool_V2_Path_Allowed (Root, Path))
-        or else not (Spool or else Try_Acquire (Operation => Operation))
+        or else not (Spool or else Try_Acquire (Path, Operation => Operation))
       then
          return False;
       end if;
@@ -2483,18 +2623,18 @@ package body Stabbypossum_FS is
          return False;
       end if;
 
-      if not Try_Acquire (Operation => "delete-line") then
+      if not Try_Acquire (Path, Operation => "delete-line") then
          return False;
       end if;
       Locked := True;
 
       case Probe_Path_Under (Root, Path) is
          when Probe_Missing =>
-            Release;
+            Release (Path);
             Locked := False;
             return True;
          when Probe_Indeterminate =>
-            Release;
+            Release (Path);
             Locked := False;
             Log_Retry
               ("delete-line-probe-indeterminate", Path, 1,
@@ -2548,13 +2688,13 @@ package body Stabbypossum_FS is
          if Ada.Directories.Exists (Tmp) then
             Ada.Directories.Delete_File (Tmp);
          end if;
-         Release;
+         Release (Path);
          Locked := False;
          Log_Retry ("delete-line-rename-failed", Path, 1, "rename");
          return False;
       end if;
 
-      Release;
+      Release (Path);
       Locked := False;
       return True;
    exception
@@ -2566,7 +2706,7 @@ package body Stabbypossum_FS is
             Ada.Text_IO.Close (Out_File);
          end if;
          if Locked then
-            Release;
+            Release (Path);
          end if;
 
          Log_Retry
@@ -2582,7 +2722,7 @@ package body Stabbypossum_FS is
          return False;
       end if;
 
-      if not Try_Acquire (Operation => "delete-file") then
+      if not Try_Acquire (Path, Operation => "delete-file") then
          return False;
       end if;
       Locked := True;
@@ -2591,7 +2731,7 @@ package body Stabbypossum_FS is
          when Probe_Missing =>
             null;
          when Probe_Indeterminate =>
-            Release;
+            Release (Path);
             Locked := False;
             Log_Retry
               ("delete-file-probe-indeterminate", Path, 1,
@@ -2601,13 +2741,13 @@ package body Stabbypossum_FS is
             Ada.Directories.Delete_File (Path);
       end case;
 
-      Release;
+      Release (Path);
       Locked := False;
       return True;
    exception
       when Error : others =>
          if Locked then
-            Release;
+            Release (Path);
          end if;
 
          Log_Retry
@@ -2666,18 +2806,20 @@ package body Stabbypossum_FS is
          return False;
       end if;
 
-      if not Try_Acquire (Operation => "rename") then
+      if not Try_Acquire_Pair (Source, Target, "rename") then
          return False;
       end if;
       Locked := True;
+      Stabbypossum_FS_Test_Hooks.Stall
+        (Stabbypossum_FS_Test_Hooks.Stall_Rename, Target);
       Ada.Directories.Rename (Source, Target);
-      Release;
+      Release_Pair (Source, Target);
       Locked := False;
       return True;
    exception
       when Error : others =>
          if Locked then
-            Release;
+            Release_Pair (Source, Target);
          end if;
 
          Log_Retry
@@ -2731,7 +2873,7 @@ package body Stabbypossum_FS is
       if not Check_Pair ("delete-storage-durable", Root, Parent, Path) then
          return False;
       end if;
-      if not Try_Acquire (Operation => "delete-storage-durable") then
+      if not Try_Acquire (Path, Operation => "delete-storage-durable") then
          return False;
       end if;
       Locked := True;
@@ -2739,7 +2881,7 @@ package body Stabbypossum_FS is
          when Probe_Missing =>
             null;
          when Probe_Indeterminate =>
-            Release;
+            Release (Path);
             Locked := False;
             Log_Retry
               ("delete-storage-durable-probe-indeterminate", Path, 1,
@@ -2749,18 +2891,18 @@ package body Stabbypossum_FS is
             Ada.Directories.Delete_File (Path);
       end case;
       if not Sync_Native_Path (Parent) then
-         Release;
+         Release (Path);
          Locked := False;
          Log_Retry ("delete-storage-durable-sync-failed", Path, 1, "fsync");
          return False;
       end if;
-      Release;
+      Release (Path);
       Locked := False;
       return True;
    exception
       when Error : others =>
          if Locked then
-            Release;
+            Release (Path);
          end if;
          Log_Retry
            ("delete-storage-durable-failed", Path, 1,
@@ -2885,7 +3027,7 @@ package body Stabbypossum_FS is
          return False;
       end if;
 
-      if not Try_Acquire (Operation => "create-storage-path-durable") then
+      if not Try_Acquire (Path, Operation => "create-storage-path-durable") then
          return False;
       end if;
       Locked := True;
@@ -2894,20 +3036,20 @@ package body Stabbypossum_FS is
       if not Sync_Native_Path (Path)
         or else not Sync_Native_Path (Parent)
       then
-         Release;
+         Release (Path);
          Locked := False;
          Log_Retry
            ("create-storage-path-durable-sync-failed", Path, 1, "fsync");
          return False;
       end if;
 
-      Release;
+      Release (Path);
       Locked := False;
       return True;
    exception
       when Error : others =>
          if Locked then
-            Release;
+            Release (Path);
          end if;
          Log_Retry
            ("create-storage-path-durable-failed", Path, 1,

@@ -328,7 +328,7 @@ package body Stabbypossum_Server_Config is
       Saved   : Boolean := False;
       Locked  : Boolean := False;
    begin
-      Locked := Stabbypossum_FS.Try_Acquire ("save-mail-sender");
+      Locked := Stabbypossum_FS.Try_Acquire (Path, "save-mail-sender");
       if not Locked then
          return False;
       end if;
@@ -357,13 +357,13 @@ package body Stabbypossum_Server_Config is
                (Basedir, Path, To_String (Payload));
       end;
 
-      Stabbypossum_FS.Release;
+      Stabbypossum_FS.Release (Path);
       Locked := False;
       return Saved;
    exception
       when others =>
          if Locked then
-            Stabbypossum_FS.Release;
+            Stabbypossum_FS.Release (Path);
          end if;
          return False;
    end Save_Mail_Sender;
@@ -379,7 +379,7 @@ package body Stabbypossum_Server_Config is
       Locked  : Boolean := False;
       Saved   : Boolean := False;
    begin
-      Locked := Stabbypossum_FS.Try_Acquire ("save-public-instance-profile");
+      Locked := Stabbypossum_FS.Try_Acquire (Path, "save-public-instance-profile");
       if not Locked then
          Stabbypossum_Log.Error_XULF
            (Context => "config.public-profile",
@@ -419,7 +419,7 @@ package body Stabbypossum_Server_Config is
                (Basedir, Path, To_String (Payload));
       end;
 
-      Stabbypossum_FS.Release;
+      Stabbypossum_FS.Release (Path);
       Locked := False;
       if not Saved then
          Stabbypossum_Log.Error_XULF
@@ -437,7 +437,7 @@ package body Stabbypossum_Server_Config is
    exception
       when Error : others =>
          if Locked then
-            Stabbypossum_FS.Release;
+            Stabbypossum_FS.Release (Path);
          end if;
          Stabbypossum_Log.Error_XULF
            (Context => "config.public-profile",
