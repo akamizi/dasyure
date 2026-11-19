@@ -665,12 +665,8 @@ procedure Stabbypossum is
       task body Ready_Worker is
       begin
          accept Start;
-         if Stabbypossum_Spool_IO.V2.Memory_Active then
-            Run_Memory_Folder
-              (Stabbypossum_Spool_Helpers.V2_Ready, "spool.ready");
-         else
-            Run_Work_Folder (Stabbypossum_Spool_Helpers.V2_Ready, "spool.ready");
-         end if;
+         --  Started only once the memory states are (Spool_Starter).
+         Run_Memory_Folder (Stabbypossum_Spool_Helpers.V2_Ready, "spool.ready");
       end Ready_Worker;
 
       task body Egress_Worker is
@@ -689,12 +685,8 @@ procedure Stabbypossum is
       task body Local_Worker is
       begin
          accept Start;
-         if Stabbypossum_Spool_IO.V2.Memory_Active then
-            Run_Memory_Folder
-              (Stabbypossum_Spool_Helpers.V2_Local, "spool.local");
-         else
-            Run_Work_Folder (Stabbypossum_Spool_Helpers.V2_Local, "spool.local");
-         end if;
+         --  Started only once the memory states are (Spool_Starter).
+         Run_Memory_Folder (Stabbypossum_Spool_Helpers.V2_Local, "spool.local");
       end Local_Worker;
 
       task body Migration_Worker is
@@ -1027,8 +1019,6 @@ procedure Stabbypossum is
       --  The journal of the memory states: one writer, the one object
       --  every memory state's thread hands lines to.
       Journal_Writer : Stabbypossum_Spool_Journal.Writer;
-      Journal_Start  : Stabbypossum_Spool_IO.V2.Writer_Start;
-      Memory_Started : Boolean := False;
       --  Reads the spool's gauges, says which state stopped.
       Spool_Watchdog : Stabbypossum_Spool_Watchdog.Watchdog;
    begin
@@ -1294,47 +1284,6 @@ procedure Stabbypossum is
       end;
 
       Stabbypossum_Fault_Hang.Arm_From_Environment;
-      --  The memory states come back from their journal before any spool
-      --  thread runs: a thread that moved a message into one of them
-      --  before would write it into the folder the replay just left.
-      for Attempt in 1 .. 3 loop
-         Stabbypossum_Spool_IO.V2.Start_Memory
-           (Ada.Strings.Unbounded.To_String (Config.Basedir),
-            Stabbypossum_Spool_V2_Runtime.Generation,
-            Journal_Start, Memory_Started);
-         exit when Memory_Started;
-         Stabbypossum_Log.Error_XULF
-           (Context => "spool.memory",
-            Event   => "start-failed",
-            Reason  => "journal-not-replayed",
-            File    => "src/app/stabbypossum.adb",
-            Line    => 1,
-            Site    => "xulf-7b0e5c29-4f81-4d36-a9c2-3e6d1b8f0a57",
-            Extra   =>
-              Stabbypossum_Log.Field ("attempt", Attempt)
-              & Stabbypossum_Log.Field ("retry", "true"),
-            Required_Fields => "attempt,retry");
-         delay 2.0;
-      end loop;
-      if Memory_Started then
-         Journal_Writer.Start
-           (Ada.Strings.Unbounded.To_String (Config.Basedir),
-            Journal_Start.Segment, Journal_Start.First,
-            Journal_Start.Next_Seq, Journal_Start.Holding);
-      else
-         --  The folders still work as they did before the memory states:
-         --  serve on them, and say so.  The journal is left as it is and
-         --  read at the next start.
-         Stabbypossum_Log.Error_XULF
-           (Context => "spool.memory",
-            Event   => "starting-degraded",
-            Reason  => "memory-states-on-folders",
-            File    => "src/app/stabbypossum.adb",
-            Line    => 1,
-            Site    => "xulf-c1d84a3e-0b72-4e95-8f16-5a2e9d7b3c40",
-            Extra   => Stabbypossum_Log.Field ("retry", "next-start"),
-            Required_Fields => "retry");
-      end if;
       Spool_Watchdog.Start;
 
       declare
@@ -1572,10 +1521,18 @@ procedure Stabbypossum is
          --  move it on when that hour comes.
          --  tmp -> Tmp_Worker.  Everything from outside lands here and
          --  this is the only thread that reads it.
-         task Tmp_Worker;
-         task Tarpit_Worker;
-         task Rate_Worker;
-         task Scheduling_Worker;
+         task Tmp_Worker is
+            entry Start;
+         end Tmp_Worker;
+         task Tarpit_Worker is
+            entry Start;
+         end Tarpit_Worker;
+         task Rate_Worker is
+            entry Start;
+         end Rate_Worker;
+         task Scheduling_Worker is
+            entry Start;
+         end Scheduling_Worker;
          --  One waiting room per lane, one thread per room: it reads the
          --  clock and moves what is due back to its own lane's door.
          task type Deferred_Worker is
@@ -1583,7 +1540,9 @@ procedure Stabbypossum is
          end Deferred_Worker;
          Deferred_Workers : array (Stabbypossum_Spool_Helpers.V2_Lane)
            of Deferred_Worker;
-         task Stalled_Worker;
+         task Stalled_Worker is
+            entry Start;
+         end Stalled_Worker;
 
          --  terminal -> Terminal_Worker -> (none).  The payload has
          --  stopped; the only decision left is whether it is old enough
@@ -1667,6 +1626,7 @@ procedure Stabbypossum is
             State : Stabbypossum_Sanitizer_Session.Session;
             Cycle_Status : Stabbypossum_Sanitizer_Session.Cycle_Status;
          begin
+            accept Start;
             Open_Session (Config, State);
             loop
                begin
@@ -1721,6 +1681,7 @@ procedure Stabbypossum is
 
          task body Tarpit_Worker is
          begin
+            accept Start;
             Run_Timed_Folder
               (Stabbypossum_Spool_Helpers.V2_Tarpit,
                Stabbypossum_Spool_Helpers.V2_Ingress,
@@ -1735,6 +1696,7 @@ procedure Stabbypossum is
             State : Stabbypossum_Sanitizer_Session.Session;
             Cycle_Status : Stabbypossum_Sanitizer_Session.Cycle_Status;
          begin
+            accept Start;
             Open_Session (Config, State);
             loop
                begin
@@ -1788,6 +1750,7 @@ procedure Stabbypossum is
 
          task body Scheduling_Worker is
          begin
+            accept Start;
             Run_Timed_Folder
               (Stabbypossum_Spool_Helpers.V2_Scheduling,
                Stabbypossum_Spool_Helpers.V2_Ready,
@@ -1812,6 +1775,7 @@ procedure Stabbypossum is
 
          task body Stalled_Worker is
          begin
+            accept Start;
             Run_Timed_Folder
               (Stabbypossum_Spool_Helpers.V2_Stalled,
                Stabbypossum_Spool_Helpers.V2_Local,
@@ -1979,6 +1943,77 @@ procedure Stabbypossum is
             entry Start;
          end Queue_Worker;
 
+         --  Every spool thread waits for this one.  The memory states come
+         --  back from their journal before any of them runs -- a thread
+         --  that moved a message into one of them before would write it
+         --  into a folder the replay no longer reads -- and they are never
+         --  served from their folders instead: while the journal cannot
+         --  be read and settled, the spool waits and says so, each
+         --  attempt, and the HTTP server serves (what comes in waits,
+         --  durable, in tmp).
+         task Spool_Starter;
+
+         task body Spool_Starter is
+            Journal_Start : Stabbypossum_Spool_IO.V2.Writer_Start;
+            Started : Boolean := False;
+            Attempt : Natural := 0;
+            Ready_Now : Boolean;
+         begin
+            loop
+               Attempt := Attempt + 1;
+               begin
+                  Stabbypossum_Spool_IO.V2.Start_Memory
+                    (Ada.Strings.Unbounded.To_String (Config.Basedir),
+                     Stabbypossum_Spool_V2_Runtime.Generation,
+                     Journal_Start, Started);
+               exception
+                  when others =>
+                     Started := False;
+               end;
+               exit when Started;
+               Stabbypossum_Log.Error_XULF
+                 (Context => "spool.memory",
+                  Event   => "start-failed",
+                  Reason  => "journal-not-replayed-or-settled",
+                  File    => "src/app/stabbypossum.adb",
+                  Line    => 1,
+                  Site    => "xulf-7b0e5c29-4f81-4d36-a9c2-3e6d1b8f0a57",
+                  Extra   =>
+                    Stabbypossum_Log.Field ("attempt", Attempt)
+                    & Stabbypossum_Log.Field ("retry", "in-5s"),
+                  Required_Fields => "attempt,retry");
+               delay 5.0;
+            end loop;
+            Journal_Writer.Start
+              (Ada.Strings.Unbounded.To_String (Config.Basedir),
+               Journal_Start.Segment, Journal_Start.First,
+               Journal_Start.Next_Seq, Journal_Start.Holding);
+            Tmp_Worker.Start;
+            Tarpit_Worker.Start;
+            Rate_Worker.Start;
+            Scheduling_Worker.Start;
+            Stalled_Worker.Start;
+            for Lane in Stabbypossum_Spool_Helpers.V2_Lane loop
+               Deferred_Workers (Lane).Start (Lane);
+            end loop;
+            Ingress_Worker.Start;
+            Ingress_Worker.Ready (Ready_Now);
+            Validation_Worker.Start;
+            Validation_Worker.Ready (Ready_Now);
+            Queue_Worker.Start;
+         exception
+            when Error : others =>
+               Stabbypossum_Log.Error_XULF
+                 (Context => "spool.memory",
+                  Event   => "starter-failed",
+                  Reason  => Ada.Exceptions.Exception_Name (Error),
+                  File    => "src/app/stabbypossum.adb",
+                  Line    => 1,
+                  Site    => "xulf-2e8c4f17-6a3d-4b90-9c25-d1f7a0b3e684",
+                  Extra   => Stabbypossum_Log.Field ("retry", "restart-required"),
+                  Required_Fields => "retry");
+         end Spool_Starter;
+
          task body Queue_Worker is
          begin
             accept Start;
@@ -2019,7 +2054,6 @@ procedure Stabbypossum is
             Server_Ready : Boolean := False;
             Upload_Dir : constant String := Ada.Directories.Compose
               (Ada.Strings.Unbounded.To_String (Config.Basedir), "tmp");
-            Sanitizer_Ready : Boolean := False;
          begin
             if not Stabbypossum_FS.Create_Path_Under
               (Ada.Strings.Unbounded.To_String (Config.Basedir), Upload_Dir)
@@ -2032,40 +2066,8 @@ procedure Stabbypossum is
             --  every time it is opened.  Refusing to serve HTTP because of
             --  it takes the whole instance down for one bad partition, and
             --  leaves the operator with no running service to deploy over.
-            for Lane in Stabbypossum_Spool_Helpers.V2_Lane loop
-               Deferred_Workers (Lane).Start (Lane);
-            end loop;
-            Ingress_Worker.Start;
-            Ingress_Worker.Ready (Sanitizer_Ready);
-            if not Sanitizer_Ready then
-               Stabbypossum_Log.Error_XULF
-                 (Context => "spool-v2.sanitizer",
-                  Event   => "starting-degraded",
-                  Reason  => "sanitizer-not-ready-serving-anyway",
-                  File    => "src/app/stabbypossum.adb",
-                  Line    => 1,
-                  Site    => "xulf-cc4db9b6-49ee-487e-bea2-e347689bd43c",
-                  Extra   =>
-                    Stabbypossum_Log.Field ("action", "start-sanitizer")
-                    & Stabbypossum_Log.Field ("retry", "per-cycle"),
-                  Required_Fields => "action,retry");
-            end if;
-            Validation_Worker.Start;
-            Validation_Worker.Ready (Sanitizer_Ready);
-            if not Sanitizer_Ready then
-               Stabbypossum_Log.Error_XULF
-                 (Context => "spool-v2.validator",
-                  Event   => "starting-degraded",
-                  Reason  => "validator-not-ready-serving-anyway",
-                  File    => "src/app/stabbypossum.adb",
-                  Line    => 1,
-                  Site    => "xulf-a3b5a122-e2d0-428b-bb4c-e424bb6a0214",
-                  Extra   =>
-                    Stabbypossum_Log.Field ("action", "start-validator")
-                    & Stabbypossum_Log.Field ("retry", "per-cycle"),
-                  Required_Fields => "action,retry");
-            end if;
-            Queue_Worker.Start;
+            --  The spool's threads are started by Spool_Starter, once the
+            --  journal is read and settled; the HTTP server does not wait.
 
             begin
                Stabbypossum_HTTP_Service.Start
@@ -2125,6 +2127,7 @@ procedure Stabbypossum is
                   abort Sent_Worker;
          abort Delivered_Worker;
          abort Terminal_Worker;
+                  abort Spool_Starter;
                   abort Queue_Worker;
                   abort Journal_Writer;
                   abort Spool_Watchdog;
@@ -2169,7 +2172,8 @@ procedure Stabbypossum is
          abort Sent_Worker;
          abort Delivered_Worker;
          abort Terminal_Worker;
-         abort Queue_Worker;
+         abort Spool_Starter;
+                  abort Queue_Worker;
          --  The workers are gone: what they handed is written by now or
          --  never promised to anyone.
          abort Journal_Writer;
@@ -2189,7 +2193,8 @@ procedure Stabbypossum is
             abort Sent_Worker;
          abort Delivered_Worker;
          abort Terminal_Worker;
-            abort Queue_Worker;
+            abort Spool_Starter;
+                  abort Queue_Worker;
             abort Journal_Writer;
             abort Spool_Watchdog;
             raise;

@@ -90,6 +90,20 @@ renames the staging file in if it is still there.  A staging file no
 written, so a written `gone` with no staging file means the rename was
 done.
 
+**A new content in the same state** (the sanitizer counts its attempt
+before it parses): `rewrite` with the content, waited for; the replace
+succeeds only once it is on the disk.
+
+**A line refused.**  The writer writes a batch whole or not at all: a
+write or fsync that fails is cut from the file (ftruncate and fsync), and
+tried again; after three tries the batch is refused whole, and every
+waiter on it learns that its line is not on the disk and never will be,
+so its step did not happen: the source file stays, the staging file
+goes, the place goes back, the job stays its worker's.  If the cut
+itself cannot be made sure of, nothing is refused and nothing new is
+taken: the batch stays, and the waiters keep waiting, each wait bounded
+and said.  No ticket is ever marked durable past one not written.
+
 **memory -> delivered**: `end`, no file.  If the stop comes first, the
 job runs again.
 
@@ -111,8 +125,11 @@ lines through Step (spark/stabbypossum_spool_memory_helpers.ads, which
 applies a line only when V2_Transition_Allowed allows its move), settle
 the cut crossings as above, write the live messages as one new segment
 (`checkpoint` lines), remove the old segments, queue the live messages.
-On failure (three tries) the server serves on the folders as before and
-says so at ERROR; the journal is read at the next start.
+Every spool thread waits for this: Spool_Starter runs it, and on failure
+says so at ERROR and tries again every five seconds, for as long as it
+takes.  The memory states are never served from their folders instead.
+The HTTP server does not wait: what comes in is written, durable, into
+tmp, and waits there.
 
 ## Watching
 
@@ -137,5 +154,3 @@ with a backlog and no progress for 60 s, naming the operation.
 - A logical identity whose control is in memory is not found by
   Logical_Presence (it looks in folders): a duplicate arriving while the
   first is in memory is taken in and run twice, which every job allows.
-- The sanitizer's attempt count is no longer written before parsing: a
-  message that crashed the process would be tried again at every start.

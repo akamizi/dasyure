@@ -4460,8 +4460,21 @@ def stall_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
         alerts = [item for item in lines if item.get("info") == "state-stalled"]
         phase(f"stall: watchdog raised {len(alerts)} alerts: "
               + ", ".join(sorted({f"{a.get('state')}/{a.get('operation')}" for a in alerts})))
-        if not alerts:
-            failures.append(f"stall: the watchdog named no stalled state in a {STORAGE_HANG_S} s hang")
+        # In the 70 s timeline hang the watchdog names the hung state, and
+        # only it, with what it was doing, within the hang.
+        storage = hangs.get(points["storage"], {})
+        if "hang-begin" in storage and "hang-end" in storage:
+            hung = hung_states["storage"]
+            window = [a for a in alerts
+                      if storage["hang-begin"] <= a["t"] <= storage["hang-end"] + 5]
+            named = {a.get("state") for a in window}
+            if not hung:
+                failures.append("stall storage: no state stood still to be named")
+            elif named != set(hung):
+                failures.append(f"stall storage: the watchdog named {sorted(named)}, the hung state is {list(hung)}")
+            elif not all(a.get("operation") for a in window) \
+                    or not any(a["t"] - storage["hang-begin"] <= STORAGE_HANG_S for a in window):
+                failures.append(f"stall storage: the watchdog's alert came late or without its operation: {window}")
         (Path(xeno.data).parent / "stall.log").write_text(
             "\n".join(json.dumps(item) for item in lines))
     finally:

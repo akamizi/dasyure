@@ -1527,20 +1527,41 @@ package body Stabbypossum_Spool_IO.V2 is
    --  once handed, the line may be written at any moment, and the step
    --  after it must not run before.  Each wait is bounded and each one
    --  that runs out is an error in the log and on the watchdog.
-   procedure Await_Durable (Ticket : Long_Long_Integer; Job : Physical_Job) is
-      Durable : Boolean;
+   --  Settled means one of two answers, and only the writer gives them:
+   --  the line is on the disk (True), or its batch was refused whole --
+   --  cut from the file, durably, never to be written (False), and the
+   --  step it was for did not happen.  Until then each wait is bounded
+   --  and said, every tenth at ERROR: the line handed may still be
+   --  written at any moment, so the step after it must not run, and must
+   --  not be given up either.
+   function Await_Durable
+     (Ticket : Long_Long_Integer; Job : Physical_Job) return Boolean
+   is
+      Result : Journal.Outcome;
+      Waits : Natural := 0;
    begin
       loop
          Gauges.Doing (Gauge_Of (Job.State_Value), Gauges.Op_Journal_Durable);
-         Journal.Await (Ticket, Durable_Wait, Durable);
-         exit when Durable;
-         Log_Memory (True, "journal-not-durable", "await-timeout", Job);
+         Journal.Await (Ticket, Durable_Wait, Result);
+         case Result is
+            when Journal.Durable_Line => return True;
+            when Journal.Refused_Line =>
+               Log_Memory (True, "journal-refused", "line-not-written", Job);
+               return False;
+            when Journal.Pending_Line =>
+               if Waits mod 10 = 0 then
+                  Log_Memory (True, "journal-not-durable", "await-timeout", Job,
+                              "waits=" & Natural'Image (Waits + 1));
+               end if;
+               Waits := Waits + 1;
+         end case;
       end loop;
    end Await_Durable;
 
    --  Removes a file that is no longer the message's, until it is gone.
    procedure Unlink_Until_Gone (Path : String; Job : Physical_Job) is
       Status : Stabbypossum_FS.Mutation_Status;
+      Waits : Natural := 0;
    begin
       loop
          Gauges.Doing
@@ -1549,8 +1570,13 @@ package body Stabbypossum_Spool_IO.V2 is
            (To_String (Memory_Base), Path, Status);
          exit when Status in Stabbypossum_FS.Mutation_Succeeded
                            | Stabbypossum_FS.Source_Missing;
-         Log_Memory (True, "source-not-removed",
-                     Stabbypossum_FS.Mutation_Status'Image (Status), Job, Path);
+         --  Every tenth failure said, with how many there were.
+         if Waits mod 10 = 0 then
+            Log_Memory (True, "source-not-removed",
+                        Stabbypossum_FS.Mutation_Status'Image (Status), Job,
+                        Path & " attempts=" & Natural'Image (Waits + 1));
+         end if;
+         Waits := Waits + 1;
          delay 1.0;
       end loop;
    end Unlink_Until_Gone;
@@ -1671,9 +1697,16 @@ package body Stabbypossum_Spool_IO.V2 is
                Status := Transition_IO_Failure;
                return;
             end if;
-            --  From here the message is in the target: once the line is
-            --  on the disk, a stop leaves it there.
-            Await_Durable (Ticket, Job);
+            --  Once the line is on the disk the message is in the target,
+            --  and a stop leaves it there.  A line refused was never
+            --  written: nothing is promised, the staging file goes and the
+            --  job stays the caller's.
+            if not Await_Durable (Ticket, Job) then
+               Stabbypossum_FS.Durable_Unlink_Spool_File_Under
+                 (Base, Staging, Mutation);
+               Status := Transition_IO_Failure;
+               return;
+            end if;
             loop
                Gauges.Doing (Gauge_Of (Source), Gauges.Op_Moving);
                Move_File (Partition, Staging, Target, Target_Path, Due_Us, "",
@@ -1688,10 +1721,15 @@ package body Stabbypossum_Spool_IO.V2 is
                     (Base, Staging, Mutation);
                   exit;
                end if;
+               --  Every tenth failure said, with how many there were.
+               if Waits mod 10 = 0 then
+                  Log_Memory (True, "staging-not-renamed",
+                              Stabbypossum_FS.Mutation_Status'Image (Mutation),
+                              Job,
+                              Target_Path & " attempts="
+                              & Natural'Image (Waits + 1));
+               end if;
                Waits := Waits + 1;
-               Log_Memory (True, "staging-not-renamed",
-                           Stabbypossum_FS.Mutation_Status'Image (Mutation),
-                           Job, Target_Path);
                delay 1.0;
             end loop;
             Journal.Submit
@@ -1719,7 +1757,6 @@ package body Stabbypossum_Spool_IO.V2 is
             --  the transition, holding nothing of the spool's.
             Stabbypossum_Delivery_Receipts.Follow
               (Base, Target, Queue_ID, Payload);
-            pragma Unreferenced (Waits);
          end;
 
       else
@@ -1750,7 +1787,12 @@ package body Stabbypossum_Spool_IO.V2 is
             --  file is not the message any more, and goes before the
             --  message is queued -- so nothing downstream can end it
             --  while its file is still here.
-            Await_Durable (Ticket, Job);
+            if not Await_Durable (Ticket, Job) then
+               --  Never written: the message is still its folder's.
+               Memory_Queues.Release (Memory_Of (Target), Bytes);
+               Status := Transition_IO_Failure;
+               return;
+            end if;
             Unlink_Until_Gone (Source_Path, Job);
             Memory_Queues.Put
               (Memory_Of (Target),
@@ -1908,6 +1950,8 @@ package body Stabbypossum_Spool_IO.V2 is
                Line_Kind := Memory_Rule.Move_Line;
             elsif Kind = "checkpoint" then
                Line_Kind := Memory_Rule.Checkpoint_Line;
+            elsif Kind = "rewrite" then
+               Line_Kind := Memory_Rule.Rewrite_Line;
             elsif Kind = "gone" then
                Line_Kind := Memory_Rule.Gone_Line;
             elsif Kind = "end" then
@@ -1931,6 +1975,7 @@ package body Stabbypossum_Spool_IO.V2 is
             exception
                when Constraint_Error =>
                   if Line_Kind not in Memory_Rule.Checkpoint_Line
+                                    | Memory_Rule.Rewrite_Line
                                     | Memory_Rule.Done_Line
                   then
                      Refuse (Text, "unknown-reason");
@@ -1952,7 +1997,7 @@ package body Stabbypossum_Spool_IO.V2 is
             Current.Seq := Seq;
             case Line_Kind is
                when Memory_Rule.Enter_Line | Memory_Rule.Move_Line
-                  | Memory_Rule.Checkpoint_Line =>
+                  | Memory_Rule.Checkpoint_Line | Memory_Rule.Rewrite_Line =>
                   Current.Payload := To_Unbounded_String
                     (Stabbypossum_JSON.String_Field (Value, "c"));
                   Current.Due_Us := V2_Timestamp
@@ -2327,6 +2372,7 @@ package body Stabbypossum_Spool_IO.V2 is
         (Index_Type => Positive, Element_Type => Taken_Item);
       Batch : Taken_Vectors.Vector;
       Last_Ticket : Long_Long_Integer := 0;
+      Batch_Start : Positive := 1;
    begin
       Moved := 0;
       Done := True;
@@ -2337,6 +2383,7 @@ package body Stabbypossum_Spool_IO.V2 is
          List;
       end if;
       Gauges.Doing (Gauges.Of_State (Stage), Gauges.Op_Migrating_Legacy);
+      Batch_Start := Cursor.Next;
       while Cursor.Next <= Natural (Cursor.Paths.Length)
         and then Natural (Batch.Length) < Budget
       loop
@@ -2398,10 +2445,20 @@ package body Stabbypossum_Spool_IO.V2 is
       end loop;
       if not Batch.Is_Empty then
          --  One wait for the batch: the last line durable means all are.
-         Await_Durable
+         --  Refused, none is written: the files stay, the places go back,
+         --  and the next turn takes the batch again.
+         if not Await_Durable
            (Last_Ticket,
             (Queue_ID => Batch.Last_Element.Message.Queue_ID,
-             State_Value => Stage, others => <>));
+             State_Value => Stage, others => <>))
+         then
+            for Item of Batch loop
+               Memory_Queues.Release (Memory_Of (Stage), Item.Message.Bytes);
+            end loop;
+            Cursor.Next := Batch_Start;
+            Done := False;
+            return;
+         end if;
          for Item of Batch loop
             Unlink_Until_Gone
               (To_String (Item.Path),
@@ -2820,11 +2877,33 @@ package body Stabbypossum_Spool_IO.V2 is
          return;
       end if;
       if Job.In_Memory then
-         --  In memory the content is the held message's: the move that
-         --  follows writes it into the journal with the move.
-         Job.Payload_Data := To_Unbounded_String (Payload);
-         Status := Transition_Succeeded;
-         return;
+         --  In memory the content is in the journal: a rewrite line with
+         --  the new content, in the same state, waited for.  Whoever
+         --  replaces a payload before going on -- the sanitizer counts its
+         --  attempt before it parses -- relies on it being on the disk.
+         declare
+            Ticket : Long_Long_Integer;
+            Accepted : Boolean;
+         begin
+            Journal.Submit
+              (Line ("rewrite", To_String (Job.Queue_ID),
+                     To_String (Partition.Name), Job.State_Value,
+                     Job.State_Value, "REWRITE", Job.Due_Value, Payload),
+               Job.Record_Seq, True, Hand_Off_Wait, Ticket, Accepted);
+            if not Accepted then
+               Log_Memory (True, "journal-full", "hand-off-timeout", Job);
+               Status := Transition_IO_Failure;
+               return;
+            end if;
+            if not Await_Durable (Ticket, Job) then
+               Status := Transition_IO_Failure;
+               return;
+            end if;
+            Job.Payload_Data := To_Unbounded_String (Payload);
+            Job.Record_Seq := Ticket;
+            Status := Transition_Succeeded;
+            return;
+         end;
       end if;
       Stabbypossum_FS.Durable_Replace_Exact_Spool_File_Under
         (To_String (Partition.Base), Path,

@@ -52,11 +52,17 @@ package Stabbypossum_Spool_Journal is
       Ticket   : out Seq;
       Accepted : out Boolean);
 
-   --  Whether the line Ticket is on the disk, waiting up to Wait for it.
+   --  What became of the line Ticket, waiting up to Wait for it to be
+   --  settled.  Durable_Line: it is on the disk.  Refused_Line: the
+   --  writer gave its batch up -- it is not on the disk and never will
+   --  be, so the step it was for did not happen and is the caller's to
+   --  try again.  Pending_Line: not settled yet; ask again.
+   type Outcome is (Durable_Line, Refused_Line, Pending_Line);
+
    procedure Await
-     (Ticket  : Seq;
-      Wait    : Duration;
-      Durable : out Boolean);
+     (Ticket : Seq;
+      Wait   : Duration;
+      Result : out Outcome);
 
    ---------------------------------------------------------------------
    --  Start-up, one thread, before the writer and the workers.

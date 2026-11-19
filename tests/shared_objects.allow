@@ -19,6 +19,8 @@
 #   [no-io]           a protected object or variable used with no I/O
 #                     inside it: never held while a filesystem or network
 #                     call runs
+#   [io]              held while it writes to stderr: every task that logs
+#                     waits on it
 #   [job-io-lock]     held across filesystem I/O by the jobs that use it;
 #                     not taken by any spool transition, so a hang under
 #                     it stops the jobs of the states that reach it, not
@@ -84,7 +86,7 @@ src/activitypub/stabbypossum_protocol_health.adb:Pending  # [no-io] protocol che
 src/activitypub/stabbypossum_s2s_http.adb:Public_Verdict_Cache  # [no-io] DNS public/private verdicts
 src/activitypub/stabbypossum_s2s_http.adb:Recent_Timeouts  # [no-io] hosts that timed out lately
 src/app/stabbypossum_log.adb:Debug_Mode  # set once at start-up
-src/app/stabbypossum_log.adb:Log_Output  # one line to stderr at a time; the only lock the watchdog takes, to say what it found
+src/app/stabbypossum_log.adb:Log_Output  # [io] one line to stderr at a time; the only lock the watchdog takes, to say what it found
 src/app/stabbypossum_stats.adb:Store  # [no-io] the stats counters; written to disk by their own flusher task
 src/helpers/stabbypossum_image_optimizer.adb:Wand_Initialization  # [no-io] ImageMagick initialised once
 src/helpers/stabbypossum_rsa_verification.adb:Resource_Observation  # [no-io] verification resource counts

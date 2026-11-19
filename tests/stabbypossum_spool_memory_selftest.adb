@@ -121,17 +121,25 @@ procedure Stabbypossum_Spool_Memory_Selftest is
      (Path (Path'First + Base'Length + 1 .. Path'Last));
 
    --  What the queues hold now, emptied: "state:queue-id" each.
+   --  How many messages the last Drain took: a message queued twice
+   --  counts twice.
+   Drained_Count : Natural := 0;
+
    function Drain return Name_Sets.Set is
       Seen : Name_Sets.Set;
       Item : MQ.Message;
       Got  : Boolean;
    begin
+      Drained_Count := 0;
       for State in MQ.Memory_State loop
          loop
             MQ.Take (State, Item, 0.0, Got);
             exit when not Got;
+            Drained_Count := Drained_Count + 1;
             Seen.Include (MQ.Memory_State'Image (State) & ":"
                           & To_String (Item.Queue_ID));
+            Seen.Include ("PAYLOAD:" & To_String (Item.Queue_ID) & ":"
+                          & To_String (Item.Payload));
             MQ.Release (State, Item.Bytes);
          end loop;
       end loop;
@@ -237,6 +245,7 @@ procedure Stabbypossum_Spool_Memory_Selftest is
       To_Unbounded_String ("lane-two.example")];
    IDs : array (1 .. 12) of Unbounded_String;
    Legacy_ID : Unbounded_String;
+   Rewritten_ID : Unbounded_String;
 begin
    if Base = "" then
       Ada.Text_IO.Put_Line ("usage: spool_memory_selftest <empty-dir>");
@@ -345,16 +354,41 @@ begin
              "A: and it is in ready's queue");
    end;
 
+   --  A payload replaced in memory is a rewrite line, durable before the
+   --  replace says it is done: the sanitizer counts its attempt so.
+   declare
+      Partition : IO.Partition_Handle;
+      Job : IO.Physical_Job;
+      Got : Boolean;
+      Replaced : IO.Transition_Status;
+      use type IO.Transition_Status;
+   begin
+      Publish ("https://lane-one.example/inbox", "memory-rewrite", Rewritten_ID);
+      Stabbypossum_Sanitizer_Session.Route_One (Session, Config, Now_Us, Cycle);
+      IO.Take (Q.V2_Validation, 1.0, Partition, Job, Got);
+      Check (Got and then IO.Queue_ID (Job) = To_String (Rewritten_ID),
+             "A: the message to rewrite taken from validation");
+      IO.Replace_Claimed (Partition, Job, "rewritten-payload", Replaced);
+      Check (Replaced = IO.Transition_Succeeded
+               and then IO.Payload (Job) = "rewritten-payload",
+             "A: a replace in memory succeeds once its line is durable");
+      IO.Abandon (Partition, Job);
+      Check (not IO.Is_Claimed (Job), "A: given back, not held");
+   end;
+
    --  C: a line handed is durable within a second.
    declare
       Ticket : Long_Long_Integer;
-      Accepted, Durable_Now : Boolean;
+      Accepted : Boolean;
+      Settled : J.Outcome;
+      use type J.Outcome;
    begin
       J.Submit (Line ("done", "1788361234567801-000", "ready", "egress-1",
                       "V2_DISPATCH_REMOTE", Numbered => False),
                 0, False, 1.0, Ticket, Accepted);
-      J.Await (Ticket, 1.0, Durable_Now);
-      Check (Accepted and then Durable_Now, "C: a line handed is durable within a second");
+      J.Await (Ticket, 1.0, Settled);
+      Check (Accepted and then Settled = J.Durable_Line,
+             "C: a line handed is durable within a second");
    end;
 
    --  The process stops here: the writer goes, the queues are what a
@@ -363,7 +397,11 @@ begin
    declare
       Left : constant Name_Sets.Set := Drain;
    begin
-      Check (Left.Is_Empty, "A: nothing left in memory");
+      Check (Natural (Left.Length) = 2
+               and then Left.Contains ("VALIDATION:" & To_String (Rewritten_ID))
+               and then Left.Contains
+                 ("PAYLOAD:" & To_String (Rewritten_ID) & ":rewritten-payload"),
+             "A: only the rewritten message left in memory, with its new payload");
    end;
 
    ------------------------------------------------------------------------
@@ -497,8 +535,12 @@ begin
                    "B: ended -> nowhere in memory" & Tag);
             Check (Live.Contains ("READY:" & To_String (Legacy_ID)),
                    "B: the legacy control taken in A is in ready" & Tag);
-            Check (Natural (Live.Length) = 4,
-                   "B: exactly the four live messages, each once" & Tag);
+            Check (Live.Contains
+                     ("PAYLOAD:" & To_String (Rewritten_ID) & ":rewritten-payload"),
+                   "B: the rewrite line gives back the new payload" & Tag);
+            --  Each live message once in a queue, and its payload.
+            Check (Natural (Live.Length) = 10 and then Drained_Count = 5,
+                   "B: exactly the five live messages, each once" & Tag);
             Check (Count (J.Directory (Base)) = 1,
                    "B: the journal is one segment after the start" & Tag);
          end;

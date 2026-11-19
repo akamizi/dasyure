@@ -48,6 +48,8 @@ is
    --    Checkpoint_Line  "it is in this memory state", written by the
    --                     start-up compaction and by a legacy folder of
    --                     the same state taken into memory: not a move;
+   --    Rewrite_Line     new content for a message, in the state it is
+   --                     in: not a move;
    --    Gone_Line        from a memory state to a folder: written once
    --                     the staging file is on the disk, before the
    --                     staging file is renamed into the folder;
@@ -55,8 +57,8 @@ is
    --                     no file;
    --    Done_Line        the staging file of a Gone line is renamed.
    type Line_Kind is
-     (Enter_Line, Move_Line, Checkpoint_Line, Gone_Line, End_Line,
-      Done_Line);
+     (Enter_Line, Move_Line, Checkpoint_Line, Rewrite_Line, Gone_Line,
+      End_Line, Done_Line);
 
    type Event is record
       Kind   : Line_Kind;
@@ -82,6 +84,10 @@ is
           and then V2_Transition_Allowed (E.From, E.To, E.Reason),
         when Checkpoint_Line =>
           Is_Memory (E.To),
+        when Rewrite_Line =>
+          S.Where = In_Memory
+          and then E.From = S.State
+          and then E.To = S.State,
         when Gone_Line =>
           S.Where = In_Memory
           and then E.From = S.State
@@ -98,7 +104,7 @@ is
 
    function Applied (S : Slot; E : Event) return Slot is
      (case E.Kind is
-        when Enter_Line | Move_Line | Checkpoint_Line =>
+        when Enter_Line | Move_Line | Checkpoint_Line | Rewrite_Line =>
           (Where => In_Memory, State => E.To),
         when Gone_Line =>
           (Where => Leaving, State => E.To),
@@ -164,7 +170,7 @@ is
                (for all F in V2_Spool_State =>
                   (for all T in V2_Spool_State =>
                      (for all R in V2_Transition_Reason =>
-                        (if K not in Checkpoint_Line | Done_Line
+                        (if K not in Checkpoint_Line | Rewrite_Line | Done_Line
                            and then Allowed
                              ((Where => W, State => F),
                               (Kind => K, From => F, To => T, Reason => R))

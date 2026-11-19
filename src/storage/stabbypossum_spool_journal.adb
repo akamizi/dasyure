@@ -167,6 +167,29 @@ package body Stabbypossum_Spool_Journal is
 
    type Parity is mod 2;
 
+   --  Batches the writer gave up on, whole: their lines were cut from
+   --  the file and the cut made durable, so they are not on the disk and
+   --  never will be.  Kept for the waiters; the oldest go first.
+   type Ticket_Range is record
+      First, Last : Seq;
+   end record;
+
+   package Range_Vectors is new Ada.Containers.Vectors
+     (Index_Type => Positive, Element_Type => Ticket_Range);
+
+   Max_Refused_Ranges : constant := 4_096;
+
+   function In_Ranges
+     (Ranges : Range_Vectors.Vector; Ticket : Seq) return Boolean is
+   begin
+      for R of Ranges loop
+         if Ticket in R.First .. R.Last then
+            return True;
+         end if;
+      end loop;
+      return False;
+   end In_Ranges;
+
    protected Hand_Off is
       entry Submit
         (Line   : String;
@@ -174,15 +197,20 @@ package body Stabbypossum_Spool_Journal is
          Holds  : Boolean;
          Ticket : out Seq);
       entry Take (Batch : out Pending_Vectors.Vector);
+      --  Every ticket up to Upto is settled: on the disk, but for the
+      --  refused ranges.
       procedure Mark_Durable (Upto : Seq);
+      --  The batch First .. Last is not on the disk and never will be.
+      procedure Mark_Refused (First, Last : Seq);
       procedure Set_Next (Next : Seq);
-      entry Await (Ticket : Seq);
+      entry Await (Ticket : Seq; Result : out Outcome);
    private
-      entry Wait_Durable (Parity) (Ticket : Seq);
+      entry Wait_Settled (Parity) (Ticket : Seq; Result : out Outcome);
       Lines   : Pending_Vectors.Vector;
       Bytes   : Natural := 0;
       Next    : Seq := 1;
-      Durable : Seq := 0;
+      Settled : Seq := 0;
+      Refused : Range_Vectors.Vector;
       Current : Parity := 0;
    end Hand_Off;
 
@@ -212,32 +240,48 @@ package body Stabbypossum_Spool_Journal is
 
       procedure Mark_Durable (Upto : Seq) is
       begin
-         if Upto > Durable then
-            Durable := Upto;
+         if Upto > Settled then
+            Settled := Upto;
          end if;
          Current := Current + 1;
       end Mark_Durable;
 
+      procedure Mark_Refused (First, Last : Seq) is
+      begin
+         if Natural (Refused.Length) >= Max_Refused_Ranges then
+            Refused.Delete_First;
+         end if;
+         Refused.Append (Ticket_Range'(First => First, Last => Last));
+         if Last > Settled then
+            Settled := Last;
+         end if;
+         Current := Current + 1;
+      end Mark_Refused;
+
       procedure Set_Next (Next : Seq) is
       begin
          Hand_Off.Next := Next;
-         Durable := Next - 1;
+         Settled := Next - 1;
       end Set_Next;
 
-      entry Await (Ticket : Seq) when True is
+      entry Await (Ticket : Seq; Result : out Outcome) when True is
       begin
-         if Durable < Ticket then
-            requeue Wait_Durable (Current) with abort;
+         if Settled < Ticket then
+            requeue Wait_Settled (Current) with abort;
          end if;
+         Result := (if In_Ranges (Refused, Ticket) then Refused_Line
+                    else Durable_Line);
       end Await;
 
-      entry Wait_Durable (for P in Parity) (Ticket : Seq)
+      entry Wait_Settled (for P in Parity) (Ticket : Seq; Result : out Outcome)
         when P /= Current is
       begin
-         if Durable < Ticket then
-            requeue Wait_Durable (Current) with abort;
+         if Settled < Ticket then
+            requeue Wait_Settled (Current) with abort;
          end if;
-      end Wait_Durable;
+         Result := (if In_Ranges (Refused, Ticket) then Refused_Line
+                    else Durable_Line);
+      end Wait_Settled;
    end Hand_Off;
 
    procedure Submit
@@ -263,16 +307,16 @@ package body Stabbypossum_Spool_Journal is
    end Submit;
 
    procedure Await
-     (Ticket  : Seq;
-      Wait    : Duration;
-      Durable : out Boolean) is
+     (Ticket : Seq;
+      Wait   : Duration;
+      Result : out Outcome) is
    begin
-      Durable := False;
+      Result := Pending_Line;
       select
-         Hand_Off.Await (Ticket);
-         Durable := True;
+         Hand_Off.Await (Ticket, Result);
       or
          delay Wait;
+         Result := Pending_Line;
       end select;
    end Await;
 
@@ -472,10 +516,20 @@ package body Stabbypossum_Spool_Journal is
       Current  : Positive := 1;
       Size     : C.long := 0;
       FD       : C.int := -1;
+      --  The batch being written.  A new one is taken only once this one
+      --  is settled: written, or refused whole.
       Batch    : Pending_Vectors.Vector;
       Last_Written : Seq := 0;
+      --  Bytes may have reached the file past Size: cut them before
+      --  anything else is written.
+      Dirty    : Boolean := False;
+      --  The batches refused, for the lines that name one as their
+      --  previous record: nothing of theirs was counted.
+      Refused  : Range_Vectors.Vector;
       Opened_At : Ada.Real_Time.Time := Ada.Real_Time.Clock;
-      Got : Boolean;
+
+      type Batch_Outcome is (Written, Refused_Whole, Unsettled);
+      Write_Attempts : constant := 3;
 
       function Slot (Number : Positive) return Natural is
         (Number mod Max_Segments);
@@ -506,47 +560,32 @@ package body Stabbypossum_Spool_Journal is
          return 0;
       end Segment_Of;
 
-      procedure Write_Batch is
-         Text : Unbounded_String;
+      --  The file back to Size, durably: what a failed write left past it
+      --  is gone.  False when that cannot be made sure of.
+      function Cut_Back return Boolean is
       begin
+         if FD < 0 and then not Open_Current then
+            FD := -1;
+            return False;
+         end if;
+         if C_Ftruncate (FD, Size) /= 0 or else C_Fsync (FD) /= 0 then
+            Log_Error ("truncate-failed", "ftruncate-or-fsync",
+                       Path_Of (Current), "true");
+            if C_Close (FD) /= 0 then
+               null;
+            end if;
+            FD := -1;
+            return False;
+         end if;
+         Dirty := False;
+         return True;
+      end Cut_Back;
+
+      procedure Count (Text_Length : Natural) is
+      begin
+         Size := Size + C.long (Text_Length);
          for Item of Batch loop
-            Append (Text, Numbered (Item.Ticket, To_String (Item.Line)));
-         end loop;
-         loop
-            G.Doing (G.G_Journal, G.Op_Journal_Write);
-            if FD >= 0
-              and then Write_All (FD, To_String (Text))
-            then
-               G.Doing (G.G_Journal, G.Op_Journal_Fsync);
-               Stabbypossum_Fault_Hang.Hang
-                 (Stabbypossum_Fault_Hang.Journal_Fsync, Path_Of (Current));
-               exit when C_Fsync (FD) = 0;
-            end if;
-            --  Nothing of this batch counts as written: cut what reached
-            --  the file, open again, try again.  The lines stay ours; the
-            --  workers waiting on them keep waiting, each a bounded wait
-            --  at a time, and say so.
-            Log_Error ("write-failed", "write-or-fsync", Path_Of (Current),
-                       "true");
-            G.Doing (G.G_Journal, G.Op_Retrying_After_Error);
-            if FD >= 0 then
-               if C_Ftruncate (FD, Size) /= 0 then
-                  Log_Error ("truncate-failed", "ftruncate",
-                             Path_Of (Current), "true");
-               end if;
-               if C_Close (FD) /= 0 then
-                  null;
-               end if;
-               FD := -1;
-            end if;
-            delay 1.0;
-            if not Open_Current then
-               FD := -1;
-            end if;
-         end loop;
-         Size := Size + C.long (Length (Text));
-         for Item of Batch loop
-            if Item.Prev > 0 then
+            if Item.Prev > 0 and then not In_Ranges (Refused, Item.Prev) then
                declare
                   Number : constant Natural := Segment_Of (Item.Prev);
                begin
@@ -571,6 +610,49 @@ package body Stabbypossum_Spool_Journal is
             end if;
             Last_Written := Item.Ticket;
          end loop;
+      end Count;
+
+      --  The batch, written and fsynced in one go, tried Write_Attempts
+      --  times.  Written: on the disk.  Refused_Whole: none of it is on
+      --  the disk, the file cut back durably.  Unsettled: a failure whose
+      --  bytes could not be cut away; the batch stays, and is tried again.
+      procedure Write_Batch (Result : out Batch_Outcome) is
+         Text : Unbounded_String;
+      begin
+         for Item of Batch loop
+            Append (Text, Numbered (Item.Ticket, To_String (Item.Line)));
+         end loop;
+         for Attempt in 1 .. Write_Attempts loop
+            if Dirty and then not Cut_Back then
+               Result := Unsettled;
+               return;
+            end if;
+            if FD < 0 and then not Open_Current then
+               FD := -1;
+            end if;
+            G.Doing (G.G_Journal, G.Op_Journal_Write);
+            if FD >= 0 then
+               Dirty := True;
+               if Write_All (FD, To_String (Text)) then
+                  G.Doing (G.G_Journal, G.Op_Journal_Fsync);
+                  Stabbypossum_Fault_Hang.Hang
+                    (Stabbypossum_Fault_Hang.Journal_Fsync, Path_Of (Current));
+                  if C_Fsync (FD) = 0 then
+                     Dirty := False;
+                     Count (Length (Text));
+                     Result := Written;
+                     return;
+                  end if;
+               end if;
+            end if;
+            Log_Error ("write-failed", "write-or-fsync", Path_Of (Current),
+                       (if Attempt < Write_Attempts then "true"
+                        else "refused-to-waiters"));
+            G.Doing (G.G_Journal, G.Op_Retrying_After_Error);
+            delay 1.0;
+         end loop;
+         Result := (if not Dirty or else Cut_Back then Refused_Whole
+                    else Unsettled);
       end Write_Batch;
 
       --  A segment is closed when it is full, or when it has held lines
@@ -580,6 +662,7 @@ package body Stabbypossum_Spool_Journal is
       procedure Rotate is
       begin
          if Size = 0
+           or else Dirty
            or else (Size < Segment_Limit_Bytes
                     and then Ada.Real_Time.Clock - Opened_At
                       < Ada.Real_Time.To_Time_Span (Rotate_After))
@@ -600,7 +683,7 @@ package body Stabbypossum_Spool_Journal is
             return;
          end if;
          G.Doing (G.G_Journal, G.Op_Journal_Rotate);
-         if C_Close (FD) /= 0 then
+         if FD >= 0 and then C_Close (FD) /= 0 then
             null;
          end if;
          FD := -1;
@@ -631,6 +714,8 @@ package body Stabbypossum_Spool_Journal is
             Oldest := Oldest + 1;
          end loop;
       end Remove_Spent;
+
+      Outcome_Of_Batch : Batch_Outcome;
    begin
       accept Start
         (Base     : String;
@@ -652,30 +737,52 @@ package body Stabbypossum_Spool_Journal is
       end if;
       loop
          begin
-            G.Doing (G.G_Journal, G.Op_Waiting_For_Work);
-            G.Set_Backlog (G.G_Journal, 0);
-            --  Lines to write, or, after Rotate_After without any, a look
-            --  at whether the segment that has lines is due to close.
-            select
-               Hand_Off.Take (Batch);
-               Got := True;
-            or
-               delay Rotate_After;
-               Got := False;
-            end select;
-            if Got then
+            if Batch.Is_Empty then
+               G.Doing (G.G_Journal, G.Op_Waiting_For_Work);
+               G.Set_Backlog (G.G_Journal, 0);
+               --  Lines to write, or, after Rotate_After without any, a
+               --  look at whether the segment with lines is due to close.
+               select
+                  Hand_Off.Take (Batch);
+               or
+                  delay Rotate_After;
+                  null;
+               end select;
+            end if;
+            if not Batch.Is_Empty then
                G.Set_Backlog (G.G_Journal, Natural (Batch.Length));
-               Write_Batch;
-               Hand_Off.Mark_Durable (Last_Written);
-               G.Advance (G.G_Journal);
-               Batch.Clear;
+               Write_Batch (Outcome_Of_Batch);
+               case Outcome_Of_Batch is
+                  when Written =>
+                     Hand_Off.Mark_Durable (Batch.Last_Element.Ticket);
+                     G.Advance (G.G_Journal);
+                     Batch.Clear;
+                  when Refused_Whole =>
+                     --  Not on the disk, and never will be: each waiter
+                     --  learns its line was refused and keeps its
+                     --  message where it was.
+                     if Natural (Refused.Length) >= Max_Refused_Ranges then
+                        Refused.Delete_First;
+                     end if;
+                     Refused.Append
+                       (Ticket_Range'(First => Batch.First_Element.Ticket,
+                         Last  => Batch.Last_Element.Ticket));
+                     Hand_Off.Mark_Refused
+                       (Batch.First_Element.Ticket, Batch.Last_Element.Ticket);
+                     Batch.Clear;
+                  when Unsettled =>
+                     --  The batch stays; nothing is marked past it, and
+                     --  no other batch is taken before it.
+                     delay 1.0;
+               end case;
             end if;
             Rotate;
             Remove_Spent;
          exception
             when Error : others =>
-               --  A batch taken and not written is written on the next
-               --  turn: it is still in Batch.
+               --  Whatever was taken is still in Batch, and Dirty says
+               --  whether the file must be cut first: the next turn writes
+               --  it, and takes nothing new before.
                Stabbypossum_Log.Error_XULF
                  (Context => "spool.journal", Event => "cycle-failed",
                   Reason  => Ada.Exceptions.Exception_Name (Error),
@@ -685,16 +792,6 @@ package body Stabbypossum_Spool_Journal is
                   Extra   => Stabbypossum_Log.Field ("retry", "true"),
                   Required_Fields => "retry");
                delay 1.0;
-               if not Batch.Is_Empty then
-                  begin
-                     Write_Batch;
-                     Hand_Off.Mark_Durable (Last_Written);
-                     Batch.Clear;
-                  exception
-                     when others =>
-                        null;
-                  end;
-               end if;
          end;
       end loop;
    end Writer;
