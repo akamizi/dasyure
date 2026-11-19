@@ -1714,6 +1714,9 @@ package body Stabbypossum_Spool_IO.V2 is
             Job.Valid := False;
             Status := Transition_Succeeded;
             Announce (Partition, Target);
+            --  The move is done and the message is the folder's: what a
+            --  receipt says of it now is the moving job's own I/O, after
+            --  the transition, holding nothing of the spool's.
             Stabbypossum_Delivery_Receipts.Follow
               (Base, Target, Queue_ID, Payload);
             pragma Unreferenced (Waits);
@@ -1757,8 +1760,10 @@ package body Stabbypossum_Spool_IO.V2 is
             Job.State_Value := Target;
             Job.Valid := False;
             Status := Transition_Succeeded;
-            Stabbypossum_Delivery_Receipts.Follow
-              (Base, Target, Queue_ID, Payload);
+            --  No receipt: a memory state's receipt says "sending", which
+            --  the publication into tmp already wrote, and a move into
+            --  memory touches no storage file and no lock of the
+            --  filesystem layer.
          end;
       end if;
    end Memory_Move;

@@ -815,7 +815,12 @@ is
      (From_State : V2_Spool_State;
       To_State   : V2_Spool_State;
       Reason     : V2_Transition_Reason) return Boolean
-     with Global => null;
+     with
+       Global => null,
+       Post   =>
+         V2_Transition_Allowed'Result =
+           (V2_Can_Leave (From_State, Reason, V2_Lane_Of (To_State))
+            and then To_State = V2_Next_State (Reason, V2_Lane_Of (To_State)));
 
    --  What the shape of the spool guarantees, stated so that it cannot
    --  quietly stop being true.  These are proved about the table, not
