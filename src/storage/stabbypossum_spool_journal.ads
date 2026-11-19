@@ -91,6 +91,14 @@ package Stabbypossum_Spool_Journal is
       Segment      : out Positive;
       Success      : out Boolean);
 
+   --  For the stats page and the gauge line, read without a lock: the
+   --  segments on the disk, the lines written since the start, how long
+   --  the last fsync took, and the lines handed and not yet written.
+   function Open_Segments return Natural;
+   function Lines_Written return Long_Long_Integer;
+   function Last_Fsync_Ms return Natural;
+   function Pending_Lines return Natural;
+
    --  The writer: started once the checkpoint is written, on that
    --  segment, numbering from Next_Seq; Holding is how many of the
    --  checkpoint's lines are records (all of them).

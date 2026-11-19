@@ -21,6 +21,7 @@ package body Stabbypossum_Spool_Queues is
       entry Reserve (Bytes : Long_Long_Integer);
       procedure Release (Bytes : Long_Long_Integer);
       function Taken return Natural;
+      function Held_Bytes return Long_Long_Integer;
    private
       Count : Natural := 0;
       Used  : Long_Long_Integer := 0;
@@ -44,6 +45,7 @@ package body Stabbypossum_Spool_Queues is
       end Release;
 
       function Taken return Natural is (Count);
+      function Held_Bytes return Long_Long_Integer is (Used);
    end Place_Count;
 
    --  Four states, four queues, four place counts: separate objects, so
@@ -180,5 +182,25 @@ package body Stabbypossum_Spool_Queues is
          when Local      => return Local_Places.Taken;
       end case;
    end Places;
+
+   function Bytes (State : Memory_State) return Long_Long_Integer is
+   begin
+      case State is
+         when Ingress    => return Ingress_Places.Held_Bytes;
+         when Validation => return Validation_Places.Held_Bytes;
+         when Ready      => return Ready_Places.Held_Bytes;
+         when Local      => return Local_Places.Held_Bytes;
+      end case;
+   end Bytes;
+
+   function Queued (State : Memory_State) return Natural is
+   begin
+      case State is
+         when Ingress    => return Natural (Ingress_Queue.Current_Use);
+         when Validation => return Natural (Validation_Queue.Current_Use);
+         when Ready      => return Natural (Ready_Queue.Current_Use);
+         when Local      => return Natural (Local_Queue.Current_Use);
+      end case;
+   end Queued;
 
 end Stabbypossum_Spool_Queues;

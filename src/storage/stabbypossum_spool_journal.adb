@@ -190,6 +190,15 @@ package body Stabbypossum_Spool_Journal is
       return False;
    end In_Ranges;
 
+   --  Written by the writer task alone; read by anybody.
+   Segments_Cell : Natural := 0 with Atomic;
+   Written_Cell  : Long_Long_Integer := 0 with Atomic;
+   Fsync_Cell    : Natural := 0 with Atomic;
+
+   function Open_Segments return Natural is (Segments_Cell);
+   function Lines_Written return Long_Long_Integer is (Written_Cell);
+   function Last_Fsync_Ms return Natural is (Fsync_Cell);
+
    protected Hand_Off is
       entry Submit
         (Line   : String;
@@ -197,6 +206,7 @@ package body Stabbypossum_Spool_Journal is
          Holds  : Boolean;
          Ticket : out Seq);
       entry Take (Batch : out Pending_Vectors.Vector);
+      function Waiting return Natural;
       --  Every ticket up to Upto is settled: on the disk, but for the
       --  refused ranges.
       procedure Mark_Durable (Upto : Seq);
@@ -229,6 +239,8 @@ package body Stabbypossum_Spool_Journal is
              Line => To_Unbounded_String (Line)));
          Bytes := Bytes + Line'Length;
       end Submit;
+
+      function Waiting return Natural is (Natural (Lines.Length));
 
       entry Take (Batch : out Pending_Vectors.Vector)
         when not Lines.Is_Empty is
@@ -618,6 +630,7 @@ package body Stabbypossum_Spool_Journal is
       --  bytes could not be cut away; the batch stays, and is tried again.
       procedure Write_Batch (Result : out Batch_Outcome) is
          Text : Unbounded_String;
+         Fsync_Began : Ada.Real_Time.Time;
       begin
          for Item of Batch loop
             Append (Text, Numbered (Item.Ticket, To_String (Item.Line)));
@@ -640,9 +653,16 @@ package body Stabbypossum_Spool_Journal is
                   G.Doing (G.G_Journal, G.Op_Journal_Fsync);
                   Stabbypossum_Fault_Hang.Hang
                     (Stabbypossum_Fault_Hang.Journal_Fsync, Path_Of (Current));
+                  Fsync_Began := Ada.Real_Time.Clock;
                   if C_Fsync (FD) = 0 then
+                     Fsync_Cell := Natural
+                       (Ada.Real_Time.To_Duration
+                          (Ada.Real_Time.Clock - Fsync_Began) * 1000.0);
                      Dirty := False;
                      Count (Length (Text));
+                     Written_Cell := Written_Cell
+                       + Long_Long_Integer (Batch.Length);
+                     Segments_Cell := Current - Oldest + 1;
                      Result := Written;
                      return;
                   end if;
@@ -716,6 +736,7 @@ package body Stabbypossum_Spool_Journal is
             end if;
             Oldest := Oldest + 1;
          end loop;
+         Segments_Cell := Current - Oldest + 1;
       end Remove_Spent;
 
       Outcome_Of_Batch : Batch_Outcome;
@@ -798,5 +819,7 @@ package body Stabbypossum_Spool_Journal is
          end;
       end loop;
    end Writer;
+
+   function Pending_Lines return Natural is (Hand_Off.Waiting);
 
 end Stabbypossum_Spool_Journal;

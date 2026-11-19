@@ -1,7 +1,10 @@
 with Ada.Exceptions;
 with Ada.Real_Time;
+with Ada.Strings.Unbounded;
 
 with Stabbypossum_Log;
+with Stabbypossum_Spool_Journal;
+with Stabbypossum_Spool_Queues;
 
 package body Stabbypossum_Spool_Watchdog is
    package G renames Stabbypossum_Spool_Gauges;
@@ -15,6 +18,47 @@ package body Stabbypossum_Spool_Watchdog is
    function Alerts return Natural is (Alert_Count);
    function Last_Alert return G.Gauge is (Alerted);
 
+   type Quiet_Row is array (G.Gauge) of Natural with Atomic_Components;
+   Quiet : Quiet_Row := [others => 0];
+
+   function Quiet_For (Which : G.Gauge) return Natural is (Quiet (Which));
+
+   procedure Say_Gauges is
+      package MQ renames Stabbypossum_Spool_Queues;
+      package J renames Stabbypossum_Spool_Journal;
+      Extra : Ada.Strings.Unbounded.Unbounded_String;
+   begin
+      for State in MQ.Memory_State loop
+         declare
+            Name : constant String :=
+              (case State is
+                 when MQ.Ingress => "ingress", when MQ.Validation => "validation",
+                 when MQ.Ready => "ready", when MQ.Local => "local");
+         begin
+            Ada.Strings.Unbounded.Append
+              (Extra, Stabbypossum_Log.Field (Name, MQ.Places (State))
+               & Stabbypossum_Log.Field
+                 (Name & "-bytes", Natural (Long_Long_Integer'Min
+                    (MQ.Bytes (State), Long_Long_Integer (Natural'Last)))));
+         end;
+      end loop;
+      Stabbypossum_Log.Info_XULF
+        (Context => "spool.memory",
+         Event   => "gauges",
+         Reason  => "periodic",
+         File    => "src/storage/stabbypossum_spool_watchdog.adb",
+         Line    => 1,
+         Site    => "xulf-1d7e4a90-6b3c-4f25-8a1e-9c0b5d2f7e46",
+         Extra   => Ada.Strings.Unbounded.To_String (Extra)
+           & Stabbypossum_Log.Field ("journal-segments", J.Open_Segments)
+           & Stabbypossum_Log.Field ("journal-pending", J.Pending_Lines)
+           & Stabbypossum_Log.Field
+             ("journal-lines", Natural (J.Lines_Written mod 2 ** 31))
+           & Stabbypossum_Log.Field ("journal-fsync-ms", J.Last_Fsync_Ms)
+           & Stabbypossum_Log.Field ("retry", "false"),
+         Required_Fields => "retry");
+   end Say_Gauges;
+
    task body Watchdog is
       type Seen_Row is array (G.Gauge) of G.Count;
       type Time_Row is array (G.Gauge) of Ada.Real_Time.Time;
@@ -24,6 +68,7 @@ package body Stabbypossum_Spool_Watchdog is
       Said_At   : Time_Row := [others => Ada.Real_Time.Time_First];
       Raised    : Flag_Row := [others => False];
       Next      : Ada.Real_Time.Time;
+      Said_Gauges : Ada.Real_Time.Time := Ada.Real_Time.Clock;
    begin
       accept Start;
       Next := Ada.Real_Time.Clock;
@@ -64,9 +109,11 @@ package body Stabbypossum_Spool_Watchdog is
                         Seen (Which) := Progress;
                         Moved_At (Which) := Now;
                         Raised (Which) := False;
+                        Quiet (Which) := 0;
                      else
                         Without := Ada.Real_Time.To_Duration
                           (Now - Moved_At (Which));
+                        Quiet (Which) := Natural (Without);
                         if Stalled (Backlog, Without)
                           and then (Said_At (Which) = Ada.Real_Time.Time_First
                                     or else Ada.Real_Time.To_Duration
@@ -100,6 +147,12 @@ package body Stabbypossum_Spool_Watchdog is
                      end if;
                   end;
                end loop;
+               if Ada.Real_Time.To_Duration (Now - Said_Gauges)
+                 >= Gauge_Line_Every
+               then
+                  Said_Gauges := Now;
+                  Say_Gauges;
+               end if;
             end;
          exception
             when Error : others =>

@@ -26,6 +26,14 @@ package Stabbypossum_Spool_Watchdog is
    --  For the selftest: the gauge the last alert named, and how many
    --  alerts were raised, since start.  Written by the watchdog task
    --  only.
+   --  Seconds since the gauge's thread last moved a message, as of the
+   --  watchdog's last look (0 while nothing waits): for the stats page.
+   function Quiet_For (Which : Stabbypossum_Spool_Gauges.Gauge) return Natural;
+
+   --  Every Gauge_Line_Every, one INFO line with the memory states'
+   --  messages and bytes and the journal's figures.
+   Gauge_Line_Every : constant Duration := 300.0;
+
    function Alerts return Natural;
    function Last_Alert return Stabbypossum_Spool_Gauges.Gauge;
 

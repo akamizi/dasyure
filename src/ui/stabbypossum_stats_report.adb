@@ -9,6 +9,10 @@ with Stabbypossum_Log;
 with Stabbypossum_Markdown_Render;
 with Stabbypossum_Policy_Reasons;
 with Stabbypossum_Remote_Policy_Rows;
+with Stabbypossum_Spool_Gauges;
+with Stabbypossum_Spool_Journal;
+with Stabbypossum_Spool_Queues;
+with Stabbypossum_Spool_Watchdog;
 with Stabbypossum_Stats;
 with Stabbypossum_Version;
 
@@ -435,6 +439,72 @@ package body Stabbypossum_Stats_Report is
       return To_String (Result);
    end Table;
 
+   --  The spool states kept in memory and their journal, read from
+   --  counters: no file, no lock a worker waits on.
+   function Memory_Tables return String is
+      package MQ renames Stabbypossum_Spool_Queues;
+      package GA renames Stabbypossum_Spool_Gauges;
+      package J renames Stabbypossum_Spool_Journal;
+      Result : Unbounded_String;
+
+      function Cell (Text : String) return String is
+        ("<td class=""right aligned"">" & Text & "</td>");
+   begin
+      Append
+        (Result,
+         "<h4 class=""ui header"">Spool in memory</h4>"
+         & "<table class=""ui very compact celled unstackable table"">"
+         & "<thead><tr><th>state</th><th class=""right aligned"">messages"
+         & "</th><th class=""right aligned"">queued</th>"
+         & "<th class=""right aligned"">limit</th>"
+         & "<th class=""right aligned"">bytes</th><th>doing</th>"
+         & "<th class=""right aligned"">last progress</th></tr></thead>"
+         & "<tbody>");
+      for State in MQ.Memory_State loop
+         declare
+            Gauge : constant GA.Gauge :=
+              (case State is
+                 when MQ.Ingress    => GA.G_Ingress,
+                 when MQ.Validation => GA.G_Validation,
+                 when MQ.Ready      => GA.G_Ready,
+                 when MQ.Local      => GA.G_Local);
+            Quiet : constant Natural :=
+              Stabbypossum_Spool_Watchdog.Quiet_For (Gauge);
+         begin
+            Append
+              (Result,
+               "<tr><td><code>" & GA.Name (Gauge) & " (memory)</code></td>"
+               & Cell (Num (MQ.Places (State)))
+               & Cell (Num (MQ.Queued (State)))
+               & Cell (Num (MQ.Max_Messages (State)))
+               & Cell (Bytes (MQ.Bytes (State)))
+               & "<td><code>" & GA.Operation_Name (GA.Current (Gauge))
+               & "</code></td>"
+               & Cell (if Quiet = 0 then "now" else Age (Duration (Quiet))
+                       & " ago")
+               & "</tr>");
+         end;
+      end loop;
+      Append
+        (Result,
+         "</tbody></table>"
+         & "<h4 class=""ui header"">Spool journal</h4>"
+         & "<table class=""ui very compact celled unstackable table"">"
+         & "<tbody>"
+         & "<tr><td>segments on the disk</td>"
+         & Cell (Num (J.Open_Segments)) & "</tr>"
+         & "<tr><td>lines handed, not yet written</td>"
+         & Cell (Num (J.Pending_Lines)) & "</tr>"
+         & "<tr><td>lines written since the start</td>"
+         & Cell (Big (J.Lines_Written)) & "</tr>"
+         & "<tr><td>last fsync</td>"
+         & Cell (Num (J.Last_Fsync_Ms) & " ms") & "</tr>"
+         & "<tr><td>writer doing</td><td class=""right aligned""><code>"
+         & GA.Operation_Name (GA.Current (GA.G_Journal)) & "</code></td></tr>"
+         & "</tbody></table>");
+      return To_String (Result);
+   end Memory_Tables;
+
    --  The page -------------------------------------------------------------
 
    function Body_HTML
@@ -683,6 +753,7 @@ package body Stabbypossum_Stats_Report is
                      Sorted (Day.Hosts (Duplicate)))
             & Table ("Inbound refused, last 24 h", "reason", "count",
                      Sorted (Rejects))
+            & Memory_Tables
             & Table ("Spool by state", "state", "jobs",
                      Sorted (State_Totals), 30)
             & Table ("Spool by partition", "partition / state", "jobs",

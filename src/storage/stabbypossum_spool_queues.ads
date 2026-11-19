@@ -71,4 +71,9 @@ package Stabbypossum_Spool_Queues is
    --  in.  Asked by the state's own worker for its gauge.
    function Places (State : Memory_State) return Natural;
 
+   --  For the stats page: the payload bytes those places hold, and how
+   --  many of them are queued, not yet taken by the worker.
+   function Bytes (State : Memory_State) return Long_Long_Integer;
+   function Queued (State : Memory_State) return Natural;
+
 end Stabbypossum_Spool_Queues;
