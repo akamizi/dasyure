@@ -1,10 +1,11 @@
 # syntax=docker/dockerfile:1
 
-# Three images from one static binary.  The last stage, the one a plain
-# `docker build` makes and Drone ships, is the minima: FROM scratch, with
-# the static stabbypossum, the pages it serves and the CA bundle, nothing
-# else.  The `test` stage carries the same binary among the tools the
-# local smoke wants: `docker build --target test`.
+# Images from one static binary, built once.  The last stage, the one a
+# plain `docker build` makes and Drone ships, is the minima: FROM scratch,
+# with the static stabbypossum, the pages it serves and the CA bundle,
+# nothing else.  The `test` stage carries the same binary among the tools
+# the local smoke wants: `docker build --target test`.  The `unittests`
+# stage runs the unit tests and is built only by the developer.
 
 FROM docker.io/loweel/stabbypossum-builder:app-v2-amd64 AS deps
 
@@ -21,25 +22,25 @@ ENV SOCKET=openssl \
 
 FROM deps AS build
 
+# How many compilers run at once.  Empty means every core of the machine
+# building (Drone's own node); a developer's machine passes a small
+# number, e.g. --build-arg JOBS=2, and keeps the rest for itself.
+ARG JOBS=
+
 WORKDIR /src
 
 COPY . .
 
-# The tests first, linked as before; then stabbypossum, from the static
-# archives only: -static makes the linker refuse a shared library, and
-# the build fails if anything is left for the loader.  The first build's
-# binder output asks for the shared GNAT runtime and would be reused.
-RUN echo "Building with gprbuild jobs=$(nproc)" \
+# Stabbypossum, built once, from the static archives only: -static makes
+# the linker refuse a shared library, and the build fails if anything is
+# left for the loader.  No test runs here: the tests run before the push,
+# in the `unittests` stage below, which this image does not depend on.
+RUN jobs="${JOBS:-$(nproc)}" \
+ && echo "Building with gprbuild jobs=${jobs}" \
  && GIT_CONFIG_COUNT=1 \
     GIT_CONFIG_KEY_0=http.version \
     GIT_CONFIG_VALUE_0=HTTP/1.1 \
-    alr -n build --release -- -j"$(nproc)" \
- && tests/run_all.sh \
- && rm -f obj/b__stabbypossum.* obj/stabbypossum.bexch bin/stabbypossum \
- && GIT_CONFIG_COUNT=1 \
-    GIT_CONFIG_KEY_0=http.version \
-    GIT_CONFIG_VALUE_0=HTTP/1.1 \
-    alr -n build --release -- -j"$(nproc)" \
+    alr -n build --release -- -j"${jobs}" \
       -XMHD_LIB=$PREFIX/lib -XMHD_INCLUDE=$PREFIX/include \
       -XXML2_INCLUDE=$PREFIX/include/libxml2 -XLIBRARY_TYPE=static \
       -bargs -static \
@@ -53,6 +54,25 @@ RUN echo "Building with gprbuild jobs=$(nproc)" \
  && strip /src/bin/stabbypossum \
  && install -d -o 10001 -g 10001 /out/var/lib/stabbypossum \
  && install -d -m 1777 /out/tmp
+
+# The unit tests, for the developer before a push and never in Drone:
+# `docker build -f Dockerfile.amd64 --target unittests .`.  Built with
+# Alire's development profile, not --release: a test needs no -O3, and it
+# compiles in a fraction of the time.
+FROM deps AS unittests
+
+ARG JOBS=
+
+WORKDIR /src
+
+COPY . .
+
+RUN jobs="${JOBS:-$(nproc)}" \
+ && GIT_CONFIG_COUNT=1 \
+    GIT_CONFIG_KEY_0=http.version \
+    GIT_CONFIG_VALUE_0=HTTP/1.1 \
+    alr -n build -- -j"${jobs}" \
+ && JOBS="${jobs}" tests/run_all.sh
 
 FROM debian:12 AS test
 

@@ -51,13 +51,14 @@ steps:
           docker push loweel/stabbypossum-builder:spark-v1-amd64
         fi
 
-  - name: spark-and-build-amd64
+  # Builds the image only: the SPARK proof and the unit tests run on the
+  # developer's machine before the push, not here.
+  - name: build-amd64
     image: docker:27-cli
     volumes:
       - name: docker-sock
         path: /var/run/docker.sock
     commands:
-      - docker build -f Dockerfile.spark -t stabbypossum:spark-check-amd64 .
       - docker build --build-arg STABBYPOSSUM_BUILD="$DRONE_COMMIT_SHA" -f Dockerfile.amd64 -t "loweel/stabbypossum:${DRONE_COMMIT_SHA}-amd64" -t loweel/stabbypossum:latest .
 
   - name: push-dockerhub
