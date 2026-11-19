@@ -187,3 +187,10 @@ the journal before it exits, so a deploy loses nothing.  What stays
 waited for is consistency, not durability: a move between a memory state
 and a folder (tarpit, rate) keeps its crossing protocol, so after any
 crash a message is in exactly one state.
+
+What matters most (owner): after any stop, clean or not, the server
+comes back up and its state is recoverable.  Each step is accepted only
+with a test that kills the process with SIGKILL at random moments under
+load, starts it again on that disk, and finds: the start-up finishes in
+bounded time on a production-size spool, every message is in exactly one
+state, and the spool moves again.
