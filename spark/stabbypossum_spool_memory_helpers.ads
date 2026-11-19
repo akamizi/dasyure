@@ -23,20 +23,26 @@ is
      (State in V2_Ingress | V2_Validation | V2_Ready | V2_Local)
      with Global => null;
 
-   type Where_Kind is (Absent, In_Memory, Leaving);
+   --  Unseen: no line about the message read yet.  The journal drops a
+   --  segment once every record in it, and in every older one, has been
+   --  superseded, so the first line read about a message may follow
+   --  lines that are gone: a record line (enter, move, checkpoint,
+   --  rewrite, gone) carries all a message is, and is taken as it says,
+   --  its move still judged by the table; an end or a done ends it.
+   type Where_Kind is (Unseen, Absent, In_Memory, Leaving);
 
    type Slot is record
-      Where : Where_Kind := Absent;
+      Where : Where_Kind := Unseen;
       State : V2_Spool_State := V2_Tmp;
    end record;
 
-   Empty_Slot : constant Slot := (Where => Absent, State => V2_Tmp);
+   Empty_Slot : constant Slot := (Where => Unseen, State => V2_Tmp);
 
    --  A message in memory is in a memory state; one leaving is going to
    --  a folder.
    function Well_Formed (S : Slot) return Boolean is
      (case S.Where is
-        when Absent    => True,
+        when Unseen | Absent => True,
         when In_Memory => Is_Memory (S.State),
         when Leaving   => not Is_Memory (S.State))
      with Global => null;
@@ -78,28 +84,32 @@ is
           and then (if S.Where = Leaving then E.From = S.State)
           and then V2_Transition_Allowed (E.From, E.To, E.Reason),
         when Move_Line =>
-          S.Where = In_Memory
-          and then E.From = S.State
+          (S.Where = Unseen
+           or else (S.Where = In_Memory and then E.From = S.State))
+          and then Is_Memory (E.From)
           and then Is_Memory (E.To)
           and then V2_Transition_Allowed (E.From, E.To, E.Reason),
         when Checkpoint_Line =>
           Is_Memory (E.To),
         when Rewrite_Line =>
-          S.Where = In_Memory
-          and then E.From = S.State
-          and then E.To = S.State,
+          (S.Where = Unseen
+           or else (S.Where = In_Memory and then E.From = S.State))
+          and then Is_Memory (E.To)
+          and then E.To = E.From,
         when Gone_Line =>
-          S.Where = In_Memory
-          and then E.From = S.State
+          (S.Where = Unseen
+           or else (S.Where = In_Memory and then E.From = S.State))
+          and then Is_Memory (E.From)
           and then not Is_Memory (E.To)
           and then V2_Transition_Allowed (E.From, E.To, E.Reason),
         when End_Line =>
-          S.Where = In_Memory
-          and then E.From = S.State
+          (S.Where = Unseen
+           or else (S.Where = In_Memory and then E.From = S.State))
+          and then Is_Memory (E.From)
           and then E.To in V2_Final_State
           and then V2_Transition_Allowed (E.From, E.To, E.Reason),
         when Done_Line =>
-          S.Where = Leaving)
+          S.Where in Unseen | Leaving)
      with Global => null;
 
    function Applied (S : Slot; E : Event) return Slot is
@@ -128,7 +138,7 @@ is
    --  Where the lines put a message: in exactly one memory state, or
    --  leaving into exactly one folder, or nowhere.
    function In_State (S : Slot; Q : V2_Spool_State) return Boolean is
-     (S.Where /= Absent and then S.State = Q)
+     (S.Where in In_Memory | Leaving and then S.State = Q)
      with Global => null;
 
    procedure Lemma_One_State (S : Slot)
@@ -178,7 +188,7 @@ is
 
    type Event_List is array (Positive range <>) of Event;
 
-   --  The replay of one message's lines, in order, from Absent.
+   --  The replay of one message's lines, in order, from Unseen.
    procedure Fold
      (Events   : Event_List;
       Result   : out Slot;

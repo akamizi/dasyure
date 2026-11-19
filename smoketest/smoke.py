@@ -10,7 +10,6 @@ VJM run and the per-library report lands in the artifacts.
   XENO_IMAGE=stabbypossum:counters-amd64 python3 smoketest/smoke.py
 """
 import argparse
-import datetime
 import base64
 import email.utils
 import hashlib
@@ -4250,10 +4249,10 @@ def log_lines_since(start: float) -> list[dict]:
             continue
         try:
             item = json.loads(text)
-            stamp = datetime.datetime.strptime(item["timestamp"][:22], "%Y-%m-%d %H:%M:%S.%f")
+            stamp = datetime.strptime(item["timestamp"][:22], "%Y-%m-%d %H:%M:%S.%f")
         except (ValueError, KeyError):
             continue
-        item["t"] = stamp.replace(tzinfo=datetime.timezone.utc).timestamp()
+        item["t"] = stamp.replace(tzinfo=timezone.utc).timestamp()
         if item["t"] >= start:
             lines.append(item)
     return lines
@@ -4352,7 +4351,7 @@ def stall_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
             if item.get("context") == "spool.memory" and item.get("info") == "moved":
                 moves.setdefault(item["queue-id"], []).append((item["t"], item["from"], item["to"]))
         for steps in moves.values():
-            steps.sort()
+            steps.sort(key=lambda step: step[0])  # stable: log order within one timestamp
 
         def dwells(state: str, begin: float, end: float) -> list[float]:
             """How long each message that entered state in [begin, end] stayed."""

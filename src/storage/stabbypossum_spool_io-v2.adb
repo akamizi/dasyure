@@ -1833,6 +1833,12 @@ package body Stabbypossum_Spool_IO.V2 is
       if not Got then
          return;
       end if;
+      --  Take is the state's own worker's: the gauge is its to write.
+      --  Counted once the message is held, so a job that hangs on its
+      --  only message still shows work waiting to the watchdog.
+      Gauges.Set_Backlog
+        (Gauges.Of_State (Stage), Memory_Queues.Places (Memory_Of (Stage)));
+      Gauges.Doing (Gauges.Of_State (Stage), Gauges.Op_Working);
       Attach_Partition
         (To_String (Memory_Base), To_String (Item.Partition),
          To_String (Memory_Generation), Partition, Opened);
@@ -2016,11 +2022,12 @@ package body Stabbypossum_Spool_IO.V2 is
                when Memory_Rule.End_Line | Memory_Rule.Done_Line =>
                   null;
             end case;
+            --  Kept when ended too: a line that comes after an end is not
+            --  one about a message that was never seen.
             if Current.Slot.Where = Memory_Rule.Absent then
-               Book.Exclude (Queue_ID);
-            else
-               Book.Include (Queue_ID, Current);
+               Current.Payload := Null_Unbounded_String;
             end if;
+            Book.Include (Queue_ID, Current);
          end;
       exception
          when others =>
@@ -2126,7 +2133,7 @@ package body Stabbypossum_Spool_IO.V2 is
                         end if;
                      end if;
                   end;
-               when Memory_Rule.Absent =>
+               when Memory_Rule.Absent | Memory_Rule.Unseen =>
                   null;
             end case;
          end;

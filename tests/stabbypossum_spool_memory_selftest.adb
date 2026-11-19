@@ -407,7 +407,8 @@ begin
    ------------------------------------------------------------------------
    --  B: stops at every instruction of a crossing, then a start.
    declare
-      Enter_Kept, Enter_Torn, Gone_Staged, Stray_Staging, Forbidden, Ended :
+      Enter_Kept, Enter_Torn, Gone_Staged, Stray_Staging, Forbidden, Ended,
+      Orphan :
         Unbounded_String;
       Enter_Source, Torn_Source, Gone_Target, Stray_Path, Gone_Staging :
         Unbounded_String;
@@ -421,6 +422,7 @@ begin
       Publish ("https://lane-one.example/inbox", "b-stray", Stray_Staging);
       Publish ("https://lane-one.example/inbox", "b-forbidden", Forbidden);
       Publish ("https://lane-one.example/inbox", "b-ended", Ended);
+      Publish ("https://lane-one.example/inbox", "b-orphan", Orphan);
       Enter_Source := To_Unbounded_String
         (Find ("tmp", To_String (Enter_Kept) & ".json"));
       Torn_Source := To_Unbounded_String
@@ -499,6 +501,15 @@ begin
          Append_Line (Line ("end", To_String (Ended), "ready", "delivered",
                             "V2_DELIVERY_DELIVERED"));
       end;
+      --  Its earlier lines were in a segment since removed: the move line,
+      --  a record, is all that is left of it, and it is in ready.
+      declare
+         Path : constant String := Find ("tmp", To_String (Orphan) & ".json");
+      begin
+         Ada.Directories.Delete_File (Path);
+         Append_Line (Line ("move", To_String (Orphan), "validation", "ready",
+                            "V2_VALIDATE_PASSED", "payload-7"));
+      end;
       --  Enter cut short by the stop: no newline.
       Append_Line (Line ("enter", To_String (Enter_Torn), "tmp", "validation",
                          "V2_PUBLISH_TRUSTED_READY", "payload-2",
@@ -539,8 +550,10 @@ begin
                      ("PAYLOAD:" & To_String (Rewritten_ID) & ":rewritten-payload"),
                    "B: the rewrite line gives back the new payload" & Tag);
             --  Each live message once in a queue, and its payload.
-            Check (Natural (Live.Length) = 10 and then Drained_Count = 5,
-                   "B: exactly the five live messages, each once" & Tag);
+            Check (Live.Contains ("READY:" & To_String (Orphan)),
+                   "B: a move whose earlier lines are gone keeps its message" & Tag);
+            Check (Natural (Live.Length) = 12 and then Drained_Count = 6,
+                   "B: exactly the six live messages, each once" & Tag);
             Check (Count (J.Directory (Base)) = 1,
                    "B: the journal is one segment after the start" & Tag);
          end;
