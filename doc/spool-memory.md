@@ -163,3 +163,11 @@ end and the removal leaves a marker of a message that is gone: the
 start-up, once the journal is read, removes every marker that names a
 message neither in memory nor in a folder.  A stop before the end leaves
 the message alive in the journal, and its marker with it.
+
+## Where the spool is going (owner's decision, 2026-11-19)
+
+Only `tarpit` and `rate` stay on the storage, as folders.  Their messages
+wait on purpose, for hours or days, and need neither many I/O operations
+nor low latency.  Every other state is to become a queue in memory with
+its record in the journal, as ingress, validation, ready and local are
+now.  Not built yet; each step gets its own spec, agreed first.
