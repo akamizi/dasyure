@@ -41,6 +41,12 @@ procedure Stabbypossum_Spool_V2_Remote_Defer_Selftest is
    Logical_ID : constant String :=
      GNAT.SHA256.Digest (String'("remote-defer-selftest"));
    Failures : Natural := 0;
+   --  The machine the reason names, and so the lane the work waits in.
+   Lane : constant Q.V2_Lane := Q.V2_Lane_Of_Host ("mastodon.uno");
+   Deferred_Folder : constant String :=
+     Q.V2_State_Directory_Name (Q.V2_Deferred_Of (Lane));
+   Egress_Folder : constant String :=
+     Q.V2_State_Directory_Name (Q.V2_Egress_Of (Lane));
 
    procedure Check (OK : Boolean; Name : String) is
    begin
@@ -153,17 +159,17 @@ begin
      (Queue, Job, Next_Due_Us => Now_Us, Next_Retry_Count => 11,
       Status => Completion, Remote => True, Last_Error => Reason);
    Check (Completion = Durable.Completion_Succeeded, "work deferred");
-   Check (Files_With (Base, "deferred", Reason) = 1,
-          "the deferred control carries its reason");
+   Check (Files_With (Base, Deferred_Folder, Reason) = 1,
+          "the deferred control waits in its machine's lane, with its reason");
    Check (Files_With (Base, "scheduling", "rss_hashtag_poll") = 0,
           "a remote failure does not wait in scheduling");
 
    --  The deferred folder's own thread, as it runs in the server: its
    --  default road is egress, and work must not take it.
    Stabbypossum_Sanitizer_Session.Promote_One
-     (Session, Q.V2_Deferred, Q.V2_Egress, Q.V2_Deferred_Due,
-      Now_Us + 1_000_000, Cycle);
-   Check (Files_With (Base, "egress", "rss_hashtag_poll") = 0,
+     (Session, Q.V2_Deferred_Of (Lane), Q.V2_Egress_Of (Lane),
+      Q.V2_Deferred_Due, Now_Us + 1_000_000, Cycle);
+   Check (Files_With (Base, Egress_Folder, "rss_hashtag_poll") = 0,
           "deferred work does not go out by egress");
    Check (Files_With (Base, "ready", Reason) = 1,
           "deferred work is back in ready, reason and all");

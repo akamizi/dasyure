@@ -57,6 +57,7 @@ with Stabbypossum_Spool_Wakeup;
 with Stabbypossum_Spool_V2_Runtime;
 with Stabbypossum_Spool_Retention;
 with Stabbypossum_Spool_Helpers;
+with Stabbypossum_Spool_IO.V2;
 with Stabbypossum_Instance_Reputation;
 with Stabbypossum_Storage;
 with Stabbypossum_URL_Helpers;
@@ -437,6 +438,11 @@ procedure Stabbypossum is
       --  instance's table and the admin's, every user's at midnight.
       Next_Row_Purge : Ada.Calendar.Time := Ada.Calendar.Clock;
       Next_User_Purge : Ada.Calendar.Time := Next_Midnight;
+      --  The start-up sweep moved what an earlier release left in the
+      --  old egress and deferred folders into the lanes; one whose move
+      --  failed is tried again here, every hour, rather than left until
+      --  the next start.
+      Next_Lane_Sweep : Ada.Calendar.Time := Ada.Calendar.Clock + 3600.0;
       Next_Purge : Ada.Calendar.Time :=
         Ada.Calendar.Clock + 10.0 * 60.0;
       Next_RSS : Ada.Calendar.Time :=
@@ -456,9 +462,15 @@ procedure Stabbypossum is
          entry Start;
       end Ready_Worker;
 
-      task Egress_Worker is
-         entry Start;
+      --  The door to other servers is eight lanes, egress-0 ..
+      --  egress-7, and each has its own thread: Egress_Workers (k)
+      --  reads egress-k and nothing else.
+      task type Egress_Worker is
+         entry Start (Lane : Stabbypossum_Spool_Helpers.V2_Lane);
       end Egress_Worker;
+
+      Egress_Workers : array (Stabbypossum_Spool_Helpers.V2_Lane)
+        of Egress_Worker;
 
       task Local_Worker is
          entry Start;
@@ -572,9 +584,16 @@ procedure Stabbypossum is
       end Ready_Worker;
 
       task body Egress_Worker is
+         Folder : Stabbypossum_Spool_Helpers.V2_Egress_State :=
+           Stabbypossum_Spool_Helpers.V2_Egress_0;
       begin
-         accept Start;
-         Run_Work_Folder (Stabbypossum_Spool_Helpers.V2_Egress, "spool.egress");
+         accept Start (Lane : Stabbypossum_Spool_Helpers.V2_Lane) do
+            Folder := Stabbypossum_Spool_Helpers.V2_Egress_Of (Lane);
+         end Start;
+         Run_Work_Folder
+           (Folder,
+            "spool." & Stabbypossum_Spool_Helpers.V2_State_Directory_Name
+                         (Folder));
       end Egress_Worker;
 
       task body Local_Worker is
@@ -676,7 +695,9 @@ procedure Stabbypossum is
 
       Migration_Worker.Start;
       Ready_Worker.Start;
-      Egress_Worker.Start;
+      for Lane in Stabbypossum_Spool_Helpers.V2_Lane loop
+         Egress_Workers (Lane).Start (Lane);
+      end loop;
       Local_Worker.Start;
 
       loop
@@ -774,6 +795,13 @@ procedure Stabbypossum is
                   end if;
                   Stabbypossum_Host_Resources.Return_Free_Memory;
                   Stabbypossum_Protocol_Health.Run (Config);
+               end if;
+
+               if Ada.Calendar.Clock >= Next_Lane_Sweep then
+                  Next_Lane_Sweep := Ada.Calendar.Clock + 3600.0;
+                  Stabbypossum_Spool_IO.V2.Move_Old_Door_Into_Lanes
+                    (Ada.Strings.Unbounded.To_String (Config.Basedir),
+                     Stabbypossum_Spool_V2_Runtime.Generation);
                end if;
 
                if Ada.Calendar.Clock > Next_Purge then
@@ -1366,7 +1394,13 @@ procedure Stabbypossum is
          task Tarpit_Worker;
          task Rate_Worker;
          task Scheduling_Worker;
-         task Deferred_Worker;
+         --  One waiting room per lane, one thread per room: it reads the
+         --  clock and moves what is due back to its own lane's door.
+         task type Deferred_Worker is
+            entry Start (Lane : Stabbypossum_Spool_Helpers.V2_Lane);
+         end Deferred_Worker;
+         Deferred_Workers : array (Stabbypossum_Spool_Helpers.V2_Lane)
+           of Deferred_Worker;
          task Stalled_Worker;
 
          --  terminal -> Terminal_Worker -> (none).  The payload has
@@ -1549,12 +1583,18 @@ procedure Stabbypossum is
          end Scheduling_Worker;
 
          task body Deferred_Worker is
+            My_Lane : Stabbypossum_Spool_Helpers.V2_Lane := 0;
          begin
+            accept Start (Lane : Stabbypossum_Spool_Helpers.V2_Lane) do
+               My_Lane := Lane;
+            end Start;
             Run_Timed_Folder
-              (Stabbypossum_Spool_Helpers.V2_Deferred,
-               Stabbypossum_Spool_Helpers.V2_Egress,
+              (Stabbypossum_Spool_Helpers.V2_Deferred_Of (My_Lane),
+               Stabbypossum_Spool_Helpers.V2_Egress_Of (My_Lane),
                Stabbypossum_Spool_Helpers.V2_Deferred_Due,
-               "spool.deferred");
+               "spool."
+               & Stabbypossum_Spool_Helpers.V2_State_Directory_Name
+                   (Stabbypossum_Spool_Helpers.V2_Deferred_Of (My_Lane)));
          end Deferred_Worker;
 
          task body Stalled_Worker is
@@ -1779,6 +1819,9 @@ procedure Stabbypossum is
             --  every time it is opened.  Refusing to serve HTTP because of
             --  it takes the whole instance down for one bad partition, and
             --  leaves the operator with no running service to deploy over.
+            for Lane in Stabbypossum_Spool_Helpers.V2_Lane loop
+               Deferred_Workers (Lane).Start (Lane);
+            end loop;
             Ingress_Worker.Start;
             Ingress_Worker.Ready (Sanitizer_Ready);
             if not Sanitizer_Ready then
@@ -1862,7 +1905,9 @@ procedure Stabbypossum is
                   abort Tarpit_Worker;
                   abort Rate_Worker;
                   abort Scheduling_Worker;
-                  abort Deferred_Worker;
+                  for Lane in Stabbypossum_Spool_Helpers.V2_Lane loop
+                     abort Deferred_Workers (Lane);
+                  end loop;
                   abort Stalled_Worker;
                   abort Sent_Worker;
          abort Delivered_Worker;
@@ -1902,7 +1947,9 @@ procedure Stabbypossum is
          abort Tarpit_Worker;
          abort Rate_Worker;
          abort Scheduling_Worker;
-         abort Deferred_Worker;
+         for Lane in Stabbypossum_Spool_Helpers.V2_Lane loop
+            abort Deferred_Workers (Lane);
+         end loop;
          abort Stalled_Worker;
          abort Sent_Worker;
          abort Delivered_Worker;
@@ -1916,7 +1963,9 @@ procedure Stabbypossum is
             abort Tarpit_Worker;
             abort Rate_Worker;
             abort Scheduling_Worker;
-            abort Deferred_Worker;
+            for Lane in Stabbypossum_Spool_Helpers.V2_Lane loop
+               abort Deferred_Workers (Lane);
+            end loop;
             abort Stalled_Worker;
             abort Sent_Worker;
          abort Delivered_Worker;

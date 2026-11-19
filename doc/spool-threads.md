@@ -66,16 +66,16 @@ and cannot lose anything.
 | `validation` | `Validation_Worker` | `terminal` | the destination instance is blocked, or auto-blocked |
 | `validation` | `Validation_Worker` | `terminal` | the sending instance is blocked, or auto-blocked |
 | `validation` | `Validation_Worker` | `ready` | the sender is acceptable |
-| `ready` | `Ready_Worker` | `egress` | it goes to a remote instance |
+| `ready` | `Ready_Worker` | `egress-k` | it goes to a remote instance; *k* is a hash of its host, modulo 8 |
 | `ready` | `Ready_Worker` | `local` | it goes to a local reader |
 | `ready` | `Ready_Worker` | `terminal` | otherwise |
 | `scheduling` | `Scheduling_Worker` | `ready` | the hour has passed |
 | `scheduling` | `Scheduling_Worker` | `scheduling` | it has not, it stays |
-| `egress` | `Egress_Worker` | `sent` | sent |
-| `egress` | `Egress_Worker` | `deferred` | no answer, attempts remain |
-| `egress` | `Egress_Worker` | `terminal` | otherwise |
-| `deferred` | `Deferred_Worker` | `egress` | the hour has passed |
-| `deferred` | `Deferred_Worker` | `deferred` | it has not, it stays |
+| `egress-k` | `Egress_Worker (k)` | `sent` | sent |
+| `egress-k` | `Egress_Worker (k)` | `deferred-k` | no answer, attempts remain |
+| `egress-k` | `Egress_Worker (k)` | `terminal` | otherwise |
+| `deferred-k` | `Deferred_Worker (k)` | `egress-k` | the hour has passed |
+| `deferred-k` | `Deferred_Worker (k)` | `deferred-k` | it has not, it stays |
 | `local` | `Local_Worker` | `delivered` | delivered |
 | `local` | `Local_Worker` | `stalled` | storage down, attempts remain |
 | `local` | `Local_Worker` | `terminal` | otherwise |
@@ -187,6 +187,16 @@ that reads `tmp`, so a file that is not valid yet and a file that is not
 valid at all are the same observation to it: it leaves the first, and
 moves the second to `terminal` once it has been there long enough. It
 does not delete either of them.
+
+## Eight lanes out (agreed 2026-11-19, built in 1.4.27)
+
+The door to other servers is eight lanes, `egress-0` .. `egress-7`, each
+with its own waiting room `deferred-k` and its own thread; *k* is chosen
+once, from the destination's host, when the control is put at the door,
+and never changes. One server is always in one lane, so its deliveries
+still go one at a time and in order; eight servers are served at once.
+No folder is read by two threads. See
+[spool-state-machine.md](spool-state-machine.md#eight-lanes-out).
 
 ## One thread per folder, not per partition
 

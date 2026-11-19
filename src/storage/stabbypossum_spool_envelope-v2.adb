@@ -1526,4 +1526,48 @@ package body Stabbypossum_Spool_Envelope.V2 is
    function Data
      (Envelope : Decoded_Envelope) return Stabbypossum_JSON.Value
    is (Envelope.Canonical_Data);
+
+   function Lane_Of_Destination
+     (URL_Or_Host : String) return Stabbypossum_Spool_Helpers.V2_Lane
+   is
+   begin
+      if URL_Or_Host'Length = 0
+        or else URL_Or_Host'Length > Stabbypossum_URL_Helpers.Max_URL_Length
+      then
+         return Stabbypossum_Spool_Helpers.V2_Lane_Of_Host (URL_Or_Host);
+      end if;
+      declare
+         Copy : constant String (1 .. URL_Or_Host'Length) := URL_Or_Host;
+         Authority : constant String :=
+           (if Ada.Strings.Fixed.Index (Copy, "://") = 0 then Copy
+            else Stabbypossum_URL_Helpers.Hostname_From_URL (Copy));
+      begin
+         return Stabbypossum_Spool_Helpers.V2_Lane_Of_Host
+           (Stabbypossum_URL_Helpers.Normalize_Host (Authority));
+      end;
+   end Lane_Of_Destination;
+
+   function Host_Of_Last_Error (Text : String) return String is
+      Space : constant Natural :=
+        Ada.Strings.Fixed.Index (Text, " ", Ada.Strings.Backward);
+   begin
+      return (if Space = 0 then "" else Text (Space + 1 .. Text'Last));
+   end Host_Of_Last_Error;
+
+   function Destination_Lane
+     (Envelope : Decoded_Envelope) return Stabbypossum_Spool_Helpers.V2_Lane
+   is
+      Fields : constant Stabbypossum_JSON.Value := Envelope.Canonical_Data;
+   begin
+      if Envelope.Job_Kind = Stabbypossum_Spool_Envelope_Helpers.Output_Job
+        and then Stabbypossum_JSON.Kind (Fields) = Object_Value
+        and then Has_Field (Fields, "inbox")
+        and then Stabbypossum_JSON.Kind (Field (Fields, "inbox")) =
+          String_Value
+      then
+         return Lane_Of_Destination (Get (Field (Fields, "inbox")));
+      end if;
+      return Lane_Of_Destination
+        (Host_Of_Last_Error (To_String (Envelope.Error_Text)));
+   end Destination_Lane;
 end Stabbypossum_Spool_Envelope.V2;

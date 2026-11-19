@@ -19,10 +19,11 @@ package body Stabbypossum_Stats_Report is
    Chart_Hours : constant := 48;
 
    --  Spool states a job only passes through: one that sits in them is
-   --  a queue that stopped.
-   Waiting_States : constant array (1 .. 5) of access constant String :=
+   --  a queue that stopped.  The door out is eight lanes, egress-0 ..
+   --  egress-7, and each is one of them.
+   Waiting_States : constant array (1 .. 4) of access constant String :=
      [new String'("ingress"), new String'("validation"),
-      new String'("ready"), new String'("egress"), new String'("local")];
+      new String'("ready"), new String'("local")];
 
    Inbound_Accepted : constant String := "info|activitypub.inbound|accepted|";
    Inbound_Rejected : constant String := "|activitypub.inbound|reject|";
@@ -523,6 +524,10 @@ package body Stabbypossum_Stats_Report is
                for W of Waiting_States loop
                   Waiting := Waiting or else W.all = Name;
                end loop;
+               Waiting := Waiting
+                 or else (Name'Length = 8
+                          and then Name (Name'First .. Name'First + 6)
+                            = "egress-");
                Files := Count_Files
                  (Ada.Directories.Compose
                     (Ada.Directories.Compose

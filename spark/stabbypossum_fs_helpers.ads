@@ -150,12 +150,18 @@ is
        Global => null,
        Post => Search_Needs_End'Result = (State = Search_Active);
 
-   function Temp_Path (Path : String) return String
+   --  "<path>.<writer>.tmp": the file a write prepares before renaming
+   --  it over Path.  Writer is unique to the task and the write, so two
+   --  tasks writing one file at once never share the file they prepare.
+   function Temp_Path (Path : String; Writer : String) return String
      with
        Global => null,
-       Pre => Path'Length > 0 and then Path'Length <= Positive'Last - 4,
+       Pre =>
+         Path'Length > 0
+         and then Writer'Length <= 64
+         and then Path'Length <= Positive'Last - 69,
        Post =>
-         Temp_Path'Result'Length = Path'Length + 4
+         Temp_Path'Result'Length = Path'Length + Writer'Length + 5
          and then
            Temp_Path'Result
              (Temp_Path'Result'Last - 3 .. Temp_Path'Result'Last) = ".tmp";

@@ -197,6 +197,38 @@ package body Stabbypossum_FS is
          return False;
    end Atomic_Replace_Native;
 
+   --  The writer's part of a temporary file's name: unique to the task,
+   --  which no other running task shares, and to the write, by the
+   --  clock.  "<file>.tmp" was everybody's: two tasks writing one file
+   --  at once would have prepared it in the same place.
+   function Writer_Token return String is
+      Image : constant String :=
+        Ada.Task_Identification.Image (Ada.Task_Identification.Current_Task);
+      Kept : String (1 .. Image'Length);
+      Last : Natural := 0;
+      Seconds : Ada.Real_Time.Seconds_Count;
+      Fraction : Ada.Real_Time.Time_Span;
+
+      function Digits_Of (Value : Long_Long_Integer) return String is
+         Text : constant String := Long_Long_Integer'Image (abs Value);
+      begin
+         return Text (Text'First + 1 .. Text'Last);
+      end Digits_Of;
+   begin
+      for Ch of Image loop
+         if Ch in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' then
+            Last := Last + 1;
+            Kept (Last) := Ch;
+         end if;
+      end loop;
+      Ada.Real_Time.Split (Ada.Real_Time.Clock, Seconds, Fraction);
+      return Kept (Integer'Max (1, Last - 23) .. Last)
+        & "-" & Digits_Of (Long_Long_Integer (Seconds))
+        & "-" & Digits_Of
+          (Long_Long_Integer
+             (Ada.Real_Time.To_Duration (Fraction) * 1_000_000_000));
+   end Writer_Token;
+
    protected type Reentrant_Mutation_Gate is
       entry Acquire_Free
         (Caller : Ada.Task_Identification.Task_Id; Operation : String);
@@ -1517,7 +1549,7 @@ package body Stabbypossum_FS is
       Overwrite : Boolean := True) return Boolean
    is
       package SIO renames Ada.Streams.Stream_IO;
-      Tmp : constant String := Stabbypossum_FS_Helpers.Temp_Path (Path);
+      Tmp : constant String := Stabbypossum_FS_Helpers.Temp_Path (Path, Writer_Token);
       File : SIO.File_Type;
       Locked : Boolean := False;
       Target_Existed : Boolean := False;
@@ -1632,7 +1664,7 @@ package body Stabbypossum_FS is
       Overwrite : Boolean := True) return Boolean
    is
       package SIO renames Ada.Streams.Stream_IO;
-      Tmp : constant String := Stabbypossum_FS_Helpers.Temp_Path (Path);
+      Tmp : constant String := Stabbypossum_FS_Helpers.Temp_Path (Path, Writer_Token);
       File : SIO.File_Type;
       Locked : Boolean := False;
       Target_Existed : Boolean := False;
@@ -1779,7 +1811,7 @@ package body Stabbypossum_FS is
    is
       package SIO renames Ada.Streams.Stream_IO;
       Parent : constant String := Ada.Directories.Containing_Directory (Path);
-      Tmp : constant String := Stabbypossum_FS_Helpers.Temp_Path (Path);
+      Tmp : constant String := Stabbypossum_FS_Helpers.Temp_Path (Path, Writer_Token);
       File : SIO.File_Type;
       Target_Existed : Boolean := False;
       Renamed : Boolean := False;
@@ -1886,7 +1918,7 @@ package body Stabbypossum_FS is
    is
       package SIO renames Ada.Streams.Stream_IO;
       Parent : constant String := Ada.Directories.Containing_Directory (Path);
-      Tmp    : constant String := Stabbypossum_FS_Helpers.Temp_Path (Path);
+      Tmp    : constant String := Stabbypossum_FS_Helpers.Temp_Path (Path, Writer_Token);
       File   : SIO.File_Type;
       Locked : Boolean := False;
       Target_Existed : Boolean := False;
@@ -2012,7 +2044,7 @@ package body Stabbypossum_FS is
    is
       package SIO renames Ada.Streams.Stream_IO;
       Parent : constant String := Ada.Directories.Containing_Directory (Path);
-      Tmp    : constant String := Stabbypossum_FS_Helpers.Temp_Path (Path);
+      Tmp    : constant String := Stabbypossum_FS_Helpers.Temp_Path (Path, Writer_Token);
       File   : SIO.File_Type;
       Locked : Boolean := False;
       Published : Boolean := False;
@@ -2116,7 +2148,7 @@ package body Stabbypossum_FS is
       Last      : Natural;
       Overwrite : Boolean := True) return Boolean
    is
-      Tmp : constant String := Stabbypossum_FS_Helpers.Temp_Path (Path);
+      Tmp : constant String := Stabbypossum_FS_Helpers.Temp_Path (Path, Writer_Token);
       File : GNAT.OS_Lib.File_Descriptor := GNAT.OS_Lib.Invalid_FD;
       Locked : Boolean := False;
       Has_Data : constant Boolean := Value'Length > 0;
@@ -2288,7 +2320,7 @@ package body Stabbypossum_FS is
       Path  : String;
       Value : String) return Boolean
    is
-      Tmp      : constant String := Stabbypossum_FS_Helpers.Temp_Path (Path);
+      Tmp      : constant String := Stabbypossum_FS_Helpers.Temp_Path (Path, Writer_Token);
       In_File  : Ada.Text_IO.File_Type;
       Out_File : Ada.Text_IO.File_Type;
       Locked   : Boolean := False;
@@ -2441,7 +2473,7 @@ package body Stabbypossum_FS is
       Path  : String;
       Value : String) return Boolean
    is
-      Tmp      : constant String := Stabbypossum_FS_Helpers.Temp_Path (Path);
+      Tmp      : constant String := Stabbypossum_FS_Helpers.Temp_Path (Path, Writer_Token);
       In_File  : Ada.Text_IO.File_Type;
       Out_File : Ada.Text_IO.File_Type;
       Locked   : Boolean := False;

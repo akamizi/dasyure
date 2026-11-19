@@ -284,8 +284,8 @@ package body Stabbypossum_Sanitizer_Session is
                use type Stabbypossum_Spool_Helpers.V2_Spool_State;
                use type Stabbypossum_Spool_Envelope.V2.Envelope_Status;
                use type Stabbypossum_Spool_Envelope_Helpers.Job_Kind;
-               --  deferred holds two kinds of waiting: deliveries,
-               --  which go back out by egress, and work that could
+               --  deferred-k holds two kinds of waiting: deliveries,
+               --  which go back out by egress-k, and work that could
                --  not reach another machine, which goes back to
                --  ready to be done again.  The kind is in the
                --  envelope; one that does not decode keeps the old
@@ -312,7 +312,7 @@ package body Stabbypossum_Sanitizer_Session is
                          = Stabbypossum_Spool_Envelope_Helpers.Canonical_Form;
                   end;
                end if;
-               if Folder = Stabbypossum_Spool_Helpers.V2_Deferred then
+               if Folder in Stabbypossum_Spool_Helpers.V2_Deferred_State then
                   declare
                      Envelope : Stabbypossum_Spool_Envelope.V2.Decoded_Envelope;
                      Decoded  : Stabbypossum_Spool_Envelope.V2.Envelope_Status;

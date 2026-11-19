@@ -15,6 +15,7 @@ package body Stabbypossum_Durable_Spool.V2 is
    use type Stabbypossum_Spool_Envelope_Helpers.Queue_Scope;
    use type Stabbypossum_Spool_Helpers.V2_Logical_Decision;
    use type Stabbypossum_Spool_Helpers.V2_Spool_State;
+   use type Stabbypossum_Spool_Helpers.V2_Transition_Reason;
    use type Stabbypossum_Spool_IO.V2.Claim_Status;
    use type Stabbypossum_Spool_IO.V2.Open_Status;
    use type Stabbypossum_Spool_IO.V2.Publish_Status;
@@ -861,31 +862,39 @@ package body Stabbypossum_Durable_Spool.V2 is
          Stabbypossum_Spool_IO.V2.Queue_ID (Job.Raw));
    end Forget_Logical;
 
-   --  The state this payload's kind names.  delta(ready, sigma) uses it
-   --  for the two cases that leave ready alive; a kind that names
-   --  terminal is worked in ready and stops there.
+   --  The state this payload's kind names, in the lane of its
+   --  destination.  delta(ready, sigma) uses it for the two cases that
+   --  leave ready alive; a kind that names terminal is worked in ready
+   --  and stops there.
    function Kind_State (Job : Claimed_Job)
      return Stabbypossum_Spool_Helpers.V2_Spool_State
    is
      (Stabbypossum_Spool_Envelope_Helpers.V2_State_For_Kind
-        (Stabbypossum_Spool_Envelope.V2.Kind (Job.Decoded)));
+        (Stabbypossum_Spool_Envelope.V2.Kind (Job.Decoded),
+         Stabbypossum_Spool_Envelope.V2.Destination_Lane (Job.Decoded)));
 
    function Needs_Dispatch (Job : Claimed_Job) return Boolean is
      (Job.Valid
       and then Stabbypossum_Spool_IO.V2.State (Job.Raw) in
         Stabbypossum_Spool_Helpers.V2_Ready | Stabbypossum_Spool_Helpers.V2_Scheduling
       and then Kind_State (Job) in
-        Stabbypossum_Spool_Helpers.V2_Egress | Stabbypossum_Spool_Helpers.V2_Local);
+        Stabbypossum_Spool_Helpers.V2_Egress_State
+          | Stabbypossum_Spool_Helpers.V2_Local);
 
+   --  The lane is chosen here, once, by the destination: the rename
+   --  that puts a delivery at the door puts it in its lane, and nothing
+   --  moves it to another.
    procedure Dispatch
      (Queue  : in out Queue_Handle;
       Job    : in out Claimed_Job;
       Status : out Completion_Status)
    is
       Result : Stabbypossum_Spool_IO.V2.Transition_Status;
+      Lane : constant Stabbypossum_Spool_Helpers.V2_Lane :=
+        Stabbypossum_Spool_Envelope.V2.Destination_Lane (Job.Decoded);
       Reason : constant Stabbypossum_Spool_Helpers.V2_Transition_Reason :=
         (case Kind_State (Job) is
-           when Stabbypossum_Spool_Helpers.V2_Egress =>
+           when Stabbypossum_Spool_Helpers.V2_Egress_State =>
              Stabbypossum_Spool_Helpers.V2_Dispatch_Remote,
            when Stabbypossum_Spool_Helpers.V2_Local =>
              Stabbypossum_Spool_Helpers.V2_Dispatch_Local,
@@ -898,7 +907,7 @@ package body Stabbypossum_Durable_Spool.V2 is
       end if;
       Stabbypossum_Spool_IO.V2.Move_Claimed
         (Queue.Partition, Job.Raw,
-         Stabbypossum_Spool_Helpers.V2_Next_State (Reason), Reason,
+         Stabbypossum_Spool_Helpers.V2_Next_State (Reason, Lane), Reason,
          Stabbypossum_Spool_IO.V2.Due_Us (Job.Raw), Result);
       Status := Map_Completion (Result);
       if Status = Completion_Succeeded then
@@ -949,7 +958,7 @@ package body Stabbypossum_Durable_Spool.V2 is
           (Stabbypossum_Spool_Envelope.V2.Kind (Job.Decoded));
       Reason : constant Stabbypossum_Spool_Helpers.V2_Transition_Reason :=
         (case From is
-           when Stabbypossum_Spool_Helpers.V2_Egress =>
+           when Stabbypossum_Spool_Helpers.V2_Egress_State =>
              Stabbypossum_Spool_Helpers.V2_Delivery_Sent,
            when Stabbypossum_Spool_Helpers.V2_Local =>
              Stabbypossum_Spool_Helpers.V2_Delivery_Delivered,
@@ -1090,8 +1099,7 @@ package body Stabbypossum_Durable_Spool.V2 is
       --  any of them.
       Reason : constant Stabbypossum_Spool_Helpers.V2_Transition_Reason :=
         (case Stabbypossum_Spool_IO.V2.State (Job.Raw) is
-           when Stabbypossum_Spool_Helpers.V2_Egress
-              | Stabbypossum_Spool_Helpers.V2_Deferred =>
+           when Stabbypossum_Spool_Helpers.V2_Egress_State =>
              Stabbypossum_Spool_Helpers.V2_Delivery_Transient,
            when Stabbypossum_Spool_Helpers.V2_Local
               | Stabbypossum_Spool_Helpers.V2_Stalled =>
@@ -1100,6 +1108,17 @@ package body Stabbypossum_Durable_Spool.V2 is
              (if Remote
               then Stabbypossum_Spool_Helpers.V2_Remote_Work_Transient
               else Stabbypossum_Spool_Helpers.V2_Work_Transient));
+      --  A delivery waits in its own lane's room; work that could not
+      --  reach a machine waits in that machine's lane, named in the
+      --  last error the outbound layer noted.
+      Lane : constant Stabbypossum_Spool_Helpers.V2_Lane :=
+        (if Reason = Stabbypossum_Spool_Helpers.V2_Remote_Work_Transient
+         then Stabbypossum_Spool_Envelope.V2.Lane_Of_Destination
+           (Stabbypossum_Spool_Envelope.V2.Host_Of_Last_Error (Last_Error))
+         else Stabbypossum_Spool_Helpers.V2_Lane_Of
+           (Stabbypossum_Spool_IO.V2.State (Job.Raw)));
+      Target : constant Stabbypossum_Spool_Helpers.V2_Spool_State :=
+        Stabbypossum_Spool_Helpers.V2_Next_State (Reason, Lane);
    begin
       if not Is_Ready (Queue) or else not Job.Valid
         or else Next_Retry_Count <=
@@ -1109,15 +1128,14 @@ package body Stabbypossum_Durable_Spool.V2 is
          return;
       end if;
       Build_Retry_Control
-        (Job, Stabbypossum_Spool_Helpers.V2_Next_State (Reason), Next_Due_Us,
+        (Job, Target, Next_Due_Us,
          Next_Retry_Count, Status, Output_Status, Retry_Payload, Last_Error);
       if Status /= Completion_Succeeded then
          return;
       end if;
       Stabbypossum_Spool_IO.V2.Move_Claimed_With_Payload
         (Queue.Partition, Job.Raw, To_String (Retry_Payload),
-         Stabbypossum_Spool_Helpers.V2_Next_State (Reason),
-         Reason, Next_Due_Us, Result);
+         Target, Reason, Next_Due_Us, Result);
       Status := Map_Completion (Result);
       if Status = Completion_Succeeded then
          Job.Valid := False;

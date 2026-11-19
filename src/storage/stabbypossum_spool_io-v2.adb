@@ -2017,6 +2017,184 @@ package body Stabbypossum_Spool_IO.V2 is
          Log (True, Ada.Exceptions.Exception_Name (Failure), Root, "");
    end Sweep_Owner_Tree;
 
+   --  Before the door had lanes, deliveries went out of one egress
+   --  folder and waited in one deferred folder.  Each control left in
+   --  them moves, by one rename, into the lane of its destination --
+   --  egress to egress-k, deferred to deferred-k -- keeping its shard
+   --  and, from deferred, its minute; the emptied old tree goes.  Like
+   --  the other old layouts swept here, the two old folders are not in
+   --  the machine: this is their only reader.  A control whose move
+   --  fails stays where it is, said at ERROR, and the next sweep moves
+   --  it: the next start, or the queue loop's hourly one, which runs
+   --  while an old folder is still there.
+   --
+   --  An envelope that does not decode names no destination; it goes to
+   --  the lane of none, whose thread stops it in terminal and says why.
+   procedure Sweep_Into_Lanes
+     (Partition : in out Partition_Handle;
+      Old_Name  : String;
+      Waiting   : Boolean)
+   is
+      Base   : constant String := To_String (Partition.Base);
+      Root   : constant String := Join (To_String (Partition.Root), Old_Name);
+      Bucket : Unbounded_String;
+      Shard  : Unbounded_String;
+      Moved  : Natural := 0;
+      Failed : Natural := 0;
+
+      procedure Fail (Reason, Path, Target : String) is
+      begin
+         Failed := Failed + 1;
+         Stabbypossum_Log.Error_XULF
+           (Context => "spool-v2.recovery", Event => "lane-move-failed",
+            Reason => Reason,
+            File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+            Site => "xulf-4b1e8c37-92d5-4f6a-b0c3-7e5d1a9f2c48",
+            Extra => Stabbypossum_Log.Field ("path", Path)
+              & Stabbypossum_Log.Field ("target", Target)
+              & Stabbypossum_Log.Field ("retry", "next-sweep"),
+            Required_Fields => "path,target,retry");
+      end Fail;
+
+      procedure Sweep_File
+        (Path : String;
+         Name : String;
+         Kind : Stabbypossum_FS.Filesystem_Entry_Kind)
+      is
+         Value       : Unbounded_String;
+         Read_Status : Stabbypossum_FS.Bounded_Read_Status;
+         Envelope    : Stabbypossum_Spool_Envelope.V2.Decoded_Envelope;
+         Decoded     : Stabbypossum_Spool_Envelope.V2.Envelope_Status;
+         Mutation    : Stabbypossum_FS.Mutation_Status;
+      begin
+         if Kind /= Stabbypossum_FS_Helpers.Entry_Ordinary_File
+           or else not Stabbypossum_Spool_Helpers.Valid_V2_Control_File_Name
+             (Name)
+         then
+            return;
+         end if;
+         Stabbypossum_FS.Read_Exact_File_Under
+           (Base, Path,
+            Stabbypossum_Sanitization_Helpers.Max_Durable_Control_Bytes,
+            Value, Read_Status);
+         if Read_Status /= Stabbypossum_FS.Read_Succeeded then
+            Fail (Stabbypossum_FS.Bounded_Read_Status'Image (Read_Status),
+                  Path, "");
+            return;
+         end if;
+         Stabbypossum_Spool_Envelope.V2.Decode
+           (To_String (Value),
+            (if Waiting then Stabbypossum_Spool_Helpers.V2_Deferred_0
+             else Stabbypossum_Spool_Helpers.V2_Egress_0),
+            Stabbypossum_Spool_Helpers.V2_Queue_ID_From_File_Name (Name),
+            Envelope, Decoded);
+         declare
+            Lane : constant Stabbypossum_Spool_Helpers.V2_Lane :=
+              Stabbypossum_Spool_Envelope.V2.Destination_Lane (Envelope);
+            Target_Root : constant String :=
+              State_Root
+                (Partition,
+                 (if Waiting
+                  then Stabbypossum_Spool_Helpers.V2_Deferred_Of (Lane)
+                  else Stabbypossum_Spool_Helpers.V2_Egress_Of (Lane)));
+            Container : constant String :=
+              (if Waiting then Join (Target_Root, To_String (Bucket))
+               else Target_Root);
+            Target_Dir : constant String :=
+              Join (Container, To_String (Shard));
+         begin
+            if not Create_Directory (Base, Container)
+              or else not Create_Directory (Base, Target_Dir)
+            then
+               Fail ("target-unavailable", Path, Target_Dir);
+               return;
+            end if;
+            Stabbypossum_FS.Durable_Rename_No_Replace_Under
+              (Base, Path, Join (Target_Dir, Name), Mutation);
+            if Mutation = Stabbypossum_FS.Mutation_Succeeded then
+               Moved := Moved + 1;
+            else
+               Fail (Stabbypossum_FS.Mutation_Status'Image (Mutation),
+                     Path, Join (Target_Dir, Name));
+            end if;
+         end;
+      exception
+         when Error : others =>
+            Fail (Ada.Exceptions.Exception_Name (Error), Path, "");
+      end Sweep_File;
+
+      procedure Sweep_Shard
+        (Path : String;
+         Name : String;
+         Kind : Stabbypossum_FS.Filesystem_Entry_Kind)
+      is
+         Mutation : Stabbypossum_FS.Mutation_Status;
+      begin
+         if Kind /= Stabbypossum_FS_Helpers.Entry_Directory
+           or else not Stabbypossum_Spool_Helpers.Valid_V2_Shard_Name (Name)
+         then
+            return;
+         end if;
+         Shard := To_Unbounded_String (Name);
+         if Stabbypossum_FS.Scan_Immediate_Entries_Under
+           (Path, Sweep_File'Access)
+         then
+            Stabbypossum_FS.Durable_Delete_Empty_Spool_Path_Under
+              (Base, Path, Mutation);
+         end if;
+      end Sweep_Shard;
+
+      procedure Sweep_Bucket
+        (Path : String;
+         Name : String;
+         Kind : Stabbypossum_FS.Filesystem_Entry_Kind)
+      is
+         Mutation : Stabbypossum_FS.Mutation_Status;
+      begin
+         if Kind /= Stabbypossum_FS_Helpers.Entry_Directory
+           or else not Stabbypossum_Spool_Helpers.Valid_V2_Minute_Bucket (Name)
+         then
+            return;
+         end if;
+         Bucket := To_Unbounded_String (Name);
+         if Stabbypossum_FS.Scan_Immediate_Entries_Under
+           (Path, Sweep_Shard'Access)
+         then
+            Stabbypossum_FS.Durable_Delete_Empty_Spool_Path_Under
+              (Base, Path, Mutation);
+         end if;
+      end Sweep_Bucket;
+
+      Mutation : Stabbypossum_FS.Mutation_Status;
+   begin
+      if not Ada.Directories.Exists (Root) then
+         return;
+      end if;
+      if not Stabbypossum_FS.Scan_Immediate_Entries_Under
+        (Root, (if Waiting then Sweep_Bucket'Access else Sweep_Shard'Access))
+      then
+         Fail ("old-folder-not-fully-listed", Root, "");
+      else
+         Stabbypossum_FS.Durable_Delete_Empty_Spool_Path_Under
+           (Base, Root, Mutation);
+      end if;
+      Stabbypossum_Log.Info_XULF
+        (Context => "spool-v2.recovery", Event => "lanes-upgrade",
+         Reason => (if Failed = 0 then "moved" else "moved-with-failures"),
+         File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+         Site => "xulf-9e3a6d14-5c27-4b80-a1f9-2d6c8e0b7a53",
+         Extra => Stabbypossum_Log.Field ("partition", To_String (Partition.Name))
+           & Stabbypossum_Log.Field ("folder", Old_Name)
+           & Stabbypossum_Log.Field ("moved", Moved)
+           & Stabbypossum_Log.Field ("failed", Failed)
+           & Stabbypossum_Log.Field
+             ("retry", (if Failed = 0 then "false" else "next-sweep")),
+         Required_Fields => "partition,folder,moved,failed,retry");
+   exception
+      when Error : others =>
+         Fail (Ada.Exceptions.Exception_Name (Error), Root, "");
+   end Sweep_Into_Lanes;
+
    --  At startup, before any folder has a thread, put back what a process
    --  that stopped half way through a write left behind.  While threads
    --  run a staging file is a write in progress; before they start it can
@@ -2421,12 +2599,10 @@ package body Stabbypossum_Spool_IO.V2 is
          Sweep_Merged_State
            (Handle, "quarantine,failed,exhausted",
             Stabbypossum_Spool_Helpers.V2_Terminal);
-         --  "deferred" used to be listed here, from when scheduled and
-         --  deferred were merged into one waiting room.  It is a live
-         --  folder now -- the room for peers that did not answer -- and
-         --  draining it on every start emptied it into the scheduler's
-         --  folder at every deploy.  Only the names no live state uses
-         --  belong in this list.
+         --  "deferred" is not listed here: it was the room for peers
+         --  that did not answer, and its controls go into the lanes
+         --  below, not into the scheduler's folder.  Only the names no
+         --  live state uses belong in this list.
          Sweep_Merged_State
            (Handle, "scheduled",
             Stabbypossum_Spool_Helpers.V2_Scheduling);
@@ -2436,6 +2612,9 @@ package body Stabbypossum_Spool_IO.V2 is
          Sweep_Merged_State
            (Handle, "waiting",
             Stabbypossum_Spool_Helpers.V2_Scheduling);
+         --  The door before it had lanes.
+         Sweep_Into_Lanes (Handle, "egress", Waiting => False);
+         Sweep_Into_Lanes (Handle, "deferred", Waiting => True);
          --  Last, once every old folder has been drained into its new one.
          Repair_Partition (Handle, Now_Us);
       exception
@@ -2471,6 +2650,66 @@ package body Stabbypossum_Spool_IO.V2 is
       when others =>
          null;
    end Normalize_Layout;
+
+   procedure Move_Old_Door_Into_Lanes
+     (Base       : String;
+      Generation : String)
+   is
+      Root : constant String := Join (Base, "spool");
+
+      procedure One
+        (Path : String;
+         Name : String;
+         Kind : Stabbypossum_FS.Filesystem_Entry_Kind)
+      is
+         Handle : Partition_Handle;
+      begin
+         if Kind /= Stabbypossum_FS_Helpers.Entry_Directory
+           or else not Stabbypossum_Spool_Helpers.Valid_V2_Partition (Name)
+           or else not (Ada.Directories.Exists (Join (Path, "egress"))
+                        or else Ada.Directories.Exists (Join (Path, "deferred")))
+         then
+            return;
+         end if;
+         if not Initialize (Base, Name, Generation, Handle) then
+            Stabbypossum_Log.Error_XULF
+              (Context => "spool-v2.recovery", Event => "lane-move-failed",
+               Reason => "partition-layout-not-creatable",
+               File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+               Site => "xulf-2f7c5a90-6d14-4e83-b9a2-8c1e3d5f7b06",
+               Extra => Stabbypossum_Log.Field ("partition", Name)
+                 & Stabbypossum_Log.Field ("retry", "next-sweep"),
+               Required_Fields => "partition,retry");
+            return;
+         end if;
+         Sweep_Into_Lanes (Handle, "egress", Waiting => False);
+         Sweep_Into_Lanes (Handle, "deferred", Waiting => True);
+      end One;
+   begin
+      if Ada.Directories.Exists (Root)
+        and then not Stabbypossum_FS.Scan_Immediate_Entries_Under
+          (Root, One'Access)
+      then
+         Stabbypossum_Log.Error_XULF
+           (Context => "spool-v2.recovery", Event => "lane-move-failed",
+            Reason => "spool-root-unreadable",
+            File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+            Site => "xulf-6a0d3e81-c52b-47f9-8e14-b3f97a2c0d65",
+            Extra => Stabbypossum_Log.Field ("path", Root)
+              & Stabbypossum_Log.Field ("retry", "next-sweep"),
+            Required_Fields => "path,retry");
+      end if;
+   exception
+      when Error : others =>
+         Stabbypossum_Log.Error_XULF
+           (Context => "spool-v2.recovery", Event => "lane-move-failed",
+            Reason => Ada.Exceptions.Exception_Name (Error),
+            File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+            Site => "xulf-6a0d3e81-c52b-47f9-8e14-b3f97a2c0d65",
+            Extra => Stabbypossum_Log.Field ("path", Root)
+              & Stabbypossum_Log.Field ("retry", "next-sweep"),
+            Required_Fields => "path,retry");
+   end Move_Old_Door_Into_Lanes;
 
    function Lifecycle_Test (Base : String) return Boolean is
       Generation : constant String := "1788361234567800-000";

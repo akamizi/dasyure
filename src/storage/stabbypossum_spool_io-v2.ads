@@ -169,6 +169,15 @@ package Stabbypossum_Spool_IO.V2 is
       Generation : String;
       Now_Us     : V2_Timestamp);
 
+   --  Controls an earlier release left in the one egress folder and the
+   --  one deferred folder move into the lanes of their destinations.
+   --  Normalize_Layout does it at start; this is the same sweep for the
+   --  queue loop to repeat while an old folder is there, so a control
+   --  whose move failed is not left waiting for the next start.
+   procedure Move_Old_Door_Into_Lanes
+     (Base       : String;
+      Generation : String);
+
    function Run_Phase_Two_Selftest (Base : String) return Boolean;
 
 private

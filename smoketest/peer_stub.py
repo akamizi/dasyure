@@ -109,6 +109,9 @@ class PeerStub:
         self.inbox: list[dict] = []       # activities received, with signature verdict
         self.key_cache: dict[str, str] = {}
         self.inbox_status: dict[str, int] = {}  # actor name -> status its inbox answers instead of 202
+        # Inbox owner -> seconds its inbox takes to answer: a slow server.
+        # Each received item gets "t_end", when the answer was sent.
+        self.inbox_delay: dict[str, float] = {}
         # Paths this peer serves only to a signed GET, 401 otherwise, as a
         # server in authorized fetch does.
         self.signed_only: set[str] = set()
@@ -463,11 +466,12 @@ class PeerStub:
                     activity = json.loads(body)
                 except ValueError:
                     activity = {"_raw": body.decode("utf-8", "replace")}
+                item = {"t": time.time(), "path": parts.path, "headers": headers,
+                        "activity": activity, "signature": verdict,
+                        "profile": "rfc9421" if "signature-input" in headers else "cavage",
+                        "raw": body.decode("utf-8", "replace")}
                 with stub.lock:
-                    stub.inbox.append({"t": time.time(), "path": parts.path, "headers": headers,
-                                       "activity": activity, "signature": verdict,
-                                       "profile": "rfc9421" if "signature-input" in headers else "cavage",
-                                       "raw": body.decode("utf-8", "replace")})
+                    stub.inbox.append(item)
                     stub.served.append({"t": time.time(), "method": "POST", "path": self.path,
                                         "status": 202 if valid else 401, "signature": verdict})
                 if not valid:
@@ -479,7 +483,10 @@ class PeerStub:
                         stub.served[-1]["status"] = stub.inbox_status[owner]
                     self._send(stub.inbox_status[owner], "application/json", {"error": "rejected"})
                     return
+                if stub.inbox_delay.get(owner):
+                    time.sleep(stub.inbox_delay[owner])
                 self._send(202, "application/json", {})
+                item["t_end"] = time.time()
                 if activity.get("type") == "Follow":
                     threading.Thread(target=stub._auto_accept, args=(activity, parts.path), daemon=True).start()
 

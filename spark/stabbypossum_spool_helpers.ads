@@ -63,13 +63,23 @@ is
       --  keeps one queue per transport.  A control here is claimed by
       --  being here: moving it in is the taking, which is atomic, so
       --  two workers cannot both be sending it.
-      V2_Egress,
+      --
+      --  The door to other servers is eight lanes, each a folder with
+      --  its own thread.  A control's lane is a hash of its
+      --  destination's host, chosen by the move that puts it at the
+      --  door and never changed, so one server is always in one lane:
+      --  its deliveries still go one at a time and in order, and eight
+      --  servers are served at once.
+      V2_Egress_0, V2_Egress_1, V2_Egress_2, V2_Egress_3,
+      V2_Egress_4, V2_Egress_5, V2_Egress_6, V2_Egress_7,
       V2_Local,
       --  A delivery outward that did not get through, waiting to be
       --  tried again.  Not the same as waiting: that is a penalty this
       --  server chose to apply on the way in, this is a fault on the
-      --  way out.
-      V2_Deferred,
+      --  way out.  One waiting room per lane, and a control waits in
+      --  its own lane's.
+      V2_Deferred_0, V2_Deferred_1, V2_Deferred_2, V2_Deferred_3,
+      V2_Deferred_4, V2_Deferred_5, V2_Deferred_6, V2_Deferred_7,
       --  The same idea for a delivery to a reader here, and a separate
       --  queue rather than the same one.  Writing into a user's own
       --  folders depends on the storage, and on a shared filesystem
@@ -97,7 +107,7 @@ is
       --  destroy a payload.
       V2_Terminal);
 
-   --  The type splits in two, and the split is the table's own: ten
+   --  The type splits in two, and the split is the table's own: the
    --  folders whose job moves payloads on, and three whose job deletes
    --  them.  There is no third kind, and the declaration order above
    --  puts each half in one range.
@@ -113,11 +123,61 @@ is
    --  delete anything at all.
    subtype V2_Final_State is V2_Spool_State range V2_Sent .. V2_Terminal;
 
+   --  The lanes of the door to other servers: lane k is the pair
+   --  egress-k, deferred-k.
+   V2_Lane_Count : constant := 8;
+   type V2_Lane is range 0 .. V2_Lane_Count - 1;
+
+   subtype V2_Egress_State is
+     V2_Spool_State range V2_Egress_0 .. V2_Egress_7;
+   subtype V2_Deferred_State is
+     V2_Spool_State range V2_Deferred_0 .. V2_Deferred_7;
+
+   function V2_Egress_Of (Lane : V2_Lane) return V2_Egress_State
+   is
+     (case Lane is
+        when 0 => V2_Egress_0, when 1 => V2_Egress_1,
+        when 2 => V2_Egress_2, when 3 => V2_Egress_3,
+        when 4 => V2_Egress_4, when 5 => V2_Egress_5,
+        when 6 => V2_Egress_6, when 7 => V2_Egress_7)
+     with Global => null;
+
+   function V2_Deferred_Of (Lane : V2_Lane) return V2_Deferred_State
+   is
+     (case Lane is
+        when 0 => V2_Deferred_0, when 1 => V2_Deferred_1,
+        when 2 => V2_Deferred_2, when 3 => V2_Deferred_3,
+        when 4 => V2_Deferred_4, when 5 => V2_Deferred_5,
+        when 6 => V2_Deferred_6, when 7 => V2_Deferred_7)
+     with Global => null;
+
+   --  The lane a folder belongs to; a folder outside the lanes answers
+   --  0, which nothing in the table reads.
+   function V2_Lane_Of (State : V2_Spool_State) return V2_Lane
+   is
+     (case State is
+        when V2_Egress_1 | V2_Deferred_1 => 1,
+        when V2_Egress_2 | V2_Deferred_2 => 2,
+        when V2_Egress_3 | V2_Deferred_3 => 3,
+        when V2_Egress_4 | V2_Deferred_4 => 4,
+        when V2_Egress_5 | V2_Deferred_5 => 5,
+        when V2_Egress_6 | V2_Deferred_6 => 6,
+        when V2_Egress_7 | V2_Deferred_7 => 7,
+        when others                      => 0)
+     with Global => null;
+
+   --  The lane of a destination: FNV-1a of its host, letters folded to
+   --  lower case, modulo eight.  The caller hands the host without
+   --  scheme, port or trailing dot; the case is folded here, so a host
+   --  written in capitals is the same server and the same lane.
+   function V2_Lane_Of_Host (Host : String) return V2_Lane
+     with Global => null;
+
    --  A folder that holds a payload until an hour written in the
    --  payload arrives.  Its job has one condition and one move.
    function V2_Is_Timed (State : V2_Spool_State) return Boolean
    is
-     (State in V2_Tarpit | V2_Rate | V2_Scheduling | V2_Deferred
+     (State in V2_Tarpit | V2_Rate | V2_Scheduling | V2_Deferred_State
                | V2_Stalled)
      with Global => null;
 
@@ -144,9 +204,9 @@ is
       V2_Dispatch_Local,
       --  A delivery that did not get through, but might next time --
       --  one reason per door, because they wait in different places.
-      --  There is no reason for the journey back: a stage reads its
-      --  door and its waiting room both, so a control whose hour has
-      --  come is claimed where it lies.
+      --  A delivery to another server waits in its lane's room, and
+      --  that room's own thread moves it back to the lane's door when
+      --  its hour comes (Deferred_Due).
       V2_Delivery_Transient,
       V2_Local_Storage_Unavailable,
       --  Work that is not a delivery but talks to another machine --
@@ -154,6 +214,7 @@ is
       --  not reach it.  It waits among the unreachable peers like a
       --  delivery does, and when its hour comes it goes back to ready,
       --  not to egress: it is work to do here, not a message to send.
+      --  It waits in the lane of the machine it could not reach.
       V2_Remote_Work_Transient,
       V2_Deferred_Work_Due,
       --  Controls found in a layout an earlier release used are not in
@@ -625,12 +686,26 @@ is
       V2_Validation => ("validation      ", 10, V2_Flat),
       V2_Ready      => ("ready           ",  5, V2_Flat),
       V2_Scheduling => ("scheduling      ", 10, V2_Minute_Bucketed),
-      V2_Egress     => ("egress          ",  6, V2_Flat),
+      V2_Egress_0   => ("egress-0        ",  8, V2_Flat),
+      V2_Egress_1   => ("egress-1        ",  8, V2_Flat),
+      V2_Egress_2   => ("egress-2        ",  8, V2_Flat),
+      V2_Egress_3   => ("egress-3        ",  8, V2_Flat),
+      V2_Egress_4   => ("egress-4        ",  8, V2_Flat),
+      V2_Egress_5   => ("egress-5        ",  8, V2_Flat),
+      V2_Egress_6   => ("egress-6        ",  8, V2_Flat),
+      V2_Egress_7   => ("egress-7        ",  8, V2_Flat),
       V2_Local      => ("local           ",  5, V2_Flat),
       --  Bucketed by the minute it is next due, like scheduling: all
-      --  four timed folders are swept by the clock, and a flat
+      --  the timed folders are swept by the clock, and a flat
       --  directory of everything owed would be read in full every pass.
-      V2_Deferred   => ("deferred        ",  8, V2_Minute_Bucketed),
+      V2_Deferred_0 => ("deferred-0      ", 10, V2_Minute_Bucketed),
+      V2_Deferred_1 => ("deferred-1      ", 10, V2_Minute_Bucketed),
+      V2_Deferred_2 => ("deferred-2      ", 10, V2_Minute_Bucketed),
+      V2_Deferred_3 => ("deferred-3      ", 10, V2_Minute_Bucketed),
+      V2_Deferred_4 => ("deferred-4      ", 10, V2_Minute_Bucketed),
+      V2_Deferred_5 => ("deferred-5      ", 10, V2_Minute_Bucketed),
+      V2_Deferred_6 => ("deferred-6      ", 10, V2_Minute_Bucketed),
+      V2_Deferred_7 => ("deferred-7      ", 10, V2_Minute_Bucketed),
       V2_Stalled    => ("stalled         ",  7, V2_Minute_Bucketed),
       --  The three final folders are swept by age, so they are bucketed
       --  by month: a sweep opens the months that can hold anything
@@ -694,29 +769,48 @@ is
       To_State   : V2_Spool_State) return Boolean
      with Global => null;
 
-   --  Where a control goes, given why it is moving.  A destination is
+   --  Where a control goes, given why it is moving and, for the door to
+   --  other servers, the lane its destination names.  A destination is
    --  not a caller's choice: every reason in the table below leads to
-   --  exactly one state, so asking is the only way to find out and
-   --  there is nothing to get wrong.
+   --  exactly one state of one lane, so asking is the only way to find
+   --  out and there is nothing to get wrong.
    --
    --  This is the half of the old predicate that was a function all
    --  along.  Kept apart from the other half because they answer
    --  different questions, and only one of them is a decision.
    function V2_Next_State
-     (Reason : V2_Transition_Reason) return V2_Spool_State
+     (Reason : V2_Transition_Reason;
+      Lane   : V2_Lane) return V2_Spool_State
      with Global => null;
 
-   --  Whether a control in this state may leave it for that reason.
-   --  Some reasons accept more than one origin -- a transient failure
-   --  can strike a control that was ready or one already waiting -- so
-   --  this stays a question, not an answer.
+   --  The reasons whose destination is a lane's folder.  Asking for
+   --  one of them without the lane would put the control in lane 0
+   --  whatever its destination, so the short form refuses them.
+   function V2_Picks_Lane (Reason : V2_Transition_Reason) return Boolean
+   is
+     (Reason in V2_Dispatch_Remote | V2_Deferred_Due
+                | V2_Delivery_Transient | V2_Remote_Work_Transient)
+     with Global => null;
+
+   function V2_Next_State
+     (Reason : V2_Transition_Reason) return V2_Spool_State
+     with
+       Global => null,
+       Pre    => not V2_Picks_Lane (Reason);
+
+   --  Whether a control in this state may leave it for that reason,
+   --  towards that lane.  Some reasons accept more than one origin -- a
+   --  transient failure can strike a control that was ready or one
+   --  already waiting -- so this stays a question, not an answer.
    function V2_Can_Leave
      (From_State : V2_Spool_State;
-      Reason     : V2_Transition_Reason) return Boolean
+      Reason     : V2_Transition_Reason;
+      Lane       : V2_Lane) return Boolean
      with Global => null;
 
    --  The whole rule: may this control leave, and is that where it
-   --  goes.  Both halves together, and nothing of its own.
+   --  goes.  Both halves together, and nothing of its own: the lane is
+   --  the one the destination folder names.
    function V2_Transition_Allowed
      (From_State : V2_Spool_State;
       To_State   : V2_Spool_State;
@@ -742,7 +836,8 @@ is
        Global => null,
        Post =>
          (for all R in V2_Transition_Reason =>
-            V2_Next_State (R) /= V2_Tmp);
+            (for all L in V2_Lane =>
+               V2_Next_State (R, L) /= V2_Tmp));
 
    --  Terminal is where a control stops.  Nothing leaves it, so it
    --  cannot be a stage somebody later treats as one.
@@ -753,7 +848,8 @@ is
        Post =>
          (for all S in V2_Final_State =>
             (for all R in V2_Transition_Reason =>
-               not V2_Can_Leave (S, R)));
+               (for all L in V2_Lane =>
+                  not V2_Can_Leave (S, R, L))));
 
    --  How far this state is from the end, declared rather than
    --  computed.  It is the author's statement, and the lemma below is
@@ -796,9 +892,10 @@ is
          (for all S in V2_Spool_State =>
             (if S not in V2_Final_State then
                (for some R in V2_Transition_Reason =>
-                  V2_Can_Leave (S, R)
-                  and then V2_Steps_To_End (V2_Next_State (R))
-                             < V2_Steps_To_End (S))));
+                  (for some L in V2_Lane =>
+                     V2_Can_Leave (S, R, L)
+                     and then V2_Steps_To_End (V2_Next_State (R, L))
+                                < V2_Steps_To_End (S)))));
 
    --  LIVENESS, the table's half of it.  From every state that is not
    --  final, a single move reaches a final one.  Not "a path exists" --
@@ -818,8 +915,9 @@ is
          (for all S in V2_Spool_State =>
             (if S not in V2_Final_State then
                (for some R in V2_Transition_Reason =>
-                  V2_Can_Leave (S, R)
-                  and then V2_Next_State (R) in V2_Final_State)));
+                  (for some L in V2_Lane =>
+                     V2_Can_Leave (S, R, L)
+                     and then V2_Next_State (R, L) in V2_Final_State))));
 
    --  SAFETY, the table's half of it.  A judgement of "this is not a
    --  payload" is a transition like any other, and it lands in
@@ -836,10 +934,32 @@ is
        Ghost,
        Global => null,
        Post =>
-         V2_Next_State (V2_Invalid) = V2_Terminal
-         and then
-           (for all S in V2_Spool_State =>
-              (if S not in V2_Final_State then V2_Can_Leave (S, V2_Invalid)));
+         (for all L in V2_Lane =>
+            V2_Next_State (V2_Invalid, L) = V2_Terminal
+            and then
+              (for all S in V2_Spool_State =>
+                 (if S not in V2_Final_State
+                  then V2_Can_Leave (S, V2_Invalid, L))));
+
+   --  A control never changes lane.  Every move from a lane's folder
+   --  that lands in a lane's folder lands in the same lane, so what is
+   --  bound for one server stays behind that server's earlier
+   --  deliveries, retries included, and no two lane threads can ever
+   --  hold the same control.
+   procedure Lemma_A_Control_Keeps_Its_Lane
+     with
+       Ghost,
+       Global => null,
+       Post =>
+         (for all S in V2_Spool_State =>
+            (for all R in V2_Transition_Reason =>
+               (for all L in V2_Lane =>
+                  (if S in V2_Egress_State | V2_Deferred_State
+                     and then V2_Can_Leave (S, R, L)
+                     and then V2_Next_State (R, L) in
+                       V2_Egress_State | V2_Deferred_State
+                   then V2_Lane_Of (V2_Next_State (R, L))
+                          = V2_Lane_Of (S)))));
 
    --  May this folder's worker delete a payload?  Three folders, and
    --  they are the only three places in the program where a payload
@@ -851,7 +971,7 @@ is
          V2_Can_Acknowledge'Result = (State in V2_Final_State);
 
    --  Does the scheduler's index hold a payload in this folder?  The
-   --  ten folders with a worker, and not the three whose worker only
+   --  folders with a worker, and not the three whose worker only
    --  deletes.  Said as a range rather than a list, because a list was
    --  wrong the moment the table grew and nobody extended it.
    function V2_Is_Schedulable (State : V2_Spool_State) return Boolean

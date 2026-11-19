@@ -116,16 +116,19 @@ is
       return State = Search_Active;
    end Search_Needs_End;
 
-   function Temp_Path (Path : String) return String is
+   function Temp_Path (Path : String; Writer : String) return String is
    begin
-      pragma Assert (Path'Length <= Positive'Last - 4);
       declare
-         Result : String (1 .. Path'Length + 4) := (others => ASCII.NUL);
+         Result : String (1 .. Path'Length + Writer'Length + 5) :=
+           (others => '.');
       begin
          for Index in Path'Range loop
             Result (Index - Path'First + 1) := Path (Index);
          end loop;
-
+         for Index in Writer'Range loop
+            Result (Path'Length + 2 + (Index - Writer'First)) :=
+              Writer (Index);
+         end loop;
          Result (Result'Last - 3 .. Result'Last) := ".tmp";
          return Result;
       end;

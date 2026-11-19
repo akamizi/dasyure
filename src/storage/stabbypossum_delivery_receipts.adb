@@ -40,7 +40,7 @@ package body Stabbypossum_Delivery_Receipts is
       case Folder is
          when V2_Rate                 => return Rate;
          when V2_Tarpit               => return Tarpit;
-         when V2_Deferred | V2_Stalled => return Retry;
+         when V2_Deferred_State | V2_Stalled => return Retry;
          when V2_Sent | V2_Delivered  => return Sent;
          when V2_Terminal             => return Failed;
          when others                  => return Sending;

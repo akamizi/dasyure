@@ -137,6 +137,21 @@ package Stabbypossum_Spool_Envelope.V2 is
    function Data
      (Envelope : Decoded_Envelope) return Stabbypossum_JSON.Value;
 
+   --  The lane of a destination, from a URL or a bare host: the host is
+   --  read without scheme, port or trailing dot, so one server is one
+   --  lane however its addresses are written.
+   function Lane_Of_Destination
+     (URL_Or_Host : String) return Stabbypossum_Spool_Helpers.V2_Lane;
+
+   --  The machine a last error names: "<reason> <host>", the note the
+   --  outbound HTTP layer leaves for work that could not reach it.
+   function Host_Of_Last_Error (Text : String) return String;
+
+   --  The lane this control leaves by, or waits in: a delivery's is its
+   --  inbox's host, other work's the machine its last error names.
+   function Destination_Lane
+     (Envelope : Decoded_Envelope) return Stabbypossum_Spool_Helpers.V2_Lane;
+
 private
    subtype Text is Ada.Strings.Unbounded.Unbounded_String;
 

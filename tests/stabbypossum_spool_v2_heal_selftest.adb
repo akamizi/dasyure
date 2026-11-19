@@ -166,7 +166,14 @@ begin
    --  again to redo the step.
    Check (Files_With (Base, "ready", "rss_hashtag_poll") = 1,
           "the control is back in ready");
-   Check (Files_With (Base, "deferred", "rss_hashtag_poll") = 0,
+   Check (Files_With
+            (Base,
+             Q.V2_State_Directory_Name
+               (Q.V2_Deferred_Of
+                  (Stabbypossum_Spool_Envelope.V2.Lane_Of_Destination
+                     (Stabbypossum_Spool_Envelope.V2.Host_Of_Last_Error
+                        (Reason)))),
+             "rss_hashtag_poll") = 0,
           "and nowhere else");
    Durable.Claim_Next (Queue, Q.V2_Ready, Now_Us + 2_000_000, Claimed, Job);
    Check (Claimed = Durable.Job_Ready,

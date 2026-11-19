@@ -27,6 +27,7 @@ is
    package Q renames Stabbypossum_Spool_Helpers;
    package T renames Stabbypossum_Tarpit_Policy;
 
+   use type Q.V2_Lane;
    use type J.Counter_Result;
    use type J.Duplicate_Key_Decision;
    use type DE.Upsert_Action;
@@ -316,7 +317,7 @@ begin
       and then Q.V2_Can_Acknowledge (Q.V2_Delivered)
       and then Q.V2_Can_Acknowledge (Q.V2_Terminal)
       and then not Q.V2_Can_Acknowledge (Q.V2_Ready)
-      and then not Q.V2_Can_Acknowledge (Q.V2_Egress)
+      and then not Q.V2_Can_Acknowledge (Q.V2_Egress_3)
       and then not Q.V2_Needs_Startup_Recovery (Q.V2_Ready));
    --  Three folders may delete a payload, and they are the only three
    --  places in the program where one stops existing.
@@ -775,21 +776,26 @@ begin
       end loop;
    end loop;
 
-   --  Each door takes from itself and from its own waiting room once
-   --  the hour has come, and from nobody else's.  Remote and local are
-   --  two stages precisely so that a peer being down and storage being
-   --  down cannot be mistaken for each other.
+   --  Each folder takes from itself, a waiting room once the hour has
+   --  come, and from nobody else.  Remote and local are two stages
+   --  precisely so that a peer being down and storage being down cannot
+   --  be mistaken for each other; a lane's door does not read its room,
+   --  nor another lane.
    pragma Assert
-     (Q.V2_Can_Claim (Q.V2_Egress, Q.V2_Egress, 0, 0));
+     (Q.V2_Can_Claim (Q.V2_Egress_2, Q.V2_Egress_2, 0, 0));
    pragma Assert
-     (Q.V2_Can_Claim (Q.V2_Deferred, Q.V2_Deferred, 100, 100));
+     (Q.V2_Can_Claim (Q.V2_Deferred_2, Q.V2_Deferred_2, 100, 100));
+   pragma Assert
+     (not Q.V2_Can_Claim (Q.V2_Deferred_2, Q.V2_Deferred_2, 101, 100));
    pragma Assert
      (not Q.V2_Can_Claim
-        (Q.V2_Egress, Q.V2_Deferred, 101, 100));
+        (Q.V2_Egress_2, Q.V2_Deferred_2, 0, 100));
    pragma Assert
-     (not Q.V2_Can_Claim (Q.V2_Egress, Q.V2_Local, 0, 0));
+     (not Q.V2_Can_Claim (Q.V2_Egress_2, Q.V2_Egress_3, 0, 0));
    pragma Assert
-     (not Q.V2_Can_Claim (Q.V2_Egress, Q.V2_Stalled, 0, 100));
+     (not Q.V2_Can_Claim (Q.V2_Egress_2, Q.V2_Local, 0, 0));
+   pragma Assert
+     (not Q.V2_Can_Claim (Q.V2_Egress_2, Q.V2_Stalled, 0, 100));
    pragma Assert
      (Q.V2_Can_Claim (Q.V2_Local, Q.V2_Local, 0, 0));
    pragma Assert
@@ -798,18 +804,18 @@ begin
      (not Q.V2_Can_Claim
         (Q.V2_Local, Q.V2_Stalled, 101, 100));
    pragma Assert
-     (not Q.V2_Can_Claim (Q.V2_Local, Q.V2_Egress, 0, 0));
+     (not Q.V2_Can_Claim (Q.V2_Local, Q.V2_Egress_0, 0, 0));
    pragma Assert
-     (not Q.V2_Can_Claim (Q.V2_Local, Q.V2_Deferred, 0, 100));
+     (not Q.V2_Can_Claim (Q.V2_Local, Q.V2_Deferred_0, 0, 100));
 
    --  The tarpit stays the dispatcher's, not a door's: a delay we chose
    --  to apply is not a delivery that failed.
    pragma Assert
-     (not Q.V2_Can_Claim (Q.V2_Egress, Q.V2_Scheduling, 0, 100));
+     (not Q.V2_Can_Claim (Q.V2_Egress_5, Q.V2_Scheduling, 0, 100));
    pragma Assert
      (not Q.V2_Can_Claim (Q.V2_Local, Q.V2_Scheduling, 0, 100));
    pragma Assert
-     (not Q.V2_Can_Claim (Q.V2_Ready, Q.V2_Egress, 0, 100));
+     (not Q.V2_Can_Claim (Q.V2_Ready, Q.V2_Egress_5, 0, 100));
    pragma Assert
      (not Q.V2_Can_Claim (Q.V2_Ready, Q.V2_Local, 0, 100));
    --  A control reaches its door from wherever it happens to be when
@@ -818,9 +824,12 @@ begin
    --  where an older version left outbound controls and where they must
    --  still be able to leave from after an upgrade.
    for S in Q.V2_Spool_State loop
-      pragma Assert
-        (Q.V2_Transition_Allowed (S, Q.V2_Egress, Q.V2_Dispatch_Remote) =
-           (S in Q.V2_Tmp | Q.V2_Ingress | Q.V2_Ready | Q.V2_Scheduling));
+      for L in Q.V2_Lane loop
+         pragma Assert
+           (Q.V2_Transition_Allowed
+              (S, Q.V2_Egress_Of (L), Q.V2_Dispatch_Remote) =
+              (S in Q.V2_Tmp | Q.V2_Ingress | Q.V2_Ready | Q.V2_Scheduling));
+      end loop;
       pragma Assert
         (Q.V2_Transition_Allowed (S, Q.V2_Local, Q.V2_Dispatch_Local) =
            (S in Q.V2_Tmp | Q.V2_Ingress | Q.V2_Ready | Q.V2_Scheduling));
@@ -836,19 +845,26 @@ begin
            (S /= Q.V2_Ingress));
       pragma Assert (not E.V2_State_Allows_Form (S, E.Unknown_Form));
    end loop;
-   pragma Assert (E.V2_State_Allows_Form (Q.V2_Egress, E.Canonical_Form));
+   pragma Assert (E.V2_State_Allows_Form (Q.V2_Egress_7, E.Canonical_Form));
    pragma Assert (E.V2_State_Allows_Form (Q.V2_Local, E.Canonical_Form));
-   pragma Assert (E.V2_State_Allows_Form (Q.V2_Deferred, E.Canonical_Form));
+   pragma Assert (E.V2_State_Allows_Form (Q.V2_Deferred_7, E.Canonical_Form));
    pragma Assert (E.V2_State_Allows_Form (Q.V2_Stalled, E.Canonical_Form));
 
-   --  A door's failures wait in that door's room, and a second failure
-   --  keeps them there.  Crossing over is not a transition: storage
-   --  being down can never file a control among the unreachable peers.
+   --  A lane's failures wait in that lane's room, and its room sends
+   --  them back to that lane's door.  Crossing over is not a
+   --  transition: storage being down can never file a control among
+   --  the unreachable peers, and no control changes lane.
    for S in Q.V2_Spool_State loop
-      pragma Assert
-        (Q.V2_Transition_Allowed
-           (S, Q.V2_Deferred, Q.V2_Delivery_Transient) =
-             (S in Q.V2_Egress | Q.V2_Deferred));
+      for L in Q.V2_Lane loop
+         pragma Assert
+           (Q.V2_Transition_Allowed
+              (S, Q.V2_Deferred_Of (L), Q.V2_Delivery_Transient) =
+                (S = Q.V2_Egress_Of (L)));
+         pragma Assert
+           (Q.V2_Transition_Allowed
+              (S, Q.V2_Egress_Of (L), Q.V2_Deferred_Due) =
+                (S = Q.V2_Deferred_Of (L)));
+      end loop;
       pragma Assert
         (Q.V2_Transition_Allowed
            (S, Q.V2_Stalled, Q.V2_Local_Storage_Unavailable) =
@@ -856,37 +872,59 @@ begin
    end loop;
    pragma Assert
      (not Q.V2_Transition_Allowed
-        (Q.V2_Local, Q.V2_Deferred, Q.V2_Delivery_Transient));
+        (Q.V2_Local, Q.V2_Deferred_1, Q.V2_Delivery_Transient));
    pragma Assert
      (not Q.V2_Transition_Allowed
-        (Q.V2_Egress, Q.V2_Stalled, Q.V2_Local_Storage_Unavailable));
+        (Q.V2_Egress_1, Q.V2_Stalled, Q.V2_Local_Storage_Unavailable));
+   pragma Assert
+     (not Q.V2_Transition_Allowed
+        (Q.V2_Egress_1, Q.V2_Deferred_2, Q.V2_Delivery_Transient));
+   pragma Assert
+     (not Q.V2_Transition_Allowed
+        (Q.V2_Deferred_2, Q.V2_Egress_1, Q.V2_Deferred_Due));
+   --  The lanes are eight folders with their own names.
+   pragma Assert (Q.V2_State_Directory_Name (Q.V2_Egress_0) = "egress-0");
+   pragma Assert
+     (Q.V2_State_Directory_Name (Q.V2_Deferred_7) = "deferred-7");
+   for L in Q.V2_Lane loop
+      pragma Assert (Q.V2_Lane_Of (Q.V2_Egress_Of (L)) = L);
+      pragma Assert (Q.V2_Lane_Of (Q.V2_Deferred_Of (L)) = L);
+   end loop;
+   --  A host's lane does not depend on how its letters are written.
+   pragma Assert
+     (Q.V2_Lane_Of_Host ("Example.ORG") = Q.V2_Lane_Of_Host ("example.org"));
+   --  The smoke test computes lanes in Python; these are its values.
+   pragma Assert (Q.V2_Lane_Of_Host ("localhost.localdomain") = 3);
+   pragma Assert (Q.V2_Lane_Of_Host ("mastodon.uno") = 0);
 
    --  Work that could not reach another machine waits with the
    --  unreachable peers, and only work does: a delivery has its own
    --  reason.  Its hour brings it back to ready, never out by egress.
    for S in Q.V2_Spool_State loop
-      pragma Assert
-        (Q.V2_Transition_Allowed
-           (S, Q.V2_Deferred, Q.V2_Remote_Work_Transient) =
-             (S in Q.V2_Ready | Q.V2_Scheduling));
+      for L in Q.V2_Lane loop
+         pragma Assert
+           (Q.V2_Transition_Allowed
+              (S, Q.V2_Deferred_Of (L), Q.V2_Remote_Work_Transient) =
+                (S in Q.V2_Ready | Q.V2_Scheduling));
+      end loop;
       pragma Assert
         (Q.V2_Transition_Allowed
            (S, Q.V2_Ready, Q.V2_Deferred_Work_Due) =
-             (S = Q.V2_Deferred));
+             (S in Q.V2_Deferred_State));
    end loop;
    pragma Assert
      (not Q.V2_Transition_Allowed
-        (Q.V2_Deferred, Q.V2_Egress, Q.V2_Deferred_Work_Due));
+        (Q.V2_Deferred_4, Q.V2_Egress_4, Q.V2_Deferred_Work_Due));
    pragma Assert
      (not Q.V2_Transition_Allowed
-        (Q.V2_Egress, Q.V2_Deferred, Q.V2_Remote_Work_Transient));
+        (Q.V2_Egress_4, Q.V2_Deferred_4, Q.V2_Remote_Work_Transient));
 
    --  Validation is not a door and never was: it holds untrusted input
    --  on its way to being trusted, and an input job is neither an
    --  outbound delivery nor a local one.
    pragma Assert
      (not Q.V2_Transition_Allowed
-        (Q.V2_Validation, Q.V2_Egress, Q.V2_Dispatch_Remote));
+        (Q.V2_Validation, Q.V2_Egress_0, Q.V2_Dispatch_Remote));
    pragma Assert
      (not Q.V2_Transition_Allowed
         (Q.V2_Validation, Q.V2_Local, Q.V2_Dispatch_Local));
@@ -898,14 +936,15 @@ begin
    --  kind whose state was left unsaid used to fall through the last
    --  branch of the caller and reach terminal without a rule.
    pragma Assert
-     (E.V2_State_For_Kind (E.Output_Job) = Q.V2_Egress);
+     (E.V2_State_For_Kind (E.Output_Job, 6) = Q.V2_Egress_6);
    pragma Assert
-     (E.V2_State_For_Kind (E.Local_Delivery_Job) = Q.V2_Local);
+     (E.V2_State_For_Kind (E.Local_Delivery_Job, 6) = Q.V2_Local);
    for K in E.Job_Kind loop
       pragma Assert
-        (E.V2_State_For_Kind (K) in Q.V2_Egress | Q.V2_Local | Q.V2_Terminal);
+        (E.V2_State_For_Kind (K, 1)
+           in Q.V2_Egress_1 | Q.V2_Local | Q.V2_Terminal);
       pragma Assert
-        ((E.V2_State_For_Kind (K) = Q.V2_Terminal) =
+        ((E.V2_State_For_Kind (K, 1) = Q.V2_Terminal) =
            (K not in E.Output_Job | E.Local_Delivery_Job));
    end loop;
    --  The tarpit.  A host nobody has reacted to scores at the base rate

@@ -165,11 +165,16 @@ is
    is (Kind in Input_Job | Message_Job)
      with Global => null;
 
+   --  Lane is the lane of the destination's host, read only for a
+   --  delivery to another server.
    function V2_State_For_Kind
-     (Kind : Job_Kind) return Stabbypossum_Spool_Helpers.V2_Spool_State
+     (Kind : Job_Kind;
+      Lane : Stabbypossum_Spool_Helpers.V2_Lane)
+      return Stabbypossum_Spool_Helpers.V2_Spool_State
    is
      (case Kind is
-        when Output_Job                => Stabbypossum_Spool_Helpers.V2_Egress,
+        when Output_Job                =>
+          Stabbypossum_Spool_Helpers.V2_Egress_Of (Lane),
         when Local_Delivery_Job        => Stabbypossum_Spool_Helpers.V2_Local,
         when Unknown_Job               => Stabbypossum_Spool_Helpers.V2_Terminal,
         when Input_Job                 => Stabbypossum_Spool_Helpers.V2_Terminal,

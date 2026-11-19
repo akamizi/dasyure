@@ -593,8 +593,25 @@ is
       To_State   : V2_Spool_State) return Boolean
    is
      (for some Reason in V2_Transition_Reason =>
-        V2_Can_Leave (From_State, Reason)
-        and then To_State = V2_Next_State (Reason));
+        V2_Can_Leave (From_State, Reason, V2_Lane_Of (To_State))
+        and then To_State = V2_Next_State (Reason, V2_Lane_Of (To_State)));
+
+   --  FNV-1a, 32 bits.  Any spread would do; this one is a few lines,
+   --  needs no table, and is the same in the smoke test's Python.
+   function V2_Lane_Of_Host (Host : String) return V2_Lane is
+      type Hash_32 is mod 2 ** 32;
+      Hash : Hash_32 := 2_166_136_261;
+      Code : Natural;
+   begin
+      for Ch of Host loop
+         Code := Character'Pos (Ch);
+         if Ch in 'A' .. 'Z' then
+            Code := Code + 32;
+         end if;
+         Hash := (Hash xor Hash_32 (Code)) * 16_777_619;
+      end loop;
+      return V2_Lane (Hash mod V2_Lane_Count);
+   end V2_Lane_Of_Host;
 
    --  Expression functions on purpose: SPARK takes the expression as
    --  the contract, which is what lets the predicate below be proved
@@ -602,7 +619,8 @@ is
    --  they are opaque at the point of use, and the equivalence cannot
    --  be shown at all.
    function V2_Next_State
-     (Reason : V2_Transition_Reason) return V2_Spool_State
+     (Reason : V2_Transition_Reason;
+      Lane   : V2_Lane) return V2_Spool_State
    is
      (case Reason is
         --  Everything published lands in tmp and its next state is
@@ -633,12 +651,14 @@ is
         when V2_Validate_Rate
            | V2_Rate_Wait => V2_Rate,
         when V2_Schedule_Due => V2_Ready,
+        --  The door to other servers is the lane the destination
+        --  names, and so is its waiting room.
         when V2_Dispatch_Remote
-           | V2_Deferred_Due => V2_Egress,
+           | V2_Deferred_Due => V2_Egress_Of (Lane),
         when V2_Dispatch_Local
            | V2_Stalled_Due => V2_Local,
         when V2_Delivery_Transient
-           | V2_Remote_Work_Transient => V2_Deferred,
+           | V2_Remote_Work_Transient => V2_Deferred_Of (Lane),
         when V2_Deferred_Work_Due => V2_Ready,
         when V2_Local_Storage_Unavailable => V2_Stalled,
         when V2_Delivery_Sent => V2_Sent,
@@ -652,9 +672,15 @@ is
            | V2_Rate_Refused
            | V2_Invalid => V2_Terminal);
 
+   function V2_Next_State
+     (Reason : V2_Transition_Reason) return V2_Spool_State
+   is
+     (V2_Next_State (Reason, 0));
+
    function V2_Can_Leave
      (From_State : V2_Spool_State;
-      Reason     : V2_Transition_Reason) return Boolean
+      Reason     : V2_Transition_Reason;
+      Lane       : V2_Lane) return Boolean
    is
      (case Reason is
         --  Everything enters through the staging area.
@@ -677,11 +703,13 @@ is
            | V2_Rate_Refused
            | V2_Rate_Counted => From_State = V2_Rate,
         when V2_Schedule_Due    => From_State = V2_Scheduling,
-        when V2_Deferred_Due
-           | V2_Deferred_Work_Due => From_State = V2_Deferred,
+        --  A lane's room sends a delivery back to that lane's door and
+        --  to no other; work goes back to ready, whatever the lane.
+        when V2_Deferred_Due => From_State = V2_Deferred_Of (Lane),
+        when V2_Deferred_Work_Due => From_State in V2_Deferred_State,
         when V2_Stalled_Due     => From_State = V2_Stalled,
         --  Success leaves by the door it was going out of.
-        when V2_Delivery_Sent      => From_State = V2_Egress,
+        when V2_Delivery_Sent      => From_State in V2_Egress_State,
         --  local, when a delivery succeeded; ready, when a payload
         --  finished expanding and its children carry what it had.
         when V2_Delivery_Delivered =>
@@ -693,8 +721,8 @@ is
           From_State in V2_Tmp | V2_Tarpit | V2_Rate | V2_Ingress
                         | V2_Validation
                         | V2_Ready | V2_Scheduling
-                        | V2_Egress | V2_Local
-                        | V2_Deferred | V2_Stalled,
+                        | V2_Egress_State | V2_Local
+                        | V2_Deferred_State | V2_Stalled,
         when V2_Sanitize_Validation => From_State = V2_Ingress,
         when V2_Validate_Passed
            | V2_Validate_Scheduled
@@ -712,11 +740,10 @@ is
         when V2_Dispatch_Remote
            | V2_Dispatch_Local =>
           From_State in V2_Tmp | V2_Ingress | V2_Ready | V2_Scheduling,
-        --  Each door waits in its own room, and a second failure keeps
-        --  it there rather than sending it back to the door: the stage
-        --  reads both, so the return journey buys nothing.
+        --  Each lane's door waits in that lane's room.  The door's
+        --  thread reads its door alone, so a delivery fails only there.
         when V2_Delivery_Transient =>
-          From_State in V2_Egress | V2_Deferred,
+          From_State = V2_Egress_Of (Lane),
         when V2_Local_Storage_Unavailable =>
           From_State in V2_Local | V2_Stalled,
         --  A worker takes a control that was ready, or one whose wait
@@ -728,14 +755,14 @@ is
            | V2_Work_Exhausted
            | V2_Work_Invalid =>
           From_State in V2_Ready | V2_Scheduling
-                        | V2_Egress | V2_Local
-                        | V2_Deferred | V2_Stalled,
+                        | V2_Egress_State | V2_Local
+                        | V2_Deferred_State | V2_Stalled,
         --  Recovery reaches anything not already finished and not
         --  still being written.
         when V2_Startup_Invalid =>
           From_State in V2_Ingress | V2_Validation | V2_Ready
-                        | V2_Scheduling | V2_Egress | V2_Local
-                        | V2_Deferred | V2_Stalled);
+                        | V2_Scheduling | V2_Egress_State | V2_Local
+                        | V2_Deferred_State | V2_Stalled);
 
    --  One line, because the table now lives in the two functions
    --  above and nowhere else.  It was written out in full here while
@@ -747,8 +774,8 @@ is
       To_State   : V2_Spool_State;
       Reason     : V2_Transition_Reason) return Boolean
    is
-     (V2_Can_Leave (From_State, Reason)
-      and then To_State = V2_Next_State (Reason));
+     (V2_Can_Leave (From_State, Reason, V2_Lane_Of (To_State))
+      and then To_State = V2_Next_State (Reason, V2_Lane_Of (To_State)));
 
    --  Nothing to run: the proof is the point, and it is done against
    --  the table by the postcondition alone.
@@ -759,6 +786,7 @@ is
    procedure Lemma_Claimable_Is_Schedulable is null;
    procedure Lemma_Final_Is_One_Move_Away is null;
    procedure Lemma_Invalid_Stops_And_Does_Not_Destroy is null;
+   procedure Lemma_A_Control_Keeps_Its_Lane is null;
 
    function V2_Can_Acknowledge (State : V2_Spool_State) return Boolean is
    begin

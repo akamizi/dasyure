@@ -202,6 +202,76 @@ Delivery is two stages and not one for the same reason `deferred` and
 are unrelated faults, and a stage that could not tell them apart would
 put them in the same queue again.
 
+## Eight lanes out
+
+Status: agreed 2026-11-19, built in 1.4.27.
+
+One thread delivering one control at a time made every public post hold
+the door for about fifty minutes: some twenty deliveries to followers'
+servers and some 2,300 best-effort broadcast copies, one after the
+other, and every later delivery -- a reply, a followers-only post --
+behind them. The way out is more threads at the door without two of
+them ever touching the same file, and without changing what a delivery
+is: the same code, the same timeouts, the same attempts and waits, the
+same best-effort broadcast.
+
+**The door becomes eight lanes.** `egress` and its waiting room
+`deferred` become `egress-0` .. `egress-7` and `deferred-0` ..
+`deferred-7`. Lane *k* is the pair `egress-k`, `deferred-k`, with the
+transitions of today's door: `egress-k` to `deferred-k` when the peer
+did not answer and attempts remain, to `terminal` otherwise, unlinked
+when sent. A waiting room is no longer read by the door's thread:
+`deferred-k` has a thread of its own, which reads the clock and nothing
+else, and when a control's hour has come moves it back to `egress-k`
+with one rename. That is the rule of
+[spool-threads.md](spool-threads.md), one folder, one thread, and the
+rename per retry is the price it already accepted. The thread of
+`egress-k` reads `egress-k` alone, oldest id first, and delivers.
+
+**The lane is chosen once, by the destination.** The move that puts a
+control at the door -- out of `ingress`, `waiting` or `ready` -- puts it
+in `egress-k`, where *k* is a hash of the destination's host, modulo
+eight. It is the same single rename as today, to another name. A
+control never changes lane: a retry waits in its lane's `deferred-k`.
+Remote work that waits for an unreachable machine
+(`V2_Remote_Work_Transient`) waits in the lane of that machine's host.
+
+So everything for one server is in one lane, delivered one at a time
+and in order, as today: a Create still goes before its Update or Delete,
+and no server gets more than one delivery at once from us. Eight servers
+are served at the same time instead of one.
+
+**Sixteen folders, sixteen threads.** The rule of this file holds for
+each of them: the folder is the state, and one thread, that folder's,
+takes one decision per control. A control is bound to its lane -- to its
+destination -- and is in one folder at every instant, so the two threads
+of a lane never hold the same file. A dead server, when its retry is
+due, holds its own lane for the length of one timeout; the other seven
+go on. No lock is added, in memory or on the disk.
+
+**The object store gets a temporary file per write.** A write prepares
+`<file>.<writer>.tmp`, unique to the task and the write, and renames it
+over `<file>`; it was `<file>.tmp` for everybody, which two tasks
+writing the same object at once would share. The rename is atomic on
+the shared filesystem too: a reader sees the old object or the new one.
+Two writers of one object at once leave the last one, whole.
+
+**The upgrade.** Controls found in the old `egress` and `deferred` at
+start-up are moved, each by one rename, into the lane of their
+destination; nothing else reads those two folders afterwards. A move
+that fails is logged at ERROR and leaves the control where it was; the
+queue loop repeats the same sweep every hour while an old folder is
+there, so it does not wait for the next start. The way back: a version
+without lanes does not see `egress-k` and `deferred-k`, so a rollback is
+safe only once they are empty, as for the doors before.
+
+In the code: the lane is `V2_Lane_Of_Host`, FNV-1a of the host in lower
+case modulo eight, the host read without scheme, port or trailing dot; a
+delivery's host is its inbox's, other work's the machine its last error
+names. `V2_Next_State` takes the lane with the reason, and
+`Lemma_A_Control_Keeps_Its_Lane` proves that no move out of a lane's
+folder lands in another lane's.
+
 ## What is proved, and what is not
 
 Four lemmas in `stabbypossum_spool_helpers.ads`, proved against the table
@@ -223,6 +293,8 @@ messages in a directory nobody looks at.
   times.
 - `Lemma_Claimable_Is_Schedulable` — nothing a stage may claim is
   outside the worker folders.
+- `Lemma_A_Control_Keeps_Its_Lane` — a move from `egress-k` or
+  `deferred-k` that lands in a lane lands in lane *k*.
 
 What these do **not** prove is the IO layer: that the code moves a file
 the way the table says. The in-memory index broke the machine while the

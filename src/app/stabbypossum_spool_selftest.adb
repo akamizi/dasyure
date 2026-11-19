@@ -208,8 +208,8 @@ package body Stabbypossum_Spool_Selftest is
 
       --  Regression coverage for the Overwrite=False durable-write rename
       --  leak in Stabbypossum_FS: if the final same-directory rename of the
-      --  ".tmp" staging file onto its destination fails, the orphaned
-      --  ".tmp" file must never survive the call. Run without fault
+      --  "<file>.<writer>.tmp" staging file onto its destination fails,
+      --  the orphaned staging file must never survive the call. Run without fault
       --  injection this only exercises the ordinary success path; run
       --  under tests/run_rename_fault_selftest.sh (which LD_PRELOADs an
       --  interposed rename() that fails exactly for these two Fault_Path
@@ -242,7 +242,23 @@ package body Stabbypossum_Spool_Selftest is
         (Fault_Path : String;
          Storage_Domain : Boolean) return Boolean
       is
-         Fault_Tmp : constant String := Fault_Path & ".tmp";
+         --  Any staging file left beside the target, whatever writer
+         --  prepared it.
+         function Staging_Left return Boolean is
+            Search : Ada.Directories.Search_Type;
+            Item   : Ada.Directories.Directory_Entry_Type;
+            Found  : Boolean := False;
+         begin
+            Ada.Directories.Start_Search
+              (Search, Ada.Directories.Containing_Directory (Fault_Path),
+               "*.tmp");
+            while Ada.Directories.More_Entries (Search) loop
+               Ada.Directories.Get_Next_Entry (Search, Item);
+               Found := True;
+            end loop;
+            Ada.Directories.End_Search (Search);
+            return Found;
+         end Staging_Left;
          Faulted : constant Boolean :=
            Ada.Environment_Variables.Exists
              ("STABBYPOSSUM_FAULT_RENAME_TARGET")
@@ -273,7 +289,7 @@ package body Stabbypossum_Spool_Selftest is
                  Overwrite => False);
          end if;
 
-         return not Stabbypossum_FS.Exists (Fault_Tmp)
+         return not Staging_Left
            and then Stabbypossum_FS.Exists (Fault_Path) = Wrote
            and then (if Faulted then not Wrote else Wrote);
       exception

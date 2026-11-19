@@ -41,6 +41,34 @@ CONTAINER = "xeno-smoke"
 T0 = time.monotonic()
 
 
+def fnv_lane(host: str) -> int:
+    """The lane of a host, as V2_Lane_Of_Host computes it: FNV-1a of the
+    host in lower case, modulo eight."""
+    value = 2166136261
+    for byte in host.lower().encode():
+        value = ((value ^ byte) * 16777619) & 0xFFFFFFFF
+    return value % 8
+
+
+def pick_lane_hosts(count: int) -> list[str]:
+    """Names for servers in lanes of their own, none in the lane of the
+    stub's host: each is another server to Stabbypossum, resolved to the
+    stub by the container's hosts file."""
+    taken = {fnv_lane("localhost.localdomain")}
+    hosts = []
+    for index in range(1000):
+        host = f"lane-{index}.smoke.localdomain"
+        if fnv_lane(host) not in taken:
+            taken.add(fnv_lane(host))
+            hosts.append(host)
+            if len(hosts) == count:
+                return hosts
+    raise AssertionError("no hosts in distinct lanes")
+
+
+LANE_HOSTS = pick_lane_hosts(5)
+
+
 def phase(label: str) -> None:
     print(f"ok {label} +{time.monotonic() - T0:.1f}s", flush=True)
 
@@ -78,6 +106,12 @@ class Stabbypossum:
             run(["docker", "cp", f"{holder}:/etc/ssl/certs/ca-certificates.crt", str(image_bundle)])
         finally:
             subprocess.run(["docker", "rm", holder], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # The hosts file the host network lends, and the lane servers'
+        # names, which all lead to the stub.  Not --add-host: that writes
+        # a file of its own, where localhost is ::1 first.
+        self.hosts = artifacts / "hosts"
+        self.hosts.write_text(Path("/etc/hosts").read_text() + "".join(
+            f"127.0.0.1 {host}\n" for host in LANE_HOSTS))
         self.ca_bundle = artifacts / "ca-bundle.crt"
         self.ca_bundle.write_text(image_bundle.read_text() + certificate.read_text())
         (self.data / "server.json").write_text(json.dumps({
@@ -103,6 +137,8 @@ class Stabbypossum:
             '"disable_follow_maturity_gate":false', '"disable_follow_maturity_gate":true'))
         self.actor = f"{self.base}/{UID}"
         self.inbox = f"{self.base}/inbox"
+        # The log of a container this run replaced (restart).
+        self.earlier_log = ""
 
     def start(self) -> None:
         subprocess.run(["docker", "rm", "-f", CONTAINER], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -117,6 +153,7 @@ class Stabbypossum:
         run(["docker", "run", *AS_ME, "-d", "--name", CONTAINER, "--network", "host",
              "-e", "STABBYPOSSUM_CONFIG=/var/lib/stabbypossum/data/server.json",
              "-e", "STABBYPOSSUM_ALLOW_LOOPBACK_OUTBOUND=1",
+             "-v", f"{self.hosts}:/etc/hosts:ro",
              "-v", f"{self.ca_bundle}:/etc/ssl/certs/ca-certificates.crt:ro",
              "-v", f"{self.data}:/var/lib/stabbypossum/data", *tracer, XENO_IMAGE, *command])
         deadline = time.monotonic() + 60
@@ -135,8 +172,31 @@ class Stabbypossum:
         return int(run(["docker", "inspect", "-f", "{{.State.Pid}}", CONTAINER]).strip())
 
     def log(self) -> str:
-        return subprocess.run(["docker", "logs", CONTAINER], text=True, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT).stdout
+        return self.earlier_log + subprocess.run(
+            ["docker", "logs", CONTAINER], text=True, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT).stdout
+
+    def shutdown(self) -> None:
+        """Stopped as a deploy stops it, its log kept for the checks."""
+        subprocess.run(["docker", "stop", "-t", "20", CONTAINER],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.earlier_log = self.log()
+        subprocess.run(["docker", "rm", "-f", CONTAINER],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # The host network is shared: the next start binds the same port,
+        # and libmicrohttpd binds without SO_REUSEADDR, so the connections
+        # the stop closed hold it in TIME_WAIT for up to a minute.  A
+        # deploy starts in a network of its own and never meets this.
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            with socket.socket() as probe:
+                try:
+                    probe.bind(("127.0.0.1", self.port))
+                    return
+                except OSError:
+                    pass
+            time.sleep(1)
+        raise AssertionError(f"port {self.port} still taken after the stop")
 
     def stop(self) -> None:
         subprocess.run(["docker", "rm", "-f", CONTAINER], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -3840,6 +3900,139 @@ def broadcast_declined(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError("a declined broadcast was logged as a failed delivery")
 
 
+def lane_inbox(xeno: Stabbypossum, stub: PeerStub, host: str, owner: str) -> Path:
+    """A shared inbox on another server, known to Stabbypossum: a public
+    post is broadcast to it.  Returns the file that makes it known."""
+    url = f"https://{host}:{stub.authority.rsplit(':', 1)[1]}/inbox/{owner}"
+    known = xeno.data / "inbox" / hashlib.md5(url.encode()).hexdigest()
+    known.write_text(url)
+    return known
+
+
+def received_at(stub: PeerStub, owner: str, marker: str) -> list[dict]:
+    with stub.lock:
+        return [item for item in stub.inbox
+                if item["path"] == f"/inbox/{owner}" and marker in item["raw"] and "t_end" in item]
+
+
+def eight_lanes(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """The door out is eight lanes, one thread each, a server always in the
+    lane of its host.  Four servers in four lanes, each taking two seconds
+    to answer, get two posts each: the four take them at the same time,
+    and each takes its own one at a time and in order -- the first post's
+    delivery answered before the second's starts."""
+    hosts = LANE_HOSTS[:4]
+    owners = {f"lanes-{index}": host for index, host in enumerate(hosts)}
+    known = [lane_inbox(xeno, stub, host, owner) for owner, host in owners.items()]
+    try:
+        for owner in owners:
+            stub.inbox_delay[owner] = 2.0
+        markers = [f"lanes-first-{time.time_ns()}", f"lanes-second-{time.time_ns()}"]
+        for marker in markers:
+            status, posted = xeno.api("POST", "/api/v1/statuses", token,
+                                      f"status={marker}&visibility=public")
+            if status != 200:
+                raise AssertionError(f"post {marker}: {status} {posted!r}")
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline and not all(
+                received_at(stub, owner, marker) for owner in owners for marker in markers):
+            time.sleep(0.5)
+        missing = [(owner, marker) for owner in owners for marker in markers
+                   if not received_at(stub, owner, marker)]
+        if missing:
+            raise AssertionError(f"posts not delivered to the lane servers: {missing}")
+        first = {owner: received_at(stub, owner, markers[0])[0] for owner in owners}
+        second = {owner: received_at(stub, owner, markers[1])[0] for owner in owners}
+        for owner, host in owners.items():
+            if not first[owner]["headers"].get("host", "").startswith(host):
+                raise AssertionError(f"{owner} was not delivered as {host}: {first[owner]['headers'].get('host')}")
+            if second[owner]["t"] < first[owner]["t_end"]:
+                raise AssertionError(
+                    f"{host} got its second post before it had answered the first: "
+                    f"{second[owner]['t'] - first[owner]['t_end']:.2f}s")
+        starts = [item["t"] for item in first.values()]
+        ends = [item["t_end"] for item in first.values()]
+        if not max(starts) < min(ends):
+            raise AssertionError(
+                "four servers in four lanes were not delivered to at the same time: "
+                f"last start {max(starts) - min(starts):.2f}s after the first, first answer after "
+                f"{min(ends) - min(starts):.2f}s")
+    finally:
+        for owner in owners:
+            stub.inbox_delay.pop(owner, None)
+        for path in known:
+            path.unlink(missing_ok=True)
+
+
+def upgrade_into_lanes(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """Deliveries an earlier release left in the one egress folder and the
+    one deferred folder: stopped while a slow server holds its lane, two
+    of its queued deliveries are put back where the old layout kept them,
+    and the next start moves each into its lane, from where they are
+    delivered."""
+    host, owner = LANE_HOSTS[4], "lanes-upgrade"
+    lane = fnv_lane(host)
+    known = lane_inbox(xeno, stub, host, owner)
+    try:
+        stub.inbox_delay[owner] = 4.0
+        markers = [f"lanes-upgrade-{index}-{time.time_ns()}" for index in range(3)]
+        for marker in markers:
+            status, posted = xeno.api("POST", "/api/v1/statuses", token,
+                                      f"status={marker}&visibility=public")
+            if status != 200:
+                raise AssertionError(f"post {marker}: {status} {posted!r}")
+        partition = xeno.data / "spool" / "p-g"
+        door = partition / f"egress-{lane}"
+
+        def queued() -> list[Path]:
+            found = []
+            for path in door.glob("*/*.json"):
+                try:
+                    text = path.read_text()
+                except OSError:
+                    continue
+                if any(marker in text for marker in markers):
+                    found.append(path)
+            return found
+
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and len(queued()) < 3:
+            time.sleep(0.1)
+        if len(queued()) < 3:
+            raise AssertionError(f"the slow server's deliveries never queued in egress-{lane}")
+        xeno.shutdown()
+        waiting = sorted(queued())
+        if len(waiting) < 2:
+            raise AssertionError(f"too few deliveries left in egress-{lane} at the stop: {len(waiting)}")
+        old_egress = partition / "egress" / waiting[0].parent.name
+        old_egress.mkdir(parents=True, exist_ok=True)
+        waiting[0].rename(old_egress / waiting[0].name)
+        minute = time.strftime("%Y%m%dT%H%MZ", time.gmtime(time.time() - 60))
+        old_deferred = partition / "deferred" / minute / waiting[1].parent.name
+        old_deferred.mkdir(parents=True, exist_ok=True)
+        waiting[1].rename(old_deferred / waiting[1].name)
+        stub.inbox_delay.pop(owner, None)
+        xeno.start()
+        # The web UI's guard cookie is the process's own: the pages
+        # checked after this one need the new process's.
+        xeno.oauth_token()
+        if (partition / "egress").exists() or (partition / "deferred").exists():
+            raise AssertionError("the old egress or deferred folder is still there after the start")
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and not all(received_at(stub, owner, m) for m in markers):
+            time.sleep(0.5)
+        missing = [m for m in markers if not received_at(stub, owner, m)]
+        if missing:
+            raise AssertionError(f"deliveries moved into the lanes were not delivered: {missing}")
+        moved = [line for line in xeno.log().splitlines() if '"lanes-upgrade"' in line]
+        if not any('"folder":"egress"' in line for line in moved) \
+                or not any('"folder":"deferred"' in line for line in moved):
+            raise AssertionError(f"the start did not say what it moved into the lanes: {moved[:2]}")
+    finally:
+        stub.inbox_delay.pop(owner, None)
+        known.unlink(missing_ok=True)
+
+
 def same_activity_at_once(xeno: Stabbypossum, stub: PeerStub) -> None:
     """One Announce delivered at the same moment to the shared inbox and
     to the user's two inbox paths, as a Pleroma sends it: the publishers
@@ -3998,7 +4191,7 @@ def main() -> int:
     operf = None if args.no_operf else shutil.which("operf")
 
     upstream = free_port()
-    certificate, key = make_certificate(artifacts, ("localhost", "localhost.localdomain"))
+    certificate, key = make_certificate(artifacts, ("localhost", "localhost.localdomain", *LANE_HOSTS))
     os.environ["SSL_CERT_FILE"] = str(certificate)
     with PeerStub() as stub, \
             tls_fixture(artifacts, upstream, certificate, key) as (tls_port, _), \
@@ -4556,6 +4749,12 @@ def main() -> int:
 
             broadcast_declined(xeno, stub, cookie)
             phase("a broadcast the peer refuses is tried once and let go")
+
+            eight_lanes(xeno, stub, cookie)
+            phase("four servers in four lanes are delivered to at once, each one at a time and in order")
+
+            upgrade_into_lanes(xeno, stub, cookie)
+            phase("deliveries left in the old egress and deferred move into their lanes at start and go out")
 
             stats_page(xeno)
             phase("the stats page shows the run to the administrator and to nobody else")

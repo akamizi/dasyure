@@ -176,11 +176,11 @@ begin
       Check (Counts_Of = Make (Rate => 1), "in rate");
       R.Follow (Base, Q.V2_Tarpit, Queue_ID, Payload);
       Check (Counts_Of = Make (Tarpit => 1), "in tarpit");
-      R.Follow (Base, Q.V2_Egress, Queue_ID, Payload);
+      R.Follow (Base, Q.V2_Egress_3, Queue_ID, Payload);
       Check (Counts_Of = Make (Sending => 1), "leaving");
-      R.Follow (Base, Q.V2_Deferred, Queue_ID, Payload);
+      R.Follow (Base, Q.V2_Deferred_3, Queue_ID, Payload);
       Check (Counts_Of = Make (Retry => 1), "failed once: retry");
-      R.Follow (Base, Q.V2_Egress, Queue_ID, Payload);
+      R.Follow (Base, Q.V2_Egress_3, Queue_ID, Payload);
       Check (Counts_Of = Make (Retry => 1), "sent again, still retry");
       R.Follow (Base, Q.V2_Sent, Queue_ID, Payload);
       C := Counts_Of;
