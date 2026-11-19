@@ -149,8 +149,17 @@ with a backlog and no progress for 60 s, naming the operation.
 - tools/shared_objects.pl with tests/shared_objects.allow: every
   package-level object, each with why it may be shared.
 
-## Known limits
+## Logical identities
 
-- A logical identity whose control is in memory is not found by
-  Logical_Presence (it looks in folders): a duplicate arriving while the
-  first is in memory is taken in and run twice, which every job allows.
+A logical identity is the file logical/<id> of its partition, naming the
+control that carries it, as before: written by the publisher before the
+control is in tmp, so before it can be in memory.  It is taken for as
+long as its message lives: a marker naming a control found in no folder
+is a message in memory, and counts as taken.  It is removed when the
+message ends, by the worker that ends it, after the end is on the disk:
+an end into delivered waits for its `end` line, an end into terminal for
+its `gone` line, an end in a folder is its rename.  A stop between the
+end and the removal leaves a marker of a message that is gone: the
+start-up, once the journal is read, removes every marker that names a
+message neither in memory nor in a folder.  A stop before the end leaves
+the message alive in the journal, and its marker with it.

@@ -17,7 +17,7 @@
 --     message is found in exactly one place.  The journal is one segment
 --     after the start, and a second start finds the same.
 --  C: the places bound a state; the watchdog's verdict; a line handed is
---     durable within a second.
+--     durable within ten seconds (a wait, not a speed: it returns when the line is).
 --
 --  Runs against an empty directory given as the only argument.
 
@@ -209,7 +209,11 @@ procedure Stabbypossum_Spool_Memory_Selftest is
    Opened : Durable.Open_Status;
    Published : Durable.Publication_Status;
 
-   procedure Publish (Inbox : String; Tag : String; ID : out Unbounded_String) is
+   procedure Publish
+     (Inbox : String; Tag : String; ID : out Unbounded_String;
+      Logical : String := "";
+      Expect : Durable.Publication_Status := Durable.Published)
+   is
       Data : Value := Create_Object;
       Message : Value := Create_Object;
    begin
@@ -226,11 +230,12 @@ procedure Stabbypossum_Spool_Memory_Selftest is
          Kind          => Stabbypossum_Spool_Envelope_Helpers.Output_Job,
          Principal_UID => "alice",
          Data          => Data,
-         Logical_ID    => "",
+         Logical_ID    => Logical,
          Due_Us        => Now_Us,
          Queue_ID      => ID,
          Status        => Published);
-      Check (Published = Durable.Published, Tag & " published");
+      Check (Published = Expect,
+             Tag & " published: " & Durable.Publication_Status'Image (Published));
    end Publish;
 
    Writer : J.Writer;
@@ -299,7 +304,7 @@ begin
          Claim : Durable.Business_Claim_Status;
          Done : Durable.Completion_Status;
       begin
-         Durable.Take_Next (Q.V2_Ready, 1.0, Taken, Job, Claim);
+         Durable.Take_Next (Q.V2_Ready, 10.0, Taken, Job, Claim);
          Check (Claim = Durable.Job_Ready, "A: ready gives a job");
          if Claim = Durable.Job_Ready then
             Check (Durable.Needs_Dispatch (Job), "A: a delivery is dispatched");
@@ -354,6 +359,46 @@ begin
              "A: and it is in ready's queue");
    end;
 
+   --  D: a logical identity is taken while its message is in memory,
+   --  where no file shows it, and free again once the message ended.
+   declare
+      Logical : constant String := (1 .. 64 => 'd');
+      First_ID, Second_ID, Third_ID : Unbounded_String;
+      Taken : Durable.Queue_Handle;
+      Job : Durable.Claimed_Job;
+      Claim : Durable.Business_Claim_Status;
+      Done : Durable.Completion_Status;
+   begin
+      Publish ("https://lane-one.example/inbox", "d-first", First_ID, Logical);
+      Stabbypossum_Sanitizer_Session.Route_One (Session, Config, Now_Us, Cycle);
+      Check (Find ("tmp", To_String (First_ID) & ".json") = ""
+               and then MQ.Places (MQ.Validation) = 1,
+             "D: the first is in validation's queue, no file of it anywhere");
+      Publish ("https://lane-one.example/inbox", "d-again", Second_ID, Logical,
+               Expect => Durable.Already_Present);
+      Stabbypossum_Sanitizer_Session.Validate_One
+        (Session, Config, Now_Us, Cycle, Validated);
+      Publish ("https://lane-one.example/inbox", "d-again-in-ready", Second_ID,
+               Logical, Expect => Durable.Already_Present);
+      Durable.Take_Next (Q.V2_Ready, 10.0, Taken, Job, Claim);
+      Check (Claim = Durable.Job_Ready, "D: the first taken from ready");
+      Durable.Fail (Taken, Job, Now_Us, Done);
+      Check (Done = Durable.Completion_Succeeded, "D: the first ended in terminal");
+      Publish ("https://lane-one.example/inbox", "d-after-end", Third_ID, Logical);
+      Check (Find ("tmp", To_String (Third_ID) & ".json") /= "",
+             "D: once it ended, the same identity is taken in again");
+      --  And it goes through to its end too, leaving tmp as it was.
+      Stabbypossum_Sanitizer_Session.Route_One (Session, Config, Now_Us, Cycle);
+      Stabbypossum_Sanitizer_Session.Validate_One
+        (Session, Config, Now_Us, Cycle, Validated);
+      Durable.Take_Next (Q.V2_Ready, 10.0, Taken, Job, Claim);
+      Durable.Fail (Taken, Job, Now_Us, Done);
+      Check (Done = Durable.Completion_Succeeded
+               and then MQ.Places (MQ.Ready) = 0
+               and then MQ.Places (MQ.Validation) = 0,
+             "D: the second arrival ended as well");
+   end;
+
    --  A payload replaced in memory is a rewrite line, durable before the
    --  replace says it is done: the sanitizer counts its attempt so.
    declare
@@ -365,7 +410,7 @@ begin
    begin
       Publish ("https://lane-one.example/inbox", "memory-rewrite", Rewritten_ID);
       Stabbypossum_Sanitizer_Session.Route_One (Session, Config, Now_Us, Cycle);
-      IO.Take (Q.V2_Validation, 1.0, Partition, Job, Got);
+      IO.Take (Q.V2_Validation, 10.0, Partition, Job, Got);
       Check (Got and then IO.Queue_ID (Job) = To_String (Rewritten_ID),
              "A: the message to rewrite taken from validation");
       IO.Replace_Claimed (Partition, Job, "rewritten-payload", Replaced);
@@ -376,7 +421,7 @@ begin
       Check (not IO.Is_Claimed (Job), "A: given back, not held");
    end;
 
-   --  C: a line handed is durable within a second.
+   --  C: a line handed is durable within ten seconds.
    declare
       Ticket : Long_Long_Integer;
       Accepted : Boolean;
@@ -385,10 +430,10 @@ begin
    begin
       J.Submit (Line ("done", "1788361234567801-000", "ready", "egress-1",
                       "V2_DISPATCH_REMOTE", Numbered => False),
-                0, False, 1.0, Ticket, Accepted);
-      J.Await (Ticket, 1.0, Settled);
+                0, False, 10.0, Ticket, Accepted);
+      J.Await (Ticket, 10.0, Settled);
       Check (Accepted and then Settled = J.Durable_Line,
-             "C: a line handed is durable within a second");
+             "C: a line handed is durable within ten seconds");
    end;
 
    --  The process stops here: the writer goes, the queues are what a
@@ -510,6 +555,24 @@ begin
          Append_Line (Line ("move", To_String (Orphan), "validation", "ready",
                             "V2_VALIDATE_PASSED", "payload-7"));
       end;
+      --  Markers: one naming the orphan, alive in ready, and one naming a
+      --  message that ended before its marker went.
+      declare
+         Logical_Dir : constant String :=
+           Ada.Directories.Compose (Partition_Root, "logical");
+         procedure Marker (Name, Content : String) is
+            use Ada.Streams.Stream_IO;
+            File : File_Type;
+         begin
+            Ada.Directories.Create_Path (Logical_Dir);
+            Create (File, Out_File, Ada.Directories.Compose (Logical_Dir, Name));
+            String'Write (Stream (File), Content);
+            Close (File);
+         end Marker;
+      begin
+         Marker ((1 .. 64 => 'a'), To_String (Orphan));
+         Marker ((1 .. 64 => 'b'), "1788361234567899-000");
+      end;
       --  Enter cut short by the stop: no newline.
       Append_Line (Line ("enter", To_String (Enter_Torn), "tmp", "validation",
                          "V2_PUBLISH_TRUSTED_READY", "payload-2",
@@ -552,6 +615,15 @@ begin
             --  Each live message once in a queue, and its payload.
             Check (Live.Contains ("READY:" & To_String (Orphan)),
                    "B: a move whose earlier lines are gone keeps its message" & Tag);
+            Check (Ada.Directories.Exists
+                     (Ada.Directories.Compose
+                        (Ada.Directories.Compose (Partition_Root, "logical"),
+                         (1 .. 64 => 'a')))
+                   and then not Ada.Directories.Exists
+                     (Ada.Directories.Compose
+                        (Ada.Directories.Compose (Partition_Root, "logical"),
+                         (1 .. 64 => 'b'))),
+                   "B: the marker of a live message kept, a stale one removed" & Tag);
             Check (Natural (Live.Length) = 12 and then Drained_Count = 6,
                    "B: exactly the six live messages, each once" & Tag);
             Check (Count (J.Directory (Base)) = 1,
