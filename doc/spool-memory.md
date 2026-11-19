@@ -178,3 +178,12 @@ wait on purpose, for hours or days, and need neither many I/O operations
 nor low latency.  Every other state is to become a queue in memory with
 its record in the journal, as ingress, validation, ready and local are
 now.  Not built yet; each step gets its own spec, agreed first.
+
+Durability, owner's decision (2026-11-19): like Redis.  The journal is
+fsynced every 1024 lines or every 5 minutes, whichever comes first, and
+no worker waits for it; a crash may lose the last minutes of moves and
+messages, and that is accepted.  A clean stop (SIGTERM, a deploy) fsyncs
+the journal before it exits, so a deploy loses nothing.  What stays
+waited for is consistency, not durability: a move between a memory state
+and a folder (tarpit, rate) keeps its crossing protocol, so after any
+crash a message is in exactly one state.
