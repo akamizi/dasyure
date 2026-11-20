@@ -4673,6 +4673,7 @@ def fanout_metadata(xeno: Stabbypossum, stub: PeerStub, token: str, failures: li
     made: list[Path] = []
     for index in range(FANOUT_COPIES):
         url = f"https://{hosts[index % len(hosts)]}:{port}/inbox/meta-{index}"
+        (xeno.data / "inbox").mkdir(exist_ok=True)
         path = xeno.data / "inbox" / hashlib.md5(url.encode()).hexdigest()
         path.write_text(url)
         made.append(path)
