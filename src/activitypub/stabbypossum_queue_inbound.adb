@@ -3228,6 +3228,27 @@ separate (Stabbypossum_Queue)
                           else ISO_UTC_Now),
                        Mutation_Key => Parent_Order_Key)
                   then
+                     Stabbypossum_Log.Error_XULF
+                       (Context => "queue.input",
+                        Event   => "delete-not-applied",
+                        Reason  => "tombstone-not-written",
+                        File    => "src/activitypub/stabbypossum_queue_inbound.adb",
+                        Line    => 1,
+                        Site    => "xulf-3e9a1c57-d2b4-4f86-a0e3-7c5b8d1f2a94",
+                        Extra   =>
+                          Stabbypossum_Log.Field ("uid", To_String (User.UID))
+                          & Stabbypossum_Log.Field ("actor", Actor)
+                          & Stabbypossum_Log.Field ("object", Target)
+                          & Stabbypossum_Log.Field
+                              ("stored-type", String_Field (Stored, "type"))
+                          & Stabbypossum_Log.Field
+                              ("stored-owner",
+                               Stabbypossum_Delete_Evidence.Owner_Of (Stored))
+                          & Stabbypossum_Log.Field ("activity-id", Activity_ID)
+                          & Stabbypossum_Log.Field ("retry", "true"),
+                        Required_Fields =>
+                          "uid,actor,object,stored-type,stored-owner,"
+                          & "activity-id,retry");
                      return Transient_Error;
                   elsif not Publish_Home_Delete
                     (User, Target, For_New => True)

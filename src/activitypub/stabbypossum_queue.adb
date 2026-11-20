@@ -6028,7 +6028,7 @@ package body Stabbypossum_Queue is
            Stabbypossum_Log.Field ("target", To_String (Item.Name))
            & Stabbypossum_Log.Field ("copies", Removed)
            & Stabbypossum_Log.Field ("complete", Boolean'Image (All_OK))
-           & Stabbypossum_Log.Field ("retry", (if All_OK then "false" else "next-run")),
+           & Stabbypossum_Log.Field ("retry", (if All_OK then "false" else "true")),
          Required_Fields => "target,copies,complete,retry");
       return All_OK;
    exception
@@ -6052,6 +6052,23 @@ package body Stabbypossum_Queue is
       Deleted : Natural := 0;
       Acting  : Stabbypossum_Storage.User;
       Has_Acting : Boolean := False;
+
+      --  What kept this run from completing, one line each: the run is
+      --  tried again only after its wait (Stabbypossum_Purge_Backoff).
+      procedure Failed (What, Reason : String) is
+      begin
+         Stabbypossum_Log.Error_XULF
+           (Context => "purge",
+            Event   => "object-not-cleared",
+            Reason  => Reason,
+            File    => "src/activitypub/stabbypossum_queue.adb",
+            Line    => 1,
+            Extra   =>
+              Stabbypossum_Log.Field ("target", To_String (Item.Name))
+              & Stabbypossum_Log.Field ("object", What)
+              & Stabbypossum_Log.Field ("retry", "true"),
+            Required_Fields => "target,object,retry");
+      end Failed;
 
       procedure Name (Simple : String) is
       begin
@@ -6088,8 +6105,9 @@ package body Stabbypossum_Queue is
             end;
          end;
       exception
-         when others =>
+         when Error : others =>
             All_OK := False;
+            Failed (Simple, "unreadable-" & Ada.Exceptions.Exception_Name (Error));
       end Name;
 
       procedure First_User (UID : String) is
@@ -6115,6 +6133,7 @@ package body Stabbypossum_Queue is
 
       if not Stabbypossum_FS.Scan_Names_Under (Folder, Name'Access) then
          All_OK := False;
+         Failed (Folder, "object-store-scan-failed");
       end if;
 
       for Index in Posts.First_Index .. Posts.Last_Index loop
@@ -6150,13 +6169,18 @@ package body Stabbypossum_Queue is
                Parent_Order_Key => Key);
             if Result = Transient_Error then
                All_OK := False;
-            elsif Stabbypossum_Storage.Get_Object (Config, ID, Left)
+               Failed (ID, "delete-not-applied");
+            end if;
+            --  The Delete let it be, or could not be applied: it goes
+            --  anyway.  Left to a Delete that refuses it every time, it
+            --  was found again at every run and the row never completed;
+            --  its copies in the timelines are Purge_Copies'.
+            if Stabbypossum_Storage.Get_Object (Config, ID, Left)
               and then String_Field (Left, "type") /= "Tombstone"
+              and then not Stabbypossum_Storage.Delete_Object (Config, ID)
             then
-               --  The Delete let it be: it goes anyway.
-               if not Stabbypossum_Storage.Delete_Object (Config, ID) then
-                  All_OK := False;
-               end if;
+               All_OK := False;
+               Failed (ID, "object-delete-failed");
             end if;
             Deleted := Deleted + 1;
          end;
@@ -6165,6 +6189,7 @@ package body Stabbypossum_Queue is
       for Actor of Actors loop
          if not Stabbypossum_Storage.Delete_Object (Config, Actor) then
             All_OK := False;
+            Failed (Actor, "actor-delete-failed");
          end if;
       end loop;
 
@@ -6179,19 +6204,43 @@ package body Stabbypossum_Queue is
            & Stabbypossum_Log.Field ("posts", Deleted)
            & Stabbypossum_Log.Field ("actors", Natural (Actors.Length))
            & Stabbypossum_Log.Field ("complete", Boolean'Image (All_OK))
-           & Stabbypossum_Log.Field ("retry", (if All_OK then "false" else "next-run")),
+           & Stabbypossum_Log.Field ("retry", (if All_OK then "false" else "true")),
          Required_Fields => "target,posts,actors,complete,retry");
       return All_OK;
    end Purge_Objects;
 
    procedure Run_Purges
-     (Config : Stabbypossum_Server_Config.Server_Config;
-      Users  : Boolean)
+     (Config  : Stabbypossum_Server_Config.Server_Config;
+      Users   : Boolean;
+      Backoff : in out Stabbypossum_Purge_Backoff.State;
+      Now     : Ada.Calendar.Time := Ada.Calendar.Clock)
    is
       Pending : constant Stabbypossum_Purge.Target_Vectors.Vector :=
         Stabbypossum_Purge.Targets
           (Config, Pending_Only => True, Admin_Only => not Users);
+
+      --  The row's name in Backoff: its table and its target.
+      function Key (Item : Stabbypossum_Purge.Target) return String is
+        (Stabbypossum_Purge_Backoff.Row_Key
+           (Item.Instance, To_String (Item.UID), To_String (Item.Name)));
+
+      function Still_Pending (Name : String) return Boolean is
+      begin
+         for Item of Pending loop
+            if Key (Item) = Name then
+               return True;
+            end if;
+         end loop;
+         return False;
+      end Still_Pending;
    begin
+      --  Every pending row is in the list only when the users' tables
+      --  were read too; otherwise a user's row would be forgotten each
+      --  minute it is not listed.
+      if Users then
+         Stabbypossum_Purge_Backoff.Retain (Backoff, Still_Pending'Access);
+      end if;
+
       for Item of Pending loop
          declare
             Row  : Stabbypossum_Remote_Policy_Rows.Row;
@@ -6206,40 +6255,95 @@ package body Stabbypossum_Queue is
               (if Item.Instance
                then Stabbypossum_Remote_Policy_Rows.Instance_Table (Base)
                else Ada.Directories.Compose (Base, "policy"));
+            Wait  : Natural := 0;
          begin
-            if Purge_Objects (Config, Item)
-              and then Purge_Copies (Config, Item)
-              and then Stabbypossum_Remote_Policy_Rows.Find
-                (Base, Table, To_String (Item.Name), Row)
-              and then Row.Purge
+            if not Stabbypossum_Purge_Backoff.Due (Backoff, Key (Item), Now)
             then
-               Row.Purged := Stabbypossum_Remote_Policy_Rows.Now_Seconds;
-               Done := Stabbypossum_Remote_Policy_Rows.Save (Base, Table, Row);
-            end if;
-            if Done then
-               Stabbypossum_Log.Info_XULF
+               Stabbypossum_Log.Debug_XULF
                  (Context => "purge",
-                  Event   => "done",
-                  Reason  => "purge-row",
+                  Event   => "skipped",
+                  Reason  => "retry-not-due",
                   File    => "src/activitypub/stabbypossum_queue.adb",
                   Line    => 1,
+                  Site    => "xulf-0b6f3d2e-7c41-4a95-8e1d-5f2c9a7b3e60",
                   Extra   =>
                     Stabbypossum_Log.Field ("target", To_String (Item.Name))
                     & Stabbypossum_Log.Field
                         ("instance", Boolean'Image (Item.Instance))
-                    & Stabbypossum_Log.Field ("retry", "false"),
-                  Required_Fields => "target,instance,retry");
+                    & Stabbypossum_Log.Field
+                        ("incomplete-runs",
+                         Stabbypossum_Purge_Backoff.Failures
+                           (Backoff, Key (Item)))
+                    & Stabbypossum_Log.Field ("retry", "later"),
+                  Required_Fields => "target,instance,incomplete-runs,retry");
             else
-               Stabbypossum_Log.Error_XULF
-                 (Context => "purge",
-                  Event   => "incomplete",
-                  Reason  => "purge-row",
-                  File    => "src/activitypub/stabbypossum_queue.adb",
-                  Line    => 1,
-                  Extra   =>
-                    Stabbypossum_Log.Field ("target", To_String (Item.Name))
-                    & Stabbypossum_Log.Field ("retry", "next-run"),
-                  Required_Fields => "target,retry");
+               begin
+                  if Purge_Objects (Config, Item)
+                    and then Purge_Copies (Config, Item)
+                    and then Stabbypossum_Remote_Policy_Rows.Find
+                      (Base, Table, To_String (Item.Name), Row)
+                    and then Row.Purge
+                  then
+                     Row.Purged := Stabbypossum_Remote_Policy_Rows.Now_Seconds;
+                     Done := Stabbypossum_Remote_Policy_Rows.Save
+                       (Base, Table, Row);
+                  end if;
+               exception
+                  --  Counted as a run that did not complete, so it waits
+                  --  like one.
+                  when Error : others =>
+                     Done := False;
+                     Stabbypossum_Log.Error_XULF
+                       (Context => "purge",
+                        Event   => "failed",
+                        Reason  => "exception",
+                        File    => "src/activitypub/stabbypossum_queue.adb",
+                        Line    => 1,
+                        Extra   =>
+                          Stabbypossum_Log.Field
+                            ("target", To_String (Item.Name))
+                          & Stabbypossum_Log.Field
+                              ("exception",
+                               Ada.Exceptions.Exception_Name (Error))
+                          & Stabbypossum_Log.Field ("retry", "true"),
+                        Required_Fields => "target,exception,retry");
+               end;
+               if Done then
+                  Stabbypossum_Purge_Backoff.Note_Complete (Backoff, Key (Item));
+                  Stabbypossum_Log.Info_XULF
+                    (Context => "purge",
+                     Event   => "done",
+                     Reason  => "purge-row",
+                     File    => "src/activitypub/stabbypossum_queue.adb",
+                     Line    => 1,
+                     Extra   =>
+                       Stabbypossum_Log.Field ("target", To_String (Item.Name))
+                       & Stabbypossum_Log.Field
+                           ("instance", Boolean'Image (Item.Instance))
+                       & Stabbypossum_Log.Field ("retry", "false"),
+                     Required_Fields => "target,instance,retry");
+               else
+                  Stabbypossum_Purge_Backoff.Note_Incomplete
+                    (Backoff, Key (Item), Now, Wait);
+                  Stabbypossum_Log.Error_XULF
+                    (Context => "purge",
+                     Event   => "incomplete",
+                     Reason  => "purge-row",
+                     File    => "src/activitypub/stabbypossum_queue.adb",
+                     Line    => 1,
+                     Extra   =>
+                       Stabbypossum_Log.Field ("target", To_String (Item.Name))
+                       & Stabbypossum_Log.Field
+                           ("instance", Boolean'Image (Item.Instance))
+                       & Stabbypossum_Log.Field
+                           ("incomplete-runs",
+                            Stabbypossum_Purge_Backoff.Failures
+                              (Backoff, Key (Item)))
+                       & Stabbypossum_Log.Field ("retry-in-seconds", Wait)
+                       & Stabbypossum_Log.Field ("retry", "true"),
+                     Required_Fields =>
+                       "target,instance,incomplete-runs,retry-in-seconds,retry");
+               end if;
             end if;
          end;
       end loop;

@@ -6,13 +6,46 @@ package body Stabbypossum_Delete_Evidence is
    use type Stabbypossum_JSON.Value_Kind;
 
 
+   --  Read as Stabbypossum_Queue.Attributed_To reads the author of what
+   --  arrives: the address, or the id of an object, or of the first
+   --  Person of a list; the actor otherwise.  Read any other way, a post
+   --  whose attributedTo is an object had no owner here, and its Delete,
+   --  compared with the owner the Delete names, was refused for ever.
    function Owner_Of (Object : Stabbypossum_JSON.Value) return String is
-      Attributed : constant String := String_Field (Object, "attributedTo");
+      Attributed : constant Stabbypossum_JSON.Value :=
+        (if Stabbypossum_JSON.Kind (Object) = Object_Value
+           and then Has_Field (Object, "attributedTo")
+         then Field (Object, "attributedTo")
+         else Create_Null);
    begin
-      return
-        (if Attributed /= ""
-         then Attributed
-         else String_Field (Object, "actor"));
+      case Stabbypossum_JSON.Kind (Attributed) is
+         when String_Value =>
+            if String'(Get (Attributed)) /= "" then
+               return Get (Attributed);
+            end if;
+         when Object_Value =>
+            return String_Field (Attributed, "id");
+         when Array_Value =>
+            declare
+               Items : constant Stabbypossum_JSON.Value := Get (Attributed);
+            begin
+               for Index in 1 .. Length (Items) loop
+                  declare
+                     Item : constant Stabbypossum_JSON.Value := Get (Items, Index);
+                  begin
+                     if Stabbypossum_JSON.Kind (Item) = Object_Value
+                       and then String_Field (Item, "type") = "Person"
+                       and then String_Field (Item, "id") /= ""
+                     then
+                        return String_Field (Item, "id");
+                     end if;
+                  end;
+               end loop;
+            end;
+         when others =>
+            null;
+      end case;
+      return String_Field (Object, "actor");
    end Owner_Of;
 
    procedure Probe

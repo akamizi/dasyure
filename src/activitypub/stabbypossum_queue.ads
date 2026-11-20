@@ -1,4 +1,5 @@
 with Ada.Calendar;
+with Stabbypossum_Purge_Backoff;
 with Stabbypossum_Server_Config;
 with Stabbypossum_Spool_Helpers;
 with Stabbypossum_Storage;
@@ -95,10 +96,15 @@ package Stabbypossum_Queue is
    --  one, its actors -- and the row says when.  The spool's terminal is
    --  its retention's.  From the maintenance loop: every minute the rows
    --  of the instance's table and the admin's, and at midnight, system
-   --  time, every user's as well (Users).
+   --  time, every user's as well (Users).  A row whose run ended
+   --  incomplete waits in Backoff, the caller's own, before it is run
+   --  again (Stabbypossum_Purge_Backoff); its wait counts from Now, when
+   --  the round started.
    procedure Run_Purges
-     (Config : Stabbypossum_Server_Config.Server_Config;
-      Users  : Boolean);
+     (Config  : Stabbypossum_Server_Config.Server_Config;
+      Users   : Boolean;
+      Backoff : in out Stabbypossum_Purge_Backoff.State;
+      Now     : Ada.Calendar.Time := Ada.Calendar.Clock);
 
    function Repair_Following
      (Config : Stabbypossum_Server_Config.Server_Config;

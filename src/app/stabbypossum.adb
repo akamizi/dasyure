@@ -43,6 +43,7 @@ with Stabbypossum_Blog_Retirement;
 with Stabbypossum_Group_Refresh;
 with Stabbypossum_Thread_Backfill;
 with Stabbypossum_Timeline_Consistency;
+with Stabbypossum_Purge_Backoff;
 with Stabbypossum_Queue;
 with Stabbypossum_Queue_Worker_Helpers;
 with Stabbypossum_S2S_HTTP;
@@ -444,6 +445,9 @@ procedure Stabbypossum is
       --  instance's table and the admin's, every user's at midnight.
       Next_Row_Purge : Ada.Calendar.Time := Ada.Calendar.Clock;
       Next_User_Purge : Ada.Calendar.Time := Next_Midnight;
+      --  When a row whose purge ended incomplete is run again: this
+      --  loop's alone, and empty after a restart.
+      Purge_Backoff : Stabbypossum_Purge_Backoff.State;
       --  The start-up sweep moved what an earlier release left in the
       --  old egress and deferred folders into the lanes; one whose move
       --  failed is tried again here, every hour, rather than left until
@@ -893,7 +897,8 @@ procedure Stabbypossum is
                if Ada.Calendar.Clock >= Next_Row_Purge then
                   Next_Row_Purge := Ada.Calendar.Clock + 60.0;
                   Stabbypossum_Queue.Run_Purges
-                    (Config, Users => Ada.Calendar.Clock >= Next_User_Purge);
+                    (Config, Users => Ada.Calendar.Clock >= Next_User_Purge,
+                     Backoff => Purge_Backoff);
                   if Ada.Calendar.Clock >= Next_User_Purge then
                      Next_User_Purge := Next_Midnight;
                   end if;
