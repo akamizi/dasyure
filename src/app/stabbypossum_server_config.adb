@@ -125,6 +125,8 @@ package body Stabbypossum_Server_Config is
         Natural_Field (JSON, "spool_terminal_max_items", 1024);
       Min_Account_Age : constant Natural :=
         Natural_Field (JSON, "min_account_age", 0);
+      C2S_Derived_Idempotency : constant Boolean :=
+        Boolean_Field (JSON, "c2s_derived_idempotency", True);
       Propagate_Local_Purge : constant Boolean :=
         Boolean_Field (JSON, "propagate_local_purge", False);
       Keep_Replied_Posts : constant Boolean :=
@@ -183,6 +185,7 @@ package body Stabbypossum_Server_Config is
          Local_Purge_Days => Local_Purge_Days,
          Spool_Terminal_Retention_Days => Spool_Terminal_Retention_Days,
          Spool_Terminal_Max_Items => Spool_Terminal_Max_Items,
+         C2S_Derived_Idempotency => C2S_Derived_Idempotency,
          Min_Account_Age => Min_Account_Age,
          Propagate_Local_Purge => Propagate_Local_Purge,
          Keep_Replied_Posts => Keep_Replied_Posts,

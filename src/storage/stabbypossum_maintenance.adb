@@ -1,7 +1,10 @@
 with Ada.Exceptions;
 with Ada.Strings.Unbounded;
 
+with Stabbypossum_C2S_Idempotency;
+with Stabbypossum_Durable_Spool.V2;
 with Stabbypossum_Log;
+with Stabbypossum_Spool_V2_Runtime;
 with Stabbypossum_Spool_Helpers;
 with Stabbypossum_Spool_Retention;
 with Stabbypossum_Storage;
@@ -86,6 +89,22 @@ package body Stabbypossum_Maintenance is
             if not Stabbypossum_Storage.Purge_All (Config) then
                Log (True, "failed", "purge-failed", Config, "next-purge");
             end if;
+            --  The C2S identities kept an hour after their request: what
+            --  expired goes, read from its expiry entries only.
+            declare
+               Removed : Natural;
+            begin
+               Stabbypossum_C2S_Idempotency.Sweep
+                 (Ada.Strings.Unbounded.To_String (Config.Basedir),
+                  Stabbypossum_Spool_V2_Runtime.Generation,
+                  Long_Long_Integer
+                    (Stabbypossum_Durable_Spool.V2.Current_Unix_Microseconds),
+                  Removed);
+               if Removed > 0 then
+                  Log (False, "c2s-identities-expired",
+                       "expired-markers-removed", Config);
+               end if;
+            end;
             Log (False, "finished", "purge-end", Config);
          exception
             when Error : others =>

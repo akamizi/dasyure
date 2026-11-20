@@ -36,6 +36,11 @@ package Stabbypossum_Server_Config is
       --  At most this many terminal jobs per spool partition; the oldest
       --  past it go at the hourly purge.  0 means no count limit.
       Spool_Terminal_Max_Items : Natural := 1024;
+      --  A C2S request without an Idempotency-Key is given one derived
+      --  from the account and the request, kept an hour after it ends:
+      --  the same text posted twice by one account within that hour is
+      --  one post (doc/spool-memory.md; the owner's open decision).
+      C2S_Derived_Idempotency : Boolean := True;
       Min_Account_Age : Natural := 0;
       Propagate_Local_Purge : Boolean := False;
       Keep_Replied_Posts : Boolean := False;

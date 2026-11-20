@@ -49,6 +49,9 @@ with Stabbypossum_Request_Auth;
 with Stabbypossum_S2S_HTTP;
 with Stabbypossum_Instance_Reputation;
 with Stabbypossum_Storage;
+with Stabbypossum_C2S_Idempotency;
+with Stabbypossum_Durable_Spool.V2;
+with Stabbypossum_Spool_V2_Runtime;
 with Stabbypossum_Status_Projection;
 with Stabbypossum_String_Helpers;
 with Stabbypossum_Thread_Backfill;
@@ -5130,12 +5133,13 @@ package body Stabbypossum_MastoAPI is
          return "{""accounts"":[],""statuses"":[],""hashtags"":[]}";
    end Search_Result;
 
-   function Create_Status
+   function Create_Status_Once
      (Request  : Stabbypossum_HTTP_Request.Data;
       Payload  : String;
       Data     : Stabbypossum_JSON.Value;
       Config   : Stabbypossum_Server_Config.Server_Config;
-      Auth_UID : String) return Stabbypossum_HTTP_Response.Data
+      Auth_UID : String;
+      Made_ID  : out Unbounded_String) return Stabbypossum_HTTP_Response.Data
    is
       User : Stabbypossum_Storage.User;
       Content : constant String :=
@@ -5630,9 +5634,11 @@ package body Stabbypossum_MastoAPI is
               (Stabbypossum_HTTP_Messages.S500, "" & ASCII.LF, "application/json");
          end if;
       else
-         if not Stabbypossum_Storage.Add_Object
-           (Config, To_String (ID), Note)
-         then
+         if Stabbypossum_Storage.Add_Object (Config, To_String (ID), Note) then
+            --  The status exists: a repeat of this request is answered
+            --  with it from now on, whatever comes after.
+            Made_ID := ID;
+         else
             Stabbypossum_Log.Error_XULF
               (Context => "mastoapi.status",
                Event   => "store-failed",
@@ -5664,8 +5670,19 @@ package body Stabbypossum_MastoAPI is
                  & Stabbypossum_Log.Field ("visibility", Visibility)
                  & Stabbypossum_Log.Field ("scope", Scope)
                  & Stabbypossum_Log.Field ("retry", "true"));
-            return Stabbypossum_HTTP_Response.Acknowledge
-              (Stabbypossum_HTTP_Messages.S500, "" & ASCII.LF, "application/json");
+            --  The spool is busy (doc/spool-memory.md): 429, and a repeat
+            --  of the request is answered with the status made.
+            declare
+               Busy : Stabbypossum_HTTP_Response.Data :=
+                 Stabbypossum_HTTP_Response.Acknowledge
+                   (Stabbypossum_HTTP_Messages.S429,
+                    "{""error"":""spool busy, try again later""}" & ASCII.LF,
+                    "application/json");
+            begin
+               Stabbypossum_HTTP_Response.Update_Header
+                 (Busy, "Retry-After", "30");
+               return Busy;
+            end;
          end if;
       end if;
 
@@ -5805,6 +5822,81 @@ package body Stabbypossum_MastoAPI is
               & Stabbypossum_Log.Field ("retry", "false"));
          return Stabbypossum_HTTP_Response.Acknowledge
            (Stabbypossum_HTTP_Messages.S500, "" & ASCII.LF, "application/json");
+   end Create_Status_Once;
+
+   --  A status request is done once per identity (doc/spool-memory.md,
+   --  "Every publication has a logical identity"): the Idempotency-Key
+   --  header, scoped to the account, or one derived from the request.
+   function Create_Status
+     (Request  : Stabbypossum_HTTP_Request.Data;
+      Payload  : String;
+      Data     : Stabbypossum_JSON.Value;
+      Config   : Stabbypossum_Server_Config.Server_Config;
+      Auth_UID : String) return Stabbypossum_HTTP_Response.Data
+   is
+      package Idem renames Stabbypossum_C2S_Idempotency;
+      use type Idem.Decision;
+      Base : constant String := To_String (Config.Basedir);
+      Generation : constant String := Stabbypossum_Spool_V2_Runtime.Generation;
+      Key : constant String :=
+        (if Is_Authenticated (Auth_UID)
+         then Idem.Identity
+           (Auth_UID,
+            Stabbypossum_HTTP_Request.Header (Request, "Idempotency-Key"),
+            "POST", "/api/v1/statuses", Payload,
+            Config.C2S_Derived_Idempotency)
+         else "");
+      Decided : Idem.Decision;
+      Made : Unbounded_String;
+      Made_ID : Unbounded_String;
+      Answer : Stabbypossum_HTTP_Response.Data;
+   begin
+      Idem.Reserve (Base, Generation, Auth_UID, Key, Decided, Made);
+      case Decided is
+         when Idem.In_Flight =>
+            Answer := Stabbypossum_HTTP_Response.Acknowledge
+              (Stabbypossum_HTTP_Messages.S429,
+               "{""error"":""the same request is under way""}" & ASCII.LF,
+               "application/json");
+            Stabbypossum_HTTP_Response.Update_Header
+              (Answer, "Retry-After", "30");
+            return Answer;
+         when Idem.Done =>
+            declare
+               Note : Stabbypossum_JSON.Value;
+            begin
+               if Stabbypossum_Storage.Get_Object
+                 (Config, To_String (Made), Note)
+               then
+                  return Stabbypossum_HTTP_Response.Build
+                    ("application/json", Status (Config, Note, Auth_UID));
+               end if;
+            end;
+            --  What it made is gone: the request is done again.
+            Idem.Abandon (Base, Generation, Auth_UID, Key);
+            Idem.Reserve (Base, Generation, Auth_UID, Key, Decided, Made);
+         when Idem.Fresh | Idem.No_Identity =>
+            null;
+      end case;
+      Answer := Create_Status_Once
+        (Request, Payload, Data, Config, Auth_UID, Made_ID);
+      if Decided = Idem.Fresh then
+         if Length (Made_ID) > 0 then
+            Idem.Finish
+              (Base, Generation, Auth_UID, Key, To_String (Made_ID),
+               Long_Long_Integer
+                 (Stabbypossum_Durable_Spool.V2.Current_Unix_Microseconds));
+         else
+            Idem.Abandon (Base, Generation, Auth_UID, Key);
+         end if;
+      end if;
+      return Answer;
+   exception
+      when others =>
+         if Decided = Idem.Fresh then
+            Idem.Abandon (Base, Generation, Auth_UID, Key);
+         end if;
+         raise;
    end Create_Status;
 
    function Poll_Vote_Post
