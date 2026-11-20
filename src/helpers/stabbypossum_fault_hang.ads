@@ -8,8 +8,11 @@
 --
 --      <point>:<match>:<after-seconds>:<hang-seconds>
 --
---  where point is list, journal-fsync, journal-write, rename or
---  storage-write, match is
+--  where point is list, journal-fsync, journal-write, rename,
+--  storage-write, hold (a memory state's worker held on the message it
+--  took; match is the state's folder name) or journal-fsync-slow (every
+--  fsync after after-seconds is delayed hang-seconds, not only the
+--  first), match is
 --  a substring of the path the call is about ("" for any), and the call
 --  that hangs is the first one at that point, on such a path, at least
 --  after-seconds after arming.  Production sets nothing, and then Hang
@@ -17,7 +20,9 @@
 
 package Stabbypossum_Fault_Hang is
 
-   type Point is (List, Journal_Fsync, Journal_Write, Rename, Storage_Write);
+   type Point is
+     (List, Journal_Fsync, Journal_Write, Rename, Storage_Write, Hold,
+      Journal_Fsync_Slow);
 
    Max_Specs : constant := 8;
 
@@ -34,6 +39,16 @@ package Stabbypossum_Fault_Hang is
    --  Blocks for the armed time if this call is the one; returns at once
    --  otherwise.
    procedure Hang (At_Point : Point; Path : String);
+
+   --  Delays every call at a repeating point (journal-fsync-slow) by the
+   --  armed time once its after-seconds have passed; returns at once
+   --  otherwise.
+   procedure Slow (At_Point : Point; Path : String);
+
+   --  The places a test caps a memory state at, from the environment
+   --  variable STABBYPOSSUM_FAULT_CAPS ("tmp=20,egress-3=10"), read once
+   --  by the spool's start; 0 when the state is not capped.
+   function Cap_Of (State_Name : String) return Natural;
 
    --  True if this call is the one armed: the caller then fails it, as
    --  the disk would, instead of hanging.  Returns False at once when

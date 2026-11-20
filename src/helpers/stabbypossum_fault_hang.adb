@@ -75,7 +75,8 @@ package body Stabbypossum_Fault_Hang is
                         or else Ada.Strings.Fixed.Index
                           (Path, To_String (S.Match)) > 0)
             then
-               S.Fired := True;
+               --  A repeating point delays every call; the others fire once.
+               S.Fired := At_Point /= Journal_Fsync_Slow;
                Hang_For := S.Hang_For;
                Got := True;
                return;
@@ -142,6 +143,10 @@ package body Stabbypossum_Fault_Hang is
                   Which := Rename;
                elsif Name_Of = "storage-write" then
                   Which := Storage_Write;
+               elsif Name_Of = "hold" then
+                  Which := Hold;
+               elsif Name_Of = "journal-fsync-slow" then
+                  Which := Journal_Fsync_Slow;
                else
                   raise Constraint_Error;
                end if;
@@ -214,6 +219,47 @@ package body Stabbypossum_Fault_Hang is
            & Stabbypossum_Log.Field ("retry", "false"),
          Required_Fields => "point,path,retry");
    end Hang;
+
+   procedure Slow (At_Point : Point; Path : String) is
+      Hang_For : Duration;
+      Got      : Boolean;
+   begin
+      if not Armed then
+         return;
+      end if;
+      Book.Claim (At_Point, Path, Ada.Real_Time.Clock, Hang_For, Got);
+      if Got then
+         delay Hang_For;
+      end if;
+   end Slow;
+
+   function Cap_Of (State_Name : String) return Natural is
+      Name : constant String := "STABBYPOSSUM_FAULT_CAPS";
+   begin
+      if not Ada.Environment_Variables.Exists (Name) then
+         return 0;
+      end if;
+      declare
+         Value : constant String := "," & Ada.Environment_Variables.Value (Name)
+           & ",";
+         Key : constant String := "," & State_Name & "=";
+         At_Key : constant Natural := Ada.Strings.Fixed.Index (Value, Key);
+      begin
+         if At_Key = 0 then
+            return 0;
+         end if;
+         declare
+            From : constant Positive := At_Key + Key'Length;
+            To : constant Natural :=
+              Ada.Strings.Fixed.Index (Value (From .. Value'Last), ",") - 1;
+         begin
+            return Natural'Value (Value (From .. To));
+         end;
+      end;
+   exception
+      when others =>
+         return 0;
+   end Cap_Of;
 
    function Fails (At_Point : Point; Path : String) return Boolean is
       Hang_For : Duration;

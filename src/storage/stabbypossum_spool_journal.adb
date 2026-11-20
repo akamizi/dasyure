@@ -194,12 +194,35 @@ package body Stabbypossum_Spool_Journal is
    Segments_Cell : Natural := 0 with Atomic;
    Written_Cell  : Long_Long_Integer := 0 with Atomic;
    Fsync_Cell    : Natural := 0 with Atomic;
+   --  When the batch being written began, in microseconds of the
+   --  monotonic clock; 0 while the writer waits for lines.  Written by
+   --  the writer task alone: a publication from HTTP reads it and turns
+   --  away at once when the journal is stuck (doc/spool-memory.md).
+   Busy_Since_Cell : Long_Long_Integer := 0 with Atomic;
    --  Written only inside Hand_Off's own operations.
    Waiting_Cell  : Natural := 0 with Atomic;
 
    function Open_Segments return Natural is (Segments_Cell);
    function Lines_Written return Long_Long_Integer is (Written_Cell);
    function Last_Fsync_Ms return Natural is (Fsync_Cell);
+
+   Epoch : constant Ada.Real_Time.Time := Ada.Real_Time.Clock;
+
+   --  Microseconds since the package started, never 0.
+   function Monotonic_Us return Long_Long_Integer is
+     (Long_Long_Integer
+        (Ada.Real_Time.To_Duration (Ada.Real_Time.Clock - Epoch)
+         * 1_000_000.0) + 1);
+
+   function Busy_For return Duration is
+      Began : constant Long_Long_Integer := Busy_Since_Cell;
+   begin
+      if Began = 0 then
+         return 0.0;
+      end if;
+      return Duration (Long_Long_Integer'Max (Monotonic_Us - Began, 0))
+        / 1_000_000;
+   end Busy_For;
 
    protected Hand_Off is
       entry Submit
@@ -222,6 +245,10 @@ package body Stabbypossum_Spool_Journal is
       Next    : Seq := 1;
       Settled : Seq := 0;
       Refused : Range_Vectors.Vector;
+      --  The newest ticket of a refused range dropped to keep the list
+      --  bounded: a ticket at or under it, in no kept range, cannot be
+      --  told durable from refused any more, and is answered neither.
+      Dropped_Upto : Seq := 0;
       Current : Parity := 0;
    end Hand_Off;
 
@@ -262,6 +289,9 @@ package body Stabbypossum_Spool_Journal is
       procedure Mark_Refused (First, Last : Seq) is
       begin
          if Natural (Refused.Length) >= Max_Refused_Ranges then
+            if Refused.First_Element.Last > Dropped_Upto then
+               Dropped_Upto := Refused.First_Element.Last;
+            end if;
             Refused.Delete_First;
          end if;
          Refused.Append (Ticket_Range'(First => First, Last => Last));
@@ -283,6 +313,7 @@ package body Stabbypossum_Spool_Journal is
             requeue Wait_Settled (Current) with abort;
          end if;
          Result := (if In_Ranges (Refused, Ticket) then Refused_Line
+                    elsif Ticket <= Dropped_Upto then Pending_Line
                     else Durable_Line);
       end Await;
 
@@ -293,6 +324,7 @@ package body Stabbypossum_Spool_Journal is
             requeue Wait_Settled (Current) with abort;
          end if;
          Result := (if In_Ranges (Refused, Ticket) then Refused_Line
+                    elsif Ticket <= Dropped_Upto then Pending_Line
                     else Durable_Line);
       end Wait_Settled;
    end Hand_Off;
@@ -330,7 +362,14 @@ package body Stabbypossum_Spool_Journal is
       or
          delay Wait;
          Result := Pending_Line;
+         return;
       end select;
+      if Result = Pending_Line then
+         --  Settled, but in a refused range the writer no longer keeps:
+         --  neither answer is sure, so neither is given, and the waiter
+         --  waits its whole slice rather than turn round at once.
+         delay Wait;
+      end if;
    end Await;
 
    ---------------------------------------------------------------------
@@ -654,6 +693,9 @@ package body Stabbypossum_Spool_Journal is
                   G.Doing (G.G_Journal, G.Op_Journal_Fsync);
                   Stabbypossum_Fault_Hang.Hang
                     (Stabbypossum_Fault_Hang.Journal_Fsync, Path_Of (Current));
+                  Stabbypossum_Fault_Hang.Slow
+                    (Stabbypossum_Fault_Hang.Journal_Fsync_Slow,
+                     Path_Of (Current));
                   Fsync_Began := Ada.Real_Time.Clock;
                   if C_Fsync (FD) = 0 then
                      Fsync_Cell := Natural
@@ -776,7 +818,9 @@ package body Stabbypossum_Spool_Journal is
             end if;
             if not Batch.Is_Empty then
                G.Set_Backlog (G.G_Journal, Natural (Batch.Length));
+               Busy_Since_Cell := Monotonic_Us;
                Write_Batch (Outcome_Of_Batch);
+               Busy_Since_Cell := 0;
                case Outcome_Of_Batch is
                   when Written =>
                      Hand_Off.Mark_Durable (Batch.Last_Element.Ticket);

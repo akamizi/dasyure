@@ -101,6 +101,11 @@ package Stabbypossum_Spool_Journal is
    function Last_Fsync_Ms return Natural;
    function Pending_Lines return Natural;
 
+   --  How long the batch being written has been at it, 0.0 while the
+   --  writer waits for lines: read by a publication from HTTP, which
+   --  turns away at once when the journal is stuck.
+   function Busy_For return Duration;
+
    --  The writer: started once the checkpoint is written, on that
    --  segment, numbering from Next_Seq; Holding is how many of the
    --  checkpoint's lines are records (all of them).
