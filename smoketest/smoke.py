@@ -5672,6 +5672,11 @@ def main() -> int:
                 failures.extend(stall_tests(xeno, stub, cookie))
                 failures.extend(lane_full_tests(xeno, stub, cookie))
                 failures.extend(fanout_latency_tests(xeno, stub, cookie))
+                # As it runs: no hang, no slowed fsync left from above.
+                xeno.shutdown()
+                restarted = time.time()
+                xeno.start()
+                wait_spool_started(restarted - 1, failures, "fanout metadata")
                 fanout_metadata(xeno, stub, cookie, failures, artifacts)
             # After the hangs: a SIGKILL under load, and the start again.
             if not args.no_crash:
