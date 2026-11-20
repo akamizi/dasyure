@@ -497,7 +497,8 @@ package body Stabbypossum_Spool_Validator is
                else Stabbypossum_Spool_Helpers.V2_Validate_Passed);
             Due : constant IO.V2_Timestamp :=
               (if Rejected or else Raw then IO.Due_Us (Job)
-               elsif Held then IO.V2_Timestamp (Policy.Until_Us)
+               elsif Held then IO.V2_Timestamp
+                 (Stabbypossum_Remote_Policy_Gate.Tarpit_Due (Policy.Until_Us))
                elsif Queued then Now_Us
                else IO.Due_Us (Job));
          begin

@@ -45,6 +45,18 @@ package Stabbypossum_Remote_Policy_Gate is
      (Data : in out Stabbypossum_JSON.Value; Now_Us : Long_Long_Integer);
    procedure Mark_Counted (Data : in out Stabbypossum_JSON.Value);
 
+   --  The hour a payload is filed under in tarpit for an hour Until_Us
+   --  to wait to: the start of the next whole minute at or after it.
+   --  tarpit files by the minute and takes a minute's folder as due once
+   --  that minute has begun, so a payload filed for a time inside the
+   --  current minute came back at once, was held again for the same
+   --  time, and turned until the minute ended -- about a thousand times.
+   --  Rounded up, its folder is never the minute already running.
+   Minute_Us : constant := 60_000_000;
+   function Tarpit_Due (Until_Us : Long_Long_Integer) return Long_Long_Integer is
+     (if Until_Us <= 0 then Minute_Us
+      else (Until_Us + Minute_Us - 1) / Minute_Us * Minute_Us);
+
    function At_Validation
      (Config     : Stabbypossum_Server_Config.Server_Config;
       Kind       : Stabbypossum_Spool_Envelope_Helpers.Job_Kind;

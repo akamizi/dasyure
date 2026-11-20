@@ -743,7 +743,10 @@ package body Stabbypossum_Sanitizer_Session is
                                     end if;
                                  end;
                                  Reason := Stabbypossum_Spool_Helpers.V2_Rate_Counted;
-                                 Due := IO.V2_Timestamp (Verdict.Until_Us);
+                                 --  Into tarpit: filed in a minute not yet begun.
+                                 Due := IO.V2_Timestamp
+                                   (Stabbypossum_Remote_Policy_Gate.Tarpit_Due
+                                      (Verdict.Until_Us));
                               end if;
                            when Stabbypossum_Remote_Policy.Hold =>
                               Reason :=

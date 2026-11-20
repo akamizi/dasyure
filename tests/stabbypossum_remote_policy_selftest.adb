@@ -17,6 +17,7 @@ with Stabbypossum_Server_Config;
 with Stabbypossum_Remote_Policy; use Stabbypossum_Remote_Policy;
 with Stabbypossum_Remote_Policy_Rows; use Stabbypossum_Remote_Policy_Rows;
 
+with Stabbypossum_Remote_Policy_Gate;
 procedure Stabbypossum_Remote_Policy_Selftest is
 
    package Reasons renames Stabbypossum_Policy_Reasons;
@@ -54,6 +55,35 @@ procedure Stabbypossum_Remote_Policy_Selftest is
    end Count;
 
 begin
+   --  tarpit files by the minute and takes the running minute as due: an
+   --  hour held must be filed in a minute that has not begun, or the
+   --  payload comes back at once and turns until the minute ends.
+   declare
+      package G renames Stabbypossum_Remote_Policy_Gate;
+      M : constant Long_Long_Integer := G.Minute_Us;
+      Never_Early : Boolean := True;
+   begin
+      Check (G.Tarpit_Due (M) = M and then G.Tarpit_Due (M + 1) = 2 * M
+               and then G.Tarpit_Due (2 * M - 1) = 2 * M
+               and then G.Tarpit_Due (0) = M,
+             "tarpit due rounded up to a whole minute");
+      for Now_S in 0 .. 179 loop
+         for Ahead in 1 .. 90 loop
+            declare
+               Now_Us : constant Long_Long_Integer :=
+                 Long_Long_Integer (Now_S) * 1_000_000 + 500_000;
+               Until_Us : constant Long_Long_Integer :=
+                 Now_Us + Long_Long_Integer (Ahead) * 1_000_000;
+               Due : constant Long_Long_Integer := G.Tarpit_Due (Until_Us);
+            begin
+               Never_Early := Never_Early and then Due >= Until_Us
+                 and then Due / M > Now_Us / M;
+            end;
+         end loop;
+      end loop;
+      Check (Never_Early,
+             "a payload held for a later hour is filed in a minute not yet begun");
+   end;
    if Ada.Directories.Exists (Base) then
       Ada.Directories.Delete_Tree (Base);
    end if;
