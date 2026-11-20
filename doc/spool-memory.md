@@ -291,6 +291,12 @@ would wait for ever on a full ring.  Today's `replay-over-capacity`
 path, which leaves the extra messages out of their queue, goes: a
 message the journal says is in a state is always in its queue.
 
+The invariant: a state's ring is never smaller than the most places any
+release has shipped for that state.  A change to the limits keeps it,
+or ships a migration that brings an older journal under the new ring
+before the replay queues it.  So a journal over a ring is a corrupt
+journal, and test 18(b) guards only that case.
+
 ### What does not change
 
 The transition table (`V2_Next_State`, `V2_Can_Leave`,
@@ -520,11 +526,32 @@ identity into the hour it expires in, `logical-expiry/<YYYYMMDDTHH>/<id>`
 of its partition; then the marker.  A stop between the two leaves an
 expiry entry whose marker is still live, which the sweep skips (it
 removes only a `done` marker past its hour); the other order cannot
-happen, so every `done` marker has its entry.  The maintenance task
-sweeps: once an hour it lists the expiry hours that are over, oldest
-first, and for each entry removes the marker if it is `done` and past
-its hour (a marker taken again since is not), then the entry, then the
-hour's folder once empty.  It runs in passes of at most one second of
+happen, so every `done` marker has its entry.  If the entry cannot be
+written, the end does not rewrite the marker to `done`: it removes the
+marker, as an S2S end does (the identity is then not kept for its hour,
+said at WARN), so no `done` marker is ever left without its entry.
+
+The maintenance task sweeps: once an hour it lists the expiry hours
+that are over, oldest first, and for each entry takes the marker away
+the way a reservation takes a stale one, so that only one of the two
+can have it:
+
+1. rename the marker to a name no one else uses,
+   `<id>.<generation>.sweep`, without replacing (the reservation renames
+   to `<id>.<generation>.stale`; one rename of the same file wins, the
+   other finds no source and goes its own way);
+2. read the renamed file;
+3. still `done` and past its hour: delete it;
+4. anything else (a reservation took the identity again between the
+   listing and the rename, and wrote `pending` or a queue id): rename it
+   back to `<id>` without replacing.  If a marker is there already, a
+   second reservation found the identity free in the instant it was
+   aside and won; the one aside is not written over it: it is left
+   aside, said at ERROR, and removed by the next sweep.  That instant
+   -- one rename and one read -- can let one request in twice, which
+   the owner's rule for duplicates covers;
+
+then the entry, then the hour's folder once empty.  It runs in passes of at most one second of
 work, a one-second pause between them, until no hour that is over is
 left; it reads only expired entries, never `logical/` whole, and never
 runs at start-up.  A marker past its hour is also replaced when its
@@ -994,7 +1021,14 @@ writer:
     entries and their markers;
 20. the room's pass over a full lane: 500 due outputs and 10 work
     items, the lane full: one listing, each control read once, the work
-    items promoted, the outputs left.
+    items promoted, the outputs left;
+21. the sweep and a reservation of the same expired identity race, the
+    test stopping each between its rename and its next step, in both
+    orders: only one rename succeeds; a `pending` taken by the
+    reservation is never deleted and ends back under `<id>`; an expired
+    `done` taken by the sweep is deleted; a marker found already back
+    under `<id>` is never overwritten; a failed write of the expiry
+    entry (armed) leaves no `done` marker: the end removed it.
 
 Proof: gnatprove on the two SPARK units, the full proof, read to the
 last line; tools/shared_objects.pl.
