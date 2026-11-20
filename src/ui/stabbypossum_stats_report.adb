@@ -10,6 +10,7 @@ with Stabbypossum_Markdown_Render;
 with Stabbypossum_Policy_Reasons;
 with Stabbypossum_Remote_Policy_Rows;
 with Stabbypossum_Spool_Gauges;
+with Stabbypossum_Spool_IO.V2;
 with Stabbypossum_Spool_Journal;
 with Stabbypossum_Spool_Queues;
 with Stabbypossum_Spool_Watchdog;
@@ -445,6 +446,7 @@ package body Stabbypossum_Stats_Report is
       package MQ renames Stabbypossum_Spool_Queues;
       package GA renames Stabbypossum_Spool_Gauges;
       package J renames Stabbypossum_Spool_Journal;
+      package IO renames Stabbypossum_Spool_IO.V2;
       Result : Unbounded_String;
 
       function Cell (Text : String) return String is
@@ -464,10 +466,16 @@ package body Stabbypossum_Stats_Report is
          declare
             Gauge : constant GA.Gauge :=
               (case State is
+                 when MQ.Tmp        => GA.G_Tmp,
                  when MQ.Ingress    => GA.G_Ingress,
                  when MQ.Validation => GA.G_Validation,
                  when MQ.Ready      => GA.G_Ready,
-                 when MQ.Local      => GA.G_Local);
+                 when MQ.Local      => GA.G_Local,
+                 when MQ.Lane_State =>
+                   GA.Gauge'Val
+                     (GA.Gauge'Pos (GA.G_Egress_0)
+                      + MQ.Memory_State'Pos (State)
+                      - MQ.Memory_State'Pos (MQ.Egress_0)));
             Quiet : constant Natural :=
               Stabbypossum_Spool_Watchdog.Quiet_For (Gauge);
          begin
@@ -476,7 +484,7 @@ package body Stabbypossum_Stats_Report is
                "<tr><td><code>" & GA.Name (Gauge) & " (memory)</code></td>"
                & Cell (Num (MQ.Places (State)))
                & Cell (Num (MQ.Queued (State)))
-               & Cell (Num (MQ.Max_Messages (State)))
+               & Cell (Num (MQ.Limit (State)))
                & Cell (Bytes (MQ.Bytes (State)))
                & "<td><code>" & GA.Operation_Name (GA.Current (Gauge))
                & "</code></td>"
@@ -495,6 +503,15 @@ package body Stabbypossum_Stats_Report is
          & Cell (Num (J.Open_Segments)) & "</tr>"
          & "<tr><td>lines handed, not yet written</td>"
          & Cell (Num (J.Pending_Lines)) & "</tr>"
+         & "<tr><td>HTTP tasks waiting on it now / most</td>"
+         & Cell (Num (IO.Journal_Waiters_Now) & " / "
+                 & Num (IO.Journal_Waiters_Max)) & "</tr>"
+         & "<tr><td>publications turned away: tmp full</td>"
+         & Cell (Num (IO.Publications (IO.Tmp_Full))) & "</tr>"
+         & "<tr><td>publications turned away: journal unavailable</td>"
+         & Cell (Num (IO.Publications (IO.Journal_Unavailable))) & "</tr>"
+         & "<tr><td>publications handed to tmp's worker</td>"
+         & Cell (Num (IO.Publications (IO.Handed_Over))) & "</tr>"
          & "<tr><td>lines written since the start</td>"
          & Cell (Big (J.Lines_Written)) & "</tr>"
          & "<tr><td>last fsync</td>"

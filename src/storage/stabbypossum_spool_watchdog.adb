@@ -3,6 +3,7 @@ with Ada.Real_Time;
 with Ada.Strings.Unbounded;
 
 with Stabbypossum_Log;
+with Stabbypossum_Spool_IO.V2;
 with Stabbypossum_Spool_Journal;
 with Stabbypossum_Spool_Queues;
 
@@ -26,14 +27,12 @@ package body Stabbypossum_Spool_Watchdog is
    procedure Say_Gauges is
       package MQ renames Stabbypossum_Spool_Queues;
       package J renames Stabbypossum_Spool_Journal;
+      package IO renames Stabbypossum_Spool_IO.V2;
       Extra : Ada.Strings.Unbounded.Unbounded_String;
    begin
       for State in MQ.Memory_State loop
          declare
-            Name : constant String :=
-              (case State is
-                 when MQ.Ingress => "ingress", when MQ.Validation => "validation",
-                 when MQ.Ready => "ready", when MQ.Local => "local");
+            Name : constant String := MQ.Name (State);
          begin
             Ada.Strings.Unbounded.Append
               (Extra, Stabbypossum_Log.Field (Name, MQ.Places (State))
@@ -55,6 +54,15 @@ package body Stabbypossum_Spool_Watchdog is
            & Stabbypossum_Log.Field
              ("journal-lines", Natural (J.Lines_Written mod 2 ** 31))
            & Stabbypossum_Log.Field ("journal-fsync-ms", J.Last_Fsync_Ms)
+           & Stabbypossum_Log.Field
+             ("journal-waiters-max", IO.Journal_Waiters_Max)
+           & Stabbypossum_Log.Field
+             ("publish-tmp-full", IO.Publications (IO.Tmp_Full))
+           & Stabbypossum_Log.Field
+             ("publish-journal-unavailable",
+              IO.Publications (IO.Journal_Unavailable))
+           & Stabbypossum_Log.Field
+             ("publish-handed-over", IO.Publications (IO.Handed_Over))
            & Stabbypossum_Log.Field ("retry", "false"),
          Required_Fields => "retry");
    end Say_Gauges;
