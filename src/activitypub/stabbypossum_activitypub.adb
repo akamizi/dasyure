@@ -2722,6 +2722,27 @@ package body Stabbypossum_ActivityPub is
                           (Message, "id"),
                         Status          => Published);
                      Times.Spool := Ada.Calendar.Clock - Spool_Start;
+                     Stabbypossum_Log.Debug_XULF
+                       (Context => "activitypub.inbound",
+                        Event   => "spool-time",
+                        Reason  => Stabbypossum_Queue_Publisher
+                          .Verified_Input_Status'Image (Published),
+                        File    => "src/activitypub/stabbypossum_activitypub.adb",
+                        Line    => 3,
+                        Site    => "xulf-6e1a9c47-2b80-4d35-9f6c-1a7e3d0b8c52",
+                        Extra   =>
+                          Stabbypossum_Log.Field
+                            ("spool-ms", Natural (Times.Spool * 1000.0))
+                          & Stabbypossum_Log.Field
+                            ("activity-id", Message_String_Field (Message, "id"))
+                          & Stabbypossum_Log.Field
+                            ("journal-fsync-ms",
+                             Stabbypossum_Spool_Journal.Last_Fsync_Ms)
+                          & Stabbypossum_Log.Field
+                            ("journal-waiters",
+                             Stabbypossum_Spool_IO.V2.Journal_Waiters_Now)
+                          & Stabbypossum_Log.Field ("retry", "false"),
+                        Required_Fields => "spool-ms,activity-id,retry");
                      if not Durable_Input_Accepted (Published) then
                         return Durable_Input_Response
                           (Published, "text/html; charset=utf-8");
