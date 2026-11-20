@@ -369,28 +369,45 @@ and one wait for the batch:
    place); a refusal ends the batch there, and the messages not yet in
    it are left to the job's own failure path;
 2. hand every line of the batch, in order, without waiting;
-3. wait for the last line, within the internal budget.  The writer
-   settles lines in order and never marks one durable past one that is
-   not written, so the last durable means every one is; once it is
-   settled, each line's own outcome is asked (no wait: it is settled)
-   and each message is finished as in 6 -- durable: marker rewritten,
-   queued, receipt; refused: place and marker given back; still pending
-   when the budget ran out: queued with `Settle_Pending`.
+3. wait for the last line, within the internal budget.  Last settled
+   means all settled: the writer settles tickets in order and what is
+   settled only grows.  It does not mean all durable: a publication
+   batch can be split across two batches of the writer, and the first
+   be refused while the second is written.  So each line's own outcome
+   is read (no wait: it is settled) and each message is finished as in
+   6 by its own -- durable: marker rewritten, queued, receipt; refused:
+   place and marker given back; still pending when the budget ran out:
+   queued with `Settle_Pending`.
 
 Nothing is shared between the messages of a batch but the wait; each is
 in the publisher's hands until its own line is settled, as for one.
 The order of the copies is the order of the lines and of the puts.
 HTTP handlers publish one message and never use it.
 
-The tmp worker, taking a message with `Settle_Pending`, first waits for
-its line (its own bounded waits, each one that runs out said, as
-`Await_Durable` does): durable, it rewrites the marker as in 6 and
+The tmp worker, taking a message with `Settle_Pending`, settles it from
+the outcome of its line: if the publisher already saw one (in a batch,
+a line settled while the publisher was finishing the others), it hands
+that outcome with the message and the tmp worker uses it; otherwise
+the tmp worker asks the writer, its own bounded waits, each one that
+runs out said, as `Await_Durable` does.  Durable, it rewrites the marker as in 6 and
 notes the receipt, then routes the message as any other; refused, it
 gives back the place, lets the marker go, says so at ERROR
 (`publication-refused`), and the message is gone -- it was never on the
 disk, and its producer was answered 429.  Either way only one thread
 touches the marker: the publisher when it saw the line settle, the tmp
 worker when it did not.
+
+An assumption, stated: the writer remembers the refused batches as
+ticket ranges, at most 4,096 (`Max_Refused_Ranges` in
+stabbypossum_spool_journal.adb), dropping the oldest past that.  A
+refused line asked about after its range was dropped would read as
+durable.  The design relies on every refused line being asked about
+while its range is kept: a publisher asks within its budget, and the
+tmp worker asks when it takes the message; 4,096 refused batches
+between the two would need the journal to refuse batches for as long
+as tmp holds 10,000 messages behind a stopped worker.  Phase B checks
+this bound, or makes a dropped range answer "unknown" (the message then
+waits, said, rather than counted durable).
 
 The marker carries the in-flight state.  `pending <generation of this
 process>` now means "a publication of this identity is under way and not
@@ -754,8 +771,13 @@ writer:
 15. the batch publication: 200 messages in batches of 64, one wait
     each; a write armed to fail inside the second batch: the messages
     of the refused batch given back (place and marker), the others
-    queued in order, once each; a stop at each step, then two starts:
-    each message in tmp once or nowhere.
+    queued in order, once each; a refused writer batch that cuts one
+    publication batch in two (its first lines in the refused writer
+    batch, the rest in the next, written): the first part given back
+    (place and marker), the second queued, in order, once each; a
+    `Settle_Pending` message settled by the tmp worker from the outcome
+    its publisher handed; a stop at each step, then two starts: each
+    message in tmp once or nowhere.
 
 Proof: gnatprove on the two SPARK units, the full proof, read to the
 last line; tools/shared_objects.pl.
