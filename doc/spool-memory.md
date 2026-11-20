@@ -1155,3 +1155,38 @@ Still open, for the owner:
   it is built.  Its "Logical identities" paragraph says the start-up
   removes stale markers; the code does not (a sweep was what hung a
   start), and this design keeps it so.
+
+### As built (1.4.31+facon), where it differs
+
+- The batch publication is used by the fan-out of a post to its
+  inboxes (the loop that makes one output per inbox), the one fan-out
+  of thousands; the other internal producers publish one message at a
+  time.  A batch an exception leaves open is settled by its task's next
+  batch or next job.
+- C2S identities are kept in spool/c2s-idempotency/<uid>/<key>, with
+  their expiry entries in spool/c2s-expiry/<hour>/<uid>.<key>, not in
+  the partition's logical/: the identity guards the request, which
+  stores the status before it publishes anything and may publish
+  several messages (the Create, the copies for other communities).  The
+  marker says `pending <generation>` while the request runs and
+  `done <status id> <until>` after; the rules above (in flight, kept an
+  hour, the entry before the marker, the sweep that renames only a
+  marker read done past its hour) are those of this store.  Internal
+  publications without an identity take one from the job the worker
+  holds (its queue id) and a digest of what they carry, and keep the
+  partition's logical/ markers, removed at their end.
+- The old door's hourly sweep does not put the old egress folder into
+  the rooms: the old folder is flat and the rooms are bucketed by the
+  minute, and the sweep moves files shard by shard.  At start-up, before
+  any lane lists its folder, it still moves the old door into the lanes'
+  folders, which their workers drain; while the server runs, an old door
+  found is said at WARN and left for the next start.  Nothing has been
+  left there since 1.4.27.
+- A lane's worker counts its lane full when, after a turn, its places
+  plus the one it just gave back reach the limit (a producer may have
+  been refused then), and wakes its room when they are down to half.
+- The smoke's lane-full and crash phases use the seven lanes the hosts
+  file gives (the stub's host takes the eighth).  The crash phase checks
+  the posts made before the kill at their servers; the inbound side is
+  checked by the replay refusing no line and by the stall phase's count
+  of what entered ingress.

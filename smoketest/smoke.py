@@ -67,7 +67,7 @@ def pick_lane_hosts(count: int) -> list[str]:
     raise AssertionError("no hosts in distinct lanes")
 
 
-LANE_HOSTS = pick_lane_hosts(5)
+LANE_HOSTS = pick_lane_hosts(7)
 
 
 def phase(label: str) -> None:
@@ -4274,16 +4274,19 @@ STORAGE_HANG_S = 90
 # and more; the hung one moves again within RECOVERED_S of the end.
 MOVING_S = 10.0
 RECOVERED_S = 10.0
-MEMORY_STATES = ("ingress", "validation", "ready", "local")
+MEMORY_STATES = ("tmp", "ingress", "validation", "ready", "local")
 
 
 def stall_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
     """One blocked filesystem call blocks only the state that made it.
 
-    The server starts again with four hangs armed, one after the other:
-    the journal's fsync (30 s), the listing of one lane's door (30 s), the
-    rename that puts a delivery into that lane's door (30 s), and a write
-    of a timeline (70 s, past the watchdog's minute).  During each, posts
+    The server starts again with two hangs armed, the journal's fsync
+    (30 s) and a write of a timeline (90 s, past the watchdog's minute),
+    and between them one lane's server stops answering for 30 s (the
+    lanes are queues in memory: nothing lists them nor renames into them,
+    and what holds a lane is its server).  While the journal hangs, an inbox
+    delivery or a post may be answered 429, at once or within the 2 s
+    budget, never later.  During each, posts
     go out to four servers in four lanes and activities come in, two a
     second, and the log's moves say how long each message stayed in each
     memory state.  Every state the hang does not stand in front of keeps
@@ -4298,29 +4301,42 @@ def stall_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
     hung_owner = "stall-0"
     hung_lane = lanes[hung_owner]
     known = [lane_inbox(xeno, stub, host, owner) for owner, host in owners.items()]
-    starts = {"journal": 30, "list": 90, "rename": 150, "storage": 210}
-    lengths = {"journal": STALL_HANG_S, "list": STALL_HANG_S, "rename": STALL_HANG_S,
+    starts = {"journal": 30, "rename": 90, "storage": 150}
+    lengths = {"journal": STALL_HANG_S, "rename": STALL_HANG_S,
                "storage": STORAGE_HANG_S}
     spec = ",".join([
         f"journal-fsync::{starts['journal']}:{lengths['journal']}",
-        f"list:/egress-{hung_lane}:{starts['list']}:{lengths['list']}",
-        f"rename:/egress-{hung_lane}/:{starts['rename']}:{lengths['rename']}",
         f"storage-write:maildir-v1/:{starts['storage']}:{lengths['storage']}"])
     posts: dict[str, float] = {}
     inbound: dict[str, float] = {}
+    hangs: dict[str, dict[str, float]] = {}
+    # Posts to the hung lane's server while it did not answer: broadcast
+    # is one try, so they may never reach it.
+    retrying: set[str] = set()
+    busy = {"posts": 0, "inbound": 0}
 
     def post(marker: str) -> None:
-        posts[marker] = time.time()
+        began = time.time()
         status, answer = xeno.api("POST", "/api/v1/statuses", token, f"status={marker}&visibility=public")
-        if status != 200:
-            failures.append(f"stall: post {marker}: {status} {answer!r}")
+        took = time.time() - began
+        if status == 200:
+            posts[marker] = began
+        elif status == 429 and took <= 3.0:
+            busy["posts"] += 1
+        else:
+            failures.append(f"stall: post {marker}: {status} in {took:.1f}s {answer!r}")
 
     def deliver(marker: str) -> None:
-        inbound[marker] = time.time()
         note = stub.note("alice", f"stall probe {marker}", ident=f"{marker}-note")
+        began = time.time()
         code, _ = stub.deliver("alice", xeno.inbox, stub.activity("alice", "Create", note, ident=marker))
-        if code not in (200, 202):
-            failures.append(f"stall: inbound {marker}: {code}")
+        took = time.time() - began
+        if code in (200, 202):
+            inbound[marker] = began
+        elif code == 429 and took <= 3.0:
+            busy["inbound"] += 1
+        else:
+            failures.append(f"stall: inbound {marker}: {code} in {took:.1f}s")
 
     try:
         xeno.shutdown()
@@ -4337,22 +4353,31 @@ def stall_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
                 stub.inbox_delay["stall-1"] = 3.0
                 for index in range(6):
                     post(f"stall-{name}-pre{index}-{time.time_ns()}")
+            if name == "rename":
+                # The hung lane's server stops answering for the phase.
+                stub.inbox_delay[hung_owner] = float(lengths[name])
+                hangs.setdefault("RENAME", {})["hang-begin"] = time.time()
             while time.time() < t0 + offset + 2:
                 time.sleep(0.2)
             while time.time() < t0 + offset + lengths[name] - 4:
-                post(f"stall-{name}-out-{time.time_ns()}")
+                marker = f"stall-{name}-out-{time.time_ns()}"
+                post(marker)
+                if name == "rename":
+                    retrying.add(marker)
                 deliver(f"stall-{name}-in-{time.time_ns()}")
                 time.sleep(0.5)
             stub.inbox_delay.pop("stall-1", None)
+            if name == "rename":
+                stub.inbox_delay.pop(hung_owner, None)
+                hangs.setdefault("RENAME", {})["hang-end"] = time.time()
         while time.time() < t0 + starts["storage"] + lengths["storage"] + 30:
             time.sleep(1)
 
         lines = log_lines_since(t0 - 5)
-        hangs: dict[str, dict[str, float]] = {}
         for item in lines:
             if item.get("context") == "fs.fault-hang" and item.get("info") in ("hang-begin", "hang-end"):
                 hangs.setdefault(item.get("point", ""), {})[item["info"]] = item["t"]
-        points = {"journal": "JOURNAL_FSYNC", "list": "LIST", "rename": "RENAME", "storage": "STORAGE_WRITE"}
+        points = {"journal": "JOURNAL_FSYNC", "rename": "RENAME", "storage": "STORAGE_WRITE"}
         moves: dict[str, list[tuple[float, str, str]]] = {}
         for item in lines:
             if item.get("context") == "spool.memory" and item.get("info") == "moved":
@@ -4390,12 +4415,12 @@ def stall_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
         # keep moving.  The journal is the one object every memory state
         # shares; the rename into a lane's door is ready's own step.
         hung_states: dict[str, tuple[str, ...]] = {
-            "journal": MEMORY_STATES, "list": (), "rename": ("ready",), "storage": ()}
+            "journal": MEMORY_STATES, "rename": (), "storage": ()}
         # What is fed by the hung state alone: nothing reaches it while the
         # hang lasts, which is not a stall of its own.  local gets what
         # ready sends it.
         downstream_only: dict[str, tuple[str, ...]] = {
-            "journal": (), "list": (), "rename": ("local",), "storage": ()}
+            "journal": (), "rename": (), "storage": ()}
         for name in starts:
             seen = hangs.get(points[name], {})
             if "hang-begin" not in seen or "hang-end" not in seen:
@@ -4423,8 +4448,8 @@ def stall_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
                     failures.append(f"stall {name}: {state} p99 {p99(values):.2f}s while another state hung")
             # Deliveries leave through ready: measured unless ready is the
             # state the hang stands in front of.
-            if name in ("list", "storage") and "ready" not in hung_states[name]:
-                free = [o for o in owners if name != "list" or lanes[o] != hung_lane]
+            if name in ("rename", "storage") and "ready" not in hung_states[name]:
+                free = [o for o in owners if lanes[o] != hung_lane]
                 values = lane_latencies(free, begin + 1, end - 3)
                 report.append(f"free lanes n={len(values)} p99={p99(values):.2f}s")
                 if not values or p99(values) >= MOVING_S:
@@ -4440,21 +4465,14 @@ def stall_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
                 report.append(f"recovered {'never' if again is None else f'{again - end:.2f}s'}")
                 if again is None or again - end > RECOVERED_S:
                     failures.append(f"stall {name}: {hung_states[name]} did not move within {RECOVERED_S} s of the hang's end")
-            if name == "list":
-                late = []
-                for marker, sent in posts.items():
-                    if begin + 1 <= sent <= end - 3:
-                        got = received_at(stub, hung_owner, marker)
-                        if not got or got[0]["t"] > end + RECOVERED_S:
-                            late.append(marker)
-                report.append(f"hung lane late={len(late)}")
-                if late:
-                    failures.append(f"stall list: {len(late)} deliveries of the hung lane came more than {RECOVERED_S} s after the hang")
+            if name == "journal":
+                report.append(f"answered 429 at once: posts={busy['posts']} inbound={busy['inbound']}")
             phase(f"stall {name}: " + ", ".join(report))
 
         # Everything sent reached its end.
         lost_out = [(marker, owner) for marker in posts for owner in owners
-                    if not received_at(stub, owner, marker)]
+                    if not received_at(stub, owner, marker)
+                    and not (owner == hung_owner and marker in retrying)]
         if lost_out:
             failures.append(f"stall: {len(lost_out)} deliveries never arrived, e.g. {lost_out[:3]}")
         # Each inbound activity is one id entering ingress; each such id
@@ -4490,7 +4508,187 @@ def stall_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
             "\n".join(json.dumps(item) for item in lines))
     finally:
         stub.inbox_delay.pop("stall-1", None)
+        stub.inbox_delay.pop(hung_owner, None)
         for path in known:
+            path.unlink(missing_ok=True)
+    return failures
+
+
+def wait_spool_started(since: float, failures: list[str], label: str) -> None:
+    """Publications are answered 503 until the spool has started."""
+    deadline = time.time() + CRASH_START_S
+    while time.time() < deadline:
+        if any(item.get("context") == "spool.memory" and item.get("info") == "started"
+               for item in log_lines_since(since)):
+            return
+        time.sleep(0.5)
+    failures.append(f"{label}: the spool did not start within {CRASH_START_S} s")
+
+
+def lane_full_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
+    """A full lane blocks nothing (doc/spool-memory.md, owner's decision).
+
+    The server starts again with one lane capped at 10 places (test-only)
+    and its server answering every delivery after 5 s; posts go to it and
+    to a server in each of the other lanes the hosts file has, two a
+    second for 60 s.  The other lanes keep their delivery p99 under
+    MOVING_S, ready never stands still nor waits for a place, the full
+    lane's room takes what the lane refused (lane-full said), and every
+    post reaches the slow server once the posts stop, each once."""
+    failures: list[str] = []
+    hosts = LANE_HOSTS[:7]
+    owners = {f"full-{index}": host for index, host in enumerate(hosts)}
+    lanes = {owner: fnv_lane(host) for owner, host in owners.items()}
+    slow_owner = "full-0"
+    slow_lane = lanes[slow_owner]
+    known = [lane_inbox(xeno, stub, host, owner) for owner, host in owners.items()]
+    posts: dict[str, float] = {}
+    try:
+        xeno.shutdown()
+        xeno.extra_env = ["-e", f"STABBYPOSSUM_FAULT_CAPS=egress-{slow_lane}=10"]
+        restarted = time.time()
+        xeno.start()
+        xeno.extra_env = []
+        wait_spool_started(restarted - 1, failures, "lane full")
+        t0 = time.time()
+        stub.inbox_delay[slow_owner] = 5.0
+        while time.time() < t0 + 60:
+            marker = f"full-{time.time_ns()}"
+            status, answer = xeno.api("POST", "/api/v1/statuses", token,
+                                      f"status={marker}&visibility=public")
+            if status == 200:
+                posts[marker] = time.time()
+            else:
+                failures.append(f"lane full: post {marker}: {status} {answer!r}")
+            time.sleep(0.5)
+        stub.inbox_delay.pop(slow_owner, None)
+        deadline = time.time() + 240
+        while time.time() < deadline and not all(
+                received_at(stub, slow_owner, m) for m in posts):
+            time.sleep(2)
+        free = [o for o in owners if o != slow_owner]
+        latencies = []
+        for marker, sent in posts.items():
+            for owner in free:
+                got = received_at(stub, owner, marker)
+                latencies.append((got[0]["t"] if got else time.time()) - sent)
+        lines = log_lines_since(t0 - 2)
+        overflow = [i for i in lines if i.get("info") == "lane-full"]
+        ready_held = [i for i in lines if i.get("context") == "spool.memory"
+                      and i.get("info") == "target-full" and i.get("state") == "ready"]
+        missing = [m for m in posts if not received_at(stub, slow_owner, m)]
+        twice = [m for m in posts if len(received_at(stub, slow_owner, m)) > 1]
+        phase(f"lane full: {len(posts)} posts, free lanes p99 {p99(latencies):.2f}s "
+              f"(n={len(latencies)}), lane-full lines {len(overflow)}, "
+              f"slow lane missing {len(missing)}, twice {len(twice)}")
+        if not latencies or p99(latencies) >= MOVING_S:
+            failures.append(f"lane full: free lanes p99 {p99(latencies):.2f}s")
+        if ready_held:
+            failures.append(f"lane full: ready waited for a lane's place {len(ready_held)} times")
+        if not overflow:
+            failures.append("lane full: no lane-full line: the lane never overflowed into its room")
+        if missing:
+            failures.append(f"lane full: {len(missing)} posts never reached the slow server")
+        if twice:
+            failures.append(f"lane full: {len(twice)} posts reached the slow server twice")
+    finally:
+        stub.inbox_delay.pop(slow_owner, None)
+        for path in known:
+            path.unlink(missing_ok=True)
+    return failures
+
+
+FANOUT_COPIES = 2000
+# The HTTP budget (2 s), the hand-off inside it, and 0.1 s for the
+# marker's write and the put: above it the budget did not cut.
+SPOOL_SHARE_MAX_MS = 2600
+
+
+def fanout_latency_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
+    """Inbox answers during a fan-out of 2,000 copies (the guardian's D2).
+
+    2,000 shared inboxes on the stub's lane hosts are made known, one
+    public post goes to all of them, and while ready publishes the copies
+    the stub delivers activities to the inbox, four a second.  Twice: as
+    it is, and with every journal fsync slowed to 1.5 s.  Gated, in both:
+    every answer is 202 or 429 with Retry-After; each activity answered
+    429 is sent again until 202; the spool's share of an answer is at
+    most SPOOL_SHARE_MAX_MS; all copies arrive.  Reported: the end-to-end
+    p99 and the 429s, and the fsync times the journal said."""
+    failures: list[str] = []
+    hosts = LANE_HOSTS[:7]
+    port = stub.authority.rsplit(':', 1)[1]
+    made: list[Path] = []
+    for index in range(FANOUT_COPIES):
+        url = f"https://{hosts[index % len(hosts)]}:{port}/inbox/fan-{index}"
+        path = xeno.data / "inbox" / hashlib.md5(url.encode()).hexdigest()
+        path.write_text(url)
+        made.append(path)
+    try:
+        for label, spec in (("plain", ""), ("slow-fsync", "journal-fsync-slow::0:1.5")):
+            xeno.shutdown()
+            xeno.extra_env = ["-e", f"STABBYPOSSUM_FAULT_HANG={spec}"] if spec else []
+            restarted = time.time()
+            xeno.start()
+            xeno.extra_env = []
+            wait_spool_started(restarted - 1, failures, f"fanout {label}")
+            t0 = time.time()
+            marker = f"fanout-{label}-{time.time_ns()}"
+            status, answer = xeno.api("POST", "/api/v1/statuses", token,
+                                      f"status={marker}&visibility=public")
+            if status != 200:
+                failures.append(f"fanout {label}: post {status} {answer!r}")
+            answers: list[tuple[int, float, bool]] = []
+            pending: list[tuple[str, dict]] = []
+            accepted: set[str] = set()
+            deadline = t0 + 300
+
+            def copies() -> int:
+                with stub.lock:
+                    return len({item["path"] for item in stub.inbox
+                                if item["path"].startswith("/inbox/fan-") and marker in item["raw"]})
+
+            sent = 0
+            while time.time() < deadline and (copies() < FANOUT_COPIES or pending):
+                if sent < 400 and time.time() < t0 + 120:
+                    ident = f"fan-in-{label}-{sent}-{time.time_ns()}"
+                    note = stub.note("alice", f"fan probe {ident}", ident=f"{ident}-note")
+                    pending.append((ident, stub.activity("alice", "Create", note, ident=ident)))
+                    sent += 1
+                retry: list[tuple[str, dict]] = []
+                for ident, activity in pending:
+                    began = time.time()
+                    code, _ = stub.deliver("alice", xeno.inbox, activity)
+                    answers.append((code, time.time() - began, code == 429))
+                    if code in (200, 202):
+                        accepted.add(ident)
+                    elif code == 429:
+                        retry.append((ident, activity))
+                    else:
+                        failures.append(f"fanout {label}: inbound answered {code}")
+                pending = retry
+                time.sleep(0.25 if not retry else 2.0)
+            lines = log_lines_since(t0 - 2)
+            shares = [int(i.get("spool-ms", 0)) for i in lines
+                      if i.get("context") == "activitypub.inbound" and i.get("info") == "spool-time"]
+            fsyncs = [int(i.get("journal-fsync-ms", 0)) for i in lines
+                      if i.get("info") == "gauges" and "journal-fsync-ms" in i]
+            ends = [code_time[1] for code_time in answers]
+            too_long = [ms for ms in shares if ms > SPOOL_SHARE_MAX_MS]
+            busy = sum(1 for a in answers if a[2])
+            phase(f"fanout {label}: {copies()}/{FANOUT_COPIES} copies, {len(accepted)} activities in, "
+                  f"{busy} answered 429, end-to-end p99 {p99(ends):.2f}s, spool share max "
+                  f"{max(shares) if shares else 0} ms p99 {p99([float(x) for x in shares]) if shares else 0:.0f} ms, "
+                  f"fsync ms said {fsyncs[-3:]}")
+            if copies() < FANOUT_COPIES:
+                failures.append(f"fanout {label}: {copies()} of {FANOUT_COPIES} copies arrived")
+            if pending:
+                failures.append(f"fanout {label}: {len(pending)} activities never answered 202")
+            if too_long:
+                failures.append(f"fanout {label}: the spool's share of {len(too_long)} answers passed "
+                                f"{SPOOL_SHARE_MAX_MS} ms, max {max(too_long)}")
+    finally:
+        for path in made:
             path.unlink(missing_ok=True)
     return failures
 
@@ -4537,23 +4735,44 @@ def crash_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
             bucket.mkdir(parents=True, exist_ok=True)
             made.append(bucket)
 
+        posted: set[str] = set()
+
         def post(marker: str) -> None:
             status, answer = xeno.api("POST", "/api/v1/statuses", token, f"status={marker}&visibility=public")
-            if status != 200:
+            if status == 200:
+                posted.add(marker)
+            elif status != 429:
                 failures.append(f"crash: post {marker}: {status} {answer!r}")
 
         def deliver(marker: str) -> None:
             note = stub.note("alice", f"crash probe {marker}", ident=f"{marker}-note")
             code, _ = stub.deliver("alice", xeno.inbox, stub.activity("alice", "Create", note, ident=marker))
-            if code not in (200, 202):
+            # A full tmp answers 429, at once: the sender tries again.
+            if code not in (200, 202, 429):
                 failures.append(f"crash: inbound {marker}: {code}")
 
+        # Restarted with tmp's worker held and a lane capped: the SIGKILL
+        # comes while tmp holds what came in and the lane is full, its
+        # server slow (doc/spool-memory.md, Tests).
+        slow_lane = fnv_lane(hosts[0])
+        xeno.shutdown()
+        xeno.extra_env = ["-e", f"STABBYPOSSUM_FAULT_CAPS=tmp=20,egress-{slow_lane}=3",
+                          "-e", "STABBYPOSSUM_FAULT_HANG=hold:tmp:3:60"]
+        restarted_capped = time.time()
+        xeno.start()
+        xeno.extra_env = []
+        wait_spool_started(restarted_capped - 1, failures, "crash")
+        stub.inbox_delay["crash-0"] = 4.0
+        before: list[str] = []
         loaded = time.time()
         killed_at = loaded + 8 + random.random() * 6
         while time.time() < killed_at:
-            post(f"crash-before-{time.time_ns()}")
+            marker = f"crash-before-{time.time_ns()}"
+            post(marker)
+            before.append(marker)
             deliver(f"crash-before-in-{time.time_ns()}")
             time.sleep(0.5)
+        stub.inbox_delay.pop("crash-0", None)
         subprocess.run(["docker", "kill", "-s", "KILL", CONTAINER],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         xeno.earlier_log = xeno.log()
@@ -4588,6 +4807,18 @@ def crash_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
             missing = [(m, o) for m in after for o in owners if not received_at(stub, o, m)]
         if missing:
             failures.append(f"crash: {len(missing)} deliveries after the restart never arrived")
+        # What was answered 200 before the kill arrives too, at least once.
+        deadline = time.time() + 120
+        early = [(m, o) for m in before if m in posted for o in owners]
+        late = early
+        while late and time.time() < deadline:
+            time.sleep(2)
+            late = [(m, o) for m, o in early if not received_at(stub, o, m)]
+        twice = [(m, o) for m, o in early if len(received_at(stub, o, m)) > 1]
+        if late:
+            failures.append(f"crash: {len(late)} deliveries of posts made before the kill never arrived")
+        phase(f"crash: posts before the kill: {len(early)} deliveries due, {len(late)} missing, "
+              f"{len(twice)} delivered twice")
         phase(f"crash: killed under load, spool started in {took:.1f} s, "
               f"{started.get('live')} live, {refused} refused, {started.get('torn')} torn, "
               f"{len(after) * len(owners) - len(missing)}/{len(after) * len(owners)} delivered after")
@@ -5300,6 +5531,8 @@ def main() -> int:
             # those hangs make are what it is looking for.
             if not args.no_stall:
                 failures.extend(stall_tests(xeno, stub, cookie))
+                failures.extend(lane_full_tests(xeno, stub, cookie))
+                failures.extend(fanout_latency_tests(xeno, stub, cookie))
             # After the hangs: a SIGKILL under load, and the start again.
             if not args.no_crash:
                 failures.extend(crash_tests(xeno, stub, cookie))

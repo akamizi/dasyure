@@ -37,6 +37,8 @@ with Stabbypossum_Mental_Health;
 with Stabbypossum_Path_Safety_Helpers;
 with Stabbypossum_Queue;
 with Stabbypossum_Queue_Publisher;
+with Stabbypossum_Spool_IO.V2;
+with Stabbypossum_Spool_Journal;
 with Stabbypossum_Rate_Limit;
 with Stabbypossum_Request_Auth;
 with Stabbypossum_Followers_Sync;
@@ -2875,6 +2877,27 @@ package body Stabbypossum_ActivityPub is
             Activity_ID     => Message_String_Field (Message, "id"),
             Status          => Published);
          Times.Spool := Ada.Calendar.Clock - Times.Spool_Start;
+         --  The spool's share of this answer, for the smoke's bound on
+         --  it (doc/spool-memory.md, "What HTTP answers").
+         Stabbypossum_Log.Debug_XULF
+           (Context => "activitypub.inbound",
+            Event   => "spool-time",
+            Reason  => Stabbypossum_Queue_Publisher.Verified_Input_Status'Image
+                         (Published),
+            File    => "src/activitypub/stabbypossum_activitypub.adb",
+            Line    => 2,
+            Site    => "xulf-3b7d0e64-1f28-4a95-8c3e-6d2a9f1b5c70",
+            Extra   =>
+              Stabbypossum_Log.Field
+                ("spool-ms", Natural (Times.Spool * 1000.0))
+              & Stabbypossum_Log.Field
+                ("activity-id", Message_String_Field (Message, "id"))
+              & Stabbypossum_Log.Field
+                ("journal-fsync-ms", Stabbypossum_Spool_Journal.Last_Fsync_Ms)
+              & Stabbypossum_Log.Field
+                ("journal-waiters", Stabbypossum_Spool_IO.V2.Journal_Waiters_Now)
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "spool-ms,activity-id,retry");
       end if;
 
       if Durable_Input_Accepted (Published) then
