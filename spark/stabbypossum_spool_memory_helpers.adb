@@ -12,6 +12,13 @@ is
 
    procedure Lemma_One_State (S : Slot) is null;
 
+   procedure Lemma_Publish_Into_Tmp is null;
+
+   procedure Lemma_Nothing_Moves_Into_Tmp is
+   begin
+      Lemma_Only_Tmp_Is_Initial;
+   end Lemma_Nothing_Moves_Into_Tmp;
+
    procedure Lemma_Replay_Keeps_The_Lane is
    begin
       Lemma_A_Control_Keeps_Its_Lane;

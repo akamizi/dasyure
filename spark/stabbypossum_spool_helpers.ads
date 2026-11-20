@@ -257,6 +257,11 @@ is
       --  folder's job deletes it by age.
       V2_Delivery_Sent,
       V2_Delivery_Delivered,
+      --  The lane the destination names has no place left: the control
+      --  waits in that lane's room, due now, and the room's thread takes
+      --  it to the door when the lane has room.  Not a retry: nothing
+      --  was tried, so nothing counts it.
+      V2_Lane_Full,
       --  Not a payload, or not one any more.  Every folder can produce
       --  this and it always leads to terminal, because a payload is
       --  never deleted on a judgement -- only after it has reached the
@@ -311,17 +316,22 @@ is
       V2_Local_Groups,
       V2_Local_Authored);
 
+   --  In_Flight: a publication of this process holds the identity and
+   --  its journal line is not yet durable (doc/spool-memory.md, "Into
+   --  tmp"): a second one is told to try again, not that it is there.
    type V2_Logical_Presence is
      (V2_Logical_Absent,
       V2_Logical_Live,
-      V2_Logical_Acquired_Quarantine);
+      V2_Logical_Acquired_Quarantine,
+      V2_Logical_In_Flight);
 
    type V2_Logical_Decision is
      (V2_No_Logical_Identity,
       V2_Logical_Available,
       V2_Already_Present,
       V2_Previously_Quarantined,
-      V2_Invalid_Logical_Identity);
+      V2_Invalid_Logical_Identity,
+      V2_Publication_In_Flight);
 
    subtype Spool_Number is Long_Long_Integer range 0 .. Long_Long_Integer'Last;
    subtype Retry_Number is Natural range 0 .. Max_Retry_Count;
@@ -789,7 +799,8 @@ is
    function V2_Picks_Lane (Reason : V2_Transition_Reason) return Boolean
    is
      (Reason in V2_Dispatch_Remote | V2_Deferred_Due
-                | V2_Delivery_Transient | V2_Remote_Work_Transient)
+                | V2_Delivery_Transient | V2_Remote_Work_Transient
+                | V2_Lane_Full)
      with Global => null;
 
    function V2_Next_State
@@ -965,6 +976,40 @@ is
                        V2_Egress_State | V2_Deferred_State
                    then V2_Lane_Of (V2_Next_State (R, L))
                           = V2_Lane_Of (S)))));
+
+   --  A control refused a place at a lane's door waits in that lane's
+   --  own room: V2_Lane_Full leads where V2_Dispatch_Remote would have
+   --  led, one step aside, in the same lane.
+   procedure Lemma_Lane_Full_Waits_In_Its_Lane
+     with
+       Ghost,
+       Global => null,
+       Post =>
+         (for all S in V2_Spool_State =>
+            (for all L in V2_Lane =>
+               (if V2_Can_Leave (S, V2_Lane_Full, L)
+                then V2_Can_Leave (S, V2_Dispatch_Remote, L)
+                     and then V2_Next_State (V2_Lane_Full, L)
+                                = V2_Deferred_Of (L)
+                     and then V2_Next_State (V2_Dispatch_Remote, L)
+                                = V2_Egress_Of (L))));
+
+   --  Nothing leaves a lane's door or room for a state V2_Lane_Full
+   --  leaves from, but work going back to ready: an output overflows
+   --  into a room at most once on its way to the door.
+   procedure Lemma_Overflow_Once
+     with
+       Ghost,
+       Global => null,
+       Post =>
+         (for all S in V2_Spool_State =>
+            (for all R in V2_Transition_Reason =>
+               (for all L in V2_Lane =>
+                  (if S in V2_Egress_State | V2_Deferred_State
+                     and then V2_Can_Leave (S, R, L)
+                     and then V2_Next_State (R, L) in
+                       V2_Tmp | V2_Ingress | V2_Ready | V2_Scheduling
+                   then R = V2_Deferred_Work_Due))));
 
    --  May this folder's worker delete a payload?  Three folders, and
    --  they are the only three places in the program where a payload

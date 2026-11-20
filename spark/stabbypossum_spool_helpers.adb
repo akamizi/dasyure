@@ -658,7 +658,8 @@ is
         when V2_Dispatch_Local
            | V2_Stalled_Due => V2_Local,
         when V2_Delivery_Transient
-           | V2_Remote_Work_Transient => V2_Deferred_Of (Lane),
+           | V2_Remote_Work_Transient
+           | V2_Lane_Full => V2_Deferred_Of (Lane),
         when V2_Deferred_Work_Due => V2_Ready,
         when V2_Local_Storage_Unavailable => V2_Stalled,
         when V2_Delivery_Sent => V2_Sent,
@@ -744,6 +745,10 @@ is
         --  thread reads its door alone, so a delivery fails only there.
         when V2_Delivery_Transient =>
           From_State = V2_Egress_Of (Lane),
+        --  A lane at its limit: whoever would have put the control at
+        --  the door puts it in the door's room instead.
+        when V2_Lane_Full =>
+          From_State in V2_Tmp | V2_Ingress | V2_Ready | V2_Scheduling,
         when V2_Local_Storage_Unavailable =>
           From_State in V2_Local | V2_Stalled,
         --  A worker takes a control that was ready, or one whose wait
@@ -787,6 +792,8 @@ is
    procedure Lemma_Final_Is_One_Move_Away is null;
    procedure Lemma_Invalid_Stops_And_Does_Not_Destroy is null;
    procedure Lemma_A_Control_Keeps_Its_Lane is null;
+   procedure Lemma_Lane_Full_Waits_In_Its_Lane is null;
+   procedure Lemma_Overflow_Once is null;
 
    function V2_Can_Acknowledge (State : V2_Spool_State) return Boolean is
    begin
@@ -1380,6 +1387,8 @@ is
             return V2_Already_Present;
          when V2_Logical_Acquired_Quarantine =>
             return V2_Previously_Quarantined;
+         when V2_Logical_In_Flight =>
+            return V2_Publication_In_Flight;
       end case;
    end Decide_V2_Logical_Identity;
 end Stabbypossum_Spool_Helpers;
