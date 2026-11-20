@@ -24,6 +24,7 @@ with Stabbypossum_MastoAPI;
 with Stabbypossum_Rate_Limit;
 with Stabbypossum_Remote_Emoji_Helpers;
 with Stabbypossum_Request_Auth;
+with Stabbypossum_Spool_IO.V2;
 with Stabbypossum_String_Helpers;
 with Stabbypossum_UI;
 with Stabbypossum_Version;
@@ -739,6 +740,9 @@ package body Stabbypossum_HTTP is
       end if;
       end Dispatch;
    begin
+      --  This task serves HTTP: a publication it makes waits on the
+      --  journal on HTTP's budget (doc/spool-memory.md).  Task-local.
+      Stabbypossum_Spool_IO.V2.Set_HTTP_Task;
       -- The strict-shape gate runs first, before ANY logging of raw
       -- request data (method/URI/headers can be attacker-controlled and
       -- unbounded in length until this check runs) and before the

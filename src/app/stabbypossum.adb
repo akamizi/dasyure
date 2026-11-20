@@ -605,12 +605,23 @@ procedure Stabbypossum is
       is
          package Gauges renames Stabbypossum_Spool_Gauges;
          Which : constant Gauges.Gauge := Gauges.Of_State (Folder);
+         Is_Lane : constant Boolean :=
+           Folder in Stabbypossum_Spool_Helpers.V2_Egress_State;
+         Lane : constant Stabbypossum_Spool_Helpers.V2_Lane :=
+           Stabbypossum_Spool_Helpers.V2_Lane_Of (Folder);
          Memory : constant Stabbypossum_Spool_Queues.Memory_State :=
            (if Folder in Stabbypossum_Spool_Helpers.V2_Ready
             then Stabbypossum_Spool_Queues.Ready
+            elsif Is_Lane
+            then Stabbypossum_Spool_Queues.Memory_State'Val
+              (Stabbypossum_Spool_Queues.Memory_State'Pos
+                 (Stabbypossum_Spool_Queues.Egress_0) + Natural (Lane))
             else Stabbypossum_Spool_Queues.Local);
          Legacy : Stabbypossum_Spool_IO.V2.Legacy_Cursor;
          Drained : Boolean := False;
+         --  A lane seen at its limit wakes its room once it is down to
+         --  half: this worker's own variable (doc/spool-memory.md).
+         Was_Full : Boolean := False;
          Moved : Natural;
          Count : Natural;
       begin
@@ -640,6 +651,9 @@ procedure Stabbypossum is
                   Count := Stabbypossum_Queue.Process_Memory
                     (Config, Folder,
                      Wait => (if Drained then 60.0 else 0.0));
+                  if Is_Lane then
+                     Stabbypossum_Spool_IO.V2.Note_Lane_Turn (Lane, Was_Full);
+                  end if;
                   exit when Count = 0;
                   Gauges.Advance (Which);
                end loop;
@@ -677,7 +691,9 @@ procedure Stabbypossum is
          accept Start (Lane : Stabbypossum_Spool_Helpers.V2_Lane) do
             Folder := Stabbypossum_Spool_Helpers.V2_Egress_Of (Lane);
          end Start;
-         Run_Work_Folder
+         --  Started only once the memory states are (Spool_Starter): a
+         --  lane is a queue in memory.
+         Run_Memory_Folder
            (Folder,
             "spool." & Stabbypossum_Spool_Helpers.V2_State_Directory_Name
                          (Folder));
@@ -1222,6 +1238,10 @@ procedure Stabbypossum is
                Required_Fields => "action,status,retry");
          end if;
       end;
+      --  From here a publication made before the spool has started is
+      --  refused ("spool starting"), not written into a folder that the
+      --  tmp worker's one listing could miss.
+      Stabbypossum_Spool_IO.V2.Set_Server_Mode;
       Stabbypossum_HTTP.Initialize (Config);
       Stabbypossum_Log.Info_XULF
         (Context => "app.server",
@@ -1572,10 +1592,34 @@ procedure Stabbypossum is
                --  thread has ended is never served again, and a
                --  payload in it never reaches a final state.
                begin
-                  Stabbypossum_Sanitizer_Session.Promote_One
-                    (State, Folder, Target, Reason,
-                     Stabbypossum_Durable_Spool.V2.Current_Unix_Microseconds,
-                     Cycle_Status);
+                  if Folder in Stabbypossum_Spool_Helpers.V2_Deferred_State
+                    and then Stabbypossum_Spool_IO.V2.Memory_Active
+                  then
+                     --  A lane's room, the lane in memory: one listing a
+                     --  pass, and a full lane's outputs passed over.
+                     declare
+                        Held : Natural;
+                     begin
+                        Stabbypossum_Sanitizer_Session.Promote_Room
+                          (State, Folder,
+                           Stabbypossum_Durable_Spool.V2
+                             .Current_Unix_Microseconds,
+                           Cycle_Status, Held);
+                        if Cycle_Status /=
+                          Stabbypossum_Sanitizer_Session.Sanitizer_Processed
+                        then
+                           --  What waits for the lane is not this room's
+                           --  to move: no backlog for the watchdog.
+                           Stabbypossum_Spool_Gauges.Set_Backlog
+                             (Stabbypossum_Spool_Gauges.Of_State (Folder), 0);
+                        end if;
+                     end;
+                  else
+                     Stabbypossum_Sanitizer_Session.Promote_One
+                       (State, Folder, Target, Reason,
+                        Stabbypossum_Durable_Spool.V2.Current_Unix_Microseconds,
+                        Cycle_Status);
+                  end if;
                   if Cycle_Status =
                     Stabbypossum_Sanitizer_Session.Sanitizer_Processed
                   then
@@ -1626,11 +1670,45 @@ procedure Stabbypossum is
             use type Stabbypossum_Sanitizer_Session.Cycle_Status;
             State : Stabbypossum_Sanitizer_Session.Session;
             Cycle_Status : Stabbypossum_Sanitizer_Session.Cycle_Status;
+            --  The tmp files an earlier release left, taken into the
+            --  queue a batch at a time between turns of work.
+            Legacy : Stabbypossum_Spool_IO.V2.Legacy_Cursor;
+            Drained : Boolean := False;
+            Moved : Natural;
          begin
             accept Start;
             Open_Session (Config, State);
             loop
                begin
+                  if Stabbypossum_Spool_IO.V2.Memory_Active then
+                     if not Drained then
+                        Stabbypossum_Spool_IO.V2.Drain_Legacy
+                          (Legacy, Stabbypossum_Spool_Helpers.V2_Tmp, 64,
+                           Moved, Drained);
+                     end if;
+                     Stabbypossum_Spool_Gauges.Set_Backlog
+                       (Stabbypossum_Spool_Gauges.G_Tmp,
+                        Stabbypossum_Spool_Queues.Places
+                          (Stabbypossum_Spool_Queues.Tmp));
+                     Stabbypossum_Spool_Gauges.Doing
+                       (Stabbypossum_Spool_Gauges.G_Tmp,
+                        Stabbypossum_Spool_Gauges.Op_Waiting_For_Work);
+                     Stabbypossum_Sanitizer_Session.Route_One
+                       (State, Config,
+                        Stabbypossum_Durable_Spool.V2.Current_Unix_Microseconds,
+                        Cycle_Status, Wait => (if Drained then 60.0 else 0.0));
+                     if Cycle_Status =
+                       Stabbypossum_Sanitizer_Session.Sanitizer_Processed
+                     then
+                        Stabbypossum_Spool_Gauges.Advance
+                          (Stabbypossum_Spool_Gauges.G_Tmp);
+                     elsif Cycle_Status =
+                       Stabbypossum_Sanitizer_Session.Sanitizer_Partition_Invalid
+                     then
+                        delay 1.0;
+                     end if;
+                     goto Next_Turn;
+                  end if;
                   Stabbypossum_Sanitizer_Session.Route_One
                     (State, Config,
                      Stabbypossum_Durable_Spool.V2.Current_Unix_Microseconds,
@@ -1659,6 +1737,8 @@ procedure Stabbypossum is
                        (Stabbypossum_Spool_Helpers.V2_Tmp,
                         Stabbypossum_Spool_Wakeup.Rescan);
                   end if;
+                  <<Next_Turn>>
+                  null;
                exception
                   when Error : others =>
                      Stabbypossum_Log.Error_XULF
@@ -1963,6 +2043,7 @@ procedure Stabbypossum is
             Attempt : Natural := 0;
             Ready_Now : Boolean;
          begin
+            Stabbypossum_Spool_IO.V2.Apply_Test_Caps;
             loop
                Attempt := Attempt + 1;
                begin

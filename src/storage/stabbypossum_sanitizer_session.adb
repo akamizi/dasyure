@@ -12,6 +12,8 @@ with Stabbypossum_Spool_Envelope.V2;
 with Stabbypossum_Spool_Envelope_Helpers;
 with Stabbypossum_Remote_Policy;
 with Stabbypossum_Remote_Policy_Gate;
+with Stabbypossum_Delivery_Receipts;
+with Stabbypossum_Fault_Hang;
 
 package body Stabbypossum_Sanitizer_Session is
    package IO renames Stabbypossum_Spool_IO.V2;
@@ -491,6 +493,133 @@ package body Stabbypossum_Sanitizer_Session is
          Status := Sanitizer_Partition_Invalid;
    end Promote_One;
 
+   procedure Promote_Room
+     (State  : in out Session;
+      Folder : IO.V2_Stage;
+      Now_Us : IO.V2_Timestamp;
+      Status : out Cycle_Status;
+      Held   : out Natural)
+   is
+      use type IO.Transition_Status;
+      use type Stabbypossum_Spool_Envelope.V2.Envelope_Status;
+      use type Stabbypossum_Spool_Envelope_Helpers.Job_Kind;
+      Base : constant String := To_String (State.Base);
+      Root : constant String := Ada.Directories.Compose (Base, "spool");
+      Lane : constant Stabbypossum_Spool_Helpers.V2_Lane :=
+        Stabbypossum_Spool_Helpers.V2_Lane_Of (Folder);
+      Door : constant IO.V2_State :=
+        Stabbypossum_Spool_Helpers.V2_Egress_Of (Lane);
+      Earliest : IO.V2_Timestamp := 0;
+      Moved : Natural := 0;
+      Lane_Full : Boolean := False;
+      Names : Name_Sets.Set;
+
+      procedure Add
+        (Path : String;
+         Name : String;
+         Kind : Stabbypossum_FS.Filesystem_Entry_Kind)
+      is
+         pragma Unreferenced (Path);
+      begin
+         if Kind = Stabbypossum_FS_Helpers.Entry_Directory
+           and then Stabbypossum_Spool_Helpers.Valid_V2_Partition (Name)
+         then
+            Names.Include (Name);
+         end if;
+      end Add;
+
+      procedure Walk (Partition : in out IO.Partition_Handle) is
+
+         procedure Visit (Job : in out IO.Physical_Job; Stop : out Boolean) is
+            Envelope : Stabbypossum_Spool_Envelope.V2.Decoded_Envelope;
+            Decoded  : Stabbypossum_Spool_Envelope.V2.Envelope_Status;
+            Work : Boolean;
+            Move : IO.Transition_Status;
+         begin
+            Stop := False;
+            Stabbypossum_Spool_Envelope.V2.Decode
+              (IO.Payload (Job), Folder, IO.Queue_ID (Job), Envelope, Decoded);
+            Work := Decoded = Stabbypossum_Spool_Envelope.V2.Envelope_OK
+              and then Stabbypossum_Spool_Envelope.V2.Kind (Envelope)
+                /= Stabbypossum_Spool_Envelope_Helpers.Output_Job;
+            if Work then
+               IO.Move_Claimed
+                 (Partition, Job, Stabbypossum_Spool_Helpers.V2_Ready,
+                  Stabbypossum_Spool_Helpers.V2_Deferred_Work_Due, 0, Move);
+            elsif Lane_Full then
+               --  Passed over: the lane wakes this room when it has room.
+               Held := Held + 1;
+               return;
+            else
+               IO.Move_Claimed
+                 (Partition, Job, Door,
+                  Stabbypossum_Spool_Helpers.V2_Deferred_Due, 0, Move);
+               if Move = IO.Transition_Target_Full then
+                  Lane_Full := True;
+                  Held := Held + 1;
+                  return;
+               end if;
+            end if;
+            if Move = IO.Transition_Succeeded then
+               Moved := Moved + 1;
+            else
+               Stabbypossum_Log.Error_XULF
+                 (Context => "spool-v2.promotion",
+                  Event   => "move-failed",
+                  Reason  => IO.Transition_Status'Image (Move),
+                  File    => "src/storage/stabbypossum_sanitizer_session.adb",
+                  Line    => 2,
+                  Site    => "xulf-6d2f8b31-4c07-4e95-a8b3-0e7c1d5f9a62",
+                  Extra   =>
+                    Stabbypossum_Log.Field
+                      ("action",
+                       Stabbypossum_Spool_Helpers.V2_State_Directory_Name
+                         (Folder))
+                    & Stabbypossum_Log.Field ("queue-id", IO.Queue_ID (Job))
+                    & Stabbypossum_Log.Field ("retry", "true"),
+                  Required_Fields => "action,queue-id,retry");
+            end if;
+         end Visit;
+
+         Due : IO.V2_Timestamp;
+         Listed : Boolean;
+      begin
+         IO.Walk_Due (Partition, Folder, Now_Us, Visit'Access, Due, Listed);
+         Note_Due (Earliest, Due);
+      end Walk;
+   begin
+      Held := 0;
+      Status := Sanitizer_Idle;
+      State.Next_Due := 0;
+      if not Ada.Directories.Exists (Root) then
+         return;
+      end if;
+      if not Stabbypossum_FS.Scan_Immediate_Entries_Under (Root, Add'Access)
+      then
+         Status := Sanitizer_Partition_Invalid;
+      end if;
+      for Name of Names loop
+         declare
+            Handle : IO.Partition_Handle;
+            Opened : IO.Open_Status;
+         begin
+            IO.Attach_Partition
+              (Base, Name, To_String (State.Generation), Handle, Opened);
+            if Opened = IO.Partition_Opened then
+               Walk (Handle);
+            end if;
+         end;
+      end loop;
+      State.Next_Due := Earliest;
+      if Moved > 0 then
+         Status := Sanitizer_Processed;
+      end if;
+   exception
+      when others =>
+         State.Next_Due := 0;
+         Status := Sanitizer_Partition_Invalid;
+   end Promote_Room;
+
    procedure Rate_One
      (State  : in out Session;
       Config : Stabbypossum_Server_Config.Server_Config;
@@ -708,18 +837,93 @@ package body Stabbypossum_Sanitizer_Session is
          Status := Sanitizer_Partition_Invalid;
    end Rate_One;
 
+   --  tmp's decision for one control: where it goes, by the table.
+   procedure Route_Job
+     (Partition : in out IO.Partition_Handle;
+      Job       : in out IO.Physical_Job)
+   is
+      use type IO.Transition_Status;
+      use type Stabbypossum_Spool_Envelope.V2.Envelope_Status;
+      use type Stabbypossum_Spool_Envelope_Helpers.Envelope_Source;
+      Move : IO.Transition_Status;
+      Envelope : Stabbypossum_Spool_Envelope.V2.Decoded_Envelope;
+      Decoded  : Stabbypossum_Spool_Envelope.V2.Envelope_Status;
+      Reason   : Stabbypossum_Spool_Helpers.V2_Transition_Reason;
+      Due      : IO.V2_Timestamp := 0;
+   begin
+      Stabbypossum_Spool_Envelope.V2.Decode
+        (IO.Payload (Job), Stabbypossum_Spool_Helpers.V2_Tmp,
+         IO.Queue_ID (Job), Envelope, Decoded);
+
+      if Decoded /= Stabbypossum_Spool_Envelope.V2.Envelope_OK then
+         --  Not a payload.  It stops; it is not deleted, because "not
+         --  valid" is a judgement and a judgement must not be able to
+         --  destroy one.
+         Reason := Stabbypossum_Spool_Helpers.V2_Invalid;
+      else
+         Due := Stabbypossum_Spool_Envelope.V2.Due_Us (Envelope);
+         --  From another instance: still raw, so it is cleaned before it
+         --  is judged.  A peer that is held back waits after validation,
+         --  where its payload is clean and its reader is known.
+         if Stabbypossum_Spool_Envelope.V2.Source (Envelope)
+           = Stabbypossum_Spool_Envelope_Helpers.ActivityPub_HTTP_Source
+         then
+            Reason := Stabbypossum_Spool_Helpers.V2_Publish_Untrusted;
+         else
+            Reason := Stabbypossum_Spool_Helpers.V2_Publish_Trusted_Ready;
+         end if;
+      end if;
+
+      IO.Move_Claimed
+        (Partition, Job,
+         Stabbypossum_Spool_Helpers.V2_Next_State (Reason),
+         Reason, Due, Move);
+      if Move /= IO.Transition_Succeeded then
+         IO.Abandon (Partition, Job);
+         Stabbypossum_Log.Error_XULF
+           (Context => "spool.tmp",
+            Event   => "move-failed",
+            Reason  => IO.Transition_Status'Image (Move),
+            File    => "src/storage/stabbypossum_sanitizer_session.adb",
+            Line    => 1,
+            Site    => "xulf-1e6c93b7-0a54-4d28-9f31-6b7025cae841",
+            Extra   =>
+              Stabbypossum_Log.Field ("action", "route-tmp")
+              & Stabbypossum_Log.Field
+                ("target",
+                 Stabbypossum_Spool_Helpers.V2_State_Directory_Name
+                   (Stabbypossum_Spool_Helpers.V2_Next_State (Reason)))
+              & Stabbypossum_Log.Field ("queue-id", IO.Queue_ID (Job))
+              & Stabbypossum_Log.Field ("retry", "true"),
+            Required_Fields => "action,target,queue-id,retry");
+      end if;
+   end Route_Job;
+
+   --  The logical identity a control in tmp carries, "" if none or if it
+   --  does not decode.
+   function Logical_Of (Job : IO.Physical_Job) return String is
+      use type Stabbypossum_Spool_Envelope.V2.Envelope_Status;
+      Envelope : Stabbypossum_Spool_Envelope.V2.Decoded_Envelope;
+      Decoded  : Stabbypossum_Spool_Envelope.V2.Envelope_Status;
+   begin
+      Stabbypossum_Spool_Envelope.V2.Decode
+        (IO.Payload (Job), Stabbypossum_Spool_Helpers.V2_Tmp,
+         IO.Queue_ID (Job), Envelope, Decoded);
+      if Decoded /= Stabbypossum_Spool_Envelope.V2.Envelope_OK then
+         return "";
+      end if;
+      return Stabbypossum_Spool_Envelope.V2.Logical_ID (Envelope);
+   end Logical_Of;
+
    procedure Route_One
      (State  : in out Session;
       Config : Stabbypossum_Server_Config.Server_Config;
       Now_Us : IO.V2_Timestamp;
-      Status : out Cycle_Status)
+      Status : out Cycle_Status;
+      Wait   : Duration := 60.0)
    is
-      pragma Unreferenced (Config);
-      use type IO.Transition_Status;
-      use type Stabbypossum_Spool_Envelope.V2.Envelope_Status;
-      use type Stabbypossum_Spool_Envelope_Helpers.Envelope_Source;
+      pragma Unreferenced (Config, Now_Us);
       Claim : IO.Claim_Status;
-      Move  : IO.Transition_Status;
       Job   : IO.Physical_Job;
 
       procedure Visit
@@ -728,78 +932,10 @@ package body Stabbypossum_Sanitizer_Session is
       begin
          Outcome := Visit_Idle;
          IO.Claim
-           (Partition, Stabbypossum_Spool_Helpers.V2_Tmp, Now_Us,
-            Claim, Job);
+           (Partition, Stabbypossum_Spool_Helpers.V2_Tmp, 0, Claim, Job);
          if Claim = IO.Control_Claimed then
             begin
-               declare
-                  Envelope : Stabbypossum_Spool_Envelope.V2.Decoded_Envelope;
-                  Decoded  : Stabbypossum_Spool_Envelope.V2.Envelope_Status;
-                  Reason   : Stabbypossum_Spool_Helpers.V2_Transition_Reason;
-                  Due      : IO.V2_Timestamp := 0;
-               begin
-                  Stabbypossum_Spool_Envelope.V2.Decode
-                    (IO.Payload (Job), Stabbypossum_Spool_Helpers.V2_Tmp,
-                     IO.Queue_ID (Job), Envelope, Decoded);
-
-                  if Decoded /= Stabbypossum_Spool_Envelope.V2.Envelope_OK
-                  then
-                     --  Not a payload.  It stops; it is not deleted,
-                     --  because "not valid" is a judgement and a
-                     --  judgement must not be able to destroy one.
-                     Reason := Stabbypossum_Spool_Helpers.V2_Invalid;
-                  else
-                     Due := Stabbypossum_Spool_Envelope.V2.Due_Us (Envelope);
-                     declare
-                        From_Peer : constant Boolean :=
-                          Stabbypossum_Spool_Envelope.V2.Source (Envelope)
-                            = Stabbypossum_Spool_Envelope_Helpers
-                                .ActivityPub_HTTP_Source;
-                     begin
-                        --  A peer that is held back waits after
-                        --  validation now, where its payload is clean
-                        --  and its reader is known.
-                        if From_Peer then
-                           --  From another instance: still raw, so
-                           --  it is cleaned before it is judged.
-                           Reason := Stabbypossum_Spool_Helpers
-                                       .V2_Publish_Untrusted;
-                        else
-                           Reason := Stabbypossum_Spool_Helpers
-                                       .V2_Publish_Trusted_Ready;
-                        end if;
-                     end;
-                  end if;
-
-                  IO.Move_Claimed
-                    (Partition, Job,
-                     Stabbypossum_Spool_Helpers.V2_Next_State (Reason),
-                     Reason, Due, Move);
-                  if Move /= IO.Transition_Succeeded then
-                     IO.Abandon (Partition, Job);
-                     Stabbypossum_Log.Error_XULF
-                       (Context => "spool.tmp",
-                        Event   => "move-failed",
-                        Reason  => IO.Transition_Status'Image (Move),
-                        File    =>
-                          "src/storage/stabbypossum_sanitizer_session.adb",
-                        Line    => 1,
-                        Site    => "xulf-1e6c93b7-0a54-4d28-9f31-6b7025cae841",
-                        Extra   =>
-                          Stabbypossum_Log.Field ("action", "route-tmp")
-                          & Stabbypossum_Log.Field
-                            ("target",
-                             Stabbypossum_Spool_Helpers
-                               .V2_State_Directory_Name
-                                 (Stabbypossum_Spool_Helpers.V2_Next_State
-                                    (Reason)))
-                          & Stabbypossum_Log.Field
-                            ("queue-id", IO.Queue_ID (Job))
-                          & Stabbypossum_Log.Field ("retry", "true"),
-                        Required_Fields =>
-                          "action,target,queue-id,retry");
-                  end if;
-               end;
+               Route_Job (Partition, Job);
             exception
                when Error : others =>
                   IO.Abandon (Partition, Job);
@@ -823,10 +959,9 @@ package body Stabbypossum_Sanitizer_Session is
                        "action,queue-id,exception,retry");
             end;
             --  Every path out of a stage ends in the rename or in
-            --  Abandon.  A stage that returns still holding its
-            --  claim leaves the payload invisible to every other
-            --  stage for the life of the process -- no error, no
-            --  log, no way back.  This is the backstop.
+            --  Abandon.  A stage that returns still holding its claim
+            --  leaves the payload invisible to every other stage for the
+            --  life of the process.  This is the backstop.
             if IO.Is_Claimed (Job) then
                IO.Abandon (Partition, Job);
             end if;
@@ -838,6 +973,62 @@ package body Stabbypossum_Sanitizer_Session is
 
       procedure Pass is new Round (Visit);
    begin
+      if IO.Memory_Active then
+         declare
+            Partition : IO.Partition_Handle;
+            Got : Boolean;
+         begin
+            IO.Take (Stabbypossum_Spool_Helpers.V2_Tmp, Wait,
+                     Partition, Job, Got);
+            Status := Sanitizer_Idle;
+            if not Got then
+               return;
+            end if;
+            Stabbypossum_Fault_Hang.Hang
+              (Stabbypossum_Fault_Hang.Hold, "tmp");
+            --  A publication handed over before its line was settled: its
+            --  marker is this worker's to settle, as its publisher would
+            --  have.
+            if IO.Settle_Pending (Job) then
+               declare
+                  Logical_ID : constant String := Logical_Of (Job);
+                  Queue_ID : constant String := IO.Queue_ID (Job);
+                  Payload : constant String := IO.Payload (Job);
+               begin
+                  if IO.Settle (Job) then
+                     IO.Register_Logical_Publication
+                       (Partition, Logical_ID,
+                        Stabbypossum_Spool_Helpers.V2_Logical_Live, Queue_ID);
+                     Stabbypossum_Delivery_Receipts.Follow
+                       (To_String (State.Base),
+                        Stabbypossum_Spool_Helpers.V2_Tmp, Queue_ID, Payload);
+                  else
+                     IO.Register_Logical_Publication
+                       (Partition, Logical_ID,
+                        Stabbypossum_Spool_Helpers.V2_Logical_Absent, Queue_ID);
+                     Status := Sanitizer_Processed;
+                     return;
+                  end if;
+               end;
+            end if;
+            begin
+               Route_Job (Partition, Job);
+            exception
+               when others =>
+                  IO.Abandon (Partition, Job);
+                  raise;
+            end;
+            --  Not moved: back into its queue, and the worker pauses
+            --  before taking again rather than spin on it.
+            if IO.Is_Claimed (Job) then
+               IO.Abandon (Partition, Job);
+               Status := Sanitizer_Partition_Invalid;
+            else
+               Status := Sanitizer_Processed;
+            end if;
+         end;
+         return;
+      end if;
       Pass (State, Status);
    exception
       when others =>

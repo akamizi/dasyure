@@ -283,6 +283,10 @@ package body Stabbypossum_Queue_Publisher is
             Status := Input_IO_Failure;
          when Stabbypossum_Durable_Spool.V2.Ambiguous_IO =>
             Status := Input_Ambiguous_IO;
+         when Stabbypossum_Durable_Spool.V2.Try_Again =>
+            Status := Input_Try_Again;
+         when Stabbypossum_Durable_Spool.V2.Spool_Starting =>
+            Status := Input_Spool_Starting;
       end case;
    exception
       when others =>

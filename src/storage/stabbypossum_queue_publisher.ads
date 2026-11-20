@@ -16,7 +16,9 @@ package Stabbypossum_Queue_Publisher is
       Input_Source_Full,
       Input_Global_Full,
       Input_IO_Failure,
-      Input_Ambiguous_IO);
+      Input_Ambiguous_IO,
+      Input_Try_Again,
+      Input_Spool_Starting);
 
    procedure Publish_Verified_Input
      (Base            : String;

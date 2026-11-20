@@ -2,6 +2,8 @@ with Stabbypossum_Sanitization_Helpers;
 with Ada.Calendar;
 with Ada.Calendar.Formatting;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with Ada.Task_Attributes;
+with GNAT.SHA256;
 
 
 with Stabbypossum_Log;
@@ -33,6 +35,8 @@ package body Stabbypossum_Durable_Spool.V2 is
          when Admission_Global_Full => return "admission-global-full";
          when IO_Failure            => return "io-failure";
          when Ambiguous_IO          => return "ambiguous-io";
+         when Try_Again             => return "try-again";
+         when Spool_Starting        => return "spool-starting";
       end case;
    end Publication_Name;
 
@@ -88,6 +92,7 @@ package body Stabbypossum_Durable_Spool.V2 is
              ("retry",
               (if Status in IO_Failure | Ambiguous_IO
                | Admission_Source_Full | Admission_Global_Full
+               | Try_Again | Spool_Starting
                then "true" else "false")),
          Required_Fields =>
            "action,partition,scope,queue-id,logical-id,kind,source,"
@@ -403,6 +408,8 @@ package body Stabbypossum_Durable_Spool.V2 is
             return Previously_Quarantined;
          when Stabbypossum_Spool_Helpers.V2_Invalid_Logical_Identity =>
             return Invalid_Input;
+         when Stabbypossum_Spool_Helpers.V2_Publication_In_Flight =>
+            return Try_Again;
       end case;
    end Logical_Status;
 
@@ -470,6 +477,16 @@ package body Stabbypossum_Durable_Spool.V2 is
          when Stabbypossum_Spool_IO.V2.Publication_IO_Failure =>
             Release_Logical (Queue, Logical_ID);
             Status := IO_Failure;
+         when Stabbypossum_Spool_IO.V2.Publication_Busy =>
+            Release_Logical (Queue, Logical_ID);
+            Status := Try_Again;
+         when Stabbypossum_Spool_IO.V2.Publication_Starting =>
+            Release_Logical (Queue, Logical_ID);
+            Status := Spool_Starting;
+         when Stabbypossum_Spool_IO.V2.Publication_Pending =>
+            --  The message is tmp's worker's now: it settles the line and
+            --  then the marker, which is left as it is here.
+            Status := Try_Again;
       end case;
    end Publish_Encoded;
 
@@ -562,16 +579,32 @@ package body Stabbypossum_Durable_Spool.V2 is
          Log_Current ("exception");
    end Publish_Verified_Input_Raw;
 
-   procedure Publish_Canonical
+   --  The job this task works now, as the parent of what it publishes
+   --  (doc/spool-memory.md, "Every publication has a logical identity").
+   --  Task-local: each worker says it when it takes a job.
+   type Job_Context is record
+      Set : Boolean := False;
+      ID  : Stabbypossum_Spool_Helpers.V2_Queue_ID_String :=
+        [others => '0'];
+   end record;
+   package Current_Job is new Ada.Task_Attributes (Job_Context, (others => <>));
+
+   procedure Note_Current_Job (Queue_ID : String) is
+   begin
+      if Queue_ID'Length = Stabbypossum_Spool_Helpers.V2_Queue_ID_Length then
+         Current_Job.Set_Value ((Set => True, ID => Queue_ID));
+      end if;
+   end Note_Current_Job;
+
+   procedure Publish_Canonical_Identified
      (Queue           : in out Queue_Handle;
       Kind            : Stabbypossum_Spool_Envelope_Helpers.Job_Kind;
       Principal_UID   : String;
       Data            : Stabbypossum_JSON.Value;
       Logical_ID      : String;
       Due_Us          : Stabbypossum_Spool_Helpers.V2_Timestamp;
-      Source          : Stabbypossum_Spool_Envelope_Helpers.Envelope_Source :=
-        Stabbypossum_Spool_Envelope_Helpers.Internal_Source;
-      Verified_Key_ID : String := "";
+      Source          : Stabbypossum_Spool_Envelope_Helpers.Envelope_Source;
+      Verified_Key_ID : String;
       Queue_ID        : out Unbounded_String;
       Status          : out Publication_Status)
    is
@@ -665,6 +698,41 @@ package body Stabbypossum_Durable_Spool.V2 is
          Queue.Ready := False;
          Status := IO_Failure;
          Log_Current ("exception");
+   end Publish_Canonical_Identified;
+
+   procedure Publish_Canonical
+     (Queue           : in out Queue_Handle;
+      Kind            : Stabbypossum_Spool_Envelope_Helpers.Job_Kind;
+      Principal_UID   : String;
+      Data            : Stabbypossum_JSON.Value;
+      Logical_ID      : String;
+      Due_Us          : Stabbypossum_Spool_Helpers.V2_Timestamp;
+      Source          : Stabbypossum_Spool_Envelope_Helpers.Envelope_Source :=
+        Stabbypossum_Spool_Envelope_Helpers.Internal_Source;
+      Verified_Key_ID : String := "";
+      Queue_ID        : out Unbounded_String;
+      Status          : out Publication_Status)
+   is
+      Parent : constant Job_Context := Current_Job.Value;
+   begin
+      --  Every publication of the server has an identity: one with none
+      --  takes it from the job that makes it and what it is, so a parent
+      --  run again while its child lives does not make it twice.
+      if Logical_ID = "" and then Stabbypossum_Spool_IO.V2.In_Server_Mode then
+         Publish_Canonical_Identified
+           (Queue, Kind, Principal_UID, Data,
+            GNAT.SHA256.Digest
+              ("internal" & ASCII.NUL
+               & Stabbypossum_Spool_Envelope_Helpers.Kind_Name (Kind)
+               & ASCII.NUL & (if Parent.Set then Parent.ID else "")
+               & ASCII.NUL & Principal_UID & ASCII.NUL
+               & GNAT.SHA256.Digest (Stabbypossum_JSON.Write (Data))),
+            Due_Us, Source, Verified_Key_ID, Queue_ID, Status);
+      else
+         Publish_Canonical_Identified
+           (Queue, Kind, Principal_UID, Data, Logical_ID, Due_Us, Source,
+            Verified_Key_ID, Queue_ID, Status);
+      end if;
    end Publish_Canonical;
 
    procedure Publish_Imported_Canonical
@@ -815,6 +883,7 @@ package body Stabbypossum_Durable_Spool.V2 is
          return;
       end if;
       Job := (Raw => Raw, Decoded => Decoded, Valid => True);
+      Note_Current_Job (Stabbypossum_Spool_IO.V2.Queue_ID (Raw));
       Status := Job_Ready;
    exception
       when others =>
@@ -883,6 +952,7 @@ package body Stabbypossum_Durable_Spool.V2 is
          Stabbypossum_Spool_IO.V2.State (Raw),
          Stabbypossum_Spool_IO.V2.Queue_ID (Raw), Decoded, Decoded_Status);
       Job := (Raw => Raw, Decoded => Decoded, Valid => True);
+      Note_Current_Job (Stabbypossum_Spool_IO.V2.Queue_ID (Raw));
       if Decoded_Status /= Stabbypossum_Spool_Envelope.V2.Envelope_OK
         or else not Stabbypossum_Spool_Envelope.V2.Is_Valid (Decoded)
         or else Stabbypossum_Spool_Envelope.V2.Form (Decoded) /=
@@ -935,7 +1005,10 @@ package body Stabbypossum_Durable_Spool.V2 is
             return Completion_Invalid;
          when Stabbypossum_Spool_IO.V2.Transition_Ambiguous =>
             return Completion_Ambiguous;
-         when Stabbypossum_Spool_IO.V2.Transition_IO_Failure =>
+         when Stabbypossum_Spool_IO.V2.Transition_IO_Failure
+            | Stabbypossum_Spool_IO.V2.Transition_Target_Full =>
+            --  A full lane refuses only a room's promotion, which its own
+            --  worker handles; anything else is a move to try again.
             return Completion_IO_Failure;
       end case;
    end Map_Completion;

@@ -7,6 +7,7 @@ with Ada.Containers.Vectors;
 with Ada.Directories;
 with Ada.Exceptions;
 with Ada.Strings.Hash;
+with Ada.Task_Attributes;
 with GNAT.Source_Info;
 with Interfaces;
 
@@ -102,12 +103,86 @@ package body Stabbypossum_Spool_IO.V2 is
    package Memory_Rule renames Stabbypossum_Spool_Memory_Helpers;
    package Gauges renames Stabbypossum_Spool_Gauges;
    use type Memory_Rule.Where_Kind;
+   use type V2_Reason;
+   use type Journal.Outcome;
 
    --  Written once by Start_Memory, before the writer and every worker
    --  start, and only read after.
    Active : Boolean := False with Atomic;
    Memory_Base : Unbounded_String;
    Memory_Generation : Unbounded_String;
+
+   --  Said once by the server before HTTP starts, read only after.
+   Server_Mode : Boolean := False with Atomic;
+
+   procedure Set_Server_Mode is
+   begin
+      Server_Mode := True;
+   end Set_Server_Mode;
+
+   function In_Server_Mode return Boolean is (Server_Mode);
+
+   --  Each HTTP task says it is one as it starts: a publication then
+   --  knows whose budget it runs on.  Task-local, shared with nobody.
+   package HTTP_Task is new Ada.Task_Attributes (Boolean, False);
+
+   procedure Set_HTTP_Task is
+   begin
+      HTTP_Task.Set_Value (True);
+   end Set_HTTP_Task;
+
+
+   --  The HTTP tasks waiting on the journal now, at most
+   --  Max_HTTP_Journal_Waiters: taken without waiting, given back when
+   --  the wait ends.  No I/O inside.
+   --  Publications turned away or handed over since the start, by kind:
+   --  written only inside Publication_Book's own operations.
+   type Event_Totals is array (Publication_Event) of Natural
+     with Atomic_Components;
+   Publication_Totals : Event_Totals := [others => 0];
+
+   Journal_Waiters_Cell : Natural := 0 with Atomic;
+   Journal_Waiters_Max_Cell : Natural := 0 with Atomic;
+
+   protected Journal_Waiters is
+      procedure Try_Take (Granted : out Boolean);
+      procedure Give_Back;
+   private
+      Count : Natural := 0;
+   end Journal_Waiters;
+
+   protected body Journal_Waiters is
+      procedure Try_Take (Granted : out Boolean) is
+      begin
+         Granted := Count < Max_HTTP_Journal_Waiters;
+         if Granted then
+            Count := Count + 1;
+            Journal_Waiters_Cell := Count;
+            if Count > Journal_Waiters_Max_Cell then
+               Journal_Waiters_Max_Cell := Count;
+            end if;
+         end if;
+      end Try_Take;
+
+      procedure Give_Back is
+      begin
+         if Count > 0 then
+            Count := Count - 1;
+         end if;
+         Journal_Waiters_Cell := Count;
+      end Give_Back;
+   end Journal_Waiters;
+
+   function Journal_Waiters_Now return Natural is (Journal_Waiters_Cell);
+   function Journal_Waiters_Max return Natural is (Journal_Waiters_Max_Cell);
+
+   --  The HTTP budgets (doc/spool-memory.md, "Why 2 s, 1 s and 4"), and
+   --  an internal producer's.
+   HTTP_Stuck_After   : constant Duration := 1.0;
+   HTTP_Hand_Off_Wait : constant Duration := 0.5;
+   HTTP_Budget        : constant Duration := 2.0;
+   Internal_Budget    : constant Duration := 30.0;
+   Settle_Slice       : constant Duration := 0.25;
 
    --  One bounded wait at a time; every one that runs out is said.
    Hand_Off_Wait : constant Duration := 5.0;
@@ -124,11 +199,45 @@ package body Stabbypossum_Spool_IO.V2 is
 
    function Memory_Of (State : V2_State) return Memory_Queues.Memory_State is
      (case State is
+        when Stabbypossum_Spool_Helpers.V2_Tmp => Memory_Queues.Tmp,
         when Stabbypossum_Spool_Helpers.V2_Ingress => Memory_Queues.Ingress,
         when Stabbypossum_Spool_Helpers.V2_Validation =>
           Memory_Queues.Validation,
         when Stabbypossum_Spool_Helpers.V2_Ready => Memory_Queues.Ready,
+        when Stabbypossum_Spool_Helpers.V2_Egress_State =>
+          Memory_Queues.Memory_State'Val
+            (Memory_Queues.Memory_State'Pos (Memory_Queues.Egress_0)
+             + Natural (Stabbypossum_Spool_Helpers.V2_Lane_Of (State))),
         when others => Memory_Queues.Local);
+
+   function Is_Lane (State : V2_State) return Boolean is
+     (State in Stabbypossum_Spool_Helpers.V2_Egress_State);
+
+   procedure Apply_Test_Caps is
+   begin
+      for State in V2_State loop
+         if Memory_Rule.Is_Memory (State) then
+            declare
+               Cap : constant Natural :=
+                 Stabbypossum_Fault_Hang.Cap_Of (State_Name (State));
+            begin
+               if Cap > 0 then
+                  Memory_Queues.Set_Test_Cap (Memory_Of (State), Cap);
+                  Stabbypossum_Log.Warn_XULF
+                    (Context => "spool.memory", Event => "test-cap",
+                     Reason => "test-environment",
+                     File => "src/storage/stabbypossum_spool_io-v2.adb",
+                     Line => 27,
+                     Site => "xulf-4c0e7b28-9d15-4a63-8f2b-3e6a1d9c5f07",
+                     Extra => Stabbypossum_Log.Field ("state", State_Name (State))
+                       & Stabbypossum_Log.Field ("places", Cap)
+                       & Stabbypossum_Log.Field ("retry", "false"),
+                     Required_Fields => "state,places,retry");
+               end if;
+            end;
+         end if;
+      end loop;
+   end Apply_Test_Caps;
 
    function Gauge_Of (State : V2_State) return Gauges.Gauge is
      (if State in V2_Worker_Folder then Gauges.Of_State (State)
@@ -587,6 +696,17 @@ package body Stabbypossum_Spool_IO.V2 is
       end if;
    end Move_File;
 
+   --  The publication into tmp kept in memory: a journal line its
+   --  producer waits for, within its budget (doc/spool-memory.md, "Into
+   --  tmp").  Body below, with the other moves of the memory states.
+   procedure Memory_Publish
+     (Partition : in out Partition_Handle;
+      Queue_ID  : String;
+      Due_Us    : V2_Timestamp;
+      Value     : String;
+      Job       : out Physical_Job;
+      Outcome   : out Publish_Status);
+
    procedure Publish_Typed
      (Partition : in out Partition_Handle;
       Queue_ID  : String;
@@ -634,6 +754,17 @@ package body Stabbypossum_Spool_IO.V2 is
           (Stabbypossum_Spool_Helpers.V2_Tmp, Target, Reason)
       then
          Outcome := Invalid_Publication;
+         return;
+      end if;
+
+      --  tmp is a memory state once the spool has started; before, in
+      --  the server, nothing is taken, so nothing lands in a folder the
+      --  tmp worker has already listed.
+      if Uses_Memory (Stabbypossum_Spool_Helpers.V2_Tmp) then
+         Memory_Publish (Partition, Queue_ID, Due_Us, Value, Job, Outcome);
+         return;
+      elsif Server_Mode then
+         Outcome := Publication_Starting;
          return;
       end if;
 
@@ -746,11 +877,14 @@ package body Stabbypossum_Spool_IO.V2 is
          Job.State_Value := Target;
          Job.Due_Value := Due_Us;
          --  Wake the thread of the folder the payload just landed in,
-         --  not the one it came from.
-         Announce (Partition, Target);
-         Stabbypossum_Delivery_Receipts.Follow
-           (To_String (Partition.Base), Target, To_String (Job.Queue_ID),
-            To_String (Job.Payload_Data));
+         --  not the one it came from.  Not for a lane full: its room is
+         --  woken by the lane, and its receipt stays Sending.
+         if Reason /= Stabbypossum_Spool_Helpers.V2_Lane_Full then
+            Announce (Partition, Target);
+            Stabbypossum_Delivery_Receipts.Follow
+              (To_String (Partition.Base), Target, To_String (Job.Queue_ID),
+               To_String (Job.Payload_Data));
+         end if;
          return True;
       end if;
       if Status = Stabbypossum_FS.Ambiguous_Result then
@@ -1010,12 +1144,14 @@ package body Stabbypossum_Spool_IO.V2 is
         and then Content (Content'First .. Content'First + Pending'Length - 1)
           = Pending
       then
-         --  A publication of this process still under way holds it; one
+         --  A publication of this process still under way holds it, and
+         --  its line is not known durable yet: a second one is told to
+         --  try again, never that it is there (doc/spool-memory.md).  One
          --  of a process that is gone holds nothing.
          return
            (if Content (Content'First + Pending'Length .. Content'Last)
                  = To_String (Partition.Generation)
-            then Stabbypossum_Spool_Helpers.V2_Logical_Live
+            then Stabbypossum_Spool_Helpers.V2_Logical_In_Flight
             else Stabbypossum_Spool_Helpers.V2_Logical_Absent);
       end if;
       declare
@@ -1195,16 +1331,15 @@ package body Stabbypossum_Spool_IO.V2 is
                  (Base, Marker, Mutation);
             end if;
          elsif Queue_ID /= "" then
-            if not Ensure_Directory (Base, Logical_Root (Partition)) then
-               return;
-            end if;
-            if Exists then
+            --  Only the publication's own pending marker is rewritten.  A
+            --  marker gone is not made again: the message ended between
+            --  its line being durable and this, and its end took the
+            --  marker away; making it again would refuse its identity for
+            --  ever.
+            if Exists and then Ours then
                Stabbypossum_FS.Durable_Replace_Exact_Spool_File_Under
                  (Base, Marker, To_String (Partition.Generation), Queue_ID,
                   Mutation);
-            else
-               Stabbypossum_FS.Write_Durable_New_Spool_File_Under
-                 (Base, Marker, Queue_ID, Mutation);
             end if;
          end if;
       end;
@@ -1447,6 +1582,22 @@ package body Stabbypossum_Spool_IO.V2 is
          Required_Fields => "queue-id,from,to,retry");
    end Log_Move;
 
+   --  A new message in tmp, for the log at debug, as a move: the stall
+   --  test reads the moves to see how long each message stays.
+   procedure Log_Memory_Publish (Job : Physical_Job) is
+   begin
+      Stabbypossum_Log.Debug_XULF
+        (Context => "spool.memory", Event => "moved",
+         Reason => "publish",
+         File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 24,
+         Site => "xulf-2a6f9c13-8e47-4b05-9d1a-7c3e0b5f2d86",
+         Extra => Stabbypossum_Log.Field ("queue-id", To_String (Job.Queue_ID))
+           & Stabbypossum_Log.Field ("from", "publish")
+           & Stabbypossum_Log.Field ("to", "tmp")
+           & Stabbypossum_Log.Field ("retry", "false"),
+         Required_Fields => "queue-id,from,to,retry");
+   end Log_Memory_Publish;
+
    --  One line of the journal, as JSON.
    function Line
      (Kind      : String;
@@ -1509,6 +1660,24 @@ package body Stabbypossum_Spool_IO.V2 is
          end if;
       end loop;
    end Reserve_Holding;
+
+   --  A place in a memory state for a move into it.  A lane is asked
+   --  without waiting: a full lane blocks nothing (doc/spool-memory.md),
+   --  and its refusal is the caller's to turn into V2_Lane_Full.  Every
+   --  other state is waited for, as long as it takes.
+   procedure Reserve_For
+     (Target  : V2_State;
+      Job     : Physical_Job;
+      Bytes   : Long_Long_Integer;
+      Granted : out Boolean) is
+   begin
+      if Is_Lane (Target) then
+         Memory_Queues.Reserve (Memory_Of (Target), Bytes, 0.0, Granted);
+      else
+         Reserve_Holding (Target, Job, Bytes);
+         Granted := True;
+      end if;
+   end Reserve_For;
 
    --  Hands a line, as long as it takes.
    procedure Submit_Holding
@@ -1603,7 +1772,8 @@ package body Stabbypossum_Spool_IO.V2 is
          Due_Us     => Long_Long_Integer (Due_Us),
          Payload    => To_Unbounded_String (Payload),
          Record_Seq => Ticket,
-         Bytes      => Bytes);
+         Bytes      => Bytes,
+         Settle_Pending => False);
    end Element_Of;
 
    --  The move of a job whose source or target is a memory state.  The
@@ -1633,7 +1803,15 @@ package body Stabbypossum_Spool_IO.V2 is
          --  disk, never before: a line refused never happened, so the
          --  place in the target is given back and the job stays the
          --  caller's, in the source, where the journal still has it.
-         Reserve_Holding (Target, Job, Bytes);
+         declare
+            Granted : Boolean;
+         begin
+            Reserve_For (Target, Job, Bytes, Granted);
+            if not Granted then
+               Status := Transition_Target_Full;
+               return;
+            end if;
+         end;
          Submit_Holding
            (Line ("move", Queue_ID, To_String (Partition.Name), Source,
                   Target, Reason_Name, Due_Us, Payload),
@@ -1654,7 +1832,8 @@ package body Stabbypossum_Spool_IO.V2 is
          Status := Transition_Succeeded;
 
       elsif Memory_Rule.Is_Memory (Source)
-        and then Target = Stabbypossum_Spool_Helpers.V2_Delivered
+        and then Target in Stabbypossum_Spool_Helpers.V2_Delivered
+                         | Stabbypossum_Spool_Helpers.V2_Sent
       then
          --  memory -> delivered, which keeps no file.  Waited for: the
          --  logical identity of the message is let go after this returns,
@@ -1674,6 +1853,12 @@ package body Stabbypossum_Spool_IO.V2 is
          Job.State_Value := Target;
          Job.Valid := False;
          Status := Transition_Succeeded;
+         if Target = Stabbypossum_Spool_Helpers.V2_Sent then
+            --  Sent keeps no file: the receipt is noted here, after the
+            --  end is on the disk, as the rename into sent/ noted it.
+            Stabbypossum_Delivery_Receipts.Follow
+              (Base, Target, Queue_ID, Payload);
+         end if;
 
       elsif Memory_Rule.Is_Memory (Source) then
          --  memory -> folder, through a staging file no worker reads.
@@ -1770,12 +1955,16 @@ package body Stabbypossum_Spool_IO.V2 is
             --  this worker holds it no longer.
             Job.Valid := False;
             Status := Transition_Succeeded;
-            Announce (Partition, Target);
-            --  The move is done and the message is the folder's: what a
-            --  receipt says of it now is the moving job's own I/O, after
-            --  the transition, holding nothing of the spool's.
-            Stabbypossum_Delivery_Receipts.Follow
-              (Base, Target, Queue_ID, Payload);
+            if Reason /= Stabbypossum_Spool_Helpers.V2_Lane_Full then
+               Announce (Partition, Target);
+               --  The move is done and the message is the folder's: what
+               --  a receipt says of it now is the moving job's own I/O,
+               --  after the transition, holding nothing of the spool's.
+               --  A lane full is no retry: its receipt stays Sending, and
+               --  its room is woken by the lane, not by each overflow.
+               Stabbypossum_Delivery_Receipts.Follow
+                 (Base, Target, Queue_ID, Payload);
+            end if;
          end;
 
       else
@@ -1788,8 +1977,17 @@ package body Stabbypossum_Spool_IO.V2 is
             Gauges.Doing (Gauge_Of (Source), Gauges.Op_Moving);
             --  A full target holds this folder's worker on this file: the
             --  folder fills behind it, which is what a full state means,
-            --  and nothing is dropped or tried in a loop.
-            Reserve_Holding (Target, Job, Bytes);
+            --  and nothing is dropped or tried in a loop.  A full lane
+            --  holds nobody: the caller hears it and moves on.
+            declare
+               Granted : Boolean;
+            begin
+               Reserve_For (Target, Job, Bytes, Granted);
+               if not Granted then
+                  Status := Transition_Target_Full;
+                  return;
+               end if;
+            end;
             Gauges.Doing (Gauge_Of (Source), Gauges.Op_Journal_Handoff);
             Journal.Submit
               (Line ("enter", Queue_ID, To_String (Partition.Name), Source,
@@ -1828,6 +2026,250 @@ package body Stabbypossum_Spool_IO.V2 is
          end;
       end if;
    end Memory_Move;
+
+   --  Publications turned away or handed over, by kind: counted by the
+   --  producers here, said at most once every ten seconds per kind, by
+   --  the producer that finds them gone by, with the count since.  No I/O
+   --  inside.  The totals are atomic cells for the stats page.
+   type Event_Counts is array (Publication_Event) of Natural;
+   type Event_Times is array (Publication_Event) of Ada.Calendar.Time;
+
+   protected Publication_Book is
+      procedure Count
+        (Event : Publication_Event;
+         Now   : Ada.Calendar.Time;
+         Say   : out Boolean;
+         Since : out Natural);
+   private
+      Counts : Event_Counts := [others => 0];
+      Said   : Event_Times := [others => Ada.Calendar.Time_Of (1970, 1, 1)];
+   end Publication_Book;
+
+   protected body Publication_Book is
+      procedure Count
+        (Event : Publication_Event;
+         Now   : Ada.Calendar.Time;
+         Say   : out Boolean;
+         Since : out Natural)
+      is
+         use type Ada.Calendar.Time;
+      begin
+         Counts (Event) := Counts (Event) + 1;
+         Publication_Totals (Event) := Publication_Totals (Event) + 1;
+         Say := Now - Said (Event) >= 10.0;
+         Since := Counts (Event);
+         if Say then
+            Said (Event) := Now;
+            Counts (Event) := 0;
+         end if;
+      end Count;
+   end Publication_Book;
+
+   function Publications (Event : Publication_Event) return Natural is
+     (Publication_Totals (Event));
+
+   procedure Note_Publication
+     (Event    : Publication_Event;
+      Queue_ID : String;
+      Detail   : String)
+   is
+      Say : Boolean;
+      Since : Natural;
+   begin
+      Publication_Book.Count (Event, Ada.Calendar.Clock, Say, Since);
+      if not Say then
+         return;
+      end if;
+      declare
+         Fields : constant String :=
+           Stabbypossum_Log.Field ("queue-id", Queue_ID)
+           & Stabbypossum_Log.Field ("detail", Detail)
+           & Stabbypossum_Log.Field ("since-last-line", Since)
+           & Stabbypossum_Log.Field ("retry", "true");
+      begin
+         case Event is
+            when Tmp_Full =>
+               Stabbypossum_Log.Warn_XULF
+                 (Context => "spool.publish", Event => "tmp-full",
+                  Reason => "no-place",
+                  File => "src/storage/stabbypossum_spool_io-v2.adb",
+                  Line => 21,
+                  Site => "xulf-3e7a1c94-2d58-4b06-8f1e-6a9c0d4b7e25",
+                  Extra => Fields,
+                  Required_Fields => "queue-id,detail,since-last-line,retry");
+            when Journal_Unavailable =>
+               Stabbypossum_Log.Error_XULF
+                 (Context => "spool.publish", Event => "journal-unavailable",
+                  Reason => Detail,
+                  File => "src/storage/stabbypossum_spool_io-v2.adb",
+                  Line => 22,
+                  Site => "xulf-9b2d6f40-7a15-4c83-b1e9-4f0a8c2d6b37",
+                  Extra => Fields,
+                  Required_Fields => "queue-id,detail,since-last-line,retry");
+            when Handed_Over =>
+               Stabbypossum_Log.Error_XULF
+                 (Context => "spool.publish", Event => "budget-run-out",
+                  Reason => "handed-to-tmp-worker",
+                  File => "src/storage/stabbypossum_spool_io-v2.adb",
+                  Line => 23,
+                  Site => "xulf-5c8e2a17-4f69-4d30-a7b5-2e1d9c6f0a48",
+                  Extra => Fields,
+                  Required_Fields => "queue-id,detail,since-last-line,retry");
+         end case;
+      end;
+   end Note_Publication;
+
+   procedure Memory_Publish
+     (Partition : in out Partition_Handle;
+      Queue_ID  : String;
+      Due_Us    : V2_Timestamp;
+      Value     : String;
+      Job       : out Physical_Job;
+      Outcome   : out Publish_Status)
+   is
+      use type Ada.Calendar.Time;
+      HTTP : constant Boolean := HTTP_Task.Value;
+      Bytes : constant Long_Long_Integer := Long_Long_Integer (Value'Length);
+      Tmp : constant Memory_Queues.Memory_State := Memory_Queues.Tmp;
+      Budget : constant Duration :=
+        (if HTTP then HTTP_Budget else Internal_Budget);
+      Began : constant Ada.Calendar.Time := Ada.Calendar.Clock;
+      Granted : Boolean := False;
+      Waiting : Boolean := False;
+      Accepted : Boolean := False;
+      Ticket : Long_Long_Integer := 0;
+      Result : Journal.Outcome := Journal.Pending_Line;
+      Probe : constant Physical_Job :=
+        (Queue_ID => To_Unbounded_String (Queue_ID),
+         State_Value => Stabbypossum_Spool_Helpers.V2_Tmp, others => <>);
+
+      procedure Give_Back_Waiter is
+      begin
+         if Waiting then
+            Journal_Waiters.Give_Back;
+            Waiting := False;
+         end if;
+      end Give_Back_Waiter;
+
+      function Element (Pending : Boolean) return Memory_Queues.Message is
+        (Queue_ID       => To_Unbounded_String (Queue_ID),
+         Partition      => Partition.Name,
+         Due_Us         => Long_Long_Integer (Due_Us),
+         Payload        => To_Unbounded_String (Value),
+         Record_Seq     => Ticket,
+         Bytes          => Bytes,
+         Settle_Pending => Pending);
+   begin
+      Job := Empty_Job;
+      Outcome := Publication_Busy;
+
+      --  A place in tmp: asked without waiting from HTTP, waited for at
+      --  most the internal budget otherwise.
+      if HTTP then
+         Memory_Queues.Reserve (Tmp, Bytes, 0.0, Granted);
+      else
+         for Slice in 1 .. Natural (Internal_Budget) loop
+            Memory_Queues.Reserve (Tmp, Bytes, 1.0, Granted);
+            exit when Granted;
+         end loop;
+      end if;
+      if not Granted then
+         Note_Publication (Tmp_Full, Queue_ID,
+                           (if HTTP then "http" else "internal"));
+         Outcome := Admission_Global_Full;
+         return;
+      end if;
+
+      --  HTTP waits on the journal only when it is moving, and only so
+      --  many at once.
+      if HTTP then
+         if Journal.Busy_For > HTTP_Stuck_After then
+            Memory_Queues.Release (Tmp, Bytes);
+            Note_Publication (Journal_Unavailable, Queue_ID, "batch-stuck");
+            return;
+         end if;
+         Journal_Waiters.Try_Take (Waiting);
+         if not Waiting then
+            Memory_Queues.Release (Tmp, Bytes);
+            Note_Publication (Journal_Unavailable, Queue_ID,
+                              "http-waiters-at-cap");
+            return;
+         end if;
+      end if;
+
+      loop
+         Journal.Submit
+           (Line ("publish", Queue_ID, To_String (Partition.Name),
+                  Stabbypossum_Spool_Helpers.V2_Tmp,
+                  Stabbypossum_Spool_Helpers.V2_Tmp, "PUBLISH", Due_Us, Value),
+            0, True, (if HTTP then HTTP_Hand_Off_Wait else Hand_Off_Wait),
+            Ticket, Accepted);
+         exit when Accepted or else HTTP
+           or else Ada.Calendar.Clock - Began >= Internal_Budget;
+      end loop;
+      if not Accepted then
+         Give_Back_Waiter;
+         Memory_Queues.Release (Tmp, Bytes);
+         Note_Publication (Journal_Unavailable, Queue_ID, "hand-off-full");
+         return;
+      end if;
+
+      loop
+         Journal.Await (Ticket, Settle_Slice, Result);
+         exit when Result /= Journal.Pending_Line
+           or else Ada.Calendar.Clock - Began >= Budget;
+      end loop;
+      Give_Back_Waiter;
+
+      case Result is
+         when Journal.Durable_Line =>
+            Memory_Queues.Put (Tmp, Element (False));
+            Job :=
+              (Queue_ID     => To_Unbounded_String (Queue_ID),
+               State_Value  => Stabbypossum_Spool_Helpers.V2_Tmp,
+               Due_Value    => Due_Us,
+               Payload_Data => To_Unbounded_String (Value),
+               Valid        => True,
+               others       => <>);
+            Outcome := Control_Published;
+            Log_Memory_Publish (Probe);
+            Stabbypossum_Delivery_Receipts.Follow
+              (To_String (Partition.Base), Stabbypossum_Spool_Helpers.V2_Tmp,
+               Queue_ID, Value);
+         when Journal.Refused_Line =>
+            --  Never written, so never promised.
+            Memory_Queues.Release (Tmp, Bytes);
+            Note_Publication (Journal_Unavailable, Queue_ID, "line-refused");
+         when Journal.Pending_Line =>
+            --  The line may yet be written: the message is the tmp
+            --  worker's from now, which waits for it and settles it.
+            Memory_Queues.Put (Tmp, Element (True));
+            Note_Publication (Handed_Over, Queue_ID,
+                              (if HTTP then "http" else "internal"));
+            Outcome := Publication_Pending;
+      end case;
+   exception
+      when others =>
+         Give_Back_Waiter;
+         raise;
+   end Memory_Publish;
+
+   function Settle_Pending (Job : Physical_Job) return Boolean is
+     (Job.Valid and then Job.Settle_Pending);
+
+   function Settle (Job : in out Physical_Job) return Boolean is
+   begin
+      if Await_Durable (Job.Record_Seq, Job) then
+         Job.Settle_Pending := False;
+         return True;
+      end if;
+      --  Refused: it was never on the disk, and its producer was told to
+      --  try again.  Its place goes; the job is nobody's.
+      Memory_Queues.Release (Memory_Of (Job.State_Value), Job.Bytes);
+      Log_Memory (True, "publication-refused", "line-not-written", Job);
+      Job.Valid := False;
+      return False;
+   end Settle;
 
    procedure Take
      (Stage     : V2_Stage;
@@ -1869,7 +2311,8 @@ package body Stabbypossum_Spool_IO.V2 is
          Valid        => True,
          In_Memory    => True,
          Record_Seq   => Item.Record_Seq,
-         Bytes        => Item.Bytes);
+         Bytes        => Item.Bytes,
+         Settle_Pending => Item.Settle_Pending);
       if Opened /= Partition_Opened then
          --  Start_Memory admits only valid partition names, so this is a
          --  message no step could name.  It stays held by its worker,
@@ -1983,6 +2426,8 @@ package body Stabbypossum_Spool_IO.V2 is
                Line_Kind := Memory_Rule.End_Line;
             elsif Kind = "done" then
                Line_Kind := Memory_Rule.Done_Line;
+            elsif Kind = "publish" then
+               Line_Kind := Memory_Rule.Publish_Line;
             else
                Refuse (Text, "unknown-kind");
                return;
@@ -2002,6 +2447,7 @@ package body Stabbypossum_Spool_IO.V2 is
                   if Line_Kind not in Memory_Rule.Checkpoint_Line
                                     | Memory_Rule.Rewrite_Line
                                     | Memory_Rule.Done_Line
+                                    | Memory_Rule.Publish_Line
                   then
                      Refuse (Text, "unknown-reason");
                      return;
@@ -2022,7 +2468,8 @@ package body Stabbypossum_Spool_IO.V2 is
             Current.Seq := Seq;
             case Line_Kind is
                when Memory_Rule.Enter_Line | Memory_Rule.Move_Line
-                  | Memory_Rule.Checkpoint_Line | Memory_Rule.Rewrite_Line =>
+                  | Memory_Rule.Checkpoint_Line | Memory_Rule.Rewrite_Line
+                  | Memory_Rule.Publish_Line =>
                   Current.Payload := To_Unbounded_String
                     (Stabbypossum_JSON.String_Field (Value, "c"));
                   Current.Due_Us := V2_Timestamp
@@ -2079,8 +2526,9 @@ package body Stabbypossum_Spool_IO.V2 is
             Queue_ID : constant String := Replayed_Maps.Key (Cursor);
             Mutation : Stabbypossum_FS.Mutation_Status;
          begin
-            case Item.Slot.Where is
-               when Memory_Rule.In_Memory =>
+            --  The proof's two predicates: queued in a memory state, or a
+            --  file in a state's folder (its staging file renamed in).
+            if Memory_Rule.In_Queue (Item.Slot, Item.Slot.State) then
                   if Length (Item.Source) > 0 then
                      --  Entered memory from this file: the file goes.
                      Stabbypossum_FS.Durable_Unlink_Spool_File_Under
@@ -2107,7 +2555,7 @@ package body Stabbypossum_Spool_IO.V2 is
                   Live.Append
                     (Live_Entry'(Seq => Item.Seq,
                       Queue_ID => To_Unbounded_String (Queue_ID)));
-               when Memory_Rule.Leaving =>
+            elsif Memory_Rule.In_Folder (Item.Slot, Item.Slot.State) then
                   declare
                      Staging : constant String :=
                        Absolute (Base, To_String (Item.Staging));
@@ -2152,9 +2600,7 @@ package body Stabbypossum_Spool_IO.V2 is
                         end if;
                      end if;
                   end;
-               when Memory_Rule.Absent | Memory_Rule.Unseen =>
-                  null;
-            end case;
+            end if;
          end;
       end loop;
 
@@ -2234,8 +2680,51 @@ package body Stabbypossum_Spool_IO.V2 is
          return;
       end if;
 
+      --  No queue can be asked for more than its ring holds: the replay
+      --  counts first, and a state over its ring -- which no release can
+      --  have written -- fails the start before anything is queued,
+      --  rather than an Enqueue that would wait for ever.
+      declare
+         type Live_Counts is array (Memory_Queues.Memory_State) of Natural;
+         Counts : Live_Counts := [others => 0];
+      begin
+         for Item of Live loop
+            declare
+               R : constant Replayed :=
+                 Book.Element (To_String (Item.Queue_ID));
+               Q : constant Memory_Queues.Memory_State :=
+                 Memory_Of (R.Slot.State);
+            begin
+               Counts (Q) := Counts (Q) + 1;
+            end;
+         end loop;
+         for Q in Memory_Queues.Memory_State loop
+            if Counts (Q) > Memory_Queues.Ring_Capacity (Q) then
+               Stabbypossum_Log.Error_XULF
+                 (Context => "spool.memory", Event => "start-failed",
+                  Reason => "more-live-messages-than-the-ring",
+                  File => "src/storage/stabbypossum_spool_io-v2.adb",
+                  Line => 25,
+                  Site => "xulf-7f3b9e15-0c62-4a48-b8d1-5e2a6c9f4b70",
+                  Extra => Stabbypossum_Log.Field
+                      ("state", Memory_Queues.Memory_State'Image (Q))
+                    & Stabbypossum_Log.Field ("live", Counts (Q))
+                    & Stabbypossum_Log.Field
+                      ("ring", Memory_Queues.Ring_Capacity (Q))
+                    & Stabbypossum_Log.Field ("retry", "true"),
+                  Required_Fields => "state,live,ring,retry");
+               return;
+            elsif Counts (Q) > Memory_Queues.Max_Messages (Q) then
+               Over_Capacity := Over_Capacity + Counts (Q)
+                 - Memory_Queues.Max_Messages (Q);
+            end if;
+         end loop;
+      end;
+
       --  Into their queues, each on its place, numbered as the
-      --  checkpoint numbered them.
+      --  checkpoint numbered them.  A state the journal holds more of
+      --  than its places takes places past its limit, and refuses new
+      --  ones until it is back under: every message is queued.
       declare
          Ticket : Long_Long_Integer := Max_Seq + 1;
       begin
@@ -2249,21 +2738,19 @@ package body Stabbypossum_Spool_IO.V2 is
             begin
                Memory_Queues.Reserve
                  (Memory_Of (R.Slot.State), Bytes, 0.0, Granted);
-               if Granted then
-                  Memory_Queues.Put
-                    (Memory_Of (R.Slot.State),
-                     (Queue_ID   => Item.Queue_ID,
-                      Partition  => R.Partition,
-                      Due_Us     => Long_Long_Integer (R.Due_Us),
-                      Payload    => R.Payload,
-                      Record_Seq => Ticket,
-                      Bytes      => Bytes));
-               else
-                  --  Cannot happen while the places are those that let
-                  --  the messages in; said, and kept in the journal for
-                  --  the next start.
-                  Over_Capacity := Over_Capacity + 1;
+               if not Granted then
+                  Memory_Queues.Reserve_Over_Limit
+                    (Memory_Of (R.Slot.State), Bytes);
                end if;
+               Memory_Queues.Put
+                 (Memory_Of (R.Slot.State),
+                  (Queue_ID   => Item.Queue_ID,
+                   Partition  => R.Partition,
+                   Due_Us     => Long_Long_Integer (R.Due_Us),
+                   Payload    => R.Payload,
+                   Record_Seq => Ticket,
+                   Bytes      => Bytes,
+                   Settle_Pending => False));
                Ticket := Ticket + 1;
             end;
          end loop;
@@ -2289,14 +2776,14 @@ package body Stabbypossum_Spool_IO.V2 is
            & Stabbypossum_Log.Field ("retry", "false"),
          Required_Fields => "lines,live,refused,torn,segment,retry");
       if Over_Capacity > 0 then
-         Stabbypossum_Log.Error_XULF
-           (Context => "spool.memory", Event => "replay-over-capacity",
+         Stabbypossum_Log.Warn_XULF
+           (Context => "spool.memory", Event => "replay-over-limit",
             Reason => "more-live-messages-than-places",
             File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 9,
             Site => "xulf-9d5c1b38-7e2a-4f06-b8c3-0a6f4e2d1c79",
-            Extra => Stabbypossum_Log.Field ("left-for-next-start", Over_Capacity)
-              & Stabbypossum_Log.Field ("retry", "next-start"),
-            Required_Fields => "left-for-next-start,retry");
+            Extra => Stabbypossum_Log.Field ("over-limit", Over_Capacity)
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "over-limit,retry");
       end if;
    exception
       when Error : others =>
@@ -2471,7 +2958,8 @@ package body Stabbypossum_Spool_IO.V2 is
                       Due_Us     => 0,
                       Payload    => Value,
                       Record_Seq => Ticket,
-                      Bytes      => Long_Long_Integer (Length (Value)))));
+                      Bytes      => Long_Long_Integer (Length (Value)),
+                      Settle_Pending => False)));
                Cursor.Next := Cursor.Next + 1;
             end if;
          end;
@@ -2533,7 +3021,8 @@ package body Stabbypossum_Spool_IO.V2 is
              Due_Us     => Long_Long_Integer (Job.Due_Value),
              Payload    => Job.Payload_Data,
              Record_Seq => Job.Record_Seq,
-             Bytes      => Job.Bytes));
+             Bytes      => Job.Bytes,
+             Settle_Pending => Job.Settle_Pending));
       end if;
       Job.Valid := False;
    exception
@@ -2546,13 +3035,18 @@ package body Stabbypossum_Spool_IO.V2 is
    --  and takes the first control that is due.  Nothing about the spool
    --  is kept in memory to drift away from the disk -- the operating
    --  system already caches the directory.
-   procedure Claim
+   --  One listing of a folder: the first control a worker may take is
+   --  claimed (Visit null), or every one is handed to Visit in turn.
+   procedure Claim_Or_Walk
      (Partition   : in out Partition_Handle;
       Stage       : V2_Stage;
       Now_Us      : V2_Timestamp;
+      Visit       : access procedure
+        (Job : in out Physical_Job; Stop : out Boolean);
       Status      : out Claim_Status;
       Job         : out Physical_Job;
-      Next_Due_Us : out V2_Timestamp)
+      Next_Due_Us : out V2_Timestamp;
+      Listed_All  : out Boolean)
    is
       package Path_Maps is new Ada.Containers.Indefinite_Ordered_Maps
         (Key_Type => String, Element_Type => String);
@@ -2716,9 +3210,11 @@ package body Stabbypossum_Spool_IO.V2 is
       end Stop;
 
       Listed : Boolean;
+      Visit_Stop : Boolean := False;
    begin
       Job := Empty_Job;
       Next_Due_Us := 0;
+      Listed_All := False;
       if not Partition.Valid then
          Status := Claim_IO_Failure;
          return;
@@ -2738,6 +3234,7 @@ package body Stabbypossum_Spool_IO.V2 is
       Listed := Stabbypossum_FS.Scan_Immediate_Entries_Under
         (Root, (if Minute or else Month then Add_Bucket'Access
                 else Add_Shard'Access));
+      Listed_All := Listed and then Complete;
       if not Listed or else not Complete then
          Stabbypossum_Log.Error_XULF
            (Context => "spool-v2.io", Event => "folder-list-failed",
@@ -2832,8 +3329,13 @@ package body Stabbypossum_Spool_IO.V2 is
                   Payload_Data => Read_Value,
                   Valid        => True,
                   others       => <>);
-               Status := Control_Claimed;
-               return;
+               if Visit = null then
+                  Status := Control_Claimed;
+                  return;
+               end if;
+               Visit (Job, Visit_Stop);
+               Job := Empty_Job;
+               exit when Visit_Stop;
             end if;
          end;
       end loop;
@@ -2851,7 +3353,57 @@ package body Stabbypossum_Spool_IO.V2 is
             Required_Fields => "partition,stage,retry");
          Job := Empty_Job;
          Status := Claim_IO_Failure;
+   end Claim_Or_Walk;
+
+   procedure Claim
+     (Partition   : in out Partition_Handle;
+      Stage       : V2_Stage;
+      Now_Us      : V2_Timestamp;
+      Status      : out Claim_Status;
+      Job         : out Physical_Job;
+      Next_Due_Us : out V2_Timestamp)
+   is
+      Listed : Boolean;
+   begin
+      Claim_Or_Walk
+        (Partition, Stage, Now_Us, null, Status, Job, Next_Due_Us, Listed);
    end Claim;
+
+   procedure Walk_Due
+     (Partition   : in out Partition_Handle;
+      Stage       : V2_Stage;
+      Now_Us      : V2_Timestamp;
+      Visit       : not null access procedure
+        (Job : in out Physical_Job; Stop : out Boolean);
+      Next_Due_Us : out V2_Timestamp;
+      Listed      : out Boolean)
+   is
+      Status : Claim_Status;
+      Job : Physical_Job;
+   begin
+      Claim_Or_Walk
+        (Partition, Stage, Now_Us, Visit, Status, Job,
+         Next_Due_Us, Listed);
+      Listed := Listed and then Status /= Claim_IO_Failure;
+   end Walk_Due;
+
+   procedure Note_Lane_Turn
+     (Lane     : Stabbypossum_Spool_Helpers.V2_Lane;
+      Was_Full : in out Boolean)
+   is
+      Door : constant Memory_Queues.Memory_State :=
+        Memory_Of (Stabbypossum_Spool_Helpers.V2_Egress_Of (Lane));
+      Places : constant Natural := Memory_Queues.Places (Door);
+      Limit : constant Positive := Memory_Queues.Limit (Door);
+   begin
+      if Places + 1 >= Limit then
+         Was_Full := True;
+      elsif Was_Full and then Places <= Limit / 2 then
+         Was_Full := False;
+         Stabbypossum_Spool_Wakeup.Signal
+           (Stabbypossum_Spool_Helpers.V2_Deferred_Of (Lane));
+      end if;
+   end Note_Lane_Turn;
 
    procedure Claim
      (Partition : in out Partition_Handle;
@@ -2953,6 +3505,100 @@ package body Stabbypossum_Spool_IO.V2 is
          Status := Transition_IO_Failure;
    end Replace_Claimed;
 
+   --  How many controls went to each lane's room because the lane was
+   --  full, and when that was last said: producers of several states
+   --  count here, the one that finds a minute gone by says it.  No I/O
+   --  inside; the line is written after.
+   type Lane_Counts is array (Stabbypossum_Spool_Helpers.V2_Lane) of Natural;
+   type Lane_Times is
+     array (Stabbypossum_Spool_Helpers.V2_Lane) of Ada.Calendar.Time;
+
+   protected Lane_Full_Book is
+      procedure Count
+        (Lane  : Stabbypossum_Spool_Helpers.V2_Lane;
+         Now   : Ada.Calendar.Time;
+         Say   : out Boolean;
+         Since : out Natural);
+   private
+      Counts : Lane_Counts := [others => 0];
+      Said   : Lane_Times := [others => Ada.Calendar.Time_Of (1970, 1, 1)];
+   end Lane_Full_Book;
+
+   protected body Lane_Full_Book is
+      procedure Count
+        (Lane  : Stabbypossum_Spool_Helpers.V2_Lane;
+         Now   : Ada.Calendar.Time;
+         Say   : out Boolean;
+         Since : out Natural)
+      is
+         use type Ada.Calendar.Time;
+      begin
+         Counts (Lane) := Counts (Lane) + 1;
+         Say := Now - Said (Lane) >= 60.0;
+         Since := Counts (Lane);
+         if Say then
+            Said (Lane) := Now;
+            Counts (Lane) := 0;
+         end if;
+      end Count;
+   end Lane_Full_Book;
+
+   --  A lane refused the place: the control goes to that lane's room, due
+   --  when it was, by V2_Lane_Full, and its producer goes on.  From a
+   --  memory state, the memory -> folder crossing; from scheduling, one
+   --  rename.  Neither wakes the room: the lane does, when it has room.
+   procedure Overflow
+     (Partition : in out Partition_Handle;
+      Job       : in out Physical_Job;
+      Door      : V2_State;
+      Payload   : String;
+      Status    : out Transition_Status)
+   is
+      Lane : constant Stabbypossum_Spool_Helpers.V2_Lane :=
+        Stabbypossum_Spool_Helpers.V2_Lane_Of (Door);
+      Room : constant V2_State := Stabbypossum_Spool_Helpers.V2_Deferred_Of (Lane);
+      Due : constant V2_Timestamp := Job.Due_Value;
+      Queue_ID : constant String := To_String (Job.Queue_ID);
+      Say : Boolean;
+      Since : Natural;
+   begin
+      if not Stabbypossum_Spool_Helpers.V2_Transition_Allowed
+        (Job.State_Value, Room, Stabbypossum_Spool_Helpers.V2_Lane_Full)
+      then
+         Status := Transition_Target_Full;
+         return;
+      end if;
+      if Uses_Memory (Job.State_Value) then
+         Memory_Move
+           (Partition, Job, Room, Stabbypossum_Spool_Helpers.V2_Lane_Full,
+            Due, Payload, Status);
+      elsif Move (Partition, Job, Room,
+                  Stabbypossum_Spool_Helpers.V2_Lane_Full, Due)
+      then
+         Status := Transition_Succeeded;
+      elsif not Job.Valid then
+         Status := Transition_Ambiguous;
+      else
+         Status := Transition_IO_Failure;
+      end if;
+      if Status = Transition_Succeeded then
+         Lane_Full_Book.Count (Lane, Ada.Calendar.Clock, Say, Since);
+         if Say then
+            Stabbypossum_Log.Info_XULF
+              (Context => "spool.memory", Event => "lane-full",
+               Reason => "sent-to-room",
+               File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 20,
+               Site => "xulf-8a1c4e27-5b93-4f60-9d2e-1c7b3a5f0e84",
+               Extra => Stabbypossum_Log.Field ("lane", State_Name (Door))
+                 & Stabbypossum_Log.Field ("room", State_Name (Room))
+                 & Stabbypossum_Log.Field ("since-last-line", Since)
+                 & Stabbypossum_Log.Field ("queue-id", Queue_ID)
+                 & Stabbypossum_Log.Field ("retry", "false"),
+               Required_Fields => "lane,room,since-last-line,queue-id,retry");
+         end if;
+      end if;
+   end Overflow;
+
    procedure Move_Claimed
      (Partition : in out Partition_Handle;
       Job       : in out Physical_Job;
@@ -2973,6 +3619,12 @@ package body Stabbypossum_Spool_IO.V2 is
          Memory_Move
            (Partition, Job, Target, Reason, Due_Us,
             To_String (Job.Payload_Data), Status);
+         if Status = Transition_Target_Full
+           and then Reason = Stabbypossum_Spool_Helpers.V2_Dispatch_Remote
+         then
+            Overflow
+              (Partition, Job, Target, To_String (Job.Payload_Data), Status);
+         end if;
       elsif Move (Partition, Job, Target, Reason, Due_Us) then
          Status := Transition_Succeeded;
       elsif not Job.Valid then
@@ -3021,6 +3673,11 @@ package body Stabbypossum_Spool_IO.V2 is
       end if;
       if Uses_Memory (Source) or else Uses_Memory (Target) then
          Memory_Move (Partition, Job, Target, Reason, Due_Us, Payload, Status);
+         if Status = Transition_Target_Full
+           and then Reason = Stabbypossum_Spool_Helpers.V2_Dispatch_Remote
+         then
+            Overflow (Partition, Job, Target, Payload, Status);
+         end if;
          return;
       end if;
       --  The control is in one folder at every instant: its new content
@@ -4072,7 +4729,9 @@ package body Stabbypossum_Spool_IO.V2 is
          Sweep_Merged_State
            (Handle, "waiting",
             Stabbypossum_Spool_Helpers.V2_Scheduling);
-         --  The door before it had lanes.
+         --  The door before it had lanes.  This runs before the spool
+         --  starts, so what lands in a lane's folder is drained by the
+         --  lane's worker as legacy.
          Sweep_Into_Lanes (Handle, "egress", Waiting => False);
          Sweep_Into_Lanes (Handle, "deferred", Waiting => True);
          --  Last, once every old folder has been drained into its new one.
@@ -4142,7 +4801,25 @@ package body Stabbypossum_Spool_IO.V2 is
                Required_Fields => "partition,retry");
             return;
          end if;
-         Sweep_Into_Lanes (Handle, "egress", Waiting => False);
+         --  Once the lanes are in memory a lane's folder is listed once,
+         --  at its worker's start: what the old door still holds then
+         --  waits for the next start, where the sweep above runs before
+         --  the lanes list their folders.
+         if Memory_Active then
+            if Ada.Directories.Exists (Join (Path, "egress")) then
+               Stabbypossum_Log.Warn_XULF
+                 (Context => "spool-v2.recovery", Event => "old-door-left",
+                  Reason => "lanes-in-memory",
+                  File => "src/storage/stabbypossum_spool_io-v2.adb",
+                  Line => 26,
+                  Site => "xulf-1d9e5a72-6b30-4f84-a2c7-8e4f0b6d3a19",
+                  Extra => Stabbypossum_Log.Field ("partition", Name)
+                    & Stabbypossum_Log.Field ("retry", "next-startup"),
+                  Required_Fields => "partition,retry");
+            end if;
+         else
+            Sweep_Into_Lanes (Handle, "egress", Waiting => False);
+         end if;
          Sweep_Into_Lanes (Handle, "deferred", Waiting => True);
       end One;
    begin
@@ -4645,6 +5322,17 @@ package body Stabbypossum_Spool_IO.V2 is
       then
          return False;
       end if;
+      --  Taken as a publication takes it, then named: the name is
+      --  written only over the publication's own pending marker.
+      declare
+         Decision : Stabbypossum_Spool_Helpers.V2_Logical_Decision;
+         use type Stabbypossum_Spool_Helpers.V2_Logical_Decision;
+      begin
+         Reserve_Logical_Publication (First, Logical_ID, Decision);
+         if Decision /= Stabbypossum_Spool_Helpers.V2_Logical_Available then
+            return False;
+         end if;
+      end;
       Register_Logical_Publication
         (First, Logical_ID, Stabbypossum_Spool_Helpers.V2_Logical_Live,
          First_ID);

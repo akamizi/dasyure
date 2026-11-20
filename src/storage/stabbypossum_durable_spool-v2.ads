@@ -26,7 +26,14 @@ package Stabbypossum_Durable_Spool.V2 is
       Admission_Source_Full,
       Admission_Global_Full,
       IO_Failure,
-      Ambiguous_IO);
+      Ambiguous_IO,
+      --  Overload (doc/spool-memory.md): the identity is being published
+      --  and is not durable yet, the journal is stuck or busy, or the
+      --  budget ran out and the message was handed to tmp's worker.
+      --  Nothing to retry here; the sender tries again later.
+      Try_Again,
+      --  The server's spool has not started yet.
+      Spool_Starting);
 
    type Business_Claim_Status is
      (No_Eligible_Job,

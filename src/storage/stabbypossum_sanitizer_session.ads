@@ -75,16 +75,32 @@ package Stabbypossum_Sanitizer_Session is
    --  timestamp.  It was written as "due in the future" once, which is
    --  what the hold used to be encoded as, and that made the rule
    --  unreadable: a lookup hidden inside a clock.
+   --
+   --  Once tmp is in memory the worker takes from its queue, waiting up
+   --  to Wait for a message.
    procedure Route_One
      (State  : in out Session;
       Config : Stabbypossum_Server_Config.Server_Config;
       Now_Us : Stabbypossum_Spool_IO.V2.V2_Timestamp;
-      Status : out Cycle_Status);
+      Status : out Cycle_Status;
+      Wait   : Duration := 60.0);
 
    --  rate: a payload whose hour has come goes to ready when every
    --  window it is counted in has room, waits for the hour one will,
    --  or stops in terminal when its sender is blocked or it waited too
    --  long.  One task calls this, so the counts have one writer.
+   --  One pass of a lane's room while the lanes are in memory: one
+   --  listing of each partition's room, each due control read once;
+   --  work goes back to ready, outputs to the lane's door until the lane
+   --  refuses a place, after which the outputs are passed over (Held
+   --  counts them) and the lane wakes the room when it has room.
+   procedure Promote_Room
+     (State  : in out Session;
+      Folder : Stabbypossum_Spool_IO.V2.V2_Stage;
+      Now_Us : Stabbypossum_Spool_IO.V2.V2_Timestamp;
+      Status : out Cycle_Status;
+      Held   : out Natural);
+
    procedure Rate_One
      (State  : in out Session;
       Config : Stabbypossum_Server_Config.Server_Config;

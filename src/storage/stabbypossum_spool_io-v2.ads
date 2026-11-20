@@ -27,7 +27,17 @@ package Stabbypossum_Spool_IO.V2 is
       Admission_Global_Full,
       Invalid_Publication,
       Publication_IO_Failure,
-      Publication_Ambiguous);
+      Publication_Ambiguous,
+      --  tmp in memory (doc/spool-memory.md, "Into tmp"): the journal is
+      --  stuck, too many HTTP tasks wait on it, or the line was not
+      --  taken or was refused -- try again later, nothing was kept;
+      Publication_Busy,
+      --  the line was handed but not durable within the producer's
+      --  budget: the message is tmp's worker's now, which settles it;
+      --  the producer is told to try again, and its marker is left;
+      Publication_Pending,
+      --  the server has not started its spool yet.
+      Publication_Starting);
 
    type Claim_Status is
      (No_Eligible_Control,
@@ -41,7 +51,10 @@ package Stabbypossum_Spool_IO.V2 is
       Transition_Target_Exists,
       Transition_Invalid,
       Transition_IO_Failure,
-      Transition_Ambiguous);
+      Transition_Ambiguous,
+      --  A lane at its limit refused the place without waiting: nothing
+      --  moved, the job is still the caller's.
+      Transition_Target_Full);
 
    procedure Open_Partition
      (Base       : String;
@@ -208,6 +221,72 @@ package Stabbypossum_Spool_IO.V2 is
    function Is_Memory_State (State : V2_State) return Boolean;
    function Memory_Active return Boolean;
 
+   --  Said once, before HTTP starts, by the server process: from then on
+   --  a publication made before the memory states are active is refused
+   --  ("spool starting") instead of written as a tmp file, which the tmp
+   --  worker's one listing of its legacy folders could miss.  A command
+   --  line tool never says it, and writes tmp files as before.
+   procedure Set_Server_Mode;
+   function In_Server_Mode return Boolean;
+
+   --  Whether the publication waiting on the journal now runs in an HTTP
+   --  task: said once by each HTTP task as it starts.
+   procedure Set_HTTP_Task;
+
+   --  Test-only: the places a test caps memory states at
+   --  (STABBYPOSSUM_FAULT_CAPS), applied once by the spool's start
+   --  before any worker runs.  Production sets nothing.
+   procedure Apply_Test_Caps;
+
+   --  For the stats page and the gauge line: HTTP tasks waiting on the
+   --  journal now, and the most there have been.
+   function Journal_Waiters_Now return Natural;
+   function Journal_Waiters_Max return Natural;
+
+   --  At most this many HTTP tasks wait on the journal at once (a quarter
+   --  of the 16 of the HTTP server); past it a publication is turned away.
+   Max_HTTP_Journal_Waiters : constant := 4;
+
+   --  Publications into tmp turned away for a full tmp, for a journal
+   --  stuck, busy or refusing, and handed to tmp's worker when the
+   --  budget ran out: counts since the start, for the stats page.
+   type Publication_Event is (Tmp_Full, Journal_Unavailable, Handed_Over);
+   function Publications (Event : Publication_Event) return Natural;
+
+   --  A lane's worker, after each turn: when the lane was seen at its
+   --  limit (Places >= Limit - 1 at the end of a turn: a producer was
+   --  refused then, or could have been) and is now down to half, its
+   --  room is woken to take back what it passed over.  Was_Full is the
+   --  lane worker's own variable.
+   procedure Note_Lane_Turn
+     (Lane     : Stabbypossum_Spool_Helpers.V2_Lane;
+      Was_Full : in out Boolean);
+
+   --  One listing of a timed folder of one partition: every control due
+   --  now is read once and handed to Visit, oldest first; Visit moves it
+   --  or leaves it (a folder control needs no giving back).  Stop ends
+   --  the walk.  Next_Due_Us is the earliest hour not yet come, 0 if none.
+   --  The room of a full lane passes over its outputs this way, reading
+   --  each once a pass rather than once per control promoted.
+   procedure Walk_Due
+     (Partition   : in out Partition_Handle;
+      Stage       : V2_Stage;
+      Now_Us      : V2_Timestamp;
+      Visit       : not null access procedure
+        (Job : in out Physical_Job; Stop : out Boolean);
+      Next_Due_Us : out V2_Timestamp;
+      Listed      : out Boolean);
+
+   --  A message taken from tmp that a publisher handed over before its
+   --  line was settled.
+   function Settle_Pending (Job : Physical_Job) return Boolean;
+
+   --  The tmp worker settles such a message: waits for its line (bounded
+   --  waits, each one that runs out said).  Durable: True, the message is
+   --  routed as any other.  Refused: False, its place is given back and
+   --  the job is let go; the caller lets its marker go.
+   function Settle (Job : in out Physical_Job) return Boolean;
+
    --  What the journal writer starts with.
    type Writer_Start is record
       Segment  : Positive := 1;
@@ -274,6 +353,7 @@ private
       In_Memory    : Boolean := False;
       Record_Seq   : Long_Long_Integer := 0;
       Bytes        : Long_Long_Integer := 0;
+      Settle_Pending : Boolean := False;
    end record;
 
    package Legacy_Paths is new Ada.Containers.Indefinite_Vectors

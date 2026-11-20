@@ -511,10 +511,23 @@ package body Stabbypossum_ActivityPub is
             return Result;
          when Stabbypossum_Queue_Publisher.Input_Global_Full
             | Stabbypossum_Queue_Publisher.Input_IO_Failure
-            | Stabbypossum_Queue_Publisher.Input_Ambiguous_IO =>
-            return Problem
-              (Stabbypossum_HTTP_Messages.S503,
-               "durable spool temporarily unavailable");
+            | Stabbypossum_Queue_Publisher.Input_Ambiguous_IO
+            | Stabbypossum_Queue_Publisher.Input_Try_Again =>
+            --  Overload, owner's decision (doc/spool-memory.md): 429 and
+            --  when to come back.
+            Result := Problem
+              (Stabbypossum_HTTP_Messages.S429,
+               "spool busy, try again later", "rate-limit-exceeded");
+            Stabbypossum_HTTP_Response.Update_Header
+              (Result, "Retry-After", "30");
+            return Result;
+         when Stabbypossum_Queue_Publisher.Input_Spool_Starting =>
+            --  The service is not there yet.
+            Result := Problem
+              (Stabbypossum_HTTP_Messages.S503, "spool starting");
+            Stabbypossum_HTTP_Response.Update_Header
+              (Result, "Retry-After", "30");
+            return Result;
       end case;
    end Durable_Input_Response;
 
