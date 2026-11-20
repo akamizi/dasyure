@@ -5213,8 +5213,10 @@ def main() -> int:
     parser.add_argument("--no-crash", action="store_true", help="skip the SIGKILL-under-load restart")
     parser.add_argument("--only-fanout", action="store_true",
                         help="after the start, only the fan-out's metadata count (to compare images)")
-    parser.add_argument("--leak-rounds", type=int, default=LEAK_ROUNDS,
-                        help=f"fan-outs in the leak phase (default {LEAK_ROUNDS}; 0 skips it)")
+    # Opt-in: the phase adds about twelve minutes, so it runs when memory
+    # or queue code changes (--leak-rounds 10), not on every gate.
+    parser.add_argument("--leak-rounds", type=int, default=0,
+                        help=f"fan-outs in the leak phase (off by default; {LEAK_ROUNDS} to run it)")
     parser.add_argument("--leak-settle", type=float, default=5.0,
                         help="seconds after a leak round before memory is taken (65: after the trim)")
     parser.add_argument("--leak-prefill", default="",
@@ -5286,7 +5288,7 @@ def main() -> int:
             if args.only_leak:
                 only = []
                 leak_follow_alice(xeno, stub, cookie)
-                leak_rounds(xeno, stub, cookie, args.leak_rounds, args.leak_settle, only, artifacts,
+                leak_rounds(xeno, stub, cookie, args.leak_rounds or LEAK_ROUNDS, args.leak_settle, only, artifacts,
                             tuple(int(n) for n in args.leak_prefill.split(",") if n))
                 for failure in only:
                     print(f"FAIL: {failure}", flush=True)

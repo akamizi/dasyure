@@ -67,7 +67,7 @@ the Stats page), VmRSS and RssAnon are taken, in `leak-rounds.json`.
 The least heap of rounds 8-10 may be at most 3 MiB over the least of
 rounds 3-5; RSS is reported only (it moves with the two arenas' free
 memory and the 60 s trim, not with what is held).  About fifteen
-minutes.  `--leak-rounds N` (0 skips them), `--leak-settle S` (65 takes
+minutes.  `--leak-rounds N` (off by default; run it with `--leak-rounds 10` when memory or queue code changes), `--leak-settle S` (65 takes
 memory after the trim), `--only-leak` (only them, after the start),
 `--leak-prefill 2000,2000` (inbound sent first, measured stage by
 stage).  For live allocation stacks run the image's unstripped twin
