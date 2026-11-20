@@ -53,6 +53,7 @@ project Application_Tests extends "stabbypossum.gpr" is
        "stabbypossum_timeline_purge_selftest.adb",
        "stabbypossum_spool_turn_selftest.adb",
        "stabbypossum_spool_memory_selftest.adb",
+       "stabbypossum_spool_lanes_memory_selftest.adb",
        "stabbypossum_maildir_selftest.adb",
        "stabbypossum_delete_tree_selftest.adb",
        "stabbypossum_delivery_receipts_selftest.adb",

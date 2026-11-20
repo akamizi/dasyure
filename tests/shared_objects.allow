@@ -11,7 +11,10 @@
 # Tags:
 #   [spool-channel]   a memory state's queue or place count: producers of
 #                     that state and its one worker, no I/O inside
-#   [spool-journal]   the declared exception
+#   [spool-journal]   the declared exception: a memory state's workers, and
+#                     the producers publishing into tmp (HTTP tasks
+#                     included, at most 4 at once), hand a line and wait
+#                     for it, each wait bounded
 #   [spool-atomic]    atomic, one writer, no lock
 #   [spool-once]      written once at start-up before any worker runs
 #   [test-only]       entered only once a test arms it; production reads
@@ -27,14 +30,14 @@
 #                     the moves of the others.  Listed so it stays seen.
 
 # --- the spool ---------------------------------------------------------
+src/storage/stabbypossum_spool_queues.adb:Tmp_Queue  # [spool-channel] tmp: its producers (HTTP handlers, jobs, the queue loop) and its one worker
 src/storage/stabbypossum_spool_queues.adb:Ingress_Queue  # [spool-channel] ingress
-src/storage/stabbypossum_spool_queues.adb:Ingress_Places  # [spool-channel] ingress
 src/storage/stabbypossum_spool_queues.adb:Validation_Queue  # [spool-channel] validation
-src/storage/stabbypossum_spool_queues.adb:Validation_Places  # [spool-channel] validation
 src/storage/stabbypossum_spool_queues.adb:Ready_Queue  # [spool-channel] ready
-src/storage/stabbypossum_spool_queues.adb:Ready_Places  # [spool-channel] ready
 src/storage/stabbypossum_spool_queues.adb:Local_Queue  # [spool-channel] local
-src/storage/stabbypossum_spool_queues.adb:Local_Places  # [spool-channel] local
+src/storage/stabbypossum_spool_queues.adb:Lane_Queues  # [spool-channel] one protected object per lane: the lane's producers (ready, tmp, ingress, scheduling, deferred-k) and its one worker
+src/storage/stabbypossum_spool_queues.adb:State_Places  # [spool-channel] one protected object per state, its place count: that state's producers and its one worker; no I/O inside
+src/storage/stabbypossum_spool_queues.adb:Limit_Cell  # [spool-atomic] one component per state, written only inside that state's Place_Count operations
 src/storage/stabbypossum_spool_journal.adb:Hand_Off  # [spool-journal] lines handed to the one writer task, and how far the disk has them; no I/O inside
 src/storage/stabbypossum_spool_gauges.ads:Backlogs  # [spool-atomic] one cell per worker, written by that worker only
 src/storage/stabbypossum_spool_gauges.ads:Progresses  # [spool-atomic] one cell per worker, written by that worker only
@@ -44,6 +47,7 @@ src/storage/stabbypossum_spool_watchdog.adb:Quiet  # [spool-atomic] seconds sinc
 src/storage/stabbypossum_spool_journal.adb:Fsync_Cell  # [spool-atomic] written by the writer task only
 src/storage/stabbypossum_spool_journal.adb:Segments_Cell  # [spool-atomic] written by the writer task only
 src/storage/stabbypossum_spool_journal.adb:Written_Cell  # [spool-atomic] written by the writer task only
+src/storage/stabbypossum_spool_journal.adb:Busy_Since_Cell  # [spool-atomic] when the batch being written began; written by the writer task only
 src/storage/stabbypossum_spool_journal.adb:Waiting_Cell  # [spool-atomic] written only inside Hand_Off's own operations
 src/storage/stabbypossum_spool_queues.adb:Places_Cell  # [spool-atomic] one component per state, written only inside that state's Place_Count operations
 src/storage/stabbypossum_spool_queues.adb:Bytes_Cell  # [spool-atomic] one component per state, written only inside that state's Place_Count operations
@@ -51,8 +55,15 @@ src/storage/stabbypossum_spool_queues.adb:Queued_Cell  # [spool-atomic] one comp
 src/storage/stabbypossum_spool_watchdog.adb:Alerted  # [spool-atomic] written by the watchdog task only
 src/storage/stabbypossum_spool_io-v2.adb:Active  # [spool-once] atomic; set by Start_Memory before the writer and the workers start
 src/storage/stabbypossum_spool_io-v2.adb:Memory_Base  # [spool-once] set by Start_Memory before any worker starts, read only after
+src/storage/stabbypossum_spool_io-v2.adb:Server_Mode  # [spool-once] atomic; said by the server before HTTP starts, read only after
+src/storage/stabbypossum_spool_io-v2.adb:Journal_Waiters  # [no-io] the HTTP tasks waiting on the journal, at most 4: taken and given back by HTTP tasks only, never waited on
+src/storage/stabbypossum_spool_io-v2.adb:Journal_Waiters_Cell  # [spool-atomic] written only inside Journal_Waiters' own operations
+src/storage/stabbypossum_spool_io-v2.adb:Journal_Waiters_Max_Cell  # [spool-atomic] written only inside Journal_Waiters' own operations
+src/storage/stabbypossum_spool_io-v2.adb:Publication_Book  # [no-io] publications into tmp turned away or handed over, counted by their producers for a rate-limited line; the line is written outside it
+src/storage/stabbypossum_spool_io-v2.adb:Publication_Totals  # [spool-atomic] one component per kind, written only inside Publication_Book's own operations
+src/storage/stabbypossum_spool_io-v2.adb:Lane_Full_Book  # [no-io] controls sent to a lane's room because the lane was full, counted by their producers for a rate-limited line; the line is written outside it
 src/storage/stabbypossum_spool_io-v2.adb:Memory_Generation  # [spool-once] set by Start_Memory before any worker starts, read only after
-src/storage/stabbypossum_spool_wakeup.adb:Gates  # [spool-channel] one gate per folder state: its producers signal, its one worker waits
+src/storage/stabbypossum_spool_wakeup.adb:Gates  # [spool-channel] one gate per folder state: its producers signal, its one worker waits; a lane's worker signals its own room's gate when it has room again
 src/storage/stabbypossum_durable_spool-v2.adb:Queue_ID_Generator  # [no-io] the next queue id, taken by whoever publishes; a counter, no I/O inside
 src/helpers/stabbypossum_fault_hang.adb:Armed  # [test-only] atomic flag
 src/helpers/stabbypossum_fault_hang.adb:Book  # [test-only] the armed hangs

@@ -1,14 +1,15 @@
 --  The memory states and their journal (doc/spool-memory.md).
 --
 --  A: the real writer task and the real moves: deliveries published into
---     tmp go into validation (memory), ready (memory) and out to their
---     lanes' doors (folders) through staging files; nothing of the memory
---     states is left in their folders, no staging file is left, every id
---     published reaches its door; a control an earlier release left in
---     ready's folder is taken into ready's queue by Drain_Legacy and its
---     file removed.
+--     tmp (memory) go into validation, ready and out to their lanes'
+--     doors (memory, doc/spool-memory.md "Egress and tmp in memory");
+--     nothing is written into any of their folders, no staging file is
+--     left, every id published reaches the door its host names; a
+--     control an earlier release left in ready's folder is taken into
+--     ready's queue by Drain_Legacy and its file removed.
 --  B: a stop at each instruction of a crossing, written as the disk would
---     hold it, then the start-up: Enter durable with its source file still
+--     hold it -- the lines of 1.4.31, when tmp and the lanes were folders,
+--     which the replay must still read -- then the start-up: Enter durable with its source file still
 --     there (the file goes, the message is in memory); Enter cut short
 --     (the file stays, nothing in memory); Gone durable with its staging
 --     file (renamed into its folder); a staging file no Gone names (it
@@ -125,6 +126,41 @@ procedure Stabbypossum_Spool_Memory_Selftest is
 
    function Relative (Path : String) return String is
      (Path (Path'First + Base'Length + 1 .. Path'Last));
+
+   --  Where a control of Queue_ID lies in a flat folder of p-g.
+   function Flat_Path (Folder, Queue_ID : String) return String is
+      Meta : constant Q.V2_Queue_ID_Metadata := Q.Parse_V2_Queue_ID (Queue_ID);
+   begin
+      return Ada.Directories.Compose
+        (Ada.Directories.Compose
+           (Ada.Directories.Compose (Partition_Root, Folder),
+            [Q.V2_Shard (Meta.Timestamp_Us, Meta.Sequence)]),
+         Queue_ID & ".json");
+   end Flat_Path;
+
+   --  A control file an earlier release left in a flat folder.
+   function Make_File
+     (Folder, Queue_ID : String; Content : String := "{}") return String
+   is
+      use Ada.Streams.Stream_IO;
+      Path : constant String := Flat_Path (Folder, Queue_ID);
+      File : File_Type;
+   begin
+      Ada.Directories.Create_Path (Ada.Directories.Containing_Directory (Path));
+      Create (File, Out_File, Path);
+      String'Write (Stream (File), Content);
+      Close (File);
+      return Path;
+   end Make_File;
+
+   --  A fresh queue id, as a publication takes one.
+   function Fresh_ID return Unbounded_String is
+      Key : Q.V2_Queue_ID_String;
+      OK : Boolean;
+   begin
+      Durable.Reserve_Order_Key (Key, OK);
+      return To_Unbounded_String (Key);
+   end Fresh_ID;
 
    --  What the queues hold now, emptied: "state:queue-id" each.
    --  How many messages the last Drain took: a message queued twice
@@ -285,13 +321,15 @@ begin
                "memory-" & I'Image (2 .. I'Image'Last), IDs (I));
    end loop;
 
+   Check (MQ.Places (MQ.Tmp) = IDs'Length
+            and then Count (Ada.Directories.Compose (Partition_Root, "tmp")) = 0,
+          "A: the publications are in tmp's queue, no file written");
    Config.Basedir := To_Unbounded_String (Base);
    Stabbypossum_Sanitizer_Session.Open (Session, Base, Generation);
    for I in IDs'Range loop
       Stabbypossum_Sanitizer_Session.Route_One (Session, Config, Now_Us, Cycle);
    end loop;
-   Check (Count (Ada.Directories.Compose (Partition_Root, "tmp")) = 0,
-          "A: tmp emptied into validation");
+   Check (MQ.Places (MQ.Tmp) = 0, "A: tmp emptied into validation");
    Check (Count (Ada.Directories.Compose (Partition_Root, "validation")) = 0,
           "A: nothing written into validation's folder");
    Check (MQ.Places (MQ.Validation) = IDs'Length,
@@ -325,18 +363,34 @@ begin
    Check (MQ.Places (MQ.Ready) = 0, "A: ready gave back every place");
    declare
       All_There : Boolean := True;
+      At_Doors : Name_Sets.Set;
+      Item : MQ.Message;
+      Got : Boolean;
+      No_File : Boolean := True;
    begin
+      for Lane in MQ.Lane_State loop
+         loop
+            MQ.Take (Lane, Item, 0.0, Got);
+            exit when not Got;
+            At_Doors.Include (MQ.Name (Lane) & ":" & To_String (Item.Queue_ID));
+            MQ.Release (Lane, Item.Bytes);
+         end loop;
+         No_File := No_File and then
+           Count (Ada.Directories.Compose (Partition_Root, MQ.Name (Lane))) = 0;
+      end loop;
       for I in IDs'Range loop
          declare
             Host : constant String := To_String (Hosts (1 + I mod 2));
             Lane : constant Q.V2_Lane := Q.V2_Lane_Of_Host (Host);
          begin
-            All_There := All_There and then
-              Find (Q.V2_State_Directory_Name (Q.V2_Egress_Of (Lane)),
-                    To_String (IDs (I)) & ".json") /= "";
+            All_There := All_There and then At_Doors.Contains
+              (Q.V2_State_Directory_Name (Q.V2_Egress_Of (Lane)) & ":"
+               & To_String (IDs (I)));
          end;
       end loop;
-      Check (All_There, "A: every id published is at its lane's door");
+      Check (All_There and then Natural (At_Doors.Length) = IDs'Length,
+             "A: every id published is in the queue of the door its host names");
+      Check (No_File, "A: no file at any lane's door");
    end;
    Check (Count (J.Staging_Directory (Base)) = 0, "A: no staging file left");
 
@@ -347,18 +401,21 @@ begin
       Done : Boolean;
    begin
       Publish ("https://lane-one.example/inbox", "memory-legacy", Legacy_ID);
+      --  Out of tmp's queue, into ready's folder, as an earlier release
+      --  left it.
       declare
-         From : constant String := Find ("tmp", To_String (Legacy_ID) & ".json");
-         To_Dir : constant String :=
-           Ada.Directories.Compose
-             (Ada.Directories.Compose (Partition_Root, "ready"),
-              Ada.Directories.Simple_Name
-                (Ada.Directories.Containing_Directory (From)));
+         Item : MQ.Message;
+         Got : Boolean;
+         Path : Unbounded_String;
       begin
-         Ada.Directories.Create_Path (To_Dir);
-         Ada.Directories.Rename
-           (From, Ada.Directories.Compose (To_Dir,
-                                           Ada.Directories.Simple_Name (From)));
+         MQ.Take (MQ.Tmp, Item, 0.0, Got);
+         MQ.Release (MQ.Tmp, Item.Bytes);
+         Path := To_Unbounded_String
+           (Make_File ("ready", To_String (Item.Queue_ID),
+                       To_String (Item.Payload)));
+         Check (Got and then To_String (Item.Queue_ID) = To_String (Legacy_ID)
+                  and then Ada.Directories.Exists (To_String (Path)),
+                "A: a control left in ready's folder");
       end;
       IO.Drain_Legacy (Cursor, Q.V2_Ready, 64, Moved, Done);
       Check (Moved = 1 and then Done, "A: the legacy control taken into ready");
@@ -394,7 +451,7 @@ begin
       Durable.Fail (Taken, Job, Now_Us, Done);
       Check (Done = Durable.Completion_Succeeded, "D: the first ended in terminal");
       Publish ("https://lane-one.example/inbox", "d-after-end", Third_ID, Logical);
-      Check (Find ("tmp", To_String (Third_ID) & ".json") /= "",
+      Check (MQ.Places (MQ.Tmp) = 1,
              "D: once it ended, the same identity is taken in again");
       --  And it goes through to its end too, leaving tmp as it was.
       Stabbypossum_Sanitizer_Session.Route_One (Session, Config, Now_Us, Cycle);
@@ -506,17 +563,17 @@ begin
         Q.V2_State_Directory_Name
           (Q.V2_Egress_Of (Q.V2_Lane_Of_Host ("lane-one.example")));
    begin
-      Publish ("https://lane-one.example/inbox", "b-enter", Enter_Kept);
-      Publish ("https://lane-one.example/inbox", "b-torn", Enter_Torn);
-      Publish ("https://lane-one.example/inbox", "b-gone", Gone_Staged);
-      Publish ("https://lane-one.example/inbox", "b-stray", Stray_Staging);
-      Publish ("https://lane-one.example/inbox", "b-forbidden", Forbidden);
-      Publish ("https://lane-one.example/inbox", "b-ended", Ended);
-      Publish ("https://lane-one.example/inbox", "b-orphan", Orphan);
+      Enter_Kept := Fresh_ID;
+      Enter_Torn := Fresh_ID;
+      Gone_Staged := Fresh_ID;
+      Stray_Staging := Fresh_ID;
+      Forbidden := Fresh_ID;
+      Ended := Fresh_ID;
+      Orphan := Fresh_ID;
       Enter_Source := To_Unbounded_String
-        (Find ("tmp", To_String (Enter_Kept) & ".json"));
+        (Make_File ("tmp", To_String (Enter_Kept)));
       Torn_Source := To_Unbounded_String
-        (Find ("tmp", To_String (Enter_Torn) & ".json"));
+        (Make_File ("tmp", To_String (Enter_Torn)));
 
       --  Enter durable, the source not removed yet.
       Append_Line (Line ("enter", To_String (Enter_Kept), "tmp", "validation",
@@ -525,7 +582,7 @@ begin
       --  Gone durable, its staging file not renamed yet: the message
       --  came in, moved to ready, and was leaving for its door.
       declare
-         Path : constant String := Find ("tmp", To_String (Gone_Staged) & ".json");
+         Path : constant String := Make_File ("tmp", To_String (Gone_Staged));
          Staging : constant String :=
            Ada.Directories.Compose (J.Staging_Directory (Base),
                                     To_String (Gone_Staged) & ".json");
@@ -544,8 +601,8 @@ begin
          Ada.Directories.Delete_File (Path);
          Append_Line (Line ("move", To_String (Gone_Staged), "validation", "ready",
                             "V2_VALIDATE_PASSED", "payload-3"));
-         Ada.Directories.Copy_File (Find (Lane_Door, To_String (IDs (2)) & ".json"),
-                                    Staging);
+         Ada.Directories.Create_Path (J.Staging_Directory (Base));
+         Ada.Directories.Copy_File (To_String (Enter_Source) & "", Staging);
          Append_Line (Line ("gone", To_String (Gone_Staged), "ready", Lane_Door,
                             "V2_DISPATCH_REMOTE",
                             Target => Relative (To_String (Gone_Target)),
@@ -553,7 +610,7 @@ begin
       end;
       --  A staging file written, its Gone line never: still in ready.
       declare
-         Path : constant String := Find ("tmp", To_String (Stray_Staging) & ".json");
+         Path : constant String := Make_File ("tmp", To_String (Stray_Staging));
       begin
          Stray_Path := To_Unbounded_String
            (Ada.Directories.Compose (J.Staging_Directory (Base),
@@ -564,12 +621,12 @@ begin
          Ada.Directories.Delete_File (Path);
          Append_Line (Line ("move", To_String (Stray_Staging), "validation", "ready",
                             "V2_VALIDATE_PASSED", "payload-4"));
-         Ada.Directories.Copy_File (Find (Lane_Door, To_String (IDs (2)) & ".json"),
-                                    To_String (Stray_Path));
+         Ada.Directories.Copy_File
+           (To_String (Enter_Source), To_String (Stray_Path));
       end;
       --  A line the table forbids: validation -> local for "passed".
       declare
-         Path : constant String := Find ("tmp", To_String (Forbidden) & ".json");
+         Path : constant String := Make_File ("tmp", To_String (Forbidden));
       begin
          Append_Line (Line ("enter", To_String (Forbidden), "tmp", "validation",
                             "V2_PUBLISH_TRUSTED_READY", "payload-5",
@@ -580,7 +637,7 @@ begin
       end;
       --  Ended in delivered.
       declare
-         Path : constant String := Find ("tmp", To_String (Ended) & ".json");
+         Path : constant String := Make_File ("tmp", To_String (Ended));
       begin
          Append_Line (Line ("enter", To_String (Ended), "tmp", "validation",
                             "V2_PUBLISH_TRUSTED_READY", "payload-6",
@@ -594,7 +651,7 @@ begin
       --  Its earlier lines were in a segment since removed: the move line,
       --  a record, is all that is left of it, and it is in ready.
       declare
-         Path : constant String := Find ("tmp", To_String (Orphan) & ".json");
+         Path : constant String := Make_File ("tmp", To_String (Orphan));
       begin
          Ada.Directories.Delete_File (Path);
          Append_Line (Line ("move", To_String (Orphan), "validation", "ready",
@@ -640,7 +697,8 @@ begin
                      and then not Ada.Directories.Exists (To_String (Gone_Staging))
                      and then not Live.Contains
                        ("READY:" & To_String (Gone_Staged)),
-                   "B: Gone durable -> renamed into its door, not in memory" & Tag);
+                   "B: a 1.4.31 Gone into a lane -> renamed into the lane's "
+                   & "legacy folder, not in memory" & Tag);
             Check (not Ada.Directories.Exists (To_String (Stray_Path))
                      and then Live.Contains ("READY:" & To_String (Stray_Staging)),
                    "B: staging without Gone -> removed, still in ready" & Tag);
@@ -667,8 +725,19 @@ begin
                           and then S (S'Last - 19 .. S'Last) = To_String (Refused_ID))
                      and then Find (Terminal_Dir, To_String (Refused_ID) & ".json") /= "",
                    "E: after the stop, in terminal's folder only" & Tag);
-            Check (Natural (Live.Length) = 12 and then Drained_Count = 6,
-                   "B: exactly the six live messages, each once" & Tag);
+            --  The six of B, and the twelve A put at their lanes' doors,
+            --  which are queues now and live in the journal.
+            Check (Natural (Live.Length) = 36 and then Drained_Count = 18,
+                   "B: exactly the eighteen live messages, each once" & Tag);
+            Check ((for all I in IDs'Range =>
+                      Live.Contains
+                        (MQ.Memory_State'Image
+                           (MQ.Memory_State'Val
+                              (MQ.Memory_State'Pos (MQ.Egress_0)
+                               + Natural (Q.V2_Lane_Of_Host
+                                   (To_String (Hosts (1 + I mod 2))))))
+                         & ":" & To_String (IDs (I)))),
+                   "B: each of A's deliveries at its lane's door again" & Tag);
             Check (Count (J.Directory (Base)) = 1,
                    "B: the journal is one segment after the start" & Tag);
          end;
