@@ -253,10 +253,10 @@ by at most one message):
 | state | places | payload bytes | ring |
 |---|---|---|---|
 | tmp | 4,096 | 64 MiB | 4,096 |
-| ingress | 4,096 | 64 MiB | 4,096 |
-| validation | 4,096 | 64 MiB | 4,096 |
-| ready | 8,192 | 128 MiB | 8,192 |
-| local | 8,192 | 64 MiB | 8,192 |
+| ingress | 4,096 | 64 MiB | 10,000 |
+| validation | 4,096 | 64 MiB | 10,000 |
+| ready | 8,192 | 128 MiB | 20,000 |
+| local | 8,192 | 64 MiB | 20,000 |
 | egress-k, each of 8 | 2,048 | 16 MiB | 2,048 |
 | total | 45,056 | 512 MiB | |
 
@@ -264,19 +264,32 @@ The places follow the payloads each state holds: an inbound activity
 is 2 to 20 KB (16 KB a place in tmp, ingress, validation), ready holds
 jobs of every size (16 KB), local and the lanes hold copies, 8 KB a
 place.  The worst case is 512 MiB plus one largest control per state.
-Three instances of the proved ring (4,096, 8,192, 2,048), allocated
-whole at about 72 bytes a message: 3.2 MB, where the one ring of 20,000
-for the four states cost 5.8 MB.
 
-This lowers the limits of the four states already in memory (ingress
-and validation from 10,000 / 256 MiB, ready and local from 20,000 /
-256 MiB).  A journal written under the old limits may hold more live
-messages than the new places: the replay then takes places past the
-limit (said at WARN with the count), every message is queued, and the
-state refuses new places until it is back under its limit.  Today's
-`replay-over-capacity` path, which leaves the extra messages out of
-their queue, goes: a message the journal says is in a state is always
-in its queue.
+The places are what admission counts; the ring is how many messages
+the queue can hold, and is sized to the most any journal can hold, not
+to the places.  This lowers the places of the four states already in
+memory (ingress and validation from 10,000, ready and local from
+20,000, each from 256 MiB), so a journal written by 1.4.31 may hold
+more live messages in them than the new places -- never more than the
+old limits, which were the only way in.  Their rings keep the old
+limits: 10,000 for ingress and validation, 20,000 for ready and local.
+tmp and the lanes are new states: no earlier journal holds them in
+memory, and in this release no message enters them past their places,
+so their rings are their places.  Four instances of the proved ring
+(20,000, 10,000, 4,096, 2,048), allocated whole at about 72 bytes a
+message: about 5.8 MB, what the one ring of 20,000 for four states
+costs now.
+
+At the replay, a state may get more live messages than its places: it
+takes places past its limit (said at WARN with the count), every
+message is queued, and the state refuses new places until it is back
+under its limit.  Queueing cannot wait: the replay counts the live
+messages of each state before it puts any, and a count above the
+state's ring -- which no release can have written -- fails the start,
+said at ERROR, before anything is queued, instead of an `Enqueue` that
+would wait for ever on a full ring.  Today's `replay-over-capacity`
+path, which leaves the extra messages out of their queue, goes: a
+message the journal says is in a state is always in its queue.
 
 ### What does not change
 
@@ -487,21 +500,37 @@ must find the first one, and only an identity can say so.
   gives it one; the publication API refuses an empty identity in server
   mode.
 
-How long a kept identity lives.  Today a marker goes when its message
-ends.  That stays for S2S identities.  For C2S and internal ones the
-end rewrites the marker to `done <queue id> <status id> <until>`
+How long an identity lives.  Today a marker goes when its message
+ends.  That stays for S2S identities and for internal ones, output
+copies included: nobody waits on the other side to send them again, so
+there is nothing to answer once the message has ended, and a fan-out of
+2,000 copies leaves no 2,000 markers behind.  Only a C2S identity is
+kept after its end, because a client may send its request again: the
+end rewrites its marker to `done <queue id> <status id> <until>`
 instead of removing it, with `until` = the end + 1 hour (Mastodon keeps
 an `Idempotency-Key` for an hour); `Logical_Presence` reads a `done`
 marker before its hour as present, after it as absent.  A derived C2S
 identity lives the same hour: the same text posted twice by the same
 account within the hour of the first one's end is one post, which is
-what a client that resends means; owner to confirm.  An internal
-identity's hour covers a parent job run again after a stop, which today
-can publish an ended child a second time.  A marker past its hour is
-removed when its identity is reserved again (the existing rename of a
-stale marker), and by the maintenance task, which removes expired
-`done` markers once an hour, at most 1,000 per partition a pass,
-outside the spool and the start-up.  No start-up step reads them.
+what a client that resends means; owner to confirm.
+
+Removing what expired, without reading the folder.  Before it rewrites
+a C2S marker to `done`, the end writes an empty file named after the
+identity into the hour it expires in, `logical-expiry/<YYYYMMDDTHH>/<id>`
+of its partition; then the marker.  A stop between the two leaves an
+expiry entry whose marker is still live, which the sweep skips (it
+removes only a `done` marker past its hour); the other order cannot
+happen, so every `done` marker has its entry.  The maintenance task
+sweeps: once an hour it lists the expiry hours that are over, oldest
+first, and for each entry removes the marker if it is `done` and past
+its hour (a marker taken again since is not), then the entry, then the
+hour's folder once empty.  It runs in passes of at most one second of
+work, a one-second pause between them, until no hour that is over is
+left; it reads only expired entries, never `logical/` whole, and never
+runs at start-up.  A marker past its hour is also replaced when its
+identity is reserved again (the existing rename of a stale marker).  So
+`logical/` holds the live messages' markers plus at most two hours of
+C2S requests.
 
 **Legacy tmp files** (what an earlier release left in `spool/*/tmp`,
 answered 202 by it) are taken in by the tmp worker with `Drain_Legacy`,
@@ -579,6 +608,15 @@ lane worker now being one of its producers.  The "was at the limit" is
 the lane worker's own local variable.  So a full lane costs its room
 one read of each due output per wake, and a wake is at most one per
 drain of the lane to half.
+
+Phase-B requirement: the pass over a full lane's outputs is one listing
+of the room per pass.  The room's worker lists its due controls once,
+walks the list in order, promotes the work items and the outputs the
+lane has room for, and leaves the rest; it does not call `Claim` again
+for each control and start from the oldest each time, which would read
+the passed-over outputs again for every one promoted -- quadratic in
+the outputs held.  A unit test counts the reads of one pass: each due
+control read at most once.
 
 A full lane therefore holds no thread: ready, tmp, ingress and
 scheduling move the message to the room and go on; the room goes on
@@ -935,12 +973,28 @@ writer:
     status, the second answered with the first's; without the header,
     the same body twice -- the same; another account with the same key
     -- two statuses; a `done` marker before its hour present, after it
-    absent; an internal child published again by its parent run twice
-    -- once; the publication API in server mode refuses an empty
-    identity;
-18. the replay of a journal with more live messages than the new,
-    lower places: every message queued, the state over its limit said,
-    new places refused until it is back under.
+    absent; an internal child published again by its parent while it
+    is alive -- once; an internal or output-copy marker gone at its
+    message's end, a C2S one turned `done` with its expiry entry; the
+    publication API in server mode refuses an empty identity;
+18. the replay of journals over the new limits: (a) more live messages
+    in ingress, validation, ready and local than their new places and
+    up to their old maxima, beyond the new places' ring sizes too
+    (5,000 in ingress and validation, 10,000 in ready and local): every
+    message queued, nothing waits, the state over its limit said, new
+    places refused until it is back under; (b) more live messages in a
+    state than its ring: the start fails at once, said at ERROR, before
+    anything is queued, and does not hang;
+19. `logical/` returns to its steady size: with the clock moved by the
+    test, more C2S publications than an hour's worth of the maintenance
+    sweep's passes (5,000, each ended), then two expiry hours over: the
+    sweep, in its one-second passes, removes every expired `done`
+    marker and its entry and leaves the live ones; `logical/` holds
+    what it held before; the sweep read no file but the expired
+    entries and their markers;
+20. the room's pass over a full lane: 500 due outputs and 10 work
+    items, the lane full: one listing, each control read once, the work
+    items promoted, the outputs left.
 
 Proof: gnatprove on the two SPARK units, the full proof, read to the
 last line; tools/shared_objects.pl.
@@ -1035,7 +1089,9 @@ Taken by the owner, 2026-11-20:
 6. 512 MiB of payloads for all thirteen memory states; the split above.
 7. Every publication has a logical identity: C2S by `Idempotency-Key`,
    scoped to the account, or one derived from the request; internal
-   ones from their job; kept an hour after the message ends (above).
+   ones from their job.  Only C2S identities are kept an hour after
+   the message ends; S2S and internal ones go at the end, as today
+   (above).
 
 Still open, for the owner:
 
