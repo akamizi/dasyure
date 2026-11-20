@@ -327,6 +327,57 @@ begin
    end;
 
    ------------------------------------------------------------------------
+   --  B: a fan-out's batch: 100 lines handed, one wait each 64; then a
+   --  batch whose writes fail three times, refused whole: its messages
+   --  given back, the batch not OK, nothing queued twice.
+   declare
+      OK : Boolean;
+      ID : Unbounded_String;
+      Before : constant Natural := MQ.Places (MQ.Tmp);
+      Item : MQ.Message;
+      Got : Boolean;
+      Seen : Name_Sets.Set;
+      Twice : Boolean := False;
+   begin
+      IO.Begin_Batch;
+      for I in 1 .. 100 loop
+         Publish ("batch-" & I'Image (2 .. I'Image'Last), ID);
+         exit when Published /= Durable.Published;
+      end loop;
+      IO.End_Batch (OK);
+      Check (OK and then MQ.Places (MQ.Tmp) = Before + 100
+               and then MQ.Queued (MQ.Tmp) = Before + 100,
+             "B: a batch of 100: every message queued once its line was durable");
+      loop
+         MQ.Take (MQ.Tmp, Item, 0.0, Got);
+         exit when not Got;
+         Twice := Twice or else Seen.Contains (To_String (Item.Queue_ID));
+         Seen.Include (To_String (Item.Queue_ID));
+         MQ.Release (MQ.Tmp, Item.Bytes);
+      end loop;
+      Check (not Twice, "B: each once");
+      for Attempt in 1 .. 3 loop
+         Stabbypossum_Fault_Hang.Arm
+           (Stabbypossum_Fault_Hang.Journal_Write, "", 0.0, 0.0);
+      end loop;
+      IO.Begin_Batch;
+      for I in 1 .. 10 loop
+         Publish ("refused-batch-" & I'Image (2 .. I'Image'Last), ID);
+      end loop;
+      IO.End_Batch (OK);
+      Stabbypossum_Fault_Hang.Disarm;
+      Check (not OK and then MQ.Places (MQ.Tmp) < 10,
+             "B: a refused writer batch: its messages given back, not OK"
+             & OK'Image & MQ.Places (MQ.Tmp)'Image
+             & Stabbypossum_Fault_Hang.Ended'Image);
+      loop
+         MQ.Take (MQ.Tmp, Item, 0.0, Got);
+         exit when not Got;
+         MQ.Release (MQ.Tmp, Item.Bytes);
+      end loop;
+   end;
+
+   ------------------------------------------------------------------------
    --  P: an HTTP publication past its budget.
    declare
       Logical : constant String := (1 .. 64 => 'b');

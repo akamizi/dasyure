@@ -36,8 +36,12 @@ package Stabbypossum_Spool_IO.V2 is
       --  budget: the message is tmp's worker's now, which settles it;
       --  the producer is told to try again, and its marker is left;
       Publication_Pending,
-      --  the server has not started its spool yet.
-      Publication_Starting);
+      --  the server has not started its spool yet;
+      Publication_Starting,
+      --  a batch is open in this task (Begin_Batch): the line is handed,
+      --  the message waits in the batch, which End_Batch (or every 64th)
+      --  settles; its marker is the batch's to name.
+      Publication_Batched);
 
    type Claim_Status is
      (No_Eligible_Control,
@@ -276,6 +280,26 @@ package Stabbypossum_Spool_IO.V2 is
         (Job : in out Physical_Job; Stop : out Boolean);
       Next_Due_Us : out V2_Timestamp;
       Listed      : out Boolean);
+
+   --  A fan-out job publishes many messages at once: between Begin_Batch
+   --  and End_Batch, in this task, an internal publication into tmp hands
+   --  its line and does not wait; every 64 lines, and at End_Batch, one
+   --  wait for the last line settles them all, and each message is
+   --  finished by its own line's outcome: durable, queued and its marker
+   --  named; refused, its place and marker given back (OK False); still
+   --  pending when the internal budget ran out, handed to tmp's worker.
+   --  HTTP tasks never batch.  doc/spool-memory.md, "A batch publication
+   --  for fan-out jobs".
+   procedure Begin_Batch;
+   procedure End_Batch (OK : out Boolean);
+
+   --  A worker about to take its next job settles a batch an exception
+   --  left open in its task.
+   procedure Settle_Open_Batch;
+
+   --  The identity of the message the batch took last: named once its
+   --  line is durable.
+   procedure Note_Batch_Logical (Logical_ID : String);
 
    --  A message taken from tmp that a publisher handed over before its
    --  line was settled.

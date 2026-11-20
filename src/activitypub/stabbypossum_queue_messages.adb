@@ -5,6 +5,7 @@ with Stabbypossum_Delivery_Receipts;
 with Stabbypossum_Fetch_Pool;
 with Stabbypossum_Remote_Policy;
 with Stabbypossum_Remote_Policy_Gate;
+with Stabbypossum_Spool_IO.V2;
 separate (Stabbypossum_Queue)
    function Process_User_Message
      (Config  : Stabbypossum_Server_Config.Server_Config;
@@ -1001,6 +1002,9 @@ separate (Stabbypossum_Queue)
            & "object-type,recipient-count,recipient-list,inbox-count,"
            & "inbox-list,retry");
 
+      --  One copy per inbox, in batches of the journal: each line handed,
+      --  one wait for every 64 (doc/spool-memory.md).
+      Stabbypossum_Spool_IO.V2.Begin_Batch;
       for Inbox of Inboxes loop
          Stabbypossum_Log.Debug_XULF
            (Context => "queue.fanout",
@@ -1030,9 +1034,22 @@ separate (Stabbypossum_Queue)
            (Config, User, Message_To_Send, Inbox, 0, 0, Single_Attempt,
             Broadcast => Broadcast_Only.Contains (Inbox))
          then
+            declare
+               Ignored : Boolean;
+            begin
+               Stabbypossum_Spool_IO.V2.End_Batch (Ignored);
+            end;
             return False;
          end if;
       end loop;
+      declare
+         Batch_OK : Boolean;
+      begin
+         Stabbypossum_Spool_IO.V2.End_Batch (Batch_OK);
+         if not Batch_OK then
+            return False;
+         end if;
+      end;
       for Index in Own_Actors.First_Index .. Own_Actors.Last_Index loop
          if not Stabbypossum_Storage.Enqueue_Output
            (Config, User, Message_To_Send, Own_Inboxes (Index), 0, 0,

@@ -487,6 +487,11 @@ package body Stabbypossum_Durable_Spool.V2 is
             --  The message is tmp's worker's now: it settles the line and
             --  then the marker, which is left as it is here.
             Status := Try_Again;
+         when Stabbypossum_Spool_IO.V2.Publication_Batched =>
+            --  In this task's batch: its marker is named when its line
+            --  is durable, by the batch.
+            Stabbypossum_Spool_IO.V2.Note_Batch_Logical (Logical_ID);
+            Status := Published;
       end case;
    end Publish_Encoded;
 
@@ -591,6 +596,7 @@ package body Stabbypossum_Durable_Spool.V2 is
 
    procedure Note_Current_Job (Queue_ID : String) is
    begin
+      Stabbypossum_Spool_IO.V2.Settle_Open_Batch;
       if Queue_ID'Length = Stabbypossum_Spool_Helpers.V2_Queue_ID_Length then
          Current_Job.Set_Value ((Set => True, ID => Queue_ID));
       end if;

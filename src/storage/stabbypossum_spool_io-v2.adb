@@ -2119,6 +2119,121 @@ package body Stabbypossum_Spool_IO.V2 is
       end;
    end Note_Publication;
 
+   --  The batch of a fan-out job: task-local, never shared.
+   type Batch_Item is record
+      Partition : Partition_Handle;
+      Element   : Memory_Queues.Message;
+      Logical   : Unbounded_String;
+   end record;
+   package Batch_Vectors is new Ada.Containers.Vectors
+     (Index_Type => Positive, Element_Type => Batch_Item);
+   type Batch_State is record
+      Open   : Boolean := False;
+      Failed : Boolean := False;
+      Began  : Ada.Calendar.Time := Ada.Calendar.Time_Of (1970, 1, 1);
+   end record;
+   package Task_Batch is new Ada.Task_Attributes (Batch_State, (others => <>));
+   type Batch_Access is access Batch_Vectors.Vector;
+   package Task_Items is new Ada.Task_Attributes (Batch_Access, null);
+   Batch_Limit : constant := 64;
+
+   procedure Flush_Batch is
+      use type Ada.Calendar.Time;
+      Items : constant Batch_Access := Task_Items.Value;
+      State : Batch_State := Task_Batch.Value;
+      Result : Journal.Outcome := Journal.Pending_Line;
+      Began : constant Ada.Calendar.Time := Ada.Calendar.Clock;
+   begin
+      if Items = null or else Items.Is_Empty then
+         return;
+      end if;
+      --  One wait for the last line: settled means every one before it
+      --  is settled too, each with its own outcome.
+      loop
+         Journal.Await (Items.Last_Element.Element.Record_Seq, 1.0, Result);
+         exit when Result /= Journal.Pending_Line
+           or else Ada.Calendar.Clock - Began >= Internal_Budget;
+      end loop;
+      for Item of Items.all loop
+         declare
+            Own : Journal.Outcome;
+            Partition : Partition_Handle := Item.Partition;
+            Element : Memory_Queues.Message := Item.Element;
+            Queue_ID : constant String := To_String (Element.Queue_ID);
+         begin
+            Journal.Await (Element.Record_Seq, 0.0, Own);
+            case Own is
+               when Journal.Durable_Line =>
+                  Memory_Queues.Put (Memory_Queues.Tmp, Element);
+                  Register_Logical_Publication
+                    (Partition, To_String (Item.Logical),
+                     Stabbypossum_Spool_Helpers.V2_Logical_Live, Queue_ID);
+                  Stabbypossum_Delivery_Receipts.Follow
+                    (To_String (Partition.Base),
+                     Stabbypossum_Spool_Helpers.V2_Tmp, Queue_ID,
+                     To_String (Element.Payload));
+               when Journal.Refused_Line =>
+                  Memory_Queues.Release (Memory_Queues.Tmp, Element.Bytes);
+                  Register_Logical_Publication
+                    (Partition, To_String (Item.Logical),
+                     Stabbypossum_Spool_Helpers.V2_Logical_Absent, Queue_ID);
+                  Note_Publication (Journal_Unavailable, Queue_ID,
+                                    "batch-line-refused");
+                  State.Failed := True;
+               when Journal.Pending_Line =>
+                  Element.Settle_Pending := True;
+                  Memory_Queues.Put (Memory_Queues.Tmp, Element);
+                  Note_Publication (Handed_Over, Queue_ID, "batch");
+            end case;
+         end;
+      end loop;
+      Items.Clear;
+      Task_Batch.Set_Value (State);
+   end Flush_Batch;
+
+   procedure Begin_Batch is
+      Items : Batch_Access := Task_Items.Value;
+   begin
+      --  A batch an exception left open is settled first: its messages
+      --  hold places and have lines, and are queued now.
+      Flush_Batch;
+      if Items = null then
+         Items := new Batch_Vectors.Vector;
+         Task_Items.Set_Value (Items);
+      end if;
+      Items.Clear;
+      Task_Batch.Set_Value
+        ((Open => True, Failed => False, Began => Ada.Calendar.Clock));
+   end Begin_Batch;
+
+   procedure End_Batch (OK : out Boolean) is
+   begin
+      Flush_Batch;
+      OK := not Task_Batch.Value.Failed;
+      Task_Batch.Set_Value ((others => <>));
+   end End_Batch;
+
+   procedure Settle_Open_Batch is
+      Ignored : Boolean;
+   begin
+      if Task_Batch.Value.Open then
+         End_Batch (Ignored);
+      end if;
+   end Settle_Open_Batch;
+
+   procedure Note_Batch_Logical (Logical_ID : String) is
+      Items : constant Batch_Access := Task_Items.Value;
+   begin
+      if Items /= null and then not Items.Is_Empty then
+         declare
+            Last : Batch_Item := Items.Last_Element;
+         begin
+            Last.Logical := To_Unbounded_String (Logical_ID);
+            Items.Replace_Element (Items.Last_Index, Last);
+         end;
+      end if;
+   end Note_Batch_Logical;
+
    procedure Memory_Publish
      (Partition : in out Partition_Handle;
       Queue_ID  : String;
@@ -2128,6 +2243,8 @@ package body Stabbypossum_Spool_IO.V2 is
       Outcome   : out Publish_Status)
    is
       use type Ada.Calendar.Time;
+      Batching : constant Boolean :=
+        Task_Batch.Value.Open and then not HTTP_Task.Value;
       HTTP : constant Boolean := HTTP_Task.Value;
       Bytes : constant Long_Long_Integer := Long_Long_Integer (Value'Length);
       Tmp : constant Memory_Queues.Memory_State := Memory_Queues.Tmp;
@@ -2211,6 +2328,27 @@ package body Stabbypossum_Spool_IO.V2 is
          Give_Back_Waiter;
          Memory_Queues.Release (Tmp, Bytes);
          Note_Publication (Journal_Unavailable, Queue_ID, "hand-off-full");
+         return;
+      end if;
+
+      if Batching then
+         --  Handed; the batch settles it, with the others, in one wait.
+         Batch_Vectors.Append
+           (Task_Items.Value.all,
+            Batch_Item'(Partition => Partition, Element => Element (False),
+                        Logical => Null_Unbounded_String));
+         Outcome := Publication_Batched;
+         Job :=
+           (Queue_ID     => To_Unbounded_String (Queue_ID),
+            State_Value  => Stabbypossum_Spool_Helpers.V2_Tmp,
+            Due_Value    => Due_Us,
+            Payload_Data => To_Unbounded_String (Value),
+            Valid        => True,
+            others       => <>);
+         Log_Memory_Publish (Probe);
+         if Natural (Task_Items.Value.Length) >= Batch_Limit then
+            Flush_Batch;
+         end if;
          return;
       end if;
 
