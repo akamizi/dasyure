@@ -700,12 +700,13 @@ package body Stabbypossum_Spool_IO.V2 is
    --  producer waits for, within its budget (doc/spool-memory.md, "Into
    --  tmp").  Body below, with the other moves of the memory states.
    procedure Memory_Publish
-     (Partition : in out Partition_Handle;
-      Queue_ID  : String;
-      Due_Us    : V2_Timestamp;
-      Value     : String;
-      Job       : out Physical_Job;
-      Outcome   : out Publish_Status);
+     (Partition  : in out Partition_Handle;
+      Queue_ID   : String;
+      Due_Us     : V2_Timestamp;
+      Value      : String;
+      Logical_ID : String;
+      Job        : out Physical_Job;
+      Outcome    : out Publish_Status);
 
    procedure Publish_Typed
      (Partition : in out Partition_Handle;
@@ -715,7 +716,8 @@ package body Stabbypossum_Spool_IO.V2 is
       Reason    : V2_Reason;
       Value     : String;
       Job       : out Physical_Job;
-      Outcome   : out Publish_Status)
+      Outcome   : out Publish_Status;
+      Logical_ID : String := "")
    is
       Status : Stabbypossum_FS.Mutation_Status;
       Tmp_Path : constant String := Queue_Path
@@ -761,7 +763,8 @@ package body Stabbypossum_Spool_IO.V2 is
       --  the server, nothing is taken, so nothing lands in a folder the
       --  tmp worker has already listed.
       if Uses_Memory (Stabbypossum_Spool_Helpers.V2_Tmp) then
-         Memory_Publish (Partition, Queue_ID, Due_Us, Value, Job, Outcome);
+         Memory_Publish
+           (Partition, Queue_ID, Due_Us, Value, Logical_ID, Job, Outcome);
          return;
       elsif Server_Mode then
          Outcome := Publication_Starting;
@@ -1337,6 +1340,13 @@ package body Stabbypossum_Spool_IO.V2 is
             --  marker away; making it again would refuse its identity for
             --  ever.
             if Exists and then Ours then
+               --  Replace only: a marker that is gone is never made again.
+               --  Nothing removes this one between the read above and the
+               --  replace: its message is still in its publisher's hands
+               --  (named before it is queued, so no end has run), a
+               --  reservation leaves a pending marker of this process and
+               --  a live one alone, and only this publisher lets its own
+               --  pending marker go.
                Stabbypossum_FS.Durable_Replace_Exact_Spool_File_Under
                  (Base, Marker, To_String (Partition.Generation), Queue_ID,
                   Mutation);
@@ -1426,14 +1436,18 @@ package body Stabbypossum_Spool_IO.V2 is
          return Count;
    end Entry_Files;
 
+   function Publication_Names_Identity return Boolean is
+     (Uses_Memory (Stabbypossum_Spool_Helpers.V2_Tmp));
+
    procedure Publish_Control
-     (Partition : in out Partition_Handle;
-      Queue_ID  : String;
-      Due_Us    : V2_Timestamp;
-      Target    : V2_State;
-      Reason    : V2_Reason;
-      Payload   : String;
-      Status    : out Publish_Status)
+     (Partition  : in out Partition_Handle;
+      Queue_ID   : String;
+      Due_Us     : V2_Timestamp;
+      Target     : V2_State;
+      Reason     : V2_Reason;
+      Payload    : String;
+      Status     : out Publish_Status;
+      Logical_ID : String := "")
    is
       Job : Physical_Job;
       Envelope : Stabbypossum_Spool_Envelope.V2.Decoded_Envelope;
@@ -1480,7 +1494,8 @@ package body Stabbypossum_Spool_IO.V2 is
       end if;
 
       Publish_Typed
-        (Partition, Queue_ID, Due_Us, Target, Reason, Payload, Job, Status);
+        (Partition, Queue_ID, Due_Us, Target, Reason, Payload, Job, Status,
+         Logical_ID);
    exception
       when others =>
          Status := Publication_IO_Failure;
@@ -2164,10 +2179,11 @@ package body Stabbypossum_Spool_IO.V2 is
             Journal.Await (Element.Record_Seq, 0.0, Own);
             case Own is
                when Journal.Durable_Line =>
-                  Memory_Queues.Put (Memory_Queues.Tmp, Element);
+                  --  Named before it is queued: nothing can end it first.
                   Register_Logical_Publication
                     (Partition, To_String (Item.Logical),
                      Stabbypossum_Spool_Helpers.V2_Logical_Live, Queue_ID);
+                  Memory_Queues.Put (Memory_Queues.Tmp, Element);
                   Stabbypossum_Delivery_Receipts.Follow
                     (To_String (Partition.Base),
                      Stabbypossum_Spool_Helpers.V2_Tmp, Queue_ID,
@@ -2221,26 +2237,14 @@ package body Stabbypossum_Spool_IO.V2 is
       end if;
    end Settle_Open_Batch;
 
-   procedure Note_Batch_Logical (Logical_ID : String) is
-      Items : constant Batch_Access := Task_Items.Value;
-   begin
-      if Items /= null and then not Items.Is_Empty then
-         declare
-            Last : Batch_Item := Items.Last_Element;
-         begin
-            Last.Logical := To_Unbounded_String (Logical_ID);
-            Items.Replace_Element (Items.Last_Index, Last);
-         end;
-      end if;
-   end Note_Batch_Logical;
-
    procedure Memory_Publish
-     (Partition : in out Partition_Handle;
-      Queue_ID  : String;
-      Due_Us    : V2_Timestamp;
-      Value     : String;
-      Job       : out Physical_Job;
-      Outcome   : out Publish_Status)
+     (Partition  : in out Partition_Handle;
+      Queue_ID   : String;
+      Due_Us     : V2_Timestamp;
+      Value      : String;
+      Logical_ID : String;
+      Job        : out Physical_Job;
+      Outcome    : out Publish_Status)
    is
       use type Ada.Calendar.Time;
       Batching : constant Boolean :=
@@ -2252,6 +2256,9 @@ package body Stabbypossum_Spool_IO.V2 is
         (if HTTP then HTTP_Budget else Internal_Budget);
       Began : constant Ada.Calendar.Time := Ada.Calendar.Clock;
       Granted : Boolean := False;
+      --  The place is the publisher's until the message is queued or
+      --  handed to the batch: an exception before gives it back.
+      Holding_Place : Boolean := False;
       Waiting : Boolean := False;
       Accepted : Boolean := False;
       Ticket : Long_Long_Integer := 0;
@@ -2296,6 +2303,7 @@ package body Stabbypossum_Spool_IO.V2 is
          Outcome := Admission_Global_Full;
          return;
       end if;
+      Holding_Place := True;
 
       --  HTTP waits on the journal only when it is moving, and only so
       --  many at once.
@@ -2336,7 +2344,8 @@ package body Stabbypossum_Spool_IO.V2 is
          Batch_Vectors.Append
            (Task_Items.Value.all,
             Batch_Item'(Partition => Partition, Element => Element (False),
-                        Logical => Null_Unbounded_String));
+                        Logical => To_Unbounded_String (Logical_ID)));
+         Holding_Place := False;
          Outcome := Publication_Batched;
          Job :=
            (Queue_ID     => To_Unbounded_String (Queue_ID),
@@ -2361,7 +2370,14 @@ package body Stabbypossum_Spool_IO.V2 is
 
       case Result is
          when Journal.Durable_Line =>
+            --  Named before it is queued: once queued, tmp's worker and
+            --  those after it may end it, and its end takes the marker
+            --  away, which a later naming must not find gone.
+            Register_Logical_Publication
+              (Partition, Logical_ID,
+               Stabbypossum_Spool_Helpers.V2_Logical_Live, Queue_ID);
             Memory_Queues.Put (Tmp, Element (False));
+            Holding_Place := False;
             Job :=
               (Queue_ID     => To_Unbounded_String (Queue_ID),
                State_Value  => Stabbypossum_Spool_Helpers.V2_Tmp,
@@ -2382,6 +2398,7 @@ package body Stabbypossum_Spool_IO.V2 is
             --  The line may yet be written: the message is the tmp
             --  worker's from now, which waits for it and settles it.
             Memory_Queues.Put (Tmp, Element (True));
+            Holding_Place := False;
             Note_Publication (Handed_Over, Queue_ID,
                               (if HTTP then "http" else "internal"));
             Outcome := Publication_Pending;
@@ -2389,6 +2406,9 @@ package body Stabbypossum_Spool_IO.V2 is
    exception
       when others =>
          Give_Back_Waiter;
+         if Holding_Place then
+            Memory_Queues.Release (Tmp, Bytes);
+         end if;
          raise;
    end Memory_Publish;
 

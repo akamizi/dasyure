@@ -97,14 +97,22 @@ package Stabbypossum_Spool_IO.V2 is
       Presence   : Stabbypossum_Spool_Helpers.V2_Logical_Presence;
       Queue_ID   : String := "");
 
+   --  Logical_ID: the identity the publisher reserved, if any.  With tmp
+   --  in memory the publication names it (the marker rewritten from
+   --  pending to the queue id) once its line is durable and before the
+   --  message is put into tmp's queue, so nothing can have ended it yet.
    procedure Publish_Control
-     (Partition : in out Partition_Handle;
-      Queue_ID  : String;
-      Due_Us    : V2_Timestamp;
-      Target    : V2_State;
-      Reason    : V2_Reason;
-      Payload   : String;
-      Status    : out Publish_Status);
+     (Partition  : in out Partition_Handle;
+      Queue_ID   : String;
+      Due_Us     : V2_Timestamp;
+      Target     : V2_State;
+      Reason     : V2_Reason;
+      Payload    : String;
+      Status     : out Publish_Status;
+      Logical_ID : String := "");
+
+   --  Whether a publication names its identity itself (tmp in memory).
+   function Publication_Names_Identity return Boolean;
 
    --  Claim the next control for one stage of the pipeline.  Which
    --  controls a stage may take is V2_Can_Claim's answer and not this
@@ -296,10 +304,6 @@ package Stabbypossum_Spool_IO.V2 is
    --  A worker about to take its next job settles a batch an exception
    --  left open in its task.
    procedure Settle_Open_Batch;
-
-   --  The identity of the message the batch took last: named once its
-   --  line is durable.
-   procedure Note_Batch_Logical (Logical_ID : String);
 
    --  A message taken from tmp that a publisher handed over before its
    --  line was settled.

@@ -200,10 +200,12 @@ package body Stabbypossum_C2S_Idempotency is
          Result := Fresh;
          return;
       end if;
-      --  Somebody else wrote it first: whose it is now.
+      --  Somebody else wrote it first: whose it is now.  Our own create
+      --  failed, so a pending marker of this process is another
+      --  request's, under way.
       Read (Base, Path, Exists, Content);
       if Exists and then To_String (Content) = Pending then
-         Result := Fresh;
+         Result := In_Flight;
       elsif Exists then
          declare
             Now : constant Reading :=

@@ -479,6 +479,64 @@ begin
    end;
 
    ------------------------------------------------------------------------
+   --  N: a message named before it is queued; ended, its marker is gone,
+   --  and a naming that comes late does not make it again: the identity
+   --  is free.
+   declare
+      Logical : constant String := (1 .. 64 => 'c');
+      ID, Again : Unbounded_String;
+      Taken : Durable.Queue_Handle;
+      Job : Durable.Claimed_Job;
+      Claim : Durable.Business_Claim_Status;
+      Done : Durable.Completion_Status;
+      Handle : IO.Partition_Handle;
+      Opened_P : IO.Open_Status;
+      Marker : constant String :=
+        Ada.Directories.Compose
+          (Ada.Directories.Compose (Partition_Root, "logical"), Logical);
+      use type IO.Open_Status;
+   begin
+      --  What the sections before left in validation and ready ends first.
+      while MQ.Places (MQ.Validation) > 0 loop
+         Stabbypossum_Sanitizer_Session.Validate_One
+           (Session, Config, Now_Us, Cycle, Validated);
+      end loop;
+      while MQ.Places (MQ.Ready) > 0 loop
+         Durable.Take_Next (Q.V2_Ready, 5.0, Taken, Job, Claim);
+         exit when Claim /= Durable.Job_Ready;
+         Durable.Fail (Taken, Job, Now_Us, Done);
+      end loop;
+      Publish ("n-first", ID, Logical);
+      Check (Published = Durable.Published
+               and then Ada.Directories.Exists (Marker),
+             "N: published, its marker named");
+      Stabbypossum_Sanitizer_Session.Route_One
+        (Session, Config, Now_Us, Cycle, Wait => 5.0);
+      Stabbypossum_Sanitizer_Session.Validate_One
+        (Session, Config, Now_Us, Cycle, Validated);
+      Durable.Take_Next (Q.V2_Ready, 5.0, Taken, Job, Claim);
+      Durable.Fail (Taken, Job, Now_Us, Done);
+      Check (Done = Durable.Completion_Succeeded
+               and then not Ada.Directories.Exists (Marker),
+             "N: ended, its marker gone");
+      IO.Attach_Partition (Base, "p-g", Generation, Handle, Opened_P);
+      IO.Register_Logical_Publication
+        (Handle, Logical, Q.V2_Logical_Live, To_String (ID));
+      Check (Opened_P = IO.Partition_Opened
+               and then not Ada.Directories.Exists (Marker),
+             "N: a naming that comes late does not make it again");
+      Publish ("n-again", Again, Logical);
+      Check (Published = Durable.Published,
+             "N: the identity is free again");
+      Stabbypossum_Sanitizer_Session.Route_One
+        (Session, Config, Now_Us, Cycle, Wait => 5.0);
+      Stabbypossum_Sanitizer_Session.Validate_One
+        (Session, Config, Now_Us, Cycle, Validated);
+      Durable.Take_Next (Q.V2_Ready, 5.0, Taken, Job, Claim);
+      Durable.Fail (Taken, Job, Now_Us, Done);
+   end;
+
+   ------------------------------------------------------------------------
    --  I: C2S identities.
    declare
       Key : constant String :=
@@ -530,6 +588,51 @@ begin
       Idem.Reserve (Base, Generation, "alice", Other, Decided, Made);
       Check (Decided = Idem.In_Flight,
              "I: a marker taken again is never touched by the sweep");
+   end;
+
+   --  I: two requests with one key at once: one goes ahead, the other is
+   --  in flight -- one status.
+   declare
+      Fresh_Count : Natural := 0 with Atomic;
+      Rounds_OK : Boolean := True;
+   begin
+      for Round in 1 .. 20 loop
+         declare
+            Key : constant String :=
+              Idem.Identity ("alice", "race-" & Round'Image, "POST",
+                             "/api/v1/statuses", "a", False);
+            Got : array (1 .. 2) of Idem.Decision := [others => Idem.Done];
+
+            task type Racer is
+               entry Go (Index : Positive);
+            end Racer;
+
+            task body Racer is
+               Mine : Positive;
+               Made : Unbounded_String;
+            begin
+               accept Go (Index : Positive) do
+                  Mine := Index;
+               end Go;
+               Idem.Reserve (Base, Generation, "alice", Key, Got (Mine), Made);
+            end Racer;
+         begin
+            declare
+               Pair : array (1 .. 2) of Racer;
+            begin
+               Pair (1).Go (1);
+               Pair (2).Go (2);
+            end;
+            Rounds_OK := Rounds_OK
+              and then ((Got (1) = Idem.Fresh and then Got (2) = Idem.In_Flight)
+                        or else (Got (2) = Idem.Fresh
+                                 and then Got (1) = Idem.In_Flight));
+            Fresh_Count := Fresh_Count + 1;
+         end;
+      end loop;
+      Check (Rounds_OK and then Fresh_Count = 20,
+             "I: two requests with one key at once: one goes ahead, one is in "
+             & "flight, twenty times");
    end;
 
    ------------------------------------------------------------------------

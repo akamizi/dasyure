@@ -156,6 +156,11 @@ package Stabbypossum_Durable_Spool.V2 is
 
    function Is_Claimed (Job : Claimed_Job) return Boolean;
 
+   --  The job this task took has ended (worked, moved or given back): what
+   --  it publishes from now on is not that job's child, and a batch it
+   --  left open is settled.
+   procedure Clear_Current_Job;
+
    --  The oldest message of a memory state (ingress, validation, ready,
    --  local), waiting up to Wait: No_Eligible_Job when none came.  The
    --  queue handle is the message's partition's.  One that does not

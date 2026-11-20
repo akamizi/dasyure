@@ -449,12 +449,16 @@ package body Stabbypossum_Durable_Spool.V2 is
    begin
       Stabbypossum_Spool_IO.V2.Publish_Control
         (Queue.Partition, Queue_ID, Due_Us, Target, Reason,
-         To_String (Payload), Result);
+         To_String (Payload), Result, Logical_ID);
       case Result is
          when Stabbypossum_Spool_IO.V2.Control_Published =>
-            Stabbypossum_Spool_IO.V2.Register_Logical_Publication
-              (Queue.Partition, Logical_ID,
-               Stabbypossum_Spool_Helpers.V2_Logical_Live, Queue_ID);
+            --  tmp in memory: the publication named it already, before
+            --  it queued the message.  A tmp file: named here.
+            if not Stabbypossum_Spool_IO.V2.Publication_Names_Identity then
+               Stabbypossum_Spool_IO.V2.Register_Logical_Publication
+                 (Queue.Partition, Logical_ID,
+                  Stabbypossum_Spool_Helpers.V2_Logical_Live, Queue_ID);
+            end if;
             Status := Published;
          when Stabbypossum_Spool_IO.V2.Control_Already_Exists =>
             --  Semantic replay was decided before reservation; this is
@@ -489,8 +493,7 @@ package body Stabbypossum_Durable_Spool.V2 is
             Status := Try_Again;
          when Stabbypossum_Spool_IO.V2.Publication_Batched =>
             --  In this task's batch: its marker is named when its line
-            --  is durable, by the batch.
-            Stabbypossum_Spool_IO.V2.Note_Batch_Logical (Logical_ID);
+            --  is durable, by the batch, before the message is queued.
             Status := Published;
       end case;
    end Publish_Encoded;
@@ -601,6 +604,12 @@ package body Stabbypossum_Durable_Spool.V2 is
          Current_Job.Set_Value ((Set => True, ID => Queue_ID));
       end if;
    end Note_Current_Job;
+
+   procedure Clear_Current_Job is
+   begin
+      Stabbypossum_Spool_IO.V2.Settle_Open_Batch;
+      Current_Job.Set_Value ((others => <>));
+   end Clear_Current_Job;
 
    procedure Publish_Canonical_Identified
      (Queue           : in out Queue_Handle;

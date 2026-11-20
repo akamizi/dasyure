@@ -7011,7 +7011,7 @@ package body Stabbypossum_Queue is
                return 1;
             end if;
          end if;
-         return Process_Durable_Partition
+         return Count : constant Natural := Process_Durable_Partition
            (Config,
             (if UID = "" then Stabbypossum_Spool_Envelope_Helpers.Global_Scope
              else Stabbypossum_Spool_Envelope_Helpers.User_Scope),
@@ -7020,13 +7020,17 @@ package body Stabbypossum_Queue is
             Timeline    => Timeline,
             Is_Taken    => True,
             Given_Queue => Queue,
-            Given_Job   => Job);
+            Given_Job   => Job)
+         do
+            Stabbypossum_Durable_Spool.V2.Clear_Current_Job;
+         end return;
       end;
    exception
       when others =>
          if Stabbypossum_Durable_Spool.V2.Is_Claimed (Job) then
             Stabbypossum_Durable_Spool.V2.Abandon (Queue, Job);
          end if;
+         Stabbypossum_Durable_Spool.V2.Clear_Current_Job;
          raise;
    end Process_Memory;
 
