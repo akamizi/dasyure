@@ -114,6 +114,20 @@ package body Stabbypossum_Host_Resources is
       return C_Arena_Limit /= 1;
    end Arenas_Limited;
 
+   function Heap_In_Use return Long_Long_Integer is
+      function C_Heap_In_Use
+        (In_Use : access Interfaces.C.unsigned_long_long)
+         return Interfaces.C.int
+        with Import, Convention => C, External_Name => "xeno_heap_in_use";
+      In_Use : aliased Interfaces.C.unsigned_long_long := 0;
+   begin
+      --  1: not glibc 2.33 or later, which has no mallinfo2 to ask.
+      if C_Heap_In_Use (In_Use'Access) /= 0 then
+         return -1;
+      end if;
+      return Long_Long_Integer (In_Use);
+   end Heap_In_Use;
+
    procedure Return_Free_Memory is
       procedure C_Heap_Trim
         with Import, Convention => C, External_Name => "xeno_heap_trim";

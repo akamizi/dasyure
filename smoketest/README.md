@@ -59,6 +59,21 @@ Artifacts (`STABBYPOSSUM_SMOKE_ARTIFACTS`, default `/dev/shm`): `smoke.jmx`,
 Options: `--settle-ms` (pause between delivery and check, default 6000),
 `--no-operf`, `--no-nuclei`.
 
+Leak rounds (after the fan-out's metadata count, before the crash): the
+2,000-copy fan-out ten times in one server while alice delivers twice a
+second, 120 a round; after each round, once the spool's memory states are drained,
+the live heap (malloc's own count, the `data-bytes` of "heap in use" on
+the Stats page), VmRSS and RssAnon are taken, in `leak-rounds.json`.
+The least heap of rounds 8-10 may be at most 3 MiB over the least of
+rounds 3-5; RSS is reported only (it moves with the two arenas' free
+memory and the 60 s trim, not with what is held).  About fifteen
+minutes.  `--leak-rounds N` (0 skips them), `--leak-settle S` (65 takes
+memory after the trim), `--only-leak` (only them, after the start),
+`--leak-prefill 2000,2000` (inbound sent first, measured stage by
+stage).  For live allocation stacks run the image's unstripped twin
+with `STABBYPOSSUM_SMOKE_TWIN=1` and attach
+`sudo memleak-bpfcc -p <pid> -O /proc/<pid>/root/usr/local/lib/stabbypossum/stabbypossum --combined-only`.
+
 ## Corpus: how real peers talk
 
 `python3 smoketest/record_peers.py [snac|honk|gts ...]` starts each real

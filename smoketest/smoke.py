@@ -11,6 +11,7 @@ VJM run and the per-library report lands in the artifacts.
 """
 import argparse
 import base64
+import concurrent.futures
 import email.utils
 import hashlib
 import html
@@ -25,6 +26,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -226,6 +228,10 @@ class Stabbypossum:
         # The trace lands in the artifacts as strace.txt.
         tracer = ["--cap-add", "SYS_PTRACE", "--entrypoint", "/usr/bin/strace"] \
             if os.environ.get("STABBYPOSSUM_SMOKE_STRACE") == "1" else []
+        # STABBYPOSSUM_SMOKE_TWIN=1 runs the unstripped twin instead: the same
+        # code with its symbols, which memleak-bpfcc -O needs to find malloc.
+        twin = ["--entrypoint", "/usr/local/lib/stabbypossum/stabbypossum"] \
+            if not tracer and os.environ.get("STABBYPOSSUM_SMOKE_TWIN") == "1" else []
         command = (["-f", "-e", "trace=openat", "-o", "/var/lib/stabbypossum/data/strace.txt",
                     "/usr/local/bin/stabbypossum"] if tracer else []) + ["httpd", "/var/lib/stabbypossum/data"]
         run(["docker", "run", *AS_ME, "-d", "--name", CONTAINER, "--network", "host",
@@ -233,7 +239,7 @@ class Stabbypossum:
              "-e", "STABBYPOSSUM_ALLOW_LOOPBACK_OUTBOUND=1", *self.extra_env,
              "-v", f"{self.hosts}:/etc/hosts:ro",
              "-v", f"{self.ca_bundle}:/etc/ssl/certs/ca-certificates.crt:ro",
-             "-v", f"{self.data}:/var/lib/stabbypossum/data", *tracer, XENO_IMAGE, *command])
+             "-v", f"{self.data}:/var/lib/stabbypossum/data", *tracer, *twin, XENO_IMAGE, *command])
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             try:
@@ -4749,6 +4755,219 @@ def fanout_metadata(xeno: Stabbypossum, stub: PeerStub, token: str, failures: li
     finally:
         for path in made:
             path.unlink(missing_ok=True)
+
+
+LEAK_ROUNDS = 10
+LEAK_BASE_ROUND = 3
+# Measured on 1.4.31 (2026-11-20, 10 rounds, one server): once 8,000
+# inbound activities had filled the caches they fill (the stats page's
+# ring of 5,000 activity ids first) the live heap stayed between 16.98
+# and 17.27 MB from round 5 to 10; while they were still filling it grew
+# 1 to 3 KB per inbound activity, +1.79 MB from rounds 3-5 to 8-10 in
+# the full smoke with ~130 a round.  So the inbound is so many a round,
+# not so many a second: a slower machine sends no more.  The bound holds
+# both, and a leak of 525 B or more per copy goes over it
+# (at least the 6,000 copies of rounds 6 to 8 lie between the two least
+# heaps; 225 B when they are rounds 3 and 10).  Bytes, not time: it does
+# not move with the machine's speed.
+LEAK_HEAP_GROWTH_MAX = 3 * 2 ** 20
+# Alice's activities a round, sent two a second from its post.
+LEAK_INBOUND_PER_ROUND = 120
+# Samples a round takes of the drained server, 2 s apart; its heap is
+# the least of them, so a moment's work in flight is not counted.
+LEAK_SAMPLES = 3
+# Alice's two a second, caught on their way through.
+LEAK_IN_FLIGHT = 4
+
+
+def memory_sample(xeno: Stabbypossum, drained_by: float = 600) -> dict[str, int]:
+    """VmRSS and RssAnon of the server, from its /proc status, and the
+    live heap the Stats page gives in bytes (malloc's own count, what the
+    arenas keep free left out), once the spool's memory states hold at
+    most LEAK_IN_FLIGHT messages: a message queued is held on the heap
+    until it moves on, and a backlog is not a leak."""
+    login = base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()
+    deadline = time.time() + drained_by
+    renewed = False
+    while True:
+        headers = {"Host": xeno.host, "Authorization": f"Basic {login}",
+                   "Cookie": xeno.guard, "Accept": "text/html"}
+        status, _, page = http_json("GET", f"{xeno.base}/{UID}/admin/settings/stats", headers)
+        if status in (302, 303, 401, 403) and not renewed:
+            # A restarted server knows the guard cookie no more: take
+            # a new one, as a browser signing in again would.
+            xeno.oauth_token()
+            renewed = True
+            continue
+        held = sum(int(n) for n in re.findall(
+            rb'\(memory\)</code></td><td class="right aligned">(\d+)</td>', page))
+        if status != 200 or held <= LEAK_IN_FLIGHT or time.time() > deadline:
+            break
+        time.sleep(2)
+    found = re.search(rb'heap in use</td><td class="right aligned" data-bytes="(\d+)"', page)
+    if status != 200 or not found:
+        raise AssertionError(f"the stats page gave no heap in use: {status}")
+    sample: dict[str, int] = {"heap": int(found.group(1)), "queued": held}
+    for line in Path(f"/proc/{xeno.pid()}/status").read_text().splitlines():
+        key, _, value = line.partition(":")
+        if key in ("VmRSS", "RssAnon", "Threads"):
+            sample[key] = int(value.split()[0]) * (1024 if key != "Threads" else 1)
+    return sample
+
+
+def leak_follow_alice(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """Run alone, the leak rounds follow alice first, so her notes go to Home."""
+    status, found = xeno.api("GET", f"/api/v2/search?q=alice@{stub.authority}&type=accounts&resolve=true", token)
+    if status != 200 or not found.get("accounts"):
+        raise AssertionError(f"account search: {status} {found!r}")
+    status, _ = xeno.api("POST", f"/api/v1/accounts/{found['accounts'][0]['id']}/follow", token, "")
+    if status != 200:
+        raise AssertionError(f"follow alice: {status}")
+    stub.wait_for("Follow", actor=xeno.actor, timeout=30)
+
+
+def leak_prefill(xeno: Stabbypossum, stub: PeerStub, count: int) -> int:
+    """`count` notes from alice, eight at a time: the inbound work the
+    rounds would take hours to send at two a second.  Returns how many
+    were answered 202 (a 429 is sent again)."""
+    def one(index: int) -> bool:
+        ident = f"leak-fill-{index}-{time.time_ns()}"
+        activity = stub.activity("alice", "Create",
+                                 stub.note("alice", f"leak fill {ident}", ident=f"{ident}-note"),
+                                 ident=ident)
+        for _ in range(20):
+            try:
+                code, _ = stub.deliver("alice", xeno.inbox, activity)
+            except OSError:
+                code = 0
+            if code in (200, 202):
+                return True
+            time.sleep(1.0)
+        return False
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        return sum(pool.map(one, range(count)))
+
+
+def leak_rounds(xeno: Stabbypossum, stub: PeerStub, token: str, rounds: int, settle: float,
+                failures: list[str], artifacts: Path, prefill: tuple[int, ...] = ()) -> None:
+    """Does memory held come back after work?  `rounds` fan-outs of one
+    public post to FANOUT_COPIES followers, back to back in one server,
+    while alice delivers to the inbox twice a second, LEAK_INBOUND_PER_ROUND
+    a round (her notes, and likes of the round's post).  After each round has arrived and `settle`
+    seconds passed, the live heap, VmRSS and RssAnon are taken.  Gated:
+    the least live heap of the last three rounds is at most
+    LEAK_HEAP_GROWTH_MAX bytes over the least of rounds LEAK_BASE_ROUND to
+    LEAK_BASE_ROUND + 2, by when every cache and pool the work fills has
+    filled; the least of three, because work in flight held 7 MB through
+    two rounds once and was gone at the third.  RSS is reported only: it
+    is the heap plus what the two arenas keep free, which moved 17 MB in
+    one round with the heap still, as the trim ran or not."""
+    hosts = LANE_HOSTS[:7]
+    made = lane_followers(xeno, stub, {f"leak-{index}": hosts[index % len(hosts)]
+                                       for index in range(FANOUT_COPIES)})
+    stop = threading.Event()
+    target: dict = {"uri": "", "round": 0}
+    inbound = {"sent": 0, "accepted": 0, "busy": 0, "other": 0}
+
+    def deliver_loop() -> None:
+        while not stop.is_set():
+            count = inbound["sent"]
+            if count >= target["round"] * LEAK_INBOUND_PER_ROUND:
+                stop.wait(0.5)
+                continue
+            ident = f"leak-in-{count}-{time.time_ns()}"
+            if count % 2 and target["uri"]:
+                activity = stub.activity("alice", "Like", target["uri"], ident=ident)
+            else:
+                activity = stub.activity("alice", "Create",
+                                         stub.note("alice", f"leak probe {ident}", ident=f"{ident}-note"),
+                                         ident=ident)
+            try:
+                code, _ = stub.deliver("alice", xeno.inbox, activity)
+            except OSError:
+                code = 0
+            inbound["sent"] += 1
+            key = "accepted" if code in (200, 202) else "busy" if code == 429 else "other"
+            inbound[key] += 1
+            stop.wait(0.5)
+
+    rows: list[dict] = []
+    for stage, count in enumerate(prefill, start=1):
+        began = time.time()
+        accepted = leak_prefill(xeno, stub, count)
+        time.sleep(settle)
+        sample = memory_sample(xeno)
+        sample.update(round=-stage, seconds=round(time.time() - began, 1), inbound=accepted)
+        rows.append(sample)
+        phase(f"leak prefill {stage}: {accepted}/{count} activities in {sample['seconds']}s, heap "
+              f"{sample['heap']:,} B, VmRSS {sample['VmRSS'] // 1024:,} KiB, {sample['queued']} queued")
+    worker = threading.Thread(target=deliver_loop, daemon=True)
+    worker.start()
+    try:
+        for number in range(1, rounds + 1):
+            marker = f"leak-round-{number}-{time.time_ns()}"
+            began = time.time()
+            status, posted = xeno.api("POST", "/api/v1/statuses", token,
+                                      f"status={marker}&visibility=public")
+            if status != 200:
+                failures.append(f"leak round {number}: post {status} {posted!r}")
+                break
+            target["uri"] = posted.get("uri", "")
+            target["round"] = number
+
+            def arrived() -> int:
+                with stub.lock:
+                    return len({item["path"] for item in stub.inbox
+                                if item["path"].startswith("/inbox/leak-") and marker in item["raw"]
+                                and "t_end" in item})
+
+            deadline = began + 600
+            while time.time() < deadline and arrived() < FANOUT_COPIES:
+                time.sleep(1)
+            took = time.time() - began
+            copies = arrived()
+            # What the stub kept of this round is not needed again.
+            with stub.lock:
+                stub.inbox[:] = [item for item in stub.inbox
+                                 if not item["path"].startswith("/inbox/leak-")]
+            if copies < FANOUT_COPIES:
+                failures.append(f"leak round {number}: {copies} of {FANOUT_COPIES} copies arrived")
+                break
+            time.sleep(settle)
+            samples = [memory_sample(xeno)]
+            for _ in range(LEAK_SAMPLES - 1):
+                time.sleep(2)
+                samples.append(memory_sample(xeno, drained_by=0))
+            sample = min(samples, key=lambda item: item["heap"])
+            sample.update(round=number, seconds=round(took, 1), inbound=inbound["sent"])
+            rows.append(sample)
+            phase(f"leak round {number}/{rounds}: {copies} copies in {took:.1f}s, heap "
+                  f"{sample['heap']:,} B, VmRSS {sample['VmRSS'] // 1024:,} KiB, RssAnon "
+                  f"{sample['RssAnon'] // 1024:,} KiB, {sample['Threads']} threads, {sample['queued']} queued, "
+                  f"inbound {inbound}")
+    finally:
+        stop.set()
+        worker.join(timeout=10)
+        for path in made:
+            path.unlink(missing_ok=True)
+        (artifacts / "leak-rounds.json").write_text(json.dumps(rows, indent=1))
+    rows = [row for row in rows if row["round"] > 0]
+    if len(rows) < rounds or rounds < LEAK_BASE_ROUND + 5:
+        return
+    first = rows[LEAK_BASE_ROUND - 1:LEAK_BASE_ROUND + 2]
+    last = rows[-3:]
+    grown = min(row["heap"] for row in last) - min(row["heap"] for row in first)
+    rss = rows[-1]["VmRSS"] - rows[LEAK_BASE_ROUND - 1]["VmRSS"]
+    phase(f"leak rounds: live heap {grown:+,} B from rounds {LEAK_BASE_ROUND}-{LEAK_BASE_ROUND + 2} "
+          f"to {rounds - 2}-{rounds} (bound {LEAK_HEAP_GROWTH_MAX:,}), VmRSS {rss:+,} B "
+          f"from round {LEAK_BASE_ROUND} to {rounds} (reported only)")
+    if grown > LEAK_HEAP_GROWTH_MAX:
+        failures.append(f"leak rounds: the live heap grew {grown:,} B from rounds {LEAK_BASE_ROUND}-"
+                        f"{LEAK_BASE_ROUND + 2} to {rounds - 2}-{rounds}, over the bound of "
+                        f"{LEAK_HEAP_GROWTH_MAX:,}: " + ", ".join(f"{row['heap']:,}" for row in rows))
+
+
 # The HTTP budget (2 s), the hand-off inside it, and 0.1 s for the
 # marker's write and the put: above it the budget did not cut.
 SPOOL_SHARE_MAX_MS = 2600
@@ -4994,6 +5213,15 @@ def main() -> int:
     parser.add_argument("--no-crash", action="store_true", help="skip the SIGKILL-under-load restart")
     parser.add_argument("--only-fanout", action="store_true",
                         help="after the start, only the fan-out's metadata count (to compare images)")
+    parser.add_argument("--leak-rounds", type=int, default=LEAK_ROUNDS,
+                        help=f"fan-outs in the leak phase (default {LEAK_ROUNDS}; 0 skips it)")
+    parser.add_argument("--leak-settle", type=float, default=5.0,
+                        help="seconds after a leak round before memory is taken (65: after the trim)")
+    parser.add_argument("--leak-prefill", default="",
+                        help="inbound activities sent before the first leak round, in stages "
+                             "measured apart (e.g. 6000,6000)")
+    parser.add_argument("--only-leak", action="store_true",
+                        help="after the start, only the leak rounds")
     parser.add_argument("--no-stall", action="store_true",
                         help="skip the stall test (four hangs, about five minutes)")
     args = parser.parse_args()
@@ -5055,6 +5283,15 @@ def main() -> int:
             if status != 200:
                 raise AssertionError(f"verify_credentials: {status}")
             ACCOUNT["id"] = me["id"]
+            if args.only_leak:
+                only = []
+                leak_follow_alice(xeno, stub, cookie)
+                leak_rounds(xeno, stub, cookie, args.leak_rounds, args.leak_settle, only, artifacts,
+                            tuple(int(n) for n in args.leak_prefill.split(",") if n))
+                for failure in only:
+                    print(f"FAIL: {failure}", flush=True)
+                print(("PASS" if not only else "FAIL") + " leak-only", flush=True)
+                return 0 if not only else 1
             if args.only_fanout:
                 only: list[str] = []
                 fanout_metadata(xeno, stub, cookie, only, artifacts)
@@ -5706,6 +5943,13 @@ def main() -> int:
                 xeno.start()
                 wait_spool_started(restarted - 1, failures, "fanout metadata")
                 fanout_metadata(xeno, stub, cookie, failures, artifacts)
+            # Memory held after work comes back: the fan-out again and again.
+            if args.leak_rounds:
+                try:
+                    leak_rounds(xeno, stub, cookie, args.leak_rounds, args.leak_settle, failures,
+                                artifacts)
+                except AssertionError as error:
+                    failures.append(f"leak rounds: {error}")
             # After the hangs: a SIGKILL under load, and the start again.
             if not args.no_crash:
                 failures.extend(crash_tests(xeno, stub, cookie))
