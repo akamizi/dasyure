@@ -29,7 +29,7 @@ Also, it is fun.
 
 ## Current Status
 
-Current version: `Stabbypossum/1.4.31+facon`.
+Current version: `Stabbypossum/1.4.31+kopis`.
 
 Stabbypossum runs live instances and is the software behind the author's own.
 
@@ -63,10 +63,13 @@ The implemented list is intentionally conservative. It should only describe what
   settings, including CSV contact-list import and asynchronous resettling.
 - Inbox and shared-inbox request handling.
 - Input, shared input, output, and local user queues.
-- Signed ActivityPub delivery for S2S output.
+- Signed ActivityPub delivery for S2S output, to the author's followers,
+  the accounts the author follows (for a public post), the groups a post
+  is sent to and the actors it mentions or answers, and nobody else; one
+  copy per server through its shared inbox.
 - HTTP signature checking for queued inbound S2S messages.
 - Basic S2S handling for Follow, Accept Follow, Undo Follow, Create, Update, Delete, Like, Announce, EmojiReact, Ping/Pong, and Move behavior.
-- Filesystem indexes for timeline objects, replies, likes, announces, emoji reactions, public objects, collected inboxes, blocked instances, failed instances, and public hashtags.
+- Filesystem indexes for timeline objects, replies, likes, announces, emoji reactions, public objects, blocked instances, failed instances, and public hashtags.
 - snac-style handling for content rejection filters, blocked hashtags, followed hashtag distribution, dropped DMs from unknown actors, and blocked/muted actors.
 - The Mastodon client API subset implemented by snac2, including its OAuth
   authorization flow.

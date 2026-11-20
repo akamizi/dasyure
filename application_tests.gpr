@@ -58,6 +58,7 @@ project Application_Tests extends "stabbypossum.gpr" is
        "stabbypossum_delete_tree_selftest.adb",
        "stabbypossum_delivery_receipts_selftest.adb",
        "stabbypossum_purge_retry_selftest.adb",
+       "stabbypossum_recipients_selftest.adb",
        "stabbypossum_storage_stall_selftest.adb");
    package Compiler is
       for Default_Switches ("Ada") use

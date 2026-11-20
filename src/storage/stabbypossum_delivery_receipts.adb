@@ -324,12 +324,8 @@ package body Stabbypossum_Delivery_Receipts is
       end if;
       declare
          Data : constant Stabbypossum_JSON.Value := V2.Data (Decoded);
-         Broadcast : constant Boolean :=
-           Stabbypossum_JSON.Is_Boolean_Field (Data, "broadcast")
-           and then Stabbypossum_JSON.As_Boolean
-             (Stabbypossum_JSON.Field (Data, "broadcast"));
       begin
-         if Broadcast or else not Stabbypossum_JSON.Has_Field (Data, "message") then
+         if not Stabbypossum_JSON.Has_Field (Data, "message") then
             return;
          end if;
          declare

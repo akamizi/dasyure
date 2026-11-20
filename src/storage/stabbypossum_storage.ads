@@ -709,14 +709,6 @@ package Stabbypossum_Storage is
      (Config : Stabbypossum_Server_Config.Server_Config;
       URL    : String) return Boolean;
 
-   function Inbox_Add
-     (Config : Stabbypossum_Server_Config.Server_Config;
-      Inbox  : String) return Boolean;
-
-   function Inbox_Add_By_Actor
-     (Config : Stabbypossum_Server_Config.Server_Config;
-      Actor  : Stabbypossum_JSON.Value) return Boolean;
-
    function Enqueue_Output
      (Config   : Stabbypossum_Server_Config.Server_Config;
       User     : Stabbypossum_Storage.User;
@@ -725,8 +717,7 @@ package Stabbypossum_Storage is
       Retries  : Natural := 0;
       P_Status : Integer := 0;
       No_Retry : Boolean := False;
-      Target_Actor : String := "";
-      Broadcast : Boolean := False) return Boolean;
+      Target_Actor : String := "") return Boolean;
 
    function Enqueue_Webmention
      (Config  : Stabbypossum_Server_Config.Server_Config;

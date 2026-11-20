@@ -13,9 +13,12 @@ procedure Stabbypossum_Native_Config_Selftest is
    About : constant String := "Ada/SPARK ""test"" " & ASCII.LF & "Büro";
 begin
    -- The caller supplies an isolated, already-created tmpfs fixture directory.
+   -- "disable_inbox_collection" is read by nothing since 1.4.31: a file
+   -- written before still loads.
    pragma Assert (Stabbypossum_FS.Write_Exact_Text_File_Under
      (Root, Path,
       "{""host"":""test.example"",""port"":8001,""title"":""Büro"","
+      & """disable_inbox_collection"":true,"
       & """admin_email"":""admin@example.test"",""about"":""original"","
       & """http_headers"":{""X-Test"":""present""}}"));
    declare

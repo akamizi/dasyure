@@ -307,7 +307,8 @@ removed.  The lane of a message is still `V2_Lane_Of_Host`
 put at the door.  A lane worker still sends one message at a time, with
 the same timeouts and the same answers: sent, a retry into its own
 `deferred-k` with the same backoff and retry count, or terminal.
-Broadcast stays one try.  Tarpit and rate are not touched.  The routing
+Broadcast stayed one try (it is gone since: a post goes only to its
+readers, each delivery as any other).  Tarpit and rate are not touched.  The routing
 decision of tmp (`Route_One`: untrusted to ingress, trusted to
 validation, undecodable to terminal) is kept as it is; only where it
 takes its message from changes.

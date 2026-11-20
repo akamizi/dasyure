@@ -2819,35 +2819,6 @@ package body Stabbypossum_Queue is
          return String_Array (Result);
    end Following_List;
 
-   function Strip_Line (Value : String) return String is
-      First : Natural := Value'First;
-      Last  : Natural := Value'Last;
-   begin
-      while First <= Last
-        and then (Value (First) = ' '
-                  or else Value (First) = ASCII.HT
-                  or else Value (First) = ASCII.LF
-                  or else Value (First) = ASCII.CR)
-      loop
-         First := First + 1;
-      end loop;
-
-      while Last >= First
-        and then (Value (Last) = ' '
-                  or else Value (Last) = ASCII.HT
-                  or else Value (Last) = ASCII.LF
-                  or else Value (Last) = ASCII.CR)
-      loop
-         Last := Last - 1;
-      end loop;
-
-      if First > Last then
-         return "";
-      end if;
-
-      return Value (First .. Last);
-   end Strip_Line;
-
    function Object_Type (Value : Stabbypossum_JSON.Value) return String is
    begin
       if Stabbypossum_JSON.Kind (Value) = Stabbypossum_JSON.Object_Value then
@@ -3580,57 +3551,6 @@ package body Stabbypossum_Queue is
 
          return Result;
    end Following_Actor_List;
-
-   function Inbox_List
-     (Config : Stabbypossum_Server_Config.Server_Config)
-      return String_Vectors.Vector
-   is
-      Dir : constant String :=
-        Ada.Directories.Compose (To_String (Config.Basedir), "inbox");
-      Search : Stabbypossum_FS.Search_Type;
-      Ent    : Ada.Directories.Directory_Entry_Type;
-      Result : String_Vectors.Vector;
-      Search_Open : Boolean := False;
-   begin
-      if not Stabbypossum_FS.Exists (Dir) then
-         return Result;
-      end if;
-
-      Stabbypossum_FS.Start_Search
-        (Search, Dir, "",
-         [Ada.Directories.Ordinary_File => True, others => False]);
-      Search_Open := True;
-
-      while Stabbypossum_FS.More_Entries (Search) loop
-         Stabbypossum_FS.Get_Next_Entry (Search, Ent);
-         Add_Unique
-           (Result,
-            Strip_Line (Read_File (Ada.Directories.Full_Name (Ent))));
-      end loop;
-
-      Stabbypossum_FS.End_Search (Search);
-      Search_Open := False;
-      return Result;
-   exception
-      when Error : others =>
-         if Search_Open then
-            Stabbypossum_FS.End_Search (Search);
-         end if;
-         Stabbypossum_Log.Error_XULF
-           (Context => "queue.list",
-            Event   => "inbox-list-scan-failed",
-            Reason  => "inbox-list-scan-exception",
-            File    => "src/activitypub/stabbypossum_queue.adb",
-            Line    => 4161,
-            Extra   =>
-              Stabbypossum_Log.Field ("action", "read-shared-inboxes")
-              & Stabbypossum_Log.Field ("dir", Dir)
-              & Stabbypossum_Log.Field
-                ("exception", Ada.Exceptions.Exception_Name (Error))
-              & Stabbypossum_Log.Field ("retry", "false"));
-
-         return Result;
-   end Inbox_List;
 
    function Migrate_Account
      (Config : Stabbypossum_Server_Config.Server_Config;
@@ -4742,6 +4662,41 @@ package body Stabbypossum_Queue is
         (Result, User, Object_Field (Message, "cc"), Expand_Public);
       return Result;
    end Recipient_List;
+
+   --  Who a post of User's goes to, and nobody else: those it is
+   --  addressed to -- the groups it is sent to, the actors it mentions or
+   --  answers --, its followers when it is to the public or to them, and
+   --  when it is to the public the accounts User follows too.  A group
+   --  User follows is reached only when the post is sent to it, as any
+   --  group.  Several on one server still share its one shared inbox.
+   function Fanout_Recipients
+     (Config  : Stabbypossum_Server_Config.Server_Config;
+      User    : Stabbypossum_Storage.User;
+      Message : Stabbypossum_JSON.Value) return String_Vectors.Vector
+   is
+      Result : String_Vectors.Vector := Recipient_List (User, Message, True);
+   begin
+      if Is_Public (Message) then
+         for Actor of Following_Actor_List (User) loop
+            declare
+               Stored : Stabbypossum_JSON.Value;
+            begin
+               if not (Stabbypossum_Storage.Get_Object (Config, Actor, Stored)
+                       and then String_Field (Stored, "type") = "Group")
+               then
+                  Add_Unique (Result, Actor);
+               end if;
+            end;
+         end loop;
+      end if;
+      return Result;
+   end Fanout_Recipients;
+
+   function Delivery_Recipients
+     (Config  : Stabbypossum_Server_Config.Server_Config;
+      User    : Stabbypossum_Storage.User;
+      Message : Stabbypossum_JSON.Value) return Stabbypossum_JSON.Value is
+     (String_Array (Fanout_Recipients (Config, User, Message)));
 
    function Is_Local_URL
      (Config : Stabbypossum_Server_Config.Server_Config;

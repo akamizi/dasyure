@@ -330,8 +330,7 @@ package body Stabbypossum_Queue_Publisher is
       Inbox        : String;
       P_Status     : Integer := 0;
       No_Retry     : Boolean := False;
-      Target_Actor : String := "";
-      Broadcast    : Boolean := False) return Boolean
+      Target_Actor : String := "") return Boolean
    is
       Data : Stabbypossum_JSON.Value := Create_Object;
       Status : V2_Publication_Status;
@@ -342,9 +341,6 @@ package body Stabbypossum_Queue_Publisher is
       Stabbypossum_JSON.Set_Field (Data, "inbox", Inbox);
       Stabbypossum_JSON.Set_Field (Data, "target_actor", Target_Actor);
       Stabbypossum_JSON.Set_Field (Data, "keyid", Signer_Actor);
-      if Broadcast then
-         Stabbypossum_JSON.Set_Field (Data, "broadcast", True);
-      end if;
       V2_Runtime.Publish
         (Base, Stabbypossum_Spool_Envelope_Helpers.Global_Scope, "",
          Stabbypossum_Spool_Envelope_Helpers.Output_Job, UID, Data, "",

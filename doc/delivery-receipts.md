@@ -14,9 +14,10 @@ web UI only, from one extra endpoint that no client asks for.
 
 The jobs that the UI shows with a date: a `Create` of a post (a reply
 is a post too) and an `Announce` (a boost). A like, an edit, a delete,
-a follow and the rest go out as before and leave no receipt. A
-broadcast copy, sent to an instance only because it is known and not
-because someone there reads us, is best effort and leaves none either.
+a follow and the rest go out as before and leave no receipt. (Up to
+1.4.31 a public post also went, best effort, to every shared inbox the
+server had collected, and those copies left no receipt; since then a post
+goes only to its readers, and every remote copy has one.)
 
 A post that went out before this version has no receipts and no mark.
 A post sent to nobody remote has none.

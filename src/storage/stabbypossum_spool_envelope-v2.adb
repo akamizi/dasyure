@@ -439,6 +439,9 @@ package body Stabbypossum_Spool_Envelope.V2 is
                  Name = "message" or else Name = "p_status"
                  or else Name = "no_retry" or else Name = "inbox"
                  or else Name = "keyid" or else Name = "target_actor"
+                 --  Written by releases up to 1.4.31 on a copy sent to a
+                 --  collected shared inbox; read by nothing now, and kept
+                 --  valid so such a copy still queued is delivered.
                  or else Name = "broadcast"
                  or else Name = "rate";  -- added by rate, see the policy gate
             when Stabbypossum_Spool_Envelope_Helpers.Message_Job

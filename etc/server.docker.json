@@ -35,7 +35,6 @@
   "keep_replied_posts": false,
   "keep_replied_me": false,
   "shared_inboxes": false,
-  "disable_inbox_collection": false,
   "disable_emojireact": false,
   "disable_block_notifications": false,
   "disable_notify_webhook": false,

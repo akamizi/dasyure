@@ -1107,8 +1107,7 @@ package body Stabbypossum_Durable_Spool.V2 is
    --  the moment of success, which is what this used to do, means a
    --  crash between the send and the unlink sends it again.
    --
-   --    egress -> sent        the other instance took it, or it was a
-   --                          broadcast the instance declined: amen
+   --    egress -> sent        the other instance took it
    --    local  -> delivered   it is in the reader's timeline
    --    ready  -> terminal    internal work, finished, nothing to send
    procedure Finish

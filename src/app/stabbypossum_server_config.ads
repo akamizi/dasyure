@@ -47,7 +47,6 @@ package Stabbypossum_Server_Config is
       Keep_Replied_Me : Boolean := False;
       Shared_Inboxes : Boolean := False;
       Purge_Static : Boolean := False;
-      Disable_Inbox_Collection : Boolean := False;
       Disable_EmojiReact : Boolean := False;
       Disable_Block_Notifications : Boolean := False;
       Disable_Notify_Webhook : Boolean := False;

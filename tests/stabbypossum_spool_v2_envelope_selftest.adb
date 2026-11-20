@@ -93,6 +93,8 @@ procedure Stabbypossum_Spool_V2_Envelope_Selftest is
             Stabbypossum_JSON.Set_Field (Data, "inbox", "https://peer.example/inbox");
             Stabbypossum_JSON.Set_Field (Data, "keyid", "https://local.example/alice");
             Stabbypossum_JSON.Set_Field (Data, "target_actor", "");
+            --  As 1.4.31 and before wrote a copy to a collected inbox:
+            --  still a valid control, so one left queued is delivered.
             Stabbypossum_JSON.Set_Field (Data, "broadcast", True);
          when E.Message_Job | E.Notify_Webhook_Job =>
             Stabbypossum_JSON.Set_Field (Data, "message", Message_Object);

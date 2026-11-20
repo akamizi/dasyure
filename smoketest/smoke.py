@@ -31,7 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lemmy_shape  # noqa: E402
-from peer_stub import PeerStub, http_json, PUBLIC  # noqa: E402
+from peer_stub import PeerStub, http_json, sign_headers, PUBLIC  # noqa: E402
 from testbook import ROOT, compile_book, expand_cases  # noqa: E402
 from vjm_runner import check_results, make_certificate, tls_fixture  # noqa: E402
 import urllib.parse  # noqa: E402
@@ -3940,51 +3940,88 @@ def dead_instances(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError("a host whose row was removed was not delivered to")
 
 
-def broadcast_declined(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
-    """A public post also goes to every shared inbox we know, where no one
-    was addressed.  Lemmy and PieFed refuse that with a 400.  If it goes,
-    it goes; if it is refused, amen: one attempt, one INFO line, no retry,
-    no quarantine, no ERR -- while a peer that was addressed is delivered
-    to as before."""
-    refuser = "broadcast-refuser"
-    url = f"{stub.base}/inbox/{refuser}"
-    stub.inbox_status[refuser] = 400
-    (xeno.data / "inbox" / hashlib.md5(url.encode()).hexdigest()).write_text(url)
-    marker = f"broadcast-{time.time_ns()}"
-    status, posted = xeno.api("POST", "/api/v1/statuses", token,
-                              f"status={marker}&visibility=public")
+def known_stranger_not_delivered(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """A public post goes to the author's followers, the accounts the author
+    follows, the groups it is sent to and the actors it mentions or answers,
+    and to nobody else.  A server that is known -- one of its actors has
+    delivered to us, and we fetched that actor -- but where nobody follows
+    the author, is followed, or is mentioned, does not get it; and no
+    shared inbox is kept to send it to (basedir/inbox)."""
+    host = LANE_HOSTS[6]
+    port = stub.authority.rsplit(':', 1)[1]
+    name = "stranger"
+    actor = f"https://{host}:{port}/actors/{name}"
+    stub.actors[name] = {
+        "@context": ["https://www.w3.org/ns/activitystreams", "https://w3id.org/security/v1"],
+        "id": actor, "type": "Person", "preferredUsername": name, "name": name,
+        "inbox": f"https://{host}:{port}/inbox/{name}",
+        "endpoints": {"sharedInbox": f"https://{host}:{port}/inbox/{name}-shared"},
+        "publicKey": {"id": actor + "#main-key", "owner": actor, "publicKeyPem": stub.public_key}}
+    ident = f"stranger-{time.time_ns()}"
+    note = {"id": f"https://{host}:{port}/objects/{ident}", "type": "Note", "attributedTo": actor,
+            "content": "<p>hello from a server nobody here follows</p>",
+            "published": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "to": [PUBLIC], "cc": [xeno.actor],
+            "tag": [{"type": "Mention", "href": xeno.actor}]}
+    # It mentions the local user: taken in, so the server knows it.
+    activity = {"@context": "https://www.w3.org/ns/activitystreams",
+                "id": f"https://{host}:{port}/activities/{ident}", "type": "Create",
+                "actor": actor, "object": note, "to": [PUBLIC], "cc": [xeno.actor]}
+    body = json.dumps(activity).encode()
+    parts = urllib.parse.urlsplit(xeno.inbox)
+    headers = sign_headers(stub.private_key, actor + "#main-key", "POST", parts.path, parts.netloc, body)
+    status, _, data = http_json("POST", xeno.inbox, headers, body)
+    if status not in (200, 202):
+        raise AssertionError(f"the stranger's delivery was answered {status} {data[:200]!r}")
+    fetched = [s for s in stub.served if s["method"] == "GET" and s["path"] == f"/actors/{name}"]
+    if not fetched:
+        raise AssertionError("the stranger's actor was never fetched: the server is not known")
+
+    marker = f"not-for-strangers-{time.time_ns()}"
+    status, posted = xeno.api("POST", "/api/v1/statuses", token, f"status={marker}&visibility=public")
     if status != 200:
         raise AssertionError(f"post {marker}: {status} {posted!r}")
 
-    def attempts() -> list[dict]:
+    def arrived(path: str) -> bool:
         with stub.lock:
-            return [item for item in stub.inbox
-                    if item["path"] == f"/inbox/{refuser}" and marker in item["raw"]]
+            return any(marker in item["raw"] for item in stub.inbox if item["path"] == path)
 
+    # The followers on the stub get it: then everything due went out.
     deadline = time.monotonic() + 30
-    while time.monotonic() < deadline and not attempts():
+    while time.monotonic() < deadline and not arrived("/inbox"):
         time.sleep(0.5)
-    if not attempts():
-        raise AssertionError("a public post was not broadcast to a known shared inbox")
+    if not arrived("/inbox"):
+        raise AssertionError("the public post did not reach the followers on the stub")
     time.sleep(5)
-    if len(attempts()) != 1:
-        raise AssertionError(f"a declined broadcast was tried {len(attempts())} times")
-    if not any(marker in item["raw"] for item in stub.inbox if item["path"] == "/inbox"):
-        raise AssertionError("the peer's shared inbox did not get the post")
-    lines = [line for line in xeno.log().splitlines() if url in line]
-    if not any('"broadcast-declined"' in line for line in lines):
-        raise AssertionError("a declined broadcast left no broadcast-declined line")
-    if any('"delivery-failed"' in line for line in lines):
-        raise AssertionError("a declined broadcast was logged as a failed delivery")
+    for path in (f"/inbox/{name}", f"/inbox/{name}-shared"):
+        if arrived(path):
+            raise AssertionError(f"a public post went to {path}, on a server nobody there follows")
+    if (xeno.data / "inbox").exists():
+        raise AssertionError("basedir/inbox is there: shared inboxes are still collected")
 
 
-def lane_inbox(xeno: Stabbypossum, stub: PeerStub, host: str, owner: str) -> Path:
-    """A shared inbox on another server, known to Stabbypossum: a public
-    post is broadcast to it.  Returns the file that makes it known."""
-    url = f"https://{host}:{stub.authority.rsplit(':', 1)[1]}/inbox/{owner}"
-    known = xeno.data / "inbox" / hashlib.md5(url.encode()).hexdigest()
-    known.write_text(url)
-    return known
+def lane_follower(xeno: Stabbypossum, stub: PeerStub, host: str, owner: str) -> list[Path]:
+    """An actor on another server who follows the local user, with an inbox
+    of its own there: a public post goes to it.  Written as the server keeps
+    a follower -- the actor in the object store, its copy in the user's
+    followers -- so nothing is fetched.  Returns the files that make it one."""
+    port = stub.authority.rsplit(':', 1)[1]
+    actor = f"https://{host}:{port}/actors/{owner}"
+    doc = {"@context": "https://www.w3.org/ns/activitystreams",
+           "id": actor, "type": "Person", "preferredUsername": owner,
+           "inbox": f"https://{host}:{port}/inbox/{owner}"}
+    name = hashlib.md5(actor.encode()).hexdigest() + ".json"
+    stored = xeno.data / "object" / name
+    follower = xeno.data / "user" / UID / "followers" / name
+    # Run alone (--only-fanout) the user may have no follower yet.
+    follower.parent.mkdir(parents=True, exist_ok=True)
+    stored.write_text(json.dumps(doc))
+    follower.write_text(json.dumps(doc))
+    return [follower, stored]
+
+
+def lane_followers(xeno: Stabbypossum, stub: PeerStub, owners: dict[str, str]) -> list[Path]:
+    return [path for owner, host in owners.items() for path in lane_follower(xeno, stub, host, owner)]
 
 
 def received_at(stub: PeerStub, owner: str, marker: str) -> list[dict]:
@@ -4001,7 +4038,7 @@ def eight_lanes(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     delivery answered before the second's starts."""
     hosts = LANE_HOSTS[:4]
     owners = {f"lanes-{index}": host for index, host in enumerate(hosts)}
-    known = [lane_inbox(xeno, stub, host, owner) for owner, host in owners.items()]
+    known = lane_followers(xeno, stub, owners)
     try:
         for owner in owners:
             stub.inbox_delay[owner] = 2.0
@@ -4066,7 +4103,7 @@ def upgrade_into_lanes(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     delivered."""
     host, owner = LANE_HOSTS[4], "lanes-upgrade"
     lane = fnv_lane(host)
-    known = lane_inbox(xeno, stub, host, owner)
+    known = lane_follower(xeno, stub, host, owner)
     try:
         stub.inbox_delay[owner] = 4.0
         markers = [f"lanes-upgrade-{index}-{time.time_ns()}" for index in range(3)]
@@ -4140,7 +4177,8 @@ def upgrade_into_lanes(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
             raise AssertionError(f"the start did not say what it moved into the lanes: {moved[:2]}")
     finally:
         stub.inbox_delay.pop(owner, None)
-        known.unlink(missing_ok=True)
+        for path in known:
+            path.unlink(missing_ok=True)
 
 
 def same_activity_at_once(xeno: Stabbypossum, stub: PeerStub) -> None:
@@ -4355,7 +4393,7 @@ def stall_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
     lanes = {owner: fnv_lane(host) for owner, host in owners.items()}
     hung_owner = "stall-0"
     hung_lane = lanes[hung_owner]
-    known = [lane_inbox(xeno, stub, host, owner) for owner, host in owners.items()]
+    known = lane_followers(xeno, stub, owners)
     starts = {"journal": 30, "rename": 90, "storage": 150}
     lengths = {"journal": STALL_HANG_S, "rename": STALL_HANG_S,
                "storage": STORAGE_HANG_S}
@@ -4365,8 +4403,8 @@ def stall_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
     posts: dict[str, float] = {}
     inbound: dict[str, float] = {}
     hangs: dict[str, dict[str, float]] = {}
-    # Posts to the hung lane's server while it did not answer: broadcast
-    # is one try, so they may never reach it.
+    # Posts to the hung lane's server while it answered slowly: one that
+    # timed out waits for its retry, which may come after the phase.
     retrying: set[str] = set()
     busy = {"posts": 0, "inbound": 0}
 
@@ -4410,8 +4448,8 @@ def stall_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
                     post(f"stall-{name}-pre{index}-{time.time_ns()}")
             if name == "rename":
                 # The hung lane's server answers slowly for the phase, just
-                # under the delivery's 3 s timeout: a broadcast that timed
-                # out would be dropped (one try), and its host left for a
+                # under the delivery's 3 s timeout: a delivery that timed
+                # out would wait for its retry, and its host be left for a
                 # while as one that timed out.
                 stub.inbox_delay[hung_owner] = 2.5
                 hangs.setdefault("RENAME", {})["hang-begin"] = time.time()
@@ -4599,7 +4637,7 @@ def lane_full_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]
     lanes = {owner: fnv_lane(host) for owner, host in owners.items()}
     slow_owner = "full-0"
     slow_lane = lanes[slow_owner]
-    known = [lane_inbox(xeno, stub, host, owner) for owner, host in owners.items()]
+    known = lane_followers(xeno, stub, owners)
     posts: dict[str, float] = {}
     try:
         xeno.shutdown()
@@ -4609,8 +4647,8 @@ def lane_full_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]
         xeno.extra_env = []
         wait_spool_started(restarted - 1, failures, "lane full")
         t0 = time.time()
-        # Under the delivery's 3 s timeout: a broadcast that timed out is
-        # dropped (one try), which is not what this phase looks at.
+        # Under the delivery's 3 s timeout: a delivery that timed out
+        # waits for its retry, which is not what this phase looks at.
         stub.inbox_delay[slow_owner] = 2.5
         while time.time() < t0 + 40:
             marker = f"full-{time.time_ns()}"
@@ -4663,20 +4701,14 @@ FANOUT_COPIES = 2000
 
 def fanout_metadata(xeno: Stabbypossum, stub: PeerStub, token: str, failures: list[str],
                     artifacts: Path | None = None) -> None:
-    """One public post to FANOUT_COPIES known shared inboxes, the server
-    as it is: every copy arrives, each once, and the metadata syscalls the
-    server made from the post to the last copy are counted, per copy (as
-    the idle gate counts them).  Run alone (--only-fanout) against an
+    """One public post to FANOUT_COPIES followers, each with an inbox of its
+    own on the lane hosts, the server as it is: every copy arrives, each
+    once, and the metadata syscalls the server made from the post to the
+    last copy are counted, per copy (as the idle gate counts them).  Run alone (--only-fanout) against an
     earlier image it gives that image's number to compare."""
     hosts = LANE_HOSTS[:7]
-    port = stub.authority.rsplit(':', 1)[1]
-    made: list[Path] = []
-    for index in range(FANOUT_COPIES):
-        url = f"https://{hosts[index % len(hosts)]}:{port}/inbox/meta-{index}"
-        (xeno.data / "inbox").mkdir(exist_ok=True)
-        path = xeno.data / "inbox" / hashlib.md5(url.encode()).hexdigest()
-        path.write_text(url)
-        made.append(path)
+    made = lane_followers(xeno, stub, {f"meta-{index}": hosts[index % len(hosts)]
+                                       for index in range(FANOUT_COPIES)})
     try:
         time.sleep(IDLE_SETTLE_S)
         traced = metadata_trace_start()
@@ -4725,7 +4757,7 @@ SPOOL_SHARE_MAX_MS = 2600
 def fanout_latency_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
     """Inbox answers during a fan-out of 2,000 copies (the guardian's D2).
 
-    2,000 shared inboxes on the stub's lane hosts are made known, one
+    2,000 followers with an inbox each on the stub's lane hosts, one
     public post goes to all of them, and while ready publishes the copies
     the stub delivers activities to the inbox, four a second.  Twice: as
     it is, and with every journal fsync slowed to 1.5 s.  Gated, in both:
@@ -4735,13 +4767,8 @@ def fanout_latency_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list
     p99 and the 429s, and the fsync times the journal said."""
     failures: list[str] = []
     hosts = LANE_HOSTS[:7]
-    port = stub.authority.rsplit(':', 1)[1]
-    made: list[Path] = []
-    for index in range(FANOUT_COPIES):
-        url = f"https://{hosts[index % len(hosts)]}:{port}/inbox/fan-{index}"
-        path = xeno.data / "inbox" / hashlib.md5(url.encode()).hexdigest()
-        path.write_text(url)
-        made.append(path)
+    made = lane_followers(xeno, stub, {f"fan-{index}": hosts[index % len(hosts)]
+                                       for index in range(FANOUT_COPIES)})
     try:
         for label, spec in (("plain", ""), ("slow-fsync", "journal-fsync-slow::0:1.5")):
             xeno.shutdown()
@@ -4841,7 +4868,7 @@ def crash_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
     failures: list[str] = []
     hosts = LANE_HOSTS[:2]
     owners = {f"crash-{index}": host for index, host in enumerate(hosts)}
-    known = [lane_inbox(xeno, stub, host, owner) for owner, host in owners.items()]
+    known = lane_followers(xeno, stub, owners)
     spool = Path(xeno.data) / "spool" / "p-g"
     made: list[Path] = []
     try:
@@ -5557,8 +5584,8 @@ def main() -> int:
             dead_instances(xeno, stub, cookie)
             phase("a Missing Host is not contacted, what it sends comes in, and its row is removed by hand")
 
-            broadcast_declined(xeno, stub, cookie)
-            phase("a broadcast the peer refuses is tried once and let go")
+            known_stranger_not_delivered(xeno, stub, cookie)
+            phase("a public post does not go to a known server where nobody follows or is followed")
 
             eight_lanes(xeno, stub, cookie)
             phase("four servers in four lanes are delivered to at once, each one at a time and in order")

@@ -18,9 +18,6 @@ separate (Stabbypossum_Queue)
       use Stabbypossum_JSON;
       use type Stabbypossum_Local_Delivery_Emission_Helpers.Boost_Mutation_Action;
       Inboxes : String_Vectors.Vector;
-      --  The inboxes a public post reaches only because they are in the
-      --  list of known shared inboxes: no one there was addressed.
-      Broadcast_Only : String_Vectors.Vector;
       --  The recipients with a row of the user's on them, each sent its
       --  own copy at its own inbox, so the spool holds and counts it for
       --  that account alone.
@@ -33,7 +30,7 @@ separate (Stabbypossum_Queue)
       Message_To_Send : Stabbypossum_JSON.Value :=
         Copy_JSON (Message);
       Recipients : constant String_Vectors.Vector :=
-        Recipient_List (User, Message, True);
+        Fanout_Recipients (Config, User, Message);
 
       function Resolve_Entry_Key
         (Target   : Stabbypossum_Local_Delivery.Delivery_Target;
@@ -760,14 +757,10 @@ separate (Stabbypossum_Queue)
              ("recipient-count", Integer (Recipients.Length))
            & Stabbypossum_Log.Field
              ("public", (if Is_Public (Message) then "true" else "false"))
-           & Stabbypossum_Log.Field
-             ("inbox-collection",
-              (if Config.Disable_Inbox_Collection then "disabled" else "enabled"))
            & Stabbypossum_Log.Field ("retry", "false"),
          Required_Fields =>
            "action,uid,actor,activity-type,activity-id,object-id,"
-           & "object-type,to,cc,recipient-count,public,inbox-collection,"
-           & "retry");
+           & "object-type,to,cc,recipient-count,public,retry");
 
       --  A local Create has already been persisted by its C2S producer, so it
       --  needs the shared-inbox round trip only when another local actor is
@@ -952,26 +945,6 @@ separate (Stabbypossum_Queue)
          end loop;
       end;
 
-      if Matches (Type_Name, "Create|Update")
-        and then Is_Public (Message)
-        and then not Config.Disable_Inbox_Collection
-      then
-         declare
-            Collected : constant String_Vectors.Vector := Inbox_List (Config);
-         begin
-            for Inbox of Collected loop
-               declare
-                  Before : constant Natural := Natural (Inboxes.Length);
-               begin
-                  Enqueue_Inbox (Inbox);
-                  if Natural (Inboxes.Length) > Before then
-                     Broadcast_Only.Append (Inboxes.Last_Element);
-                  end if;
-               end;
-            end loop;
-         end;
-      end if;
-
       Stabbypossum_Log.Debug_XULF
         (Context => "queue.fanout",
          Event   => "summary",
@@ -1031,8 +1004,7 @@ separate (Stabbypossum_Queue)
               "action,uid,actor,activity-type,activity-id,object-id,"
               & "object-type,inbox,retry-count,previous-status,retry");
          if not Stabbypossum_Storage.Enqueue_Output
-           (Config, User, Message_To_Send, Inbox, 0, 0, Single_Attempt,
-            Broadcast => Broadcast_Only.Contains (Inbox))
+           (Config, User, Message_To_Send, Inbox, 0, 0, Single_Attempt)
          then
             declare
                Ignored : Boolean;

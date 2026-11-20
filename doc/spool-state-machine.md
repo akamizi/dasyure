@@ -213,7 +213,9 @@ other, and every later delivery -- a reply, a followers-only post --
 behind them. The way out is more threads at the door without two of
 them ever touching the same file, and without changing what a delivery
 is: the same code, the same timeouts, the same attempts and waits, the
-same best-effort broadcast.
+same best-effort broadcast. (The broadcast itself went later: a public
+post goes to its followers, the accounts its author follows, the groups it
+is sent to and the actors it mentions or answers, nobody else.)
 
 **The door becomes eight lanes.** `egress` and its waiting room
 `deferred` become `egress-0` .. `egress-7` and `deferred-0` ..

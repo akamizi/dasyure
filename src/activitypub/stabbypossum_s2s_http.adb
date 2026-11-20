@@ -2799,15 +2799,6 @@ package body Stabbypossum_S2S_HTTP is
                  & Stabbypossum_Log.Field ("retry", "false"));
             return 500;
          end if;
-
-         if not Config.Disable_Inbox_Collection then
-            declare
-               Ignored : constant Boolean :=
-                 Stabbypossum_Storage.Inbox_Add_By_Actor (Config, Data);
-            begin
-               null;
-            end;
-         end if;
       end if;
 
       return Status;
@@ -2970,15 +2961,6 @@ package body Stabbypossum_S2S_HTTP is
                  & Stabbypossum_Log.Field ("signed", "false")
                  & Stabbypossum_Log.Field ("retry", "false"));
             return 500;
-         end if;
-
-         if not Config.Disable_Inbox_Collection then
-            declare
-               Ignored : constant Boolean :=
-                 Stabbypossum_Storage.Inbox_Add_By_Actor (Config, Data);
-            begin
-               null;
-            end;
          end if;
       end if;
 

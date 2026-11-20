@@ -1268,7 +1268,6 @@ package body Stabbypossum_Storage is
         & """short_description_raw"":false,"
         & """protocol"":""https"","
         & """fastcgi"":false,"
-        & """disable_inbox_collection"":true,"
         & """disable_history"":true,"
         & """keep_replied_posts"":false,"
         & """keep_replied_me"":false,"
@@ -1315,8 +1314,6 @@ package body Stabbypossum_Storage is
           (Clean_Basedir, Ada.Directories.Compose (Clean_Basedir, "object"))
         or else not Stabbypossum_FS.Create_Path_Under
           (Clean_Basedir, Ada.Directories.Compose (Clean_Basedir, "queue"))
-        or else not Stabbypossum_FS.Create_Path_Under
-          (Clean_Basedir, Ada.Directories.Compose (Clean_Basedir, "inbox"))
         or else not Stabbypossum_FS.Create_Path_Under
           (Clean_Basedir, Ada.Directories.Compose (Clean_Basedir, "lang"))
       then
@@ -6019,57 +6016,6 @@ package body Stabbypossum_Storage is
          Host => Hostname_From_URL (URL));
    end Is_Instance_Administratively_Passed;
 
-   function Inbox_Add
-     (Config : Stabbypossum_Server_Config.Server_Config;
-      Inbox  : String) return Boolean
-   is
-      Baseurl : constant String := To_String (Config.Baseurl);
-      Path : constant String :=
-        Ada.Directories.Compose
-          (Ada.Directories.Compose (To_String (Config.Basedir), "inbox"),
-           MD5_Hex (Inbox));
-   begin
-      if Inbox'Length >= Baseurl'Length
-        and then Inbox (Inbox'First .. Inbox'First + Baseurl'Length - 1)
-          = Baseurl
-      then
-         return True;
-      end if;
-
-      return Write_Text_File (Path, Inbox);
-   exception
-      when others =>
-         return False;
-   end Inbox_Add;
-
-   function Inbox_Add_By_Actor
-     (Config : Stabbypossum_Server_Config.Server_Config;
-      Actor  : Stabbypossum_JSON.Value) return Boolean
-   is
-      use Stabbypossum_JSON;
-   begin
-      if Stabbypossum_JSON.Kind (Actor) = Stabbypossum_JSON.Object_Value
-        and then Stabbypossum_JSON.Has_Field (Actor, "endpoints")
-        and then Stabbypossum_JSON.Kind (Stabbypossum_JSON.Field (Actor, "endpoints"))
-          = Stabbypossum_JSON.Object_Value
-      then
-         declare
-            Endpoints : constant Stabbypossum_JSON.Value := Stabbypossum_JSON.Field (Actor, "endpoints");
-         begin
-            if Stabbypossum_JSON.Has_Field (Endpoints, "sharedInbox")
-              and then Stabbypossum_JSON.Kind (Stabbypossum_JSON.Field (Endpoints, "sharedInbox")) =
-                Stabbypossum_JSON.String_Value
-            then
-               return Inbox_Add
-                 (Config,
-                  String'(Stabbypossum_JSON.Get (Endpoints, "sharedInbox")));
-            end if;
-         end;
-      end if;
-
-      return True;
-   end Inbox_Add_By_Actor;
-
 
    function Enqueue_Output
      (Config   : Stabbypossum_Server_Config.Server_Config;
@@ -6079,8 +6025,7 @@ package body Stabbypossum_Storage is
       Retries  : Natural := 0;
       P_Status : Integer := 0;
       No_Retry : Boolean := False;
-      Target_Actor : String := "";
-      Broadcast : Boolean := False) return Boolean
+      Target_Actor : String := "") return Boolean
    is
       Actor_Prefix : constant String := To_String (User.Actor) & "/";
       pragma Unreferenced (Retries);
@@ -6110,12 +6055,10 @@ package body Stabbypossum_Storage is
          --  Nothing is queued for an instance that is not there, and one
          --  line a day says so.  The post did not reach it, and its
          --  receipt says so.
-         if not Broadcast then
-            Stabbypossum_Delivery_Receipts.Note
-              (To_String (Config.Basedir), To_String (User.UID),
-               Stabbypossum_Delivery_Receipts.Post_ID (Message), Inbox,
-               Stabbypossum_Delivery_Receipts.Failed);
-         end if;
+         Stabbypossum_Delivery_Receipts.Note
+           (To_String (Config.Basedir), To_String (User.UID),
+            Stabbypossum_Delivery_Receipts.Post_ID (Message), Inbox,
+            Stabbypossum_Delivery_Receipts.Failed);
          if Stabbypossum_Dead_Instances.Should_Log_Drop (Inbox) then
             Stabbypossum_Log.Warn_XULF
               (Context => "storage.queue",
@@ -6142,8 +6085,7 @@ package body Stabbypossum_Storage is
          Inbox,
          P_Status,
          No_Retry,
-         Target_Actor,
-         Broadcast);
+         Target_Actor);
    end Enqueue_Output;
 
    function Enqueue_Webmention
@@ -7565,11 +7507,6 @@ package body Stabbypossum_Storage is
             end loop;
             Stabbypossum_FS.End_Search (Search);
       end case;
-
-      Purge_Dir
-        (Ada.Directories.Compose (To_String (Config.Basedir), "inbox"),
-         7,
-         Count);
 
       -- Matches Stabbypossum_Session_Helpers.Max_Session_Age_Seconds (604800 =
       -- 7 days); a stale ui-session record is already rejected on lookup

@@ -1754,11 +1754,6 @@ separate (Stabbypossum_Queue)
               String_Field (Item, "target_actor");
             Key_ID : constant String := String_Field (Item, "keyid");
             No_Retry : constant Boolean := Boolean_Field (Item, "no_retry");
-            --  Sent only because the inbox is in the list of shared
-            --  inboxes, to no one addressed: if it goes, it goes; if it
-            --  is refused, or does not get there, amen.  No retry, no
-            --  quarantine, and nothing held against the instance.
-            Broadcast : constant Boolean := Boolean_Field (Item, "broadcast");
             Status : Integer := 0;
             Delivery_Result :
               Stabbypossum_Queue_Worker_Helpers.Output_Delivery_Result;
@@ -1890,9 +1885,6 @@ separate (Stabbypossum_Queue)
                when Stabbypossum_Queue_Worker_Helpers.Output_Permanent_Failure =>
                   Outcome := Stabbypossum_Spool_Helpers.Permanent_Error;
             end case;
-            if Broadcast then
-               Outcome := Stabbypossum_Spool_Helpers.Job_Succeeded;
-            end if;
 
             --  One line per remote delivery at the operator's log level:
             --  INFO when the inbox accepted the activity, ERR otherwise.
@@ -1957,16 +1949,13 @@ separate (Stabbypossum_Queue)
                           Stabbypossum_Queue_Worker_Helpers.Output_Delivered
                      then ""
                      else Response_Excerpt (To_String (Delivery.Payload))))
-                 & Stabbypossum_Log.Field ("broadcast", Boolean'Image (Broadcast))
                  & Stabbypossum_Log.Field
                    ("retry",
-                    (if Broadcast then "false"
-                     else
-                       (case Delivery_Result is
-                          when
-                            Stabbypossum_Queue_Worker_Helpers
-                              .Output_Retryable_Failure => "true",
-                          when others => "false")));
+                    (case Delivery_Result is
+                       when
+                         Stabbypossum_Queue_Worker_Helpers
+                           .Output_Retryable_Failure => "true",
+                       when others => "false"));
                Delivery_Required : constant String :=
                  "action,uid,actor,keyid,activity-type,activity-id,object-id,"
                  & "object-type,inbox,status,previous-status,retry-count,"
@@ -1984,16 +1973,6 @@ separate (Stabbypossum_Queue)
                      File    => "src/activitypub/stabbypossum_queue_worker.adb",
                      Line    => 7419,
                      Site    => "xulf-7ed075fa-5efb-4f48-b925-86b7316b113b",
-                     Extra   => Delivery_Extra,
-                     Required_Fields => Delivery_Required);
-               elsif Broadcast then
-                  Stabbypossum_Log.Info_XULF
-                    (Context => "queue.output",
-                     Event   => "broadcast-declined",
-                     Reason  => Delivery_Reason,
-                     File    => "src/activitypub/stabbypossum_queue_worker.adb",
-                     Line    => 1,
-                     Site    => "xulf-5b9e2d47-1c83-4a6f-b0d4-8e7a3f2c6b19",
                      Extra   => Delivery_Extra,
                      Required_Fields => Delivery_Required);
                elsif Delivery_Result in
@@ -2036,7 +2015,6 @@ separate (Stabbypossum_Queue)
             end;
             if Delivery_Result not in
                  Stabbypossum_Queue_Worker_Helpers.Output_Delivered
-              and then not Broadcast
             then
                Stabbypossum_Stats.Count_Host
                  (Stabbypossum_Stats.Outbound_Failed,
@@ -2053,7 +2031,7 @@ separate (Stabbypossum_Queue)
                --  never moves the counter that leads to an opacity probe.
                Policy_Record : constant Integer :=
                  (if Status not in 200 .. 299
-                    and then (Broadcast or else Stabbypossum_Remote_Failure.Noted)
+                    and then Stabbypossum_Remote_Failure.Noted
                   then 0
                   else Stabbypossum_Storage.Instance_Policy_Delivery_Record
                     (Config,

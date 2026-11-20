@@ -448,6 +448,64 @@ procedure Stabbypossum is
       --  When a row whose purge ended incomplete is run again: this
       --  loop's alone, and empty after a restart.
       Purge_Backoff : Stabbypossum_Purge_Backoff.State;
+      --  The shared inboxes earlier releases collected from every actor
+      --  they fetched, in basedir/inbox, one file each, to send each
+      --  public post to all of them.  Nothing reads or writes them now:
+      --  the folder is removed once, here, and again an hour later if
+      --  that failed.
+      Next_Inbox_Removal : Ada.Calendar.Time := Ada.Calendar.Clock;
+      Inboxes_Removed : Boolean := False;
+
+      procedure Remove_Collected_Inboxes is
+         Folder : constant String := Ada.Directories.Compose
+           (Ada.Strings.Unbounded.To_String (Config.Basedir), "inbox");
+         Count  : Natural := 0;
+         procedure One (Name : String) is
+            pragma Unreferenced (Name);
+         begin
+            Count := Count + 1;
+         end One;
+      begin
+         if not Stabbypossum_FS.Exists (Folder) then
+            Inboxes_Removed := True;
+            return;
+         end if;
+         if not Stabbypossum_FS.Scan_Names_Under (Folder, One'Access) then
+            raise Program_Error with "inbox folder listing incomplete";
+         end if;
+         Stabbypossum_FS.Delete_Tree (Folder);
+         Inboxes_Removed := True;
+         Stabbypossum_Log.Info_XULF
+           (Context => "app.queue-loop",
+            Event   => "collected-inboxes-removed",
+            Reason  => "inbox-collection-retired",
+            File    => "src/app/stabbypossum.adb",
+            Line    => 1,
+            Site    => "xulf-8d2f6a19-4b7e-4c30-9e15-a6c3b07d5f42",
+            Extra   =>
+              Stabbypossum_Log.Field ("folder", Folder)
+              & Stabbypossum_Log.Field ("files", Count)
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "folder,files,retry");
+      exception
+         when Error : others =>
+            Next_Inbox_Removal := Ada.Calendar.Clock + 3600.0;
+            Stabbypossum_Log.Error_XULF
+              (Context => "app.queue-loop",
+               Event   => "collected-inboxes-not-removed",
+               Reason  => "inbox-collection-retired",
+               File    => "src/app/stabbypossum.adb",
+               Line    => 1,
+               Extra   =>
+                 Stabbypossum_Log.Field ("folder", Folder)
+                 & Stabbypossum_Log.Field ("files-listed", Count)
+                 & Stabbypossum_Log.Field
+                     ("exception", Ada.Exceptions.Exception_Name (Error))
+                 & Stabbypossum_Log.Field
+                     ("message", Ada.Exceptions.Exception_Message (Error))
+                 & Stabbypossum_Log.Field ("retry", "true"),
+               Required_Fields => "folder,files-listed,exception,retry");
+      end Remove_Collected_Inboxes;
       --  The start-up sweep moved what an earlier release left in the
       --  old egress and deferred folders into the lanes; one whose move
       --  failed is tried again here, every hour, rather than left until
@@ -822,6 +880,12 @@ procedure Stabbypossum is
             begin
                Cycle := Cycle + 1;
 
+               if not Inboxes_Removed
+                 and then Ada.Calendar.Clock >= Next_Inbox_Removal
+               then
+                  Remove_Collected_Inboxes;
+               end if;
+
                --  FEP-8fcf headers noted at the inbox.
                Stabbypossum_Followers_Sync.Run (Config);
 
@@ -1145,9 +1209,6 @@ procedure Stabbypossum is
              ("shared-inboxes", Boolean'Image (Config.Shared_Inboxes))
            & Stabbypossum_Log.Field
              ("purge-static", Boolean'Image (Config.Purge_Static))
-           & Stabbypossum_Log.Field
-             ("disable-inbox-collection",
-              Boolean'Image (Config.Disable_Inbox_Collection))
            & Stabbypossum_Log.Field
              ("disable-emojireact",
               Boolean'Image (Config.Disable_EmojiReact))

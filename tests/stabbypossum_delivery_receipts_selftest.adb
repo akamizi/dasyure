@@ -55,8 +55,7 @@ procedure Stabbypossum_Delivery_Receipts_Selftest is
 
    --  An output control as the publisher writes it.
    function Output (Message : Stabbypossum_JSON.Value;
-                    Inbox : String;
-                    Broadcast : Boolean := False) return String
+                    Inbox : String) return String
    is
       Data    : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Object;
       Payload : Unbounded_String;
@@ -68,9 +67,6 @@ procedure Stabbypossum_Delivery_Receipts_Selftest is
       Stabbypossum_JSON.Set_Field (Data, "inbox", Inbox);
       Stabbypossum_JSON.Set_Field (Data, "target_actor", "");
       Stabbypossum_JSON.Set_Field (Data, "keyid", "https://here.example/alice");
-      if Broadcast then
-         Stabbypossum_JSON.Set_Field (Data, "broadcast", True);
-      end if;
       V2.Encode_Canonical
         (State                 => Q.V2_Tmp,
          Queue_ID              => Queue_ID,
@@ -191,15 +187,11 @@ begin
              "the answer: " & R.Deliveries_JSON (C));
    end;
 
-   --  A second inbox that fails; a broadcast and a Like leave nothing.
+   --  A second inbox that fails; a Like leaves nothing.
    R.Follow (Base, Q.V2_Terminal, Queue_ID,
              Output (Activity ("Create", Post & "/activity", Post), Inbox_B));
    Check (Counts_Of = Make (Sent => 1, Failed => 1), "one sent, one failed");
    Check (R.Colour (Counts_Of) = "yellow", "and so yellow");
-   R.Follow (Base, Q.V2_Tmp, Queue_ID,
-             Output (Activity ("Create", Post & "/activity", Post),
-                     "https://c.example/inbox", Broadcast => True));
-   Check (Counts_Of = Make (Sent => 1, Failed => 1), "a broadcast leaves none");
    R.Follow (Base, Q.V2_Tmp, Queue_ID,
              Output (Activity ("Like", "https://here.example/alice/l/1"), Inbox_A));
    Check (not Ada.Directories.Exists

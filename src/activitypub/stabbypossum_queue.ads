@@ -100,6 +100,15 @@ package Stabbypossum_Queue is
    --  incomplete waits in Backoff, the caller's own, before it is run
    --  again (Stabbypossum_Purge_Backoff); its wait counts from Now, when
    --  the round started.
+   --  The actors a post of User's is delivered to, as an array of
+   --  their ids: those it is addressed to, its followers for the public
+   --  or the followers collection, and for the public the accounts User
+   --  follows that are not groups.  For the selftest.
+   function Delivery_Recipients
+     (Config  : Stabbypossum_Server_Config.Server_Config;
+      User    : Stabbypossum_Storage.User;
+      Message : Stabbypossum_JSON.Value) return Stabbypossum_JSON.Value;
+
    procedure Run_Purges
      (Config  : Stabbypossum_Server_Config.Server_Config;
       Users   : Boolean;

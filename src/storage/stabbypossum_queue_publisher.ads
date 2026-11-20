@@ -60,8 +60,7 @@ package Stabbypossum_Queue_Publisher is
       Inbox        : String;
       P_Status     : Integer := 0;
       No_Retry     : Boolean := False;
-      Target_Actor : String := "";
-      Broadcast    : Boolean := False) return Boolean;
+      Target_Actor : String := "") return Boolean;
 
    function Publish_User_Message
      (Base    : String;

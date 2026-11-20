@@ -137,8 +137,6 @@ package body Stabbypossum_Server_Config is
         Boolean_Field (JSON, "shared_inboxes", False);
       Purge_Static : constant Boolean :=
         Boolean_Field (JSON, "purge_static", False);
-      Disable_Inbox_Collection : constant Boolean :=
-        Boolean_Field (JSON, "disable_inbox_collection", False);
       Disable_EmojiReact : constant Boolean :=
         Boolean_Field (JSON, "disable_emojireact", False);
       Disable_Block_Notifications : constant Boolean :=
@@ -192,7 +190,6 @@ package body Stabbypossum_Server_Config is
          Keep_Replied_Me => Keep_Replied_Me,
          Shared_Inboxes => Shared_Inboxes,
          Purge_Static => Purge_Static,
-         Disable_Inbox_Collection => Disable_Inbox_Collection,
          Disable_EmojiReact => Disable_EmojiReact,
          Disable_Block_Notifications => Disable_Block_Notifications,
          Disable_Notify_Webhook => Disable_Notify_Webhook,

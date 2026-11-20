@@ -34,7 +34,6 @@ package body Stabbypossum_Stats_Report is
    Inbound_Rejected : constant String := "|activitypub.inbound|reject|";
    Out_Delivered    : constant String := "info|queue.output|delivered|";
    Out_Failed       : constant String := "|queue.output|delivery-failed|";
-   Out_Declined     : constant String := "info|queue.output|broadcast-declined|";
 
    function Esc (Text : String) return String
      renames Stabbypossum_Markdown_Render.HTML_Escape;
@@ -314,11 +313,9 @@ package body Stabbypossum_Stats_Report is
    Inbound_Colors : constant Names :=
      [new String'("#2185d0"), new String'("#db2828")];
    Outbound_Labels : constant Names :=
-     [new String'("delivered"), new String'("failed"),
-      new String'("broadcast declined")];
+     [new String'("delivered"), new String'("failed")];
    Outbound_Colors : constant Names :=
-     [new String'("#21ba45"), new String'("#db2828"),
-      new String'("#a0a0a0")];
+     [new String'("#21ba45"), new String'("#db2828")];
    Problem_Labels : constant Names :=
      [new String'("errors"), new String'("warnings")];
    Problem_Colors : constant Names :=
@@ -536,7 +533,7 @@ package body Stabbypossum_Stats_Report is
       This_Hour : constant Positive := Chart_Hours;
       Last_Hour : constant Positive := Chart_Hours - 1;
 
-      Accepted, Rejected, Delivered, Failed, Declined, Errors, Warnings : Row;
+      Accepted, Rejected, Delivered, Failed, Errors, Warnings : Row;
 
       Day : Hour_Counts;
       Same_Hour_Sum : Natural := 0;
@@ -568,7 +565,6 @@ package body Stabbypossum_Stats_Report is
          Rejected (H)  := Sum (Hours (H), Inbound_Rejected);
          Delivered (H) := Sum (Hours (H), Out_Delivered);
          Failed (H)    := Sum (Hours (H), Out_Failed);
-         Declined (H)  := Sum (Hours (H), Out_Declined);
          Errors (H)    := Sum (Hours (H), "error|");
          Warnings (H)  := Sum (Hours (H), "warn|");
       end loop;
@@ -733,7 +729,7 @@ package body Stabbypossum_Stats_Report is
          Chart ("Inbound", Inbound_Labels, Inbound_Colors,
                 [Accepted, Rejected], Stamps)
          & Chart ("Outbound", Outbound_Labels, Outbound_Colors,
-                  [Delivered, Failed, Declined], Stamps)
+                  [Delivered, Failed], Stamps)
          & Chart ("Errors and warnings", Problem_Labels, Problem_Colors,
                   [Errors, Warnings], Stamps));
 

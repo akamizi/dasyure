@@ -1389,53 +1389,15 @@ package body Stabbypossum_MastoAPI is
          return "[]";
    end Custom_Emojis;
 
+   --  The peers were read from the shared inboxes earlier releases
+   --  collected from every actor they fetched; none is collected now, and
+   --  none is listed (Mastodon answers the same when it hides them).
    function Peers
      (Config : Stabbypossum_Server_Config.Server_Config) return String
    is
-      Dir : constant String :=
-        Ada.Directories.Compose (To_String (Config.Basedir), "inbox");
-      Result : Unbounded_String := To_Unbounded_String ("[");
-      First  : Boolean := True;
-
-      procedure Add_Peer (Path : String) is
-         Inbox : constant String :=
-           Stabbypossum_FS.Read_Text_File_Under (Dir, Path);
-         Start : Natural := Inbox'First;
-         Slash : Natural;
-      begin
-         if Starts_With (Inbox, "https://") then
-            Start := Inbox'First + 8;
-         elsif Starts_With (Inbox, "http://") then
-            Start := Inbox'First + 7;
-         end if;
-
-         if Inbox = "" or else Start > Inbox'Last then
-            return;
-         end if;
-
-         Slash := Ada.Strings.Fixed.Index (Inbox (Start .. Inbox'Last), "/");
-         if Slash /= 0 then
-            if not First then
-               Append (Result, ",");
-            end if;
-            First := False;
-            Append (Result, JSON_String (Inbox (Start .. Slash - 1)));
-         end if;
-      end Add_Peer;
+      pragma Unreferenced (Config);
    begin
-      if Stabbypossum_FS.Exists (Dir) then
-         if not Stabbypossum_FS.Scan_Immediate_Files_Under
-           (Dir, Add_Peer'Access)
-         then
-            return "[]";
-         end if;
-      end if;
-
-      Append (Result, "]");
-      return To_String (Result);
-   exception
-      when others =>
-         return "[]";
+      return "[]";
    end Peers;
 
    -- Converts an AS2 "tag" array (Emoji entries: name=":shortcode:",
