@@ -128,6 +128,35 @@ def idle_metadata_ops(seconds: int = IDLE_WINDOW_S) -> tuple[int | None, str]:
     return total, report
 
 
+def metadata_trace_start() -> subprocess.Popen | None:
+    """Starts counting the server's metadata syscalls, as the idle gate
+    does, until metadata_trace_stop; None when the image has no strace."""
+    probe = subprocess.run(["docker", "exec", CONTAINER, "/usr/bin/strace", "-V"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if probe.returncode != 0:
+        return None
+    return subprocess.Popen(
+        ["docker", "run", "--user", "0", "--rm", "--name", f"{CONTAINER}-strace",
+         "--pid", f"container:{CONTAINER}", "--cap-add", "SYS_PTRACE",
+         "--entrypoint", "/usr/bin/strace", XENO_IMAGE,
+         "-c", "-f", "-p", "1", "-e", f"trace={IDLE_SYSCALLS}"],
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+
+def metadata_trace_stop(traced: subprocess.Popen | None) -> tuple[int | None, str]:
+    if traced is None:
+        return None, "no strace in the image"
+    subprocess.run(["docker", "kill", "-s", "INT", f"{CONTAINER}-strace"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    report, _ = traced.communicate(timeout=60)
+    total = None
+    for line in report.splitlines():
+        fields = line.split()
+        if fields and fields[-1] == "total":
+            total = int(fields[3])
+    return total, report
+
+
 def free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -4630,6 +4659,63 @@ def lane_full_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]
 
 
 FANOUT_COPIES = 2000
+
+
+def fanout_metadata(xeno: Stabbypossum, stub: PeerStub, token: str, failures: list[str],
+                    artifacts: Path | None = None) -> None:
+    """One public post to FANOUT_COPIES known shared inboxes, the server
+    as it is: every copy arrives, each once, and the metadata syscalls the
+    server made from the post to the last copy are counted, per copy (as
+    the idle gate counts them).  Run alone (--only-fanout) against an
+    earlier image it gives that image's number to compare."""
+    hosts = LANE_HOSTS[:7]
+    port = stub.authority.rsplit(':', 1)[1]
+    made: list[Path] = []
+    for index in range(FANOUT_COPIES):
+        url = f"https://{hosts[index % len(hosts)]}:{port}/inbox/meta-{index}"
+        path = xeno.data / "inbox" / hashlib.md5(url.encode()).hexdigest()
+        path.write_text(url)
+        made.append(path)
+    try:
+        time.sleep(IDLE_SETTLE_S)
+        traced = metadata_trace_start()
+        time.sleep(2)
+        marker = f"fanout-meta-{time.time_ns()}"
+        began = time.time()
+        status, answer = xeno.api("POST", "/api/v1/statuses", token,
+                                  f"status={marker}&visibility=public")
+        if status != 200:
+            failures.append(f"fanout metadata: post {status} {answer!r}")
+
+        def arrived() -> dict[str, int]:
+            counts: dict[str, int] = {}
+            with stub.lock:
+                for item in stub.inbox:
+                    if item["path"].startswith("/inbox/meta-") and marker in item["raw"] \
+                            and "t_end" in item:
+                        counts[item["path"]] = counts.get(item["path"], 0) + 1
+            return counts
+
+        deadline = time.time() + 600
+        while time.time() < deadline and len(arrived()) < FANOUT_COPIES:
+            time.sleep(1)
+        took = time.time() - began
+        total, report = metadata_trace_stop(traced)
+        if artifacts is not None:
+            (artifacts / "fanout-strace.txt").write_text(report)
+        counts = arrived()
+        twice = [path for path, count in counts.items() if count > 1]
+        per_copy = (total / FANOUT_COPIES) if total is not None else None
+        phase(f"fanout metadata: {len(counts)}/{FANOUT_COPIES} copies in {took:.1f}s, "
+              f"{len(twice)} twice, metadata syscalls {total} "
+              f"({'n/a' if per_copy is None else f'{per_copy:.1f}'} per copy)")
+        if len(counts) < FANOUT_COPIES:
+            failures.append(f"fanout metadata: {len(counts)} of {FANOUT_COPIES} copies arrived")
+        if twice:
+            failures.append(f"fanout metadata: {len(twice)} copies arrived twice")
+    finally:
+        for path in made:
+            path.unlink(missing_ok=True)
 # The HTTP budget (2 s), the hand-off inside it, and 0.1 s for the
 # marker's write and the put: above it the budget did not cut.
 SPOOL_SHARE_MAX_MS = 2600
@@ -4716,6 +4802,16 @@ def fanout_latency_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list
             # reported there, the bound on the inbox's answer is held.
             if label == "plain" and copies() < FANOUT_COPIES:
                 failures.append(f"fanout {label}: {copies()} of {FANOUT_COPIES} copies arrived")
+            if label == "plain":
+                with stub.lock:
+                    seen: dict[str, int] = {}
+                    for item in stub.inbox:
+                        if item["path"].startswith("/inbox/fan-") and marker in item["raw"] \
+                                and "t_end" in item:
+                            seen[item["path"]] = seen.get(item["path"], 0) + 1
+                twice = [p for p, c in seen.items() if c > 1]
+                if twice:
+                    failures.append(f"fanout {label}: {len(twice)} copies arrived twice")
             if label == "plain" and pending:
                 failures.append(f"fanout {label}: {len(pending)} activities never answered 202")
             if too_long:
@@ -4868,6 +4964,8 @@ def main() -> int:
     parser.add_argument("--no-operf", action="store_true")
     parser.add_argument("--no-nuclei", action="store_true", help="skip the nuclei DAST stage")
     parser.add_argument("--no-crash", action="store_true", help="skip the SIGKILL-under-load restart")
+    parser.add_argument("--only-fanout", action="store_true",
+                        help="after the start, only the fan-out's metadata count (to compare images)")
     parser.add_argument("--no-stall", action="store_true",
                         help="skip the stall test (four hangs, about five minutes)")
     args = parser.parse_args()
@@ -4929,6 +5027,13 @@ def main() -> int:
             if status != 200:
                 raise AssertionError(f"verify_credentials: {status}")
             ACCOUNT["id"] = me["id"]
+            if args.only_fanout:
+                only: list[str] = []
+                fanout_metadata(xeno, stub, cookie, only, artifacts)
+                for failure in only:
+                    print(f"FAIL: {failure}", flush=True)
+                print(("PASS" if not only else "FAIL") + " fanout-only", flush=True)
+                return 0 if not only else 1
             # The local user follows alice (the stub auto-accepts) so alice's
             # posts reach Home; alice follows back so local posts reach the stub.
             status, found = xeno.api("GET", f"/api/v2/search?q=alice@{stub.authority}&type=accounts&resolve=true", cookie)
@@ -5567,6 +5672,7 @@ def main() -> int:
                 failures.extend(stall_tests(xeno, stub, cookie))
                 failures.extend(lane_full_tests(xeno, stub, cookie))
                 failures.extend(fanout_latency_tests(xeno, stub, cookie))
+                fanout_metadata(xeno, stub, cookie, failures, artifacts)
             # After the hangs: a SIGKILL under load, and the start again.
             if not args.no_crash:
                 failures.extend(crash_tests(xeno, stub, cookie))
