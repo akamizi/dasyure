@@ -536,7 +536,9 @@ that are over, oldest first, and for each entry takes the marker away
 the way a reservation takes a stale one, so that only one of the two
 can have it:
 
-1. rename the marker to a name no one else uses,
+1. read the marker; unless it is `done` and past its hour (gone, or
+   taken again since), remove just the entry and go to the next.
+   Otherwise rename it to a name no one else uses,
    `<id>.<generation>.sweep`, without replacing (the reservation renames
    to `<id>.<generation>.stale`; one rename of the same file wins, the
    other finds no source and goes its own way);
@@ -1027,7 +1029,9 @@ writer:
     orders: only one rename succeeds; a `pending` taken by the
     reservation is never deleted and ends back under `<id>`; an expired
     `done` taken by the sweep is deleted; a marker found already back
-    under `<id>` is never overwritten; a failed write of the expiry
+    under `<id>` is never overwritten; a marker taken again long before
+    the sweep (`pending` or a queue id when the sweep reads it) is never
+    renamed, only its expiry entry removed; a failed write of the expiry
     entry (armed) leaves no `done` marker: the end removed it.
 
 Proof: gnatprove on the two SPARK units, the full proof, read to the
@@ -1129,6 +1133,12 @@ Taken by the owner, 2026-11-20:
 
 Still open, for the owner:
 
+- the sweep's residual window: between its read of an expired `done`
+  marker and its rename, a reservation may take the identity again; the
+  sweep then has the new `pending` aside for one read, and a second
+  request in that instant finds the identity free -- one request let in
+  twice, at most once per expired identity taken again in the same
+  millisecond as its sweep;
 - the derived C2S identity's hour: the same text posted twice by one
   account within the hour after the first ended is one post;
 - a stop between a publication's durable line and its marker's rewrite
