@@ -69,6 +69,17 @@ package body Stabbypossum_Stats_Report is
         & Big ((N / 2 ** 20 mod 1024) * 10 / 1024) & " GiB"
       else Big (N / 2 ** 20) & " MiB");
 
+   --  The exact count rides in data-bytes, for the smoke's leak bound.
+   function Heap_Row return String is
+      Held : constant Long_Long_Integer :=
+        Stabbypossum_Host_Resources.Heap_In_Use;
+   begin
+      return "<tr><td>heap in use</td><td class=""right aligned"""
+        & (if Held < 0 then ">unknown"
+           else " data-bytes=""" & Big (Held) & """>" & Bytes (Held))
+        & "</td></tr>";
+   end Heap_Row;
+
    --  Lights ---------------------------------------------------------------
 
    function Inbound_Light (Last_Hour : Natural; Average : Float) return Light is
@@ -813,6 +824,7 @@ package body Stabbypossum_Stats_Report is
             & "<tr><td>memory in use</td><td class=""right aligned"">"
             & Bytes (Stabbypossum_Host_Resources.Resident_Bytes)
             & "</td></tr>"
+            & Heap_Row
             & "</tbody></table>"
             & "<p class=""hint"">Counts are kept by the hour, UTC, for "
             & Num (Retention_Days) & " days. The page reloads every "

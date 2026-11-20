@@ -40,3 +40,18 @@ void xeno_heap_trim(void) {
     (void)malloc_trim(0);
 #endif
 }
+
+/* Bytes the program holds from malloc, over every arena and the blocks
+   mapped on their own: what the arenas keep free is not counted, so it
+   is the live heap, which the RSS hides behind the arenas.  0 known, 1
+   not glibc 2.33 or later. */
+int xeno_heap_in_use(unsigned long long *in_use) {
+#if defined(__GLIBC__) && __GLIBC_PREREQ(2, 33)
+    struct mallinfo2 info = mallinfo2();
+    *in_use = (unsigned long long)info.uordblks + (unsigned long long)info.hblkhd;
+    return 0;
+#else
+    *in_use = 0;
+    return 1;
+#endif
+}

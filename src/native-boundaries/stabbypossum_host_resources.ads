@@ -14,6 +14,11 @@ package Stabbypossum_Host_Resources is
    --  Resident memory of this process in bytes, 0 when unknown.
    function Resident_Bytes return Long_Long_Integer;
 
+   --  Bytes this process holds from the C library's malloc (its live
+   --  heap, without what the arenas keep free); -1 when the C library
+   --  cannot say.
+   function Heap_In_Use return Long_Long_Integer;
+
    --  False when the C library refused to share its heap arenas among
    --  the threads, set before the program starts (disk_bridge.c).
    function Arenas_Limited return Boolean;

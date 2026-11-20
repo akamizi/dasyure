@@ -1,13 +1,19 @@
 --  The Stats page's counts: by the hour, to disk and back, a retry to
 --  the same inbox is a duplicate and the same activity to another inbox
---  is not, a week is kept and no more; and the lights turn where the
---  page says they do.
+--  is not, a week is kept and no more; the lights turn where the page
+--  says they do; and the live heap the smoke's leak rounds read from
+--  the page follows what is held, the ring of ids it holds stopping at
+--  its 5,000.
 
 with Ada.Calendar;
 with Ada.Command_Line;
 with Ada.Directories;
+with Ada.Strings;
+with Ada.Strings.Fixed;
 with Ada.Text_IO;
+with Ada.Unchecked_Deallocation;
 
+with Stabbypossum_Host_Resources;
 with Stabbypossum_Stats; use Stabbypossum_Stats;
 with Stabbypossum_Stats_Report; use Stabbypossum_Stats_Report;
 
@@ -93,6 +99,44 @@ begin
           and then Disk_Light (5.0) = Red, "disk light");
    Check (Stale_Light (0) = Green and then Stale_Light (1) = Yellow,
           "stale light");
+
+   --  The heap in use counts a block while it is held and not after.
+   declare
+      type Block_Access is access String;
+      procedure Free is new Ada.Unchecked_Deallocation (String, Block_Access);
+      Before : constant Long_Long_Integer :=
+        Stabbypossum_Host_Resources.Heap_In_Use;
+      Block  : Block_Access := new String'(1 .. 1_048_576 => 'x');
+      Held   : constant Long_Long_Integer :=
+        Stabbypossum_Host_Resources.Heap_In_Use;
+   begin
+      Check (Before > 0, "the heap in use is known");
+      Check (Held - Before >= 1_048_576,
+             "a block held is in the heap in use");
+      Free (Block);
+      Check (Stabbypossum_Host_Resources.Heap_In_Use - Before < 65_536,
+             "a block given back is not");
+   end;
+
+   --  Duplicates are told from the last 5,000 ids: past them the ring
+   --  takes no more memory, however many arrive (the leak rounds' plateau).
+   declare
+      function Id (N : Positive) return String is
+        ("https://akkoma.example/a/"
+         & Ada.Strings.Fixed.Trim (Integer'Image (100_000 + N),
+                                   Ada.Strings.Left));
+      Full : Long_Long_Integer;
+   begin
+      for N in 1 .. 5_000 loop
+         Count_Inbound ("akkoma.example", Id (N), "/uriel/inbox");
+      end loop;
+      Full := Stabbypossum_Host_Resources.Heap_In_Use;
+      for N in 5_001 .. 10_000 loop
+         Count_Inbound ("akkoma.example", Id (N), "/uriel/inbox");
+      end loop;
+      Check (Stabbypossum_Host_Resources.Heap_In_Use - Full < 65_536,
+             "5,000 more ids leave the ring's memory as it was");
+   end;
 
    if Failures = 0 then
       Ada.Text_IO.Put_Line ("stats selftest ok");
