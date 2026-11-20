@@ -245,21 +245,45 @@ reset dropped the Redis-like policy).
 | one flag set once at start: this process is the server, not a command-line tool | stabbypossum_spool_io-v2.adb |
 | a test-only cap on a state's places, a test-only hold of a state's worker, and a test-only slowing of every journal fsync (`journal-fsync-slow`) | stabbypossum_fault_hang.ad[sb] |
 
-Limits (owner to confirm, see the end):
+Limits.  Owner's decision: 512 MiB of payloads for all thirteen memory
+states together.  The split, and places to match it (a place is taken
+only while its state's bytes are under the budget, so a state passes it
+by at most one message):
 
-| state | places | payload bytes | ring capacity |
+| state | places | payload bytes | ring |
 |---|---|---|---|
-| tmp | 10,000 | 256 MiB | 10,000 |
-| egress-k, each | 8,192 | 64 MiB | 8,192 |
+| tmp | 4,096 | 64 MiB | 4,096 |
+| ingress | 4,096 | 64 MiB | 4,096 |
+| validation | 4,096 | 64 MiB | 4,096 |
+| ready | 8,192 | 128 MiB | 8,192 |
+| local | 8,192 | 64 MiB | 8,192 |
+| egress-k, each of 8 | 2,048 | 16 MiB | 2,048 |
+| total | 45,056 | 512 MiB | |
 
-The rings are allocated whole: a queued message is about 72 bytes of
-record, so the nine new rings cost about 5 MB, payloads apart.
+The places follow the payloads each state holds: an inbound activity
+is 2 to 20 KB (16 KB a place in tmp, ingress, validation), ready holds
+jobs of every size (16 KB), local and the lanes hold copies, 8 KB a
+place.  The worst case is 512 MiB plus one largest control per state.
+Three instances of the proved ring (4,096, 8,192, 2,048), allocated
+whole at about 72 bytes a message: 3.2 MB, where the one ring of 20,000
+for the four states cost 5.8 MB.
+
+This lowers the limits of the four states already in memory (ingress
+and validation from 10,000 / 256 MiB, ready and local from 20,000 /
+256 MiB).  A journal written under the old limits may hold more live
+messages than the new places: the replay then takes places past the
+limit (said at WARN with the count), every message is queued, and the
+state refuses new places until it is back under its limit.  Today's
+`replay-over-capacity` path, which leaves the extra messages out of
+their queue, goes: a message the journal says is in a state is always
+in its queue.
 
 ### What does not change
 
 The transition table (`V2_Next_State`, `V2_Can_Leave`,
-`V2_Transition_Allowed`) is untouched: no reason, no state, no edge is
-added or removed.  The lane of a message is still `V2_Lane_Of_Host`
+`V2_Transition_Allowed`) gains one reason and nothing else:
+`V2_Lane_Full` (below).  No state and no other edge is added or
+removed.  The lane of a message is still `V2_Lane_Of_Host`
 (FNV-1a of the host, lower case, mod 8), chosen once when the message is
 put at the door.  A lane worker still sends one message at a time, with
 the same timeouts and the same answers: sent, a retry into its own
@@ -405,7 +429,7 @@ durable.  The design relies on every refused line being asked about
 while its range is kept: a publisher asks within its budget, and the
 tmp worker asks when it takes the message; 4,096 refused batches
 between the two would need the journal to refuse batches for as long
-as tmp holds 10,000 messages behind a stopped worker.  Phase B checks
+as tmp holds 4,096 messages behind a stopped worker.  Phase B checks
 this bound, or makes a dropped range answer "unknown" (the message then
 waits, said, rather than counted durable).
 
@@ -436,6 +460,48 @@ What a stop leaves:
 | after 5, line not durable | nothing (or a torn last line) | `pending <old gen>` | the same |
 | line durable, marker not yet rewritten | `publish` | `pending <old gen>` | the message in tmp; a retry of the sender is taken again: one duplicate, which every job allows (see the owner's decisions) |
 | marker rewritten | `publish` | queue id | the message in tmp; a retry is "already present" |
+
+**Every publication has a logical identity** (owner's decision,
+2026-11-20).  A 429 for a publication whose budget ran out does not
+stop it: the tmp worker settles it and, durable, routes it.  So a retry
+must find the first one, and only an identity can say so.
+
+- **S2S inbox**: as today, from the verified key and the activity id
+  (or the body's digest when there is no id).
+- **C2S**: the Mastodon `Idempotency-Key` header, scoped to the
+  account: `SHA-256 ("c2s-key" NUL uid NUL key)`.  Without the header,
+  one derived from the request: `SHA-256 ("c2s-request" NUL uid NUL
+  method NUL path NUL SHA-256 (body))`.  The identity is reserved at the
+  start of the handler, before it writes anything (the status file
+  included), not at the publication: a retry must not make a second
+  status either.  A request whose identity is already present is
+  answered as the first was: the marker of a C2S identity holds, next to
+  the queue id, the id of what the first request made (the status id),
+  and the handler answers with that status, as Mastodon does for a
+  repeated key.  One in flight is answered 429 with Retry-After.
+- **Internal publications**: an id from the job that makes them, as
+  `Publish_Input_Child` already does: `SHA-256 (<kind> NUL <parent queue
+  id> NUL <what makes this child one of a kind>)` -- the inbox for an
+  output copy, the uid for an input child, the feed and the entry for
+  an RSS import.  Phase B lists every publication without one today and
+  gives it one; the publication API refuses an empty identity in server
+  mode.
+
+How long a kept identity lives.  Today a marker goes when its message
+ends.  That stays for S2S identities.  For C2S and internal ones the
+end rewrites the marker to `done <queue id> <status id> <until>`
+instead of removing it, with `until` = the end + 1 hour (Mastodon keeps
+an `Idempotency-Key` for an hour); `Logical_Presence` reads a `done`
+marker before its hour as present, after it as absent.  A derived C2S
+identity lives the same hour: the same text posted twice by the same
+account within the hour of the first one's end is one post, which is
+what a client that resends means; owner to confirm.  An internal
+identity's hour covers a parent job run again after a stop, which today
+can publish an ended child a second time.  A marker past its hour is
+removed when its identity is reserved again (the existing rename of a
+stale marker), and by the maintenance task, which removes expired
+`done` markers once an hour, at most 1,000 per partition a pass,
+outside the spool and the start-up.  No start-up step reads them.
 
 **Legacy tmp files** (what an earlier release left in `spool/*/tmp`,
 answered 202 by it) are taken in by the tmp worker with `Drain_Legacy`,
@@ -473,11 +539,59 @@ bounded wait at a time, said (`target-full`), as every memory state does.
 | deferred-k | `enter deferred-k -> egress-k`, source file removed after | `V2_DEFERRED_DUE` |
 | a legacy file in `spool/*/egress-k` | `checkpoint egress-k -> egress-k LEGACY` | -- |
 
-A full lane holds its producer on its message, one bounded wait at a
-time, said (`target-full` on the producer's gauge): ready waits for a
-place in that lane, a `deferred-k` worker stands on its file.  This is
-the rule of every memory state, and it is the one visible change in
-behaviour; see the owner's decisions.
+**A full lane blocks nothing** (owner's decision, 2026-11-20).  No
+producer ever waits for a place in a lane: it asks without waiting
+(`Reserve` with `Wait => 0.0`), and when the lane has none:
+
+- ready, tmp, ingress (memory states): the message goes into that
+  lane's `deferred-k` folder, due now, by the existing memory -> folder
+  crossing -- staging file, `gone ready -> deferred-k V2_LANE_FULL`
+  waited until durable, rename, `done` -- and the worker goes on with
+  its next message;
+- scheduling (a folder): the same move as a rename, `scheduling ->
+  deferred-k V2_LANE_FULL`, due now;
+- deferred-k itself: its worker leaves the output where it is and goes
+  on (below).
+
+`V2_LANE_FULL` is a new reason, not a retry: the delivery was not tried,
+so the retry count, the backoff and the last error are not touched (the
+envelope's due is set to now, nothing else), and the delivery receipt
+is not moved to Retry (`Follow` is not called for this reason; the
+receipt stays Sending).  Its lane is the lane of the destination's
+host, chosen at this move exactly as `V2_DISPATCH_REMOTE` chooses it;
+it is the waiting room of the lane the message would have entered.
+Nothing is lost: the message is in one folder, by the crossing that
+keeps it in one state across any stop.
+
+The way back is the room's ordinary promotion, `enter deferred-k ->
+egress-k V2_DEFERRED_DUE`, when the lane has room.  `deferred-k`'s
+worker asks for a lane place without waiting too.  When there is none,
+it passes over the outputs (the controls the lane would take; it
+already decodes each envelope to tell outputs from work) and goes on
+promoting the work items, which go to ready by `V2_DEFERRED_WORK_DUE`
+and do not need the lane; then it sleeps until the next hour it holds
+or until the lane has room again.  The lane's worker gives that signal:
+when it gives back a place and its places fall to half the lane's limit
+(1,024) after having been at the limit, it signals `deferred-k`'s
+wake-up gate -- the existing gate of that folder (`Gates`,
+`[spool-channel]`: its producers signal, its one worker waits), the
+lane worker now being one of its producers.  The "was at the limit" is
+the lane worker's own local variable.  So a full lane costs its room
+one read of each due output per wake, and a wake is at most one per
+drain of the lane to half.
+
+A full lane therefore holds no thread: ready, tmp, ingress and
+scheduling move the message to the room and go on; the room goes on
+with its work items; the lane drains at the pace of its hosts.  Its
+gauge shows its places at the limit, and `spool.memory lane-full` is
+said at INFO, at most once a minute per lane with the count of messages
+sent to the room since the last line.  The watchdog's stall rule does
+not raise on `deferred-k` for outputs held while its lane is at the
+limit and moving (its backlog counts only what it could move).
+
+Order: a message that went to the room comes back behind what reached
+the lane meanwhile -- arrival order at the door, which the owner chose
+(below).
 
 **Out of a lane**, by its worker:
 
@@ -511,8 +625,9 @@ message ready dispatches -- the two are the same.  They differ for a
 retry coming back from `deferred-k`: today it goes ahead of what is
 waiting in the lane (its id is older), in memory it goes behind it.
 Per-host order is not a guarantee today either (a retry waits in
-`deferred-k` while newer messages to the same host go out).  Owner to
-confirm.
+`deferred-k` while newer messages to the same host go out).  Owner's
+decision (2026-11-20): arrival order; a retry, and a message that went
+to the room because the lane was full, goes to the back.
 
 **The old door.**  `Move_Old_Door_Into_Lanes` (at start-up, and every
 hour in the queue loop) renames what a release before 1.4.27 left in the
@@ -589,7 +704,7 @@ The other way is not possible: a 1.4.31 replay refuses `publish`, and a
 `checkpoint` or `move` into tmp or a lane, and those messages would be
 lost.  Once this release has run, a rollback needs the journal emptied
 first (an export to folders, not built) -- as with the timelines' store
-in 1.3.1, there is no rollback past it.  Owner to confirm.
+in 1.3.1, there is no rollback past it.  Accepted by the owner.
 
 ### Shared objects added (tests/shared_objects.allow)
 
@@ -616,6 +731,10 @@ allow file's header and invariant 3 above say who may: a producer of a
 memory state publishing into it.  An HTTP task writes no gauge (a gauge
 has one writer); what it waits for shows in the log and on the stats
 page.
+
+The wake-up gates (`Gates` in stabbypossum_spool_wakeup.adb,
+`[spool-channel]`) are not new; the lane worker becomes one more
+producer that signals its own room's gate, and its allow line says so.
 
 ### Watching
 
@@ -669,8 +788,18 @@ at most 64 lines per fan-out under way, not behind the whole fan-out.
 
 ### Why nothing can wait for ever in a circle
 
-Every wait for a place in a downstream memory state is unbounded and
-said, as now.  Publishing into tmp is the one edge that goes back
+The waits for a place that remain are those of tmp for ingress and
+validation, ingress for validation, validation for ready, ready for
+local, and a folder's worker entering a memory state (tarpit, rate,
+scheduling, stalled and deferred-k entering ingress, validation, ready,
+local).  None of them is for a lane: no thread ever waits for a lane's
+place (above), so a lane, full or slow, is in no chain of waits, and
+its hosts' pace holds only its own worker.  Each remaining wait is
+unbounded and said, as now, and goes downstream: the order tmp,
+ingress, validation, ready, local is never waited against, so no
+circle closes -- except through one edge.
+
+Publishing into tmp is the one edge that goes back
 upstream: a job of ready, local or a lane publishes, and tmp's messages
 go on to validation and ready.  If tmp were full and its worker waited
 for a place in validation, validation's for ready, and ready's worker
@@ -719,12 +848,28 @@ In spark/stabbypossum_spool_memory_helpers.ads:
   `In_Queue` ones, settle the staging file of the `In_Folder` ones), so
   the code's two branches are the proof's two predicates.
 
-In spark/stabbypossum_spool_helpers.ads: `V2_Logical_Presence` adds
-`V2_Logical_In_Flight`, `V2_Logical_Decision` adds
-`V2_Publication_In_Flight`, and `Decide_V2_Logical_Identity` maps the
-one to the other; its existing lemmas re-proved.
+In spark/stabbypossum_spool_helpers.ads:
 
-The ring is unchanged (a second instance is not a new proof).  The
+- `V2_Logical_Presence` adds `V2_Logical_In_Flight`,
+  `V2_Logical_Decision` adds `V2_Publication_In_Flight`, and
+  `Decide_V2_Logical_Identity` maps the one to the other; a kept
+  identity (`done`, not yet expired, below) is `V2_Logical_Live`.
+- `V2_Transition_Reason` adds `V2_Lane_Full`: `V2_Next_State
+  (V2_Lane_Full, L) = V2_Deferred_Of (L)`; `V2_Picks_Lane` includes it;
+  `V2_Can_Leave` allows it from `V2_Tmp | V2_Ingress | V2_Ready |
+  V2_Scheduling`, the states `V2_Dispatch_Remote` leaves from, and from
+  no lane and no room.  Re-proved with it: `Lemma_Only_Tmp_Is_Initial`,
+  `Lemma_Terminal_Is_Final`, `Lemma_Every_State_Reaches_The_End`,
+  `Lemma_Final_Is_One_Move_Away`, `Lemma_Invalid_Stops_And_Does_Not_Destroy`,
+  `Lemma_A_Control_Keeps_Its_Lane` (it leaves no lane state, so it
+  cannot move a message from one lane to another).  New: a lemma that
+  `V2_Lane_Full` and `V2_Dispatch_Remote` from the same state with the
+  same lane land in the same lane's pair (the room of the door it was
+  refused), and that nothing leaves `deferred-k` back to a state
+  `V2_Lane_Full` leaves from but `V2_Deferred_Work_Due` (work, to
+  ready), so an output overflows at most once on its way to the door.
+
+The ring is unchanged (other instances are not a new proof).  The
 queues stay ordinary Ada around it.
 
 ### Tests
@@ -777,7 +922,25 @@ writer:
     (place and marker), the second queued, in order, once each; a
     `Settle_Pending` message settled by the tmp worker from the outcome
     its publisher handed; a stop at each step, then two starts: each
-    message in tmp once or nowhere.
+    message in tmp once or nowhere;
+16. a full lane: ready, tmp, ingress and scheduling each dispatch into a
+    lane at its cap: the message goes to that lane's `deferred-k` by
+    `V2_LANE_FULL`, due now, retry count and last error unchanged, the
+    receipt still Sending, the producer's next message taken at once; a
+    stop at each instruction of the crossing, two starts: in one state;
+    the room passes over outputs while the lane is full, promotes work
+    items to ready, and takes the outputs back, in order, once the lane
+    is down to half and signals;
+17. identities: a C2S request with an `Idempotency-Key` twice -- one
+    status, the second answered with the first's; without the header,
+    the same body twice -- the same; another account with the same key
+    -- two statuses; a `done` marker before its hour present, after it
+    absent; an internal child published again by its parent run twice
+    -- once; the publication API in server mode refuses an empty
+    identity;
+18. the replay of a journal with more live messages than the new,
+    lower places: every message queued, the state over its limit said,
+    new places refused until it is back under.
 
 Proof: gnatprove on the two SPARK units, the full proof, read to the
 last line; tools/shared_objects.pl.
@@ -791,10 +954,24 @@ Smoke:
   into its `deferred-k` (only that lane stops, the other lanes keep
   p99 under 10 s); a timeline write (only local).  The lane listing and
   the rename into a lane's door no longer exist and are dropped.  Then,
-  with test-only caps (tmp 20 places, one lane 10) and that lane's host
-  answering slowly: tmp full is answered 429 with Retry-After, the lane
-  full is said as `target-full` on ready's gauge, nothing is dropped,
-  everything arrives once the host answers.
+  with a test-only cap of 20 places on tmp: tmp full is answered 429
+  with Retry-After, nothing is dropped, everything arrives.
+- A full lane blocks nothing (new phase).  One lane capped at 10 places
+  (test-only) and its host answering every delivery after 5 s; posts go
+  to that host and to one host of each of the seven other lanes, two a
+  second for 60 s.  Gated:
+  - the seven other lanes: delivery latency (post to arrival at the
+    stub) p99 under `MOVING_S` (10 s), as the stall test holds a moving
+    state -- the same bound for the same claim, "this one is not held";
+  - ready never stands still: no `target-full` on ready's gauge, and
+    ready's dwell p99 under `MOVING_S`;
+  - the full lane: `lane-full` said, messages moved to its room with
+    `V2_LANE_FULL`, every one arrives at the slow host once the posts
+    stop (within the slow host's pace plus 60 s), each exactly once,
+    and none with its retry count raised by the overflow;
+  - its room keeps promoting its work items while the lane is full (a
+    remote-work job for a host of that lane, armed to fail once, is
+    back in ready within its due time plus `MOVING_S`).
 - Inbox latency during a fan-out (new phase).  The smoke has no fan-out
   of 2,000 copies today (the 2,000 of `crash_tests` are terminal files);
   this phase makes one: 2,000 followers on the stub's hosts, spread
@@ -841,43 +1018,40 @@ All of it once, at the end, one heavy job at a time, two cores.
 
 ### Owner's decisions
 
-1. Order in a lane: arrival (proposed), where a returning retry goes
-   behind what waits; or oldest id first, which a FIFO cannot give.
-2. A full lane holds ready (proposed: the rule of every memory state),
-   so one lane full slows dispatch to all lanes until it has room.
-   8,192 places a lane makes it rare; the watchdog names it.
-3. Before the spool has started, publications are answered 503
-   (proposed), where today the inbox takes them into tmp files.  A long
-   failed start is then an inbox answering 503.
-4. A publication waits for its line to be durable before 202, as every
-   line is waited for.
-5. Budgets: HTTP 2 s (hand-off 0.5 s inside it), a batch older than
-   1 s refuses new HTTP publications, at most 4 of the 16 HTTP tasks
-   wait on the journal; internal producers 30 s; Retry-After 30.  Set
-   from the design, not from measured NFS fsync times (none are in the
-   repository); the fan-out phase reports what this machine measures.
-6. Limits: tmp 10,000 places / 256 MiB, each lane 8,192 / 64 MiB: at
-   worst 768 MiB of payloads for the nine new states, on top of 1 GiB
-   for the four.
-7. No rollback past this release once it has run (or an export tool).
-8. A stop between a publication's durable line and its marker's rewrite
-   lets the sender's retry in again: one duplicate, processed twice,
-   which every job allows.
-9. `sent/` gets no new file; `Sent_Worker` only empties what older
-   releases left, and can go a release later.
-10. This document's "Promised outside" paragraph and the HTTP line of
-    "Start-up" describe tmp as a folder; this section replaces them when
-    it is built.  Its "Logical identities" paragraph says the start-up
-    removes stale markers; the code does not (a sweep was what hung a
-    start), and this design keeps it so.
-11. A publication answered 429 because its budget ran out still happens:
-    the tmp worker settles it and, durable, routes it.  With a logical
-    identity a retry is "try again" while it is in flight and "already
-    present" after, so it happens once.  Without one -- a C2S post, an
-    internal publication with no logical id -- a client that retries
-    after the 429 publishes it a second time.  Options: accept it (it
-    needs a journal over its 2 s budget at the moment of the post), or
-    require a logical identity for every publication: for C2S an
-    `Idempotency-Key` header (as Mastodon's API has) or an equivalent
-    derived from the account and the request, and for internal
-    publications an id from the job that makes them.
+Taken by the owner, 2026-11-20:
+
+1. Order in a lane: arrival.  A retry from `deferred-k`, and a message
+   that waited there because the lane was full, goes to the back.
+2. A full lane blocks nothing: no producer waits for a lane's place;
+   the message goes to that lane's `deferred-k`, due now, by the new
+   reason `V2_LANE_FULL`, and comes back when the lane has room (above).
+3. 503 with Retry-After only while the spool is starting.
+4. 429 with Retry-After for overload, with the short budgets: HTTP 2 s
+   (hand-off 0.5 s inside it), a batch older than 1 s turns new HTTP
+   publications away, at most 4 of the 16 HTTP tasks wait on the
+   journal; internal producers 30 s; Retry-After 30.  Every line stays
+   waited for.
+5. No rollback past this release once it has run.
+6. 512 MiB of payloads for all thirteen memory states; the split above.
+7. Every publication has a logical identity: C2S by `Idempotency-Key`,
+   scoped to the account, or one derived from the request; internal
+   ones from their job; kept an hour after the message ends (above).
+
+Still open, for the owner:
+
+- the derived C2S identity's hour: the same text posted twice by one
+  account within the hour after the first ended is one post;
+- a stop between a publication's durable line and its marker's rewrite
+  lets one retry in again (S2S, whose markers are not kept): processed
+  twice, which every job allows;
+- `sent/` gets no new file; `Sent_Worker` only empties what older
+  releases left, and can go a release later;
+- the budgets are set from the design, not from measured NFS fsync
+  times (none are in the repository); the fan-out phase reports what
+  this machine measures, and they are revisited if its fsync p99 is
+  over 250 ms;
+- this document's "Promised outside" paragraph and the HTTP line of
+  "Start-up" describe tmp as a folder; this section replaces them when
+  it is built.  Its "Logical identities" paragraph says the start-up
+  removes stale markers; the code does not (a sweep was what hung a
+  start), and this design keeps it so.
