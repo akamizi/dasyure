@@ -788,10 +788,30 @@ package body Stabbypossum_Local_Delivery is
    --  Copies
    ---------------------------------------------------------------------------
 
+   protected Listing_Counter is
+      procedure Add;
+      function Value return Natural;
+   private
+      Count : Natural := 0;
+   end Listing_Counter;
+
+   protected body Listing_Counter is
+      procedure Add is
+      begin
+         Count := (if Count = Natural'Last then 0 else Count + 1);
+      end Add;
+      function Value return Natural is (Count);
+   end Listing_Counter;
+
+   function Listings_Read return Natural is (Listing_Counter.Value);
+
    function Read_Listing
      (Target       : Delivery_Target;
       Include_Gone : Boolean := True) return Maildir.Listing is
-     (Maildir.Read (Storage_Root (Target), Maildir_Root (Target), Include_Gone));
+   begin
+      Listing_Counter.Add;
+      return Maildir.Read (Storage_Root (Target), Maildir_Root (Target), Include_Gone);
+   end Read_Listing;
 
    function Name_Of (Item : Stabbypossum_JSON.Value) return Names.Copy_Name
    is
@@ -1462,6 +1482,41 @@ package body Stabbypossum_Local_Delivery is
          Position := 0;
          Status := Entry_Key_Journal_IO_Error;
    end Locate;
+
+   --  The same answer Locate and Find_Entry_State give for each object of
+   --  the listing: a copy is found by its object's MD5, a live one first,
+   --  and only a live one is an upsert.  A name whose object MD5 is not
+   --  32 lowercase hex digits, as GNAT.MD5 writes them, matches no
+   --  identity's MD5 there, and none here.
+   procedure Collect_Live_Objects
+     (Target   : Delivery_Target;
+      Into     : in out Stabbypossum_Object_Keys.Key_Vectors.Vector;
+      Complete : out Boolean)
+   is
+      List : Maildir.Listing;
+      Key  : Stabbypossum_Object_Keys.Object_Key;
+   begin
+      Complete := False;
+      if not Is_Valid (Target) or else not Ready (Target) then
+         return;
+      end if;
+      List := Read_Listing (Target);
+      if not List.Complete then
+         return;
+      end if;
+      for C of List.Copies loop
+         if C.State /= Maildir.Gone_State
+           and then Stabbypossum_Object_Keys.From_Hex
+             (To_String (C.Name.Object_MD5), Key)
+         then
+            Into.Append (Key);
+         end if;
+      end loop;
+      Complete := True;
+   exception
+      when others =>
+         Complete := False;
+   end Collect_Live_Objects;
 
    procedure Find_Entry_Key
      (Target       : Delivery_Target;

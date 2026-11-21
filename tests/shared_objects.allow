@@ -120,4 +120,5 @@ src/native-boundaries/stabbypossum_name_resolver.ads:Before_Lookup  # test hook,
 src/security/stabbypossum_c2s_congestion.adb:Window_Controller  # [no-io] the C2S congestion window
 src/security/stabbypossum_keystore_io.adb:Wallet_Cache  # [no-io] the opened keystore wallet
 src/security/stabbypossum_rate_limit.adb:Cookie_Table  # [no-io] login rate limits
+src/storage/stabbypossum_local_delivery.adb:Listing_Counter  # [no-io] how many timeline listings were read, for the tests
 src/storage/stabbypossum_maintenance.adb:Signal  # [no-io] a purge asked and the configuration to run it with; the maintenance task purges outside it

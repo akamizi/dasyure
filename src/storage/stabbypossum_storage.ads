@@ -1,6 +1,7 @@
 with Ada.Strings.Unbounded;
 
 with Stabbypossum_JSON;
+with Stabbypossum_Object_Keys;
 
 with Stabbypossum_Account_Block_Helpers;
 with Stabbypossum_FS_Helpers;
@@ -666,6 +667,27 @@ package Stabbypossum_Storage is
    function Object_MD5_Referenced
      (Config : Stabbypossum_Server_Config.Server_Config;
       MD5    : String) return Boolean;
+
+   --  Every object the timelines hold, from one listing of each timeline
+   --  (the federated one, and Home, Notifications, Groups and Authored of
+   --  every user), for one purge.  Complete is False when one of them
+   --  could not be read whole, or a user not opened: then no object can
+   --  be proven unused, as with Object_MD5_Referenced.
+   type Object_References is record
+      Keys     : Stabbypossum_Object_Keys.Key_Vectors.Vector;
+      Complete : Boolean := True;
+   end record;
+
+   procedure Collect_Object_References
+     (Config     : Stabbypossum_Server_Config.Server_Config;
+      References : out Object_References);
+
+   --  Object_MD5_Referenced, the timelines asked through References: the
+   --  same answer, for data that did not change since they were collected.
+   function Object_MD5_Referenced
+     (Config     : Stabbypossum_Server_Config.Server_Config;
+      References : Object_References;
+      MD5        : String) return Boolean;
 
    function Instance_Block
      (Config   : Stabbypossum_Server_Config.Server_Config;

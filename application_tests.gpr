@@ -50,6 +50,7 @@ project Application_Tests extends "stabbypossum.gpr" is
        "stabbypossum_recent_timeout_selftest.adb",
        "stabbypossum_fetch_pool_selftest.adb",
        "stabbypossum_http_growing_selftest.adb",
+       "stabbypossum_purge_references_selftest.adb",
        "stabbypossum_name_resolver_selftest.adb",
        "stabbypossum_spool_admission_selftest.adb",
        "stabbypossum_timeline_purge_selftest.adb",

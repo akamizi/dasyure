@@ -4,6 +4,7 @@ with Ada.Strings.Unbounded;
 with Stabbypossum_JSON;
 
 with Stabbypossum_Local_Delivery_Helpers;
+with Stabbypossum_Object_Keys;
 with Stabbypossum_Server_Config;
 with Stabbypossum_Storage;
 
@@ -322,6 +323,19 @@ package Stabbypossum_Local_Delivery is
       Last_Mutation_Key : out Ada.Strings.Unbounded.Unbounded_String;
       Last_Operation    : out Mutation_Operation;
       Status            : out Entry_Key_Lookup_Status);
+
+   --  Appends to Into the object key of every copy of Target that is not
+   --  gone -- the objects Find_Entry_State finds with Upsert_Operation --
+   --  from one listing.  Complete is False, and Into may hold part of the
+   --  copies, when that answer cannot be given whole: an invalid target,
+   --  one not ready, a listing that could not be read.
+   procedure Collect_Live_Objects
+     (Target   : Delivery_Target;
+      Into     : in out Stabbypossum_Object_Keys.Key_Vectors.Vector;
+      Complete : out Boolean);
+
+   --  How many timeline listings were read since the start, for tests.
+   function Listings_Read return Natural;
 
    --  Resolve the identity of the live status entry materialized for one
    --  canonical object, for producers of counter deltas.  Entry_ID is the

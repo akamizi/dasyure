@@ -28,6 +28,7 @@ with Stabbypossum_Keystore;
 with Stabbypossum_Keystore_IO;
 with Stabbypossum_Local_Delivery;
 with Stabbypossum_Local_Delivery_Purge;
+with Stabbypossum_Local_Delivery_Helpers;
 with Stabbypossum_Local_Timeline_Query;
 with Stabbypossum_Log;
 with Stabbypossum_Maildir_Names;
@@ -6562,9 +6563,13 @@ package body Stabbypossum_Storage is
          return Removed;
    end Index_GC;
 
-   function Object_MD5_Referenced
-     (Config : Stabbypossum_Server_Config.Server_Config;
-      MD5    : String) return Boolean
+   --  Without Collected, every timeline is listed for this object; with
+   --  it, they are asked through References.
+   function Referenced
+     (Config     : Stabbypossum_Server_Config.Server_Config;
+      MD5        : String;
+      Collected  : Boolean;
+      References : Object_References) return Boolean
    is
       use type Stabbypossum_Local_Delivery_Purge.Reference_Status;
       use type Stabbypossum_Purge_Helpers.Reference_Probe;
@@ -6707,9 +6712,32 @@ package body Stabbypossum_Storage is
          return True;
       end if;
 
-      Probe_Target
-        (Stabbypossum_Local_Delivery.Federated_Target (Config), "federated");
-      if Probe /= Stabbypossum_Purge_Helpers.Reference_Found then
+      if Collected then
+         --  The answers Probe_Target gives: an identity too long for a
+         --  timeline lookup proves nothing; one a live copy holds is
+         --  found; one no copy holds is absent only when every timeline
+         --  was read (the one that was not is logged where it was).
+         if Length (ID) >
+           Stabbypossum_Local_Delivery_Helpers.Max_Identity_Bytes
+         then
+            Probe := Stabbypossum_Purge_Helpers.Reference_Indeterminate;
+            Log_Indeterminate
+              ("local-delivery-reference-probe-indeterminate", "all");
+         elsif Stabbypossum_Object_Keys.Contains
+           (References.Keys,
+            Stabbypossum_Object_Keys.Of_Identity (To_String (ID)))
+         then
+            Probe := Stabbypossum_Purge_Helpers.Reference_Found;
+         elsif not References.Complete then
+            Probe := Stabbypossum_Purge_Helpers.Reference_Indeterminate;
+         end if;
+      else
+         Probe_Target
+           (Stabbypossum_Local_Delivery.Federated_Target (Config), "federated");
+      end if;
+      if not Collected
+        and then Probe /= Stabbypossum_Purge_Helpers.Reference_Found
+      then
          case Stabbypossum_FS.Probe_Path_Under
            (To_String (Config.Basedir), User_Root)
          is
@@ -6806,7 +6834,116 @@ package body Stabbypossum_Storage is
       when others =>
          Log_Indeterminate ("object-reference-probe-exception", "all");
          return True;
-   end Object_MD5_Referenced;
+   end Referenced;
+
+   function Object_MD5_Referenced
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      MD5    : String) return Boolean is
+     (Referenced (Config, MD5, False, (others => <>)));
+
+   function Object_MD5_Referenced
+     (Config     : Stabbypossum_Server_Config.Server_Config;
+      References : Object_References;
+      MD5        : String) return Boolean is
+     (Referenced (Config, MD5, True, References));
+
+   procedure Collect_Object_References
+     (Config     : Stabbypossum_Server_Config.Server_Config;
+      References : out Object_References)
+   is
+      User_Root : constant String :=
+        Ada.Directories.Compose (To_String (Config.Basedir), "user");
+
+      procedure Unreadable (Reason, Timeline : String; Owner : String := "") is
+      begin
+         References.Complete := False;
+         Stabbypossum_Log.Warn_XULF
+           (Context => "storage.purge.reference",
+            Event   => "objects-retained",
+            Reason  => Reason,
+            File    => "src/storage/stabbypossum_storage.adb",
+            Line    => 1,
+            Extra   =>
+              Stabbypossum_Log.Field ("timeline", Timeline)
+              & Stabbypossum_Log.Field ("owner", Owner)
+              & Stabbypossum_Log.Field ("retry", "true"),
+            Required_Fields => "timeline,owner,retry");
+      end Unreadable;
+
+      procedure Collect
+        (Target   : Stabbypossum_Local_Delivery.Delivery_Target;
+         Timeline : String;
+         Owner    : String := "")
+      is
+         Complete : Boolean;
+      begin
+         Stabbypossum_Local_Delivery.Collect_Live_Objects
+           (Target, References.Keys, Complete);
+         if not Complete then
+            Unreadable
+              ("local-delivery-reference-probe-indeterminate", Timeline, Owner);
+         end if;
+      end Collect;
+
+      --  The users Object_MD5_Referenced asks, skipped and refused alike.
+      procedure Collect_User (Path : String) is
+         UID : constant String := Ada.Directories.Simple_Name (Path);
+         User : Stabbypossum_Storage.User;
+      begin
+         if UID = "." or else UID = ".." then
+            return;
+         elsif not Stabbypossum_FS.Exists_Under
+             (To_String (Config.Basedir), Ada.Directories.Compose (Path, "user.json"))
+           and then not Stabbypossum_FS.Exists_Under
+             (To_String (Config.Basedir), Ada.Directories.Compose (Path, "maildir-v1"))
+         then
+            return;
+         elsif not Open_User (Config, UID, User) then
+            Unreadable ("local-user-reference-probe-unavailable", "all", UID);
+            return;
+         end if;
+         Collect
+           (Stabbypossum_Local_Delivery.User_Target
+              (User, Stabbypossum_Local_Delivery.Home_Timeline),
+            "home", UID);
+         Collect
+           (Stabbypossum_Local_Delivery.User_Target
+              (User, Stabbypossum_Local_Delivery.Notifications_Timeline),
+            "notifications", UID);
+         Collect
+           (Stabbypossum_Local_Delivery.User_Target
+              (User, Stabbypossum_Local_Delivery.Groups_Timeline),
+            "groups", UID);
+         Collect
+           (Stabbypossum_Local_Delivery.User_Target
+              (User, Stabbypossum_Local_Delivery.Authored_Timeline),
+            "authored", UID);
+      exception
+         when others =>
+            Unreadable ("local-user-reference-probe-exception", "all", UID);
+      end Collect_User;
+   begin
+      References := (others => <>);
+      Collect (Stabbypossum_Local_Delivery.Federated_Target (Config), "federated");
+      case Stabbypossum_FS.Probe_Path_Under
+        (To_String (Config.Basedir), User_Root)
+      is
+         when Stabbypossum_FS.Probe_Missing =>
+            null;
+         when Stabbypossum_FS.Probe_Indeterminate =>
+            Unreadable ("local-user-root-probe-indeterminate", "all");
+         when Stabbypossum_FS.Probe_Present =>
+            if not Stabbypossum_FS.Scan_Immediate_Subdirectories_Under
+                (User_Root, Collect_User'Access)
+            then
+               Unreadable ("local-user-enumeration-incomplete", "all");
+            end if;
+      end case;
+      Stabbypossum_Object_Keys.Key_Sorting.Sort (References.Keys);
+   exception
+      when others =>
+         Unreadable ("object-reference-collection-exception", "all");
+   end Collect_Object_References;
 
    procedure Purge_Static
      (Config : Stabbypossum_Server_Config.Server_Config;
@@ -7409,6 +7546,7 @@ package body Stabbypossum_Storage is
       Index_Count : Natural := 0;
       Federated_Deleted : Stabbypossum_JSON.Value;
       Federated_Complete : Boolean;
+      References : Object_References;
    begin
       --  The historical object cache retained unreferenced remote statuses
       --  for seven days.  Apply the same policy to the semantic federated
@@ -7443,6 +7581,10 @@ package body Stabbypossum_Storage is
                  & Stabbypossum_Log.Field ("retry", "true"),
                Required_Fields => "path,retry");
          when Stabbypossum_FS.Probe_Present =>
+            --  One listing of each timeline for the whole scan, where each
+            --  object listed every timeline again: 22 minutes of CPU on
+            --  the instance, and a whole listing alive all along.
+            Collect_Object_References (Config, References);
             Stabbypossum_FS.Start_Search (Search, Object_Dir, "*.json", Filter);
             while Stabbypossum_FS.More_Entries (Search) loop
                Stabbypossum_FS.Get_Next_Entry (Search, Dir_Entry);
@@ -7455,7 +7597,7 @@ package body Stabbypossum_Storage is
                     Name (Name'First .. Name'Last - 5);
                begin
                   if File_Older_Than (Path, 7)
-                    and then not Object_MD5_Referenced (Config, MD5)
+                    and then not Object_MD5_Referenced (Config, References, MD5)
                   then
                      if Stabbypossum_FS.Delete_File_Under (Object_Dir, Path) then
                         Count := Count + 1;
