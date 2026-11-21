@@ -107,6 +107,7 @@ src/activitypub/stabbypossum_s2s_http.adb:Recent_Timeouts  # [no-io] hosts that 
 src/app/stabbypossum_log.adb:Debug_Mode  # set once at start-up
 src/app/stabbypossum_log.adb:Log_Output  # [io] one line to stderr at a time; the only lock the watchdog takes, to say what it found
 src/app/stabbypossum_stats.adb:Store  # [no-io] the stats counters; written to disk by their own flusher task
+src/app/stabbypossum_memory_samples.adb:Ring  # [no-io] the Memory chart's samples: put by the stats flusher only, which writes the file outside it; the Stats page takes a copy
 src/helpers/stabbypossum_image_optimizer.adb:Wand_Initialization  # [no-io] ImageMagick initialised once
 src/helpers/stabbypossum_rsa_verification.adb:Resource_Observation  # [no-io] verification resource counts
 src/helpers/stabbypossum_unpredictable_token.adb:Entropy_Gate  # [no-io] the token generator

@@ -14,6 +14,10 @@ package Stabbypossum_Host_Resources is
    --  Resident memory of this process in bytes, 0 when unknown.
    function Resident_Bytes return Long_Long_Integer;
 
+   --  The anonymous part of it (RssAnon: heap, stacks, private maps; no
+   --  file pages), 0 when unknown.
+   function Anonymous_Bytes return Long_Long_Integer;
+
    --  Bytes this process holds from the C library's malloc (its live
    --  heap, without what the arenas keep free); -1 when the C library
    --  cannot say.

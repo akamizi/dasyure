@@ -3287,6 +3287,18 @@ def stats_page(xeno: Stabbypossum) -> None:
         raise AssertionError("the stats page counted no inbound activity in this run")
     if "statistics could not be read" in text:
         raise AssertionError("the stats page failed to render")
+    # The Memory chart: a sample at every start, kept on disk, so the
+    # process before upgrade_into_lanes' restart is still on it.
+    chart = re.search(r'aria-label="Memory" data-samples="(\d+)" data-starts="(\d+)"', text)
+    if not chart:
+        raise AssertionError("the stats page lacks the Memory chart")
+    samples, starts = int(chart.group(1)), int(chart.group(2))
+    on_disk = (xeno.data / "stats" / "memory.txt").read_text().splitlines()
+    if samples < 2 or starts < 2 or sum(line.endswith("\tstart") for line in on_disk) < 2:
+        raise AssertionError(f"the Memory chart lost the samples before the restart: {samples} samples, "
+                             f"{starts} starts, {len(on_disk)} lines on disk")
+    if "<polyline" not in text and "<circle" not in text:
+        raise AssertionError("the Memory chart draws no sample")
 
     plain = f"statsplain{time.time_ns() % 100000}"
     form = urllib.parse.urlencode({"action": "create", "uid": plain}).encode()

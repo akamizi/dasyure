@@ -21,6 +21,7 @@ with Stabbypossum_Account_Lists;
 with Stabbypossum_Content_Type_Helpers;
 with Stabbypossum_CLI_Spool_Boundary;
 with Stabbypossum_Dead_Instances;
+with Stabbypossum_Memory_Samples;
 with Stabbypossum_Stats;
 with Stabbypossum_Durable_Spool.V2;
 with Stabbypossum_Emoji_Content;
@@ -2047,13 +2048,42 @@ procedure Stabbypossum is
          end Group_Refresh_Worker;
 
          --  The Stats page's counts go to disk every five minutes, so a
-         --  restart loses at most that much.
+         --  restart loses at most that much.  The same task takes the
+         --  memory sample of the Memory chart, one at start and one each
+         --  round, and is the only writer of its ring and file: off the
+         --  spool's path, and the spool watchdog does no file I/O.
          task Stats_Flusher;
 
          task body Stats_Flusher is
+            Memory : Stabbypossum_Memory_Samples.Writer;
+
+            procedure Sample (Started : Boolean) is
+            begin
+               Stabbypossum_Memory_Samples.Add
+                 (Memory, Stabbypossum_Memory_Samples.Measure (Started));
+            exception
+               when Error : others =>
+                  Stabbypossum_Log.Error_XULF
+                    (Context => "stats.memory",
+                     Event   => "sample-failed",
+                     Reason  => "exception",
+                     File    => "src/app/stabbypossum.adb",
+                     Line    => 1,
+                     Site    => "xulf-8d0c3b52-71e4-4a69-9f0b-2c6e5a1d7b38",
+                     Extra   =>
+                       Stabbypossum_Log.Field
+                         ("exception",
+                          Ada.Exceptions.Exception_Name (Error))
+                       & Stabbypossum_Log.Field ("retry", "next-sample"),
+                     Required_Fields => "exception,retry");
+            end Sample;
          begin
+            Stabbypossum_Memory_Samples.Load
+              (Memory, Ada.Strings.Unbounded.To_String (Config.Basedir));
+            Sample (Started => True);
             loop
                delay Stabbypossum_Stats.Flush_Seconds;
+               Sample (Started => False);
                begin
                   if not Stabbypossum_Stats.Flush then
                      Stabbypossum_Log.Error_XULF

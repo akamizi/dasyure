@@ -417,6 +417,247 @@ package body Stabbypossum_Stats_Report is
       return To_String (Result);
    end Chart;
 
+   Memory_Labels : constant Names :=
+     [new String'("VmRSS"), new String'("RssAnon"),
+      new String'("heap in use")];
+   Memory_Colors : constant Names :=
+     [new String'("#a333c8"), new String'("#f2711c"),
+      new String'("#2185d0")];
+   Start_Color : constant String := "#db2828";
+
+   --  Lines over time, on the same 48 hour columns as the bars above:
+   --  the left edge is the start of the oldest hour, the right the end
+   --  of the hour running.
+   function Memory_Chart
+     (Samples : Stabbypossum_Memory_Samples.Snapshot;
+      Now     : Ada.Calendar.Time) return String
+   is
+      package MS renames Stabbypossum_Memory_Samples;
+      subtype Big_Int is Long_Long_Integer;
+      Width  : constant := 10;
+      Height : constant := 110;
+      Span   : constant Big_Int := Big_Int (Chart_Hours) * 3_600;
+      Now_S  : constant Big_Int := MS.Unix_Seconds (Now);
+      Right  : constant Big_Int := Now_S - Now_S mod 3_600 + 3_600;
+      Left   : constant Big_Int := Right - Span;
+      --  Two samples missed: the line breaks.
+      Gap    : constant Big_Int := 2 * Big_Int (MS.Every) + 60;
+      Peak   : Big_Int := 1;
+      Shown  : Natural := 0;
+      Starts : Natural := 0;
+      type Hour_Peaks is array (1 .. Chart_Hours, Memory_Labels'Range)
+        of Big_Int;
+      Peaks  : Hour_Peaks := [others => [others => -1]];
+      Lines  : Unbounded_String;
+      Result : Unbounded_String;
+
+      function Value (Item : MS.Sample; S : Positive) return Big_Int is
+        (case S is
+            when 1 => Item.Resident,
+            when 2 => Item.Anonymous,
+            when others => Item.Heap);
+
+      function Inside (Item : MS.Sample) return Boolean is
+        (Item.At_Time >= Left and then Item.At_Time < Right);
+
+      function Tenths (N : Big_Int) return String is
+        (Big (N / 10) & (if N mod 10 = 0 then "" else "." & Big (N mod 10)));
+
+      function X (T : Big_Int) return String is
+        (Tenths ((T - Left) * Big_Int (Chart_Hours * Width) * 10 / Span));
+
+      function Y (V : Big_Int) return String is
+        (Tenths (Big_Int (Height) * 10 - V * Big_Int (Height) * 10 / Peak));
+
+      function MiB (V : Big_Int) return String is (Big (V / 2 ** 20));
+
+      function Two (N : Big_Int) return String is
+        ((if N < 10 then "0" else "") & Big (N));
+
+      function Clock_Time (T : Big_Int) return String is
+        (Two (T / 3_600 mod 24) & ":" & Two (T / 60 mod 60) & " UTC");
+   begin
+      for N in 1 .. Samples.Count loop
+         declare
+            Item : MS.Sample renames Samples.Items (N);
+            H    : Positive;
+         begin
+            if Inside (Item) then
+               Shown := Shown + 1;
+               H := Positive ((Item.At_Time - Left) / 3_600 + 1);
+               for S in Memory_Labels'Range loop
+                  Peak := Big_Int'Max (Peak, Value (Item, S));
+                  Peaks (H, S) := Big_Int'Max (Peaks (H, S), Value (Item, S));
+               end loop;
+            end if;
+         end;
+      end loop;
+
+      --  Where a process started: a dashed mark.
+      for N in 1 .. Samples.Count loop
+         declare
+            Item : MS.Sample renames Samples.Items (N);
+         begin
+            if Item.Started and then Inside (Item) then
+               Starts := Starts + 1;
+               Append
+                 (Lines,
+                  "<line x1=""" & X (Item.At_Time) & """ y1=""0"" x2="""
+                  & X (Item.At_Time) & """ y2=""" & Num (Height)
+                  & """ stroke=""" & Start_Color & """ stroke-width=""1"" "
+                  & "stroke-dasharray=""3 2""><title>started "
+                  & Clock_Time (Item.At_Time) & "</title></line>");
+            end if;
+         end;
+      end loop;
+
+      --  One line per series, broken where samples are missing, at a
+      --  start and where a value is unknown; a lone sample is a dot.
+      for S in Memory_Labels'Range loop
+         declare
+            Points : Unbounded_String;
+            Count  : Natural := 0;
+            Last_T : Big_Int := 0;
+            Dot_X, Dot_Y : Unbounded_String;
+
+            procedure Close is
+            begin
+               if Count = 1 then
+                  Append
+                    (Lines,
+                     "<circle cx=""" & To_String (Dot_X) & """ cy="""
+                     & To_String (Dot_Y) & """ r=""1.5"" fill="""
+                     & Memory_Colors (S).all & """/>");
+               elsif Count > 1 then
+                  Append
+                    (Lines,
+                     "<polyline points=""" & To_String (Points)
+                     & """ fill=""none"" stroke=""" & Memory_Colors (S).all
+                     & """ stroke-width=""1.2"" stroke-linejoin=""round""/>");
+               end if;
+               Points := Null_Unbounded_String;
+               Count := 0;
+            end Close;
+         begin
+            for N in 1 .. Samples.Count loop
+               declare
+                  Item : MS.Sample renames Samples.Items (N);
+                  V    : constant Big_Int := Value (Item, S);
+               begin
+                  if not Inside (Item) or else V < 0 then
+                     Close;
+                  else
+                     if Count > 0
+                       and then (Item.Started
+                                 or else Item.At_Time - Last_T > Gap
+                                 or else Item.At_Time < Last_T)
+                     then
+                        Close;
+                     end if;
+                     Dot_X := To_Unbounded_String (X (Item.At_Time));
+                     Dot_Y := To_Unbounded_String (Y (V));
+                     Append
+                       (Points,
+                        (if Count = 0 then "" else " ")
+                        & To_String (Dot_X) & "," & To_String (Dot_Y));
+                     Count := Count + 1;
+                     Last_T := Item.At_Time;
+                  end if;
+               end;
+            end loop;
+            Close;
+         end;
+      end loop;
+
+      Append
+        (Result,
+         "<h4 class=""ui header"">Memory"
+         & " <span style=""font-weight:normal;font-size:.8em;opacity:.7"">"
+         & (if Shown = 0 then "no sample yet"
+            else "peak " & MiB (Peak) & " MiB, a sample every "
+              & Num (Natural (MS.Every) / 60) & " minutes")
+         & "</span></h4>"
+         & "<svg viewBox=""0 0 " & Num (Chart_Hours * Width) & " "
+         & Num (Height + 14) & """ style=""width:100%;max-width:720px;"
+         & "height:auto"" role=""img"" aria-label=""Memory"""
+         & " data-samples=""" & Num (Shown) & """ data-starts="""
+         & Num (Starts) & """>"
+         & "<line x1=""0"" y1=""" & Num (Height) & """ x2="""
+         & Num (Chart_Hours * Width) & """ y2=""" & Num (Height)
+         & """ stroke=""#999"" stroke-width=""0.5""/>");
+      if Shown > 0 then
+         --  The axis, in MiB: the peak at the top, half of it midway.
+         for Level in 1 .. 2 loop
+            declare
+               At_Y : constant Natural := (Level - 1) * Height / 2;
+            begin
+               Append
+                 (Result,
+                  "<line x1=""0"" y1=""" & Num (At_Y) & """ x2="""
+                  & Num (Chart_Hours * Width) & """ y2=""" & Num (At_Y)
+                  & """ stroke=""#ccc"" stroke-width=""0.5"" "
+                  & "stroke-dasharray=""2 2""/>"
+                  & "<text x=""2"" y=""" & Num (At_Y + 9)
+                  & """ font-size=""9"" fill=""#888"">"
+                  & MiB (Peak / Big_Int (Level)) & " MiB</text>");
+            end;
+         end loop;
+      end if;
+      Append (Result, Lines);
+
+      --  The hours, as on the bars: the hour of day under every sixth,
+      --  and each hour's highest values on hover.
+      for H in 1 .. Chart_Hours loop
+         declare
+            Hour : constant Big_Int :=
+              (Left / 3_600 + Big_Int (H) - 1) mod 24;
+            Tip  : Unbounded_String :=
+              To_Unbounded_String (Two (Hour) & ":00 UTC");
+         begin
+            if Peaks (H, 1) < 0 and then Peaks (H, 2) < 0
+              and then Peaks (H, 3) < 0
+            then
+               Append (Tip, ", no sample");
+            else
+               for S in Memory_Labels'Range loop
+                  Append
+                    (Tip, ", " & Memory_Labels (S).all & " "
+                     & (if Peaks (H, S) < 0 then "unknown"
+                        else MiB (Peaks (H, S)) & " MiB"));
+               end loop;
+            end if;
+            Append
+              (Result,
+               "<rect x=""" & Num ((H - 1) * Width) & """ y=""0"" width="""
+               & Num (Width) & """ height=""" & Num (Height)
+               & """ fill=""transparent""><title>" & Esc (To_String (Tip))
+               & "</title></rect>");
+            if (H - 1) mod 6 = 0 then
+               Append
+                 (Result,
+                  "<text x=""" & Num ((H - 1) * Width) & """ y="""
+                  & Num (Height + 12) & """ font-size=""9"" fill=""#888"">"
+                  & Two (Hour) & "h</text>");
+            end if;
+         end;
+      end loop;
+      Append (Result, "</svg><div style=""font-size:.85em"">");
+      for S in Memory_Labels'Range loop
+         Append
+           (Result,
+            "<span style=""margin-right:1em""><span style=""display:inline-"
+            & "block;width:.8em;height:.8em;background:"
+            & Memory_Colors (S).all & """></span> "
+            & Esc (Memory_Labels (S).all) & "</span>");
+      end loop;
+      Append
+        (Result,
+         "<span style=""margin-right:1em""><span style=""display:inline-"
+         & "block;width:0;height:.8em;border-left:2px dashed " & Start_Color
+         & """></span> started</span></div>");
+      return To_String (Result);
+   end Memory_Chart;
+
    --  Tables ---------------------------------------------------------------
 
    function Table
@@ -742,7 +983,8 @@ package body Stabbypossum_Stats_Report is
          & Chart ("Outbound", Outbound_Labels, Outbound_Colors,
                   [Delivered, Failed], Stamps)
          & Chart ("Errors and warnings", Problem_Labels, Problem_Colors,
-                  [Errors, Warnings], Stamps));
+                  [Errors, Warnings], Stamps)
+         & Memory_Chart (Stabbypossum_Memory_Samples.Recent, Now));
 
       declare
          Problems : Count_Maps.Map;

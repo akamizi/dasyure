@@ -32,6 +32,7 @@ project Application_Tests extends "stabbypossum.gpr" is
       "stabbypossum_status_projection_selftest.adb",
       "stabbypossum_status_timeline_selftest.adb",
       "stabbypossum_stats_selftest.adb",
+      "stabbypossum_memory_samples_selftest.adb",
       "stabbypossum_graph_repair_selftest.adb",
       "stabbypossum_followers_sync_selftest.adb",
       "stabbypossum_pending_status_update_selftest.adb",

@@ -3,7 +3,7 @@
 --  is not, a week is kept and no more; the lights turn where the page
 --  says they do; and the live heap the smoke's leak rounds read from
 --  the page follows what is held, the ring of ids it holds stopping at
---  its 5,000.
+--  its 5,000; and the Memory chart draws what its samples hold.
 
 with Ada.Calendar;
 with Ada.Command_Line;
@@ -14,6 +14,7 @@ with Ada.Text_IO;
 with Ada.Unchecked_Deallocation;
 
 with Stabbypossum_Host_Resources;
+with Stabbypossum_Memory_Samples;
 with Stabbypossum_Stats; use Stabbypossum_Stats;
 with Stabbypossum_Stats_Report; use Stabbypossum_Stats_Report;
 
@@ -136,6 +137,61 @@ begin
       end loop;
       Check (Stabbypossum_Host_Resources.Heap_In_Use - Full < 65_536,
              "5,000 more ids leave the ring's memory as it was");
+   end;
+
+   --  The Memory chart: a line per series, broken at a restart and
+   --  where samples are missing, a start drawn, a lone sample a dot,
+   --  what is before its 48 hours left out.
+   declare
+      package MS renames Stabbypossum_Memory_Samples;
+      Now     : constant Ada.Calendar.Time := Ada.Calendar.Clock;
+      Seconds : constant Long_Long_Integer := MS.Unix_Seconds (Now);
+      Samples : MS.Snapshot;
+
+      procedure Put (Age : Long_Long_Integer; Started : Boolean := False) is
+      begin
+         Samples.Count := Samples.Count + 1;
+         Samples.Items (Samples.Count) :=
+           (At_Time => Seconds - Age, Heap => 20 * 2 ** 20,
+            Resident => 100 * 2 ** 20, Anonymous => 70 * 2 ** 20,
+            Started => Started);
+      end Put;
+
+      function Has (Text, Part : String) return Boolean is
+        (Ada.Strings.Fixed.Index (Text, Part) > 0);
+
+      function Times (Text, Part : String) return Natural is
+        (Ada.Strings.Fixed.Count (Text, Part));
+
+      Empty : constant String := Memory_Chart (Samples, Now);
+   begin
+      Check (Has (Empty, ">Memory") and then Has (Empty, "no sample yet")
+             and then Has (Empty, "data-samples=""0"""),
+             "the Memory chart with no sample");
+      Put (50 * 3_600, Started => True);         --  before the chart
+      Put (3_000, Started => True);
+      Put (2_700);
+      Put (2_400);
+      Put (600);                                 --  after a gap: a dot
+      Put (0, Started => True);                  --  restarted
+      Put (-0);
+      Samples.Items (Samples.Count).Heap := -1;  --  heap unknown
+      declare
+         Page : constant String := Memory_Chart (Samples, Now);
+      begin
+         Check (Has (Page, "data-samples=""6"""), "six samples drawn");
+         Check (Has (Page, "data-starts=""2"""), "two starts marked");
+         Check (Has (Page, "peak 100 MiB"), "the peak in MiB");
+         Check (Has (Page, "50 MiB</text>"), "half the peak on the axis");
+         --  Each series: 3,000-2,400 a line; 600 a dot; then the restart
+         --  begins another line (two samples for VmRSS and RssAnon, one
+         --  for the heap, its last one unknown).
+         Check (Times (Page, "<polyline") = 2 + 2 + 1,
+                "lines broken at the gap and the restart");
+         Check (Times (Page, "<circle") = 1 + 1 + 2, "lone samples dotted");
+         Check (Has (Page, "VmRSS 100 MiB, RssAnon 70 MiB, heap in use "
+                     & "20 MiB"), "an hour's values on hover");
+      end;
    end;
 
    if Failures = 0 then

@@ -1,5 +1,6 @@
 with Ada.Calendar;
 
+with Stabbypossum_Memory_Samples;
 with Stabbypossum_Server_Config;
 
 --  The body of the administrator's Stats page: lights first, then the
@@ -17,6 +18,13 @@ package Stabbypossum_Stats_Report is
    function Duplicates_Light (Inbound, Duplicates : Natural) return Light;
    function Disk_Light (Free_Percent : Float) return Light;
    function Stale_Light (Stale_Users : Natural) return Light;
+
+   --  The Memory chart: heap in use, VmRSS and RssAnon over the same 48
+   --  hours as the other charts, a line broken where a sample is missing
+   --  and a dashed mark where the process started.
+   function Memory_Chart
+     (Samples : Stabbypossum_Memory_Samples.Snapshot;
+      Now     : Ada.Calendar.Time) return String;
 
    function Body_HTML
      (Config : Stabbypossum_Server_Config.Server_Config;

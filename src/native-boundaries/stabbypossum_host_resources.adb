@@ -58,7 +58,12 @@ package body Stabbypossum_Host_Resources is
          return (others => <>);
    end Disk;
 
-   function Resident_Bytes return Long_Long_Integer is
+   --  One "Name:<TAB>   12345 kB" line of /proc/self/status, in bytes;
+   --  0 when unknown, said at ERROR at Missing_Site or Unreadable_Site.
+   function Status_Bytes
+     (Name, Missing_Reason, Missing_Site, Unreadable_Site : String)
+      return Long_Long_Integer
+   is
       Blanks : constant Ada.Strings.Maps.Character_Set :=
         Ada.Strings.Maps.To_Set (' ' & ASCII.HT);
       File : Ada.Text_IO.File_Type;
@@ -68,16 +73,17 @@ package body Stabbypossum_Host_Resources is
          declare
             Line : constant String := Ada.Text_IO.Get_Line (File);
          begin
-            --  "VmRSS:<TAB>   12345 kB": the kernel puts a tab after the
-            --  colon, which a plain Trim leaves.
-            if Line'Length > 6
-              and then Line (Line'First .. Line'First + 5) = "VmRSS:"
+            --  The kernel puts a tab after the colon, which a plain Trim
+            --  leaves.
+            if Line'Length > Name'Length
+              and then Line (Line'First .. Line'First + Name'Length - 1)
+                = Name
             then
                Ada.Text_IO.Close (File);
                declare
                   Rest : constant String :=
                     Ada.Strings.Fixed.Trim
-                      (Line (Line'First + 6 .. Line'Last),
+                      (Line (Line'First + Name'Length .. Line'Last),
                        Left  => Blanks,
                        Right => Blanks);
                   Space : constant Natural :=
@@ -91,8 +97,7 @@ package body Stabbypossum_Host_Resources is
          end;
       end loop;
       Ada.Text_IO.Close (File);
-      Unknown ("memory-unknown", "no-vmrss-line",
-               "xulf-06739114-9010-45a2-93ec-06ea6be4fa7f", "");
+      Unknown ("memory-unknown", Missing_Reason, Missing_Site, "");
       return 0;
    exception
       when Error : others =>
@@ -100,11 +105,22 @@ package body Stabbypossum_Host_Resources is
             Ada.Text_IO.Close (File);
          end if;
          Unknown ("memory-unknown", "proc-status-unreadable",
-                  "xulf-1d8f465f-b632-4eed-a5a5-6fb2c99195f9",
-                  Stabbypossum_Log.Field
+                  Unreadable_Site,
+                  Stabbypossum_Log.Field ("line", Name)
+                  & Stabbypossum_Log.Field
                     ("exception", Ada.Exceptions.Exception_Name (Error)));
          return 0;
-   end Resident_Bytes;
+   end Status_Bytes;
+
+   function Resident_Bytes return Long_Long_Integer is
+     (Status_Bytes ("VmRSS:", "no-vmrss-line",
+                    "xulf-06739114-9010-45a2-93ec-06ea6be4fa7f",
+                    "xulf-1d8f465f-b632-4eed-a5a5-6fb2c99195f9"));
+
+   function Anonymous_Bytes return Long_Long_Integer is
+     (Status_Bytes ("RssAnon:", "no-rssanon-line",
+                    "xulf-2b0fdf76-ca67-4f67-a8a5-a6643319ab54",
+                    "xulf-e0bb44dc-7f54-499e-a726-6f5581fa609c"));
 
    function Arenas_Limited return Boolean is
       function C_Arena_Limit return Interfaces.C.int
