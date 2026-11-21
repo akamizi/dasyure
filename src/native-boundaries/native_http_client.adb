@@ -47,10 +47,16 @@ package body Native_HTTP_Client is
       Output : System.Address; Capacity : C.size_t;
       Last : out C.size_t; HTTP_Status : out C.int;
       Header_Output : System.Address; Header_Capacity : C.size_t;
-      Header_Last : out C.size_t; Stream_Result : System.Address) return C.int
+      Header_Last : out C.size_t; Stream_Result : System.Address;
+      Grown : System.Address; Grown_Capacity : out C.size_t) return C.int
      with Import, Convention => C, External_Name => "xeno_http_request";
+   procedure Free_Grown (Bytes : System.Address)
+     with Import, Convention => C, External_Name => "xeno_http_free";
    function Image (Value : Natural) return String is
      (Ada.Strings.Fixed.Trim (Natural'Image (Value), Ada.Strings.Both));
+   --  Output is the fixed buffer; with Grown non-null it is empty and the
+   --  body goes to Grown.all, at most Limit bytes, Allocated the size the
+   --  buffer reached.
    procedure Request_Resolved
      (Host, Target, IP : String; Address_Allowed : Boolean; Port : Positive;
       TLS : Boolean; Verb : Method; Body_Data : String;
@@ -59,9 +65,20 @@ package body Native_HTTP_Client is
       Status : out Result;
       Headers : Stabbypossum_HTTP_Fields.List := Stabbypossum_HTTP_Fields.Empty_List;
       Response_Headers : access Stabbypossum_HTTP_Fields.List := null;
-      Sink : access Stream'Class := null)
+      Sink : access Stream'Class := null;
+      Grown : access Unbounded_String := null; Limit : Natural := 0;
+      Allocated : access Natural := null)
    is
       Count : C.size_t := 0;
+      Grown_Bytes : aliased System.Address := System.Null_Address;
+      Grown_Capacity : C.size_t := 0;
+      procedure Release is
+      begin
+         if Grown_Bytes /= System.Null_Address then
+            Free_Grown (Grown_Bytes);
+            Grown_Bytes := System.Null_Address;
+         end if;
+      end Release;
       Code, HTTP_Code : C.int := 0;
       Header_Block : Unbounded_String;
       Header_Buffer : String (1 .. 65_536);
@@ -76,6 +93,8 @@ package body Native_HTTP_Client is
       Last := 0;
       HTTP_Status := 0;
       Status := Invalid_Input;
+      if Grown /= null then Grown.all := Null_Unbounded_String; end if;
+      if Allocated /= null then Allocated.all := 0; end if;
       if Sink /= null then
          Close (Sink.all);
          if Verb /= Get then return; end if;
@@ -104,9 +123,13 @@ package body Native_HTTP_Client is
                  then Content_Type else ""),
          C.To_C (To_String (Header_Block)), C.int (Port), Boolean'Pos (TLS),
          Method'Pos (Verb), C.int (Timeout_MS), Body_Data'Address,
-         C.size_t (Body_Data'Length), Output'Address, C.size_t (Output'Length),
+         C.size_t (Body_Data'Length), Output'Address,
+         C.size_t (if Grown = null then Output'Length else Limit),
          Count, HTTP_Code, Header_Buffer'Address, Header_Buffer'Length, Header_Last,
-         (if Sink = null then System.Null_Address else Sink.Handle'Address));
+         (if Sink = null then System.Null_Address else Sink.Handle'Address),
+         (if Grown = null then System.Null_Address else Grown_Bytes'Address),
+         Grown_Capacity);
+      if Allocated /= null then Allocated.all := Natural (Grown_Capacity); end if;
       case Code is
          when 0 => Status := OK;
          when 1 => Status := Timed_Out;
@@ -115,7 +138,10 @@ package body Native_HTTP_Client is
          when 4 => Status := Transport_Error;
          when others => Status := Internal_Error;
       end case;
-      if Status = OK and then Count <= C.size_t (Output'Length)
+      if Status = OK
+        and then Count <= C.size_t (if Grown = null then Output'Length else Limit)
+        and then (Grown = null or else Sink /= null
+                  or else Count = 0 or else Grown_Bytes /= System.Null_Address)
         and then HTTP_Code in 100 .. 599
         and then Header_Last <= Header_Buffer'Length
       then
@@ -124,15 +150,26 @@ package body Native_HTTP_Client is
          if Parsed_Result /= Stabbypossum_HTTP_Fields.Added then
             if Sink /= null then Close (Sink.all); end if;
             Status := Transport_Error;
+            Release;
             Output (Output'First .. Output'First - 1
                     + Natural'Min (Natural (Count), Output'Length)) :=
               [others => Character'Val (0)];
             return;
          end if;
          if Response_Headers /= null then Response_Headers.all := Parsed; end if;
+         if Grown /= null and then Count > 0 and then Sink = null then
+            declare
+               Received : constant String (1 .. Natural (Count))
+                 with Import, Address => Grown_Bytes;
+            begin
+               Grown.all := To_Unbounded_String (Received);
+            end;
+         end if;
+         Release;
          Last := Natural (Count);
          HTTP_Status := Natural (HTTP_Code);
       else
+         Release;
          if Sink /= null then Close (Sink.all); end if;
          if Status = OK then Status := Internal_Error; end if;
          Output (Output'First .. Output'First - 1
@@ -141,6 +178,8 @@ package body Native_HTTP_Client is
       end if;
    exception
       when others =>
+         Release;
+         if Grown /= null then Grown.all := Null_Unbounded_String; end if;
          if Sink /= null then Close (Sink.all); end if;
          Last := 0;
          HTTP_Status := 0;
@@ -153,38 +192,18 @@ package body Native_HTTP_Client is
          end if;
    end Request_Resolved;
 
-   procedure Request
-     (Host, Target : String; Address : IPv4; Port : Positive;
-      TLS : Boolean; Verb : Method; Body_Data : String;
-      Content_Type : String; Timeout_MS : Natural;
-      Output : out String; Last : out Natural; HTTP_Status : out Natural;
-      Status : out Result; Allow_Test_Loopback : Boolean := False;
-      Headers : Stabbypossum_HTTP_Fields.List := Stabbypossum_HTTP_Fields.Empty_List;
-      Response_Headers : access Stabbypossum_HTTP_Fields.List := null;
-      Sink : access Stream'Class := null)
-   is
-      package Safety renames Stabbypossum_IP_Safety_Helpers;
-   begin
-      Request_Resolved
-        (Host, Target, Image (Address (1)) & "." & Image (Address (2)) & "."
-           & Image (Address (3)) & "." & Image (Address (4)),
-         not Safety.Is_Blocked_IPv4 (Address (1), Address (2), Address (3), Address (4))
-           or else (Allow_Test_Loopback and then Safety.Is_Loopback_IPv4 (Address (1))),
-         Port, TLS, Verb, Body_Data, Content_Type, Timeout_MS,
-         Output, Last, HTTP_Status, Status, Headers, Response_Headers, Sink);
-   end Request;
+   package Safety renames Stabbypossum_IP_Safety_Helpers;
 
-   procedure Request_IPv6
-     (Host, Target : String; Address : IPv6; Port : Positive;
-      TLS : Boolean; Verb : Method; Body_Data : String;
-      Content_Type : String; Timeout_MS : Natural;
-      Output : out String; Last : out Natural; HTTP_Status : out Natural;
-      Status : out Result; Allow_Test_Loopback : Boolean := False;
-      Headers : Stabbypossum_HTTP_Fields.List := Stabbypossum_HTTP_Fields.Empty_List;
-      Response_Headers : access Stabbypossum_HTTP_Fields.List := null;
-      Sink : access Stream'Class := null)
-   is
-      package Safety renames Stabbypossum_IP_Safety_Helpers;
+   function IPv4_Text (Address : IPv4) return String is
+     (Image (Address (1)) & "." & Image (Address (2)) & "."
+      & Image (Address (3)) & "." & Image (Address (4)));
+
+   function IPv4_Allowed (Address : IPv4; Allow_Test_Loopback : Boolean)
+     return Boolean is
+     (not Safety.Is_Blocked_IPv4 (Address (1), Address (2), Address (3), Address (4))
+      or else (Allow_Test_Loopback and then Safety.Is_Loopback_IPv4 (Address (1))));
+
+   function IPv6_Text (Address : IPv6) return String is
       Hex : constant String := "0123456789abcdef";
       IP : String (1 .. 41);
       Cursor : Positive := 2;
@@ -200,10 +219,74 @@ package body Native_HTTP_Client is
          end if;
       end loop;
       IP (Cursor) := ']';
+      return IP;
+   end IPv6_Text;
+
+   function IPv6_Allowed (Address : IPv6; Allow_Test_Loopback : Boolean)
+     return Boolean is
+     (not Safety.Is_Blocked_IPv6 (Address)
+      or else (Allow_Test_Loopback and then Safety.Is_Loopback_IPv6 (Address)));
+
+   procedure Request
+     (Host, Target : String; Address : IPv4; Port : Positive;
+      TLS : Boolean; Verb : Method; Body_Data : String;
+      Content_Type : String; Timeout_MS : Natural;
+      Output : out String; Last : out Natural; HTTP_Status : out Natural;
+      Status : out Result; Allow_Test_Loopback : Boolean := False;
+      Headers : Stabbypossum_HTTP_Fields.List := Stabbypossum_HTTP_Fields.Empty_List;
+      Response_Headers : access Stabbypossum_HTTP_Fields.List := null;
+      Sink : access Stream'Class := null) is
+   begin
       Request_Resolved
-        (Host, Target, IP, not Safety.Is_Blocked_IPv6 (Address)
-           or else (Allow_Test_Loopback and then Safety.Is_Loopback_IPv6 (Address)),
+        (Host, Target, IPv4_Text (Address),
+         IPv4_Allowed (Address, Allow_Test_Loopback),
+         Port, TLS, Verb, Body_Data, Content_Type, Timeout_MS,
+         Output, Last, HTTP_Status, Status, Headers, Response_Headers, Sink);
+   end Request;
+
+   procedure Request_IPv6
+     (Host, Target : String; Address : IPv6; Port : Positive;
+      TLS : Boolean; Verb : Method; Body_Data : String;
+      Content_Type : String; Timeout_MS : Natural;
+      Output : out String; Last : out Natural; HTTP_Status : out Natural;
+      Status : out Result; Allow_Test_Loopback : Boolean := False;
+      Headers : Stabbypossum_HTTP_Fields.List := Stabbypossum_HTTP_Fields.Empty_List;
+      Response_Headers : access Stabbypossum_HTTP_Fields.List := null;
+      Sink : access Stream'Class := null) is
+   begin
+      Request_Resolved
+        (Host, Target, IPv6_Text (Address),
+         IPv6_Allowed (Address, Allow_Test_Loopback),
          Port, TLS, Verb, Body_Data, Content_Type, Timeout_MS,
          Output, Last, HTTP_Status, Status, Headers, Response_Headers, Sink);
    end Request_IPv6;
+
+   procedure Request_Growing
+     (Host, Target : String; Use_IPv6 : Boolean;
+      Address : IPv4; Address_6 : IPv6; Port : Positive;
+      TLS : Boolean; Verb : Method; Body_Data : String;
+      Content_Type : String; Timeout_MS : Natural; Capacity : Natural;
+      Answer : out Ada.Strings.Unbounded.Unbounded_String;
+      Last : out Natural; HTTP_Status : out Natural;
+      Status : out Result; Allocated : out Natural;
+      Allow_Test_Loopback : Boolean := False;
+      Headers : Stabbypossum_HTTP_Fields.List := Stabbypossum_HTTP_Fields.Empty_List;
+      Response_Headers : access Stabbypossum_HTTP_Fields.List := null;
+      Sink : access Stream'Class := null)
+   is
+      No_Output : String (1 .. 0);
+      Received : aliased Unbounded_String;
+      Reached : aliased Natural := 0;
+   begin
+      Request_Resolved
+        (Host, Target,
+         (if Use_IPv6 then IPv6_Text (Address_6) else IPv4_Text (Address)),
+         (if Use_IPv6 then IPv6_Allowed (Address_6, Allow_Test_Loopback)
+          else IPv4_Allowed (Address, Allow_Test_Loopback)),
+         Port, TLS, Verb, Body_Data, Content_Type, Timeout_MS,
+         No_Output, Last, HTTP_Status, Status, Headers, Response_Headers, Sink,
+         Received'Access, Capacity, Reached'Access);
+      Answer := Received;
+      Allocated := Reached;
+   end Request_Growing;
 end Native_HTTP_Client;

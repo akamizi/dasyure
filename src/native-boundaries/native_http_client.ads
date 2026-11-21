@@ -1,6 +1,7 @@
 with Stabbypossum_IP_Safety_Helpers;
 with Stabbypossum_HTTP_Fields;
 with Ada.Finalization;
+with Ada.Strings.Unbounded;
 with Ada.Streams;
 with System;
 
@@ -40,6 +41,26 @@ package Native_HTTP_Client is
       Response_Headers : access Stabbypossum_HTTP_Fields.List := null;
       Sink : access Stream'Class := null)
      with Post => Last <= Output'Length
+       and then (if Status /= OK then Last = 0);
+   --  The same, to Address (Address_6 with Use_IPv6), the body in Answer:
+   --  the buffer is grown as the body comes (64 KiB, then doubled), never
+   --  past Capacity, where Request takes an Output of the whole Capacity
+   --  before the first byte.  A body over Capacity is Response_Too_Large,
+   --  as with Request.  Allocated is the size the buffer reached (0 when
+   --  nothing came), for the tests.
+   procedure Request_Growing
+     (Host, Target : String; Use_IPv6 : Boolean;
+      Address : IPv4; Address_6 : IPv6; Port : Positive;
+      TLS : Boolean; Verb : Method; Body_Data : String;
+      Content_Type : String; Timeout_MS : Natural; Capacity : Natural;
+      Answer : out Ada.Strings.Unbounded.Unbounded_String;
+      Last : out Natural; HTTP_Status : out Natural;
+      Status : out Result; Allocated : out Natural;
+      Allow_Test_Loopback : Boolean := False;
+      Headers : Stabbypossum_HTTP_Fields.List := Stabbypossum_HTTP_Fields.Empty_List;
+      Response_Headers : access Stabbypossum_HTTP_Fields.List := null;
+      Sink : access Stream'Class := null)
+     with Post => Last <= Capacity and then Allocated <= Capacity
        and then (if Status /= OK then Last = 0);
 private
    type Stream is new Ada.Finalization.Limited_Controlled with record

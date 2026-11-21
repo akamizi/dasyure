@@ -63,8 +63,13 @@ static void initialize(void) {
     }
 }
 /* Process-lifetime initialization: no cleanup while another task owns a handle. */
+/* A growing body starts this large and doubles up to its limit. */
+#define GROW_START 65536
 struct output {
     char *bytes; size_t used, capacity, headers; int overflow;
+    /* With grow, bytes is malloc'd here and capacity grows up to limit;
+       out_of_memory is a failed realloc, not a body over the limit. */
+    int grow, out_of_memory; size_t limit;
     char *header_bytes; size_t header_capacity;
     int streaming, paused, headers_done; long status;
     CURL *easy; int answered;
@@ -75,7 +80,14 @@ static size_t write_body(char *data, size_t size, size_t count, void *opaque) {
     size_t length = size * count;
     if (length > out->capacity - out->used) {
         if (out->streaming) { out->paused = 1; return CURL_WRITEFUNC_PAUSE; }
-        out->overflow = 1; return 0;
+        if (!out->grow || length > out->limit - out->used) { out->overflow = 1; return 0; }
+        size_t want = out->capacity ? out->capacity : GROW_START;
+        while (want < out->limit && want - out->used < length)
+            want = want > out->limit / 2 ? out->limit : want * 2;
+        if (want > out->limit) want = out->limit;
+        char *more = realloc(out->bytes, want);
+        if (!more) { out->out_of_memory = 1; return 0; }
+        out->bytes = more; out->capacity = want;
     }
     memcpy(out->bytes + out->used, data, length);
     out->used += length;
@@ -194,8 +206,14 @@ int xeno_http_request(const char *host, const char *target, const char *ip,
                       int port, int tls, int verb,
                       int timeout, const char *body, size_t body_length,
                       char *output, size_t capacity, size_t *last, int *http,
-                      char *header_output, size_t header_capacity, size_t *header_last, void **stream_result) {
+                      char *header_output, size_t header_capacity, size_t *header_last, void **stream_result,
+                      char **grown, size_t *grown_capacity) {
+    /* With grown, output is unused and capacity is the body's limit: the
+       body goes to a buffer malloc'd as it comes, handed back in *grown
+       on success (the caller frees it with xeno_http_free), freed here
+       otherwise.  A stream never uses it. */
     *last = 0; *http = 0; *header_last = 0;
+    if (grown) { *grown = NULL; *grown_capacity = 0; }
     if (stream_result) *stream_result = NULL;
     if (pthread_once(&once, initialize) || initialized != CURLE_OK) return 5;
     CURL *curl = curl_easy_init();
@@ -204,7 +222,8 @@ int xeno_http_request(const char *host, const char *target, const char *ip,
     struct curl_slist *addresses = NULL, *headers = NULL;
     struct stream *s = stream_result ? calloc(1, sizeof *s) : NULL;
     if (stream_result && !s) { curl_easy_cleanup(curl); return 5; }
-    struct output local = {.bytes=output, .capacity=capacity,
+    struct output local = {.bytes=grown ? NULL : output, .capacity=grown ? 0 : capacity,
+                           .grow=grown != NULL, .limit=capacity,
                            .header_bytes=header_output, .header_capacity=header_capacity};
     struct output *out = s ? &s->out : &local;
     if (s) {
@@ -308,8 +327,10 @@ done:
     curl_easy_cleanup(curl);
     curl_slist_free_all(addresses);
     curl_slist_free_all(headers);
-    int result = result_code(code, local.overflow);
-    if (result) return result;
+    int result = local.out_of_memory ? 5 : result_code(code, local.overflow);
+    if (result) { if (grown) free(local.bytes); return result; }
     *last = local.used; *http = (int)status; *header_last = local.headers;
+    if (grown) { *grown = local.bytes; *grown_capacity = local.capacity; }
     return 0;
 }
+void xeno_http_free(char *bytes) { free(bytes); }

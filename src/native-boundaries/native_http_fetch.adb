@@ -1,5 +1,4 @@
 with Ada.Strings.Fixed;
-with Ada.Unchecked_Deallocation;
 with Stabbypossum_URL_Helpers;
 with Stabbypossum_HTTP_Out_Helpers;
 with HTTP_Limits;
@@ -18,9 +17,6 @@ package body Native_HTTP_Fetch is
       use GNAT.Sockets;
       use Native_HTTP_Client;
       use Ada.Strings.Unbounded;
-      type Buffer_Access is access String;
-      procedure Free is new Ada.Unchecked_Deallocation (String, Buffer_Access);
-      Buffer : Buffer_Access;
       Answer : Outcome;
       Response_Headers : aliased Stabbypossum_HTTP_Fields.List;
       Last : Natural := 0;
@@ -61,42 +57,39 @@ package body Native_HTTP_Fetch is
                end if;
             end loop;
             if Selected = 0 then return Answer; end if;
-            Buffer := new String (1 .. Capacity);
             declare
                Peer : constant Inet_Addr_Type := Addresses.Addresses (Selected);
+               V4 : IPv4 := [others => 0];
+               V6 : IPv6 := [others => 0];
+               Allocated : Natural;
             begin
                if Peer.Family = Family_Inet then
-                  Request (Host, Target,
-                    [Natural (Peer.Sin_V4 (1)), Natural (Peer.Sin_V4 (2)),
-                     Natural (Peer.Sin_V4 (3)), Natural (Peer.Sin_V4 (4))],
-                    Port, TLS, Verb, Body_Data, Content_Type, Timeout_MS,
-                    Buffer.all, Last, Answer.HTTP_Status, Answer.Status,
-                    Allow_Test_Loopback, Headers, Response_Headers'Access, Sink);
+                  V4 := [Natural (Peer.Sin_V4 (1)), Natural (Peer.Sin_V4 (2)),
+                         Natural (Peer.Sin_V4 (3)), Natural (Peer.Sin_V4 (4))];
                else
-                  declare
-                     IP : IPv6;
-                  begin
-                     for I in IP'Range loop IP (I) := Natural (Peer.Sin_V6 (I)); end loop;
-                     Request_IPv6 (Host, Target, IP, Port, TLS, Verb, Body_Data,
-                       Content_Type, Timeout_MS, Buffer.all, Last, Answer.HTTP_Status,
-                       Answer.Status, Allow_Test_Loopback, Headers, Response_Headers'Access, Sink);
-                  end;
+                  for I in V6'Range loop V6 (I) := Natural (Peer.Sin_V6 (I)); end loop;
                end if;
+               --  The body buffer grows with the body, up to Capacity: a
+               --  4 MiB buffer per fetch, whatever came, held up to 160 MiB
+               --  with forty fetches running.
+               Request_Growing
+                 (Host, Target, Peer.Family /= Family_Inet, V4, V6, Port, TLS,
+                  Verb, Body_Data, Content_Type, Timeout_MS, Capacity,
+                  Answer.Body_Text, Last, Answer.HTTP_Status, Answer.Status,
+                  Allocated, Allow_Test_Loopback, Headers,
+                  Response_Headers'Access, Sink);
             end;
             if Answer.Status = OK then
-               Answer.Body_Text := To_Unbounded_String (Buffer (1 .. Last));
                Answer.Headers := Response_Headers;
                Answer.Actual_Length := Last;
             elsif Answer.Status = Response_Too_Large then
                Answer.Actual_Length := (if Capacity < Natural'Last then Capacity + 1 else Capacity);
             end if;
-            Free (Buffer);
          end;
       end;
       return Answer;
    exception
       when others =>
-         Free (Buffer);
          return (Status => Native_HTTP_Client.Transport_Error, others => <>);
    end Run;
 
