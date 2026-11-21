@@ -1,3 +1,4 @@
+with Ada.Environment_Variables;
 with Ada.Containers.Vectors;
 with Ada.Directories;
 with Ada.Exceptions;
@@ -69,15 +70,42 @@ package body Stabbypossum_Stats_Report is
         & Big ((N / 2 ** 20 mod 1024) * 10 / 1024) & " GiB"
       else Big (N / 2 ** 20) & " MiB");
 
-   --  The exact count rides in data-bytes, for the smoke's leak bound.
-   function Heap_Row return String is
+   --  The heap in use is the newest memory sample, taken by the stats
+   --  flusher every five minutes: reading it again here would take
+   --  glibc's arena locks on every page load (mallinfo2 walks the free
+   --  chunks under them) and could hold up allocations everywhere.  The
+   --  smoke's leak rounds need it exact at the moment they ask, so a test
+   --  run sets STABBYPOSSUM_FRESH_HEAP=1 and the row reads it then.  The
+   --  exact count rides in data-bytes, for the smoke's leak bound.
+   Fresh_Heap : constant Boolean :=
+     Ada.Environment_Variables.Exists ("STABBYPOSSUM_FRESH_HEAP")
+     and then Ada.Environment_Variables.Value ("STABBYPOSSUM_FRESH_HEAP") = "1";
+
+   function Heap_Row_Of
+     (Samples : Stabbypossum_Memory_Samples.Snapshot) return String
+   is
       Held : constant Long_Long_Integer :=
-        Stabbypossum_Host_Resources.Heap_In_Use;
+        (if Samples.Count = 0 then -1
+         else Samples.Items (Samples.Count).Heap);
    begin
       return "<tr><td>heap in use</td><td class=""right aligned"""
         & (if Held < 0 then ">unknown"
            else " data-bytes=""" & Big (Held) & """>" & Bytes (Held))
         & "</td></tr>";
+   end Heap_Row_Of;
+
+   function Heap_Row return String is
+   begin
+      if Fresh_Heap then
+         declare
+            Now : Stabbypossum_Memory_Samples.Snapshot;
+         begin
+            Now.Count := 1;
+            Now.Items (1).Heap := Stabbypossum_Host_Resources.Heap_In_Use;
+            return Heap_Row_Of (Now);
+         end;
+      end if;
+      return Heap_Row_Of (Stabbypossum_Memory_Samples.Recent);
    end Heap_Row;
 
    --  Lights ---------------------------------------------------------------

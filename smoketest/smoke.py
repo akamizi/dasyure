@@ -236,7 +236,9 @@ class Stabbypossum:
                     "/usr/local/bin/stabbypossum"] if tracer else []) + ["httpd", "/var/lib/stabbypossum/data"]
         run(["docker", "run", *AS_ME, "-d", "--name", CONTAINER, "--network", "host",
              "-e", "STABBYPOSSUM_CONFIG=/var/lib/stabbypossum/data/server.json",
-             "-e", "STABBYPOSSUM_ALLOW_LOOPBACK_OUTBOUND=1", *self.extra_env,
+             "-e", "STABBYPOSSUM_ALLOW_LOOPBACK_OUTBOUND=1",
+             # The leak rounds read the heap row at the moment they ask.
+             "-e", "STABBYPOSSUM_FRESH_HEAP=1", *self.extra_env,
              "-v", f"{self.hosts}:/etc/hosts:ro",
              "-v", f"{self.ca_bundle}:/etc/ssl/certs/ca-certificates.crt:ro",
              "-v", f"{self.data}:/var/lib/stabbypossum/data", *tracer, *twin, XENO_IMAGE, *command])

@@ -101,6 +101,22 @@ begin
    Check (Stale_Light (0) = Green and then Stale_Light (1) = Yellow,
           "stale light");
 
+   --  The page's heap row is the newest sample, not a fresh reading.
+   declare
+      Samples : Stabbypossum_Memory_Samples.Snapshot;
+   begin
+      Check (Ada.Strings.Fixed.Index
+               (Stabbypossum_Stats_Report.Heap_Row_Of (Samples), "unknown") > 0,
+             "no sample: the heap row says unknown");
+      Samples.Count := 2;
+      Samples.Items (1).Heap := 1_048_576;
+      Samples.Items (2).Heap := 5_242_880;
+      Check (Ada.Strings.Fixed.Index
+               (Stabbypossum_Stats_Report.Heap_Row_Of (Samples),
+                "data-bytes=""5242880""") > 0,
+             "the heap row is the newest sample's");
+   end;
+
    --  The heap in use counts a block while it is held and not after.
    declare
       type Block_Access is access String;

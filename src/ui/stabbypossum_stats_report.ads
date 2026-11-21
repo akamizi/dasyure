@@ -30,4 +30,9 @@ package Stabbypossum_Stats_Report is
      (Config : Stabbypossum_Server_Config.Server_Config;
       Now    : Ada.Calendar.Time := Ada.Calendar.Clock) return String;
 
+   --  The "heap in use" row from the newest memory sample ("unknown"
+   --  when there is none), so a page load never asks glibc itself.
+   function Heap_Row_Of
+     (Samples : Stabbypossum_Memory_Samples.Snapshot) return String;
+
 end Stabbypossum_Stats_Report;
