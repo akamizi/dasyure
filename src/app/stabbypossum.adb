@@ -23,6 +23,7 @@ with Stabbypossum_CLI_Spool_Boundary;
 with Stabbypossum_Dead_Instances;
 with Stabbypossum_Memory_Samples;
 with Stabbypossum_Stats;
+with Stabbypossum_Stats_Report;
 with Stabbypossum_Durable_Spool.V2;
 with Stabbypossum_Emoji_Content;
 with Stabbypossum_FS;
@@ -2081,9 +2082,11 @@ procedure Stabbypossum is
             Stabbypossum_Memory_Samples.Load
               (Memory, Ada.Strings.Unbounded.To_String (Config.Basedir));
             Sample (Started => True);
+            Stabbypossum_Stats_Report.Count_Disk (Config);
             loop
                delay Stabbypossum_Stats.Flush_Seconds;
                Sample (Started => False);
+               Stabbypossum_Stats_Report.Count_Disk (Config);
                begin
                   if not Stabbypossum_Stats.Flush then
                      Stabbypossum_Log.Error_XULF

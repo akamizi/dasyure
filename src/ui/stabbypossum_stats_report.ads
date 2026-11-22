@@ -5,7 +5,8 @@ with Stabbypossum_Server_Config;
 
 --  The body of the administrator's Stats page: lights first, then the
 --  last two days hour by hour, then the tables a light points at.
---  Everything is read when the page is asked for; nothing is kept.
+--  The counts are read when the page is asked for, but what lies on the
+--  disk (spool folders, accounts, instances) is counted by Count_Disk.
 package Stabbypossum_Stats_Report is
 
    type Light is (Green, Yellow, Red, Unknown);
@@ -25,6 +26,11 @@ package Stabbypossum_Stats_Report is
    function Memory_Chart
      (Samples : Stabbypossum_Memory_Samples.Snapshot;
       Now     : Ada.Calendar.Time) return String;
+
+   --  Counts the spool's folders, the accounts and the instances on the
+   --  disk, seconds over NFS, for the page to show: the stats flusher
+   --  calls it at start and every five minutes.  Never raises.
+   procedure Count_Disk (Config : Stabbypossum_Server_Config.Server_Config);
 
    function Body_HTML
      (Config : Stabbypossum_Server_Config.Server_Config;

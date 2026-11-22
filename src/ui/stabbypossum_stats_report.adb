@@ -801,11 +801,166 @@ package body Stabbypossum_Stats_Report is
 
    --  The page -------------------------------------------------------------
 
+   --  What the page shows from the disk: the spool's folders, the
+   --  accounts, the instances.  Walking them over NFS takes seconds, so
+   --  the stats flusher counts them (Count_Disk) and the page copies the
+   --  last counts.
+   type Disk_Snapshot is record
+      Known        : Boolean := False;
+      Taken        : Ada.Calendar.Time;
+      Spool_Rows   : Count_Maps.Map;
+      State_Totals : Count_Maps.Map;
+      Oldest       : Ada.Calendar.Time;
+      Users_HTML   : Unbounded_String;
+      Stale_Users  : Natural := 0;
+      Missing      : Natural := 0;
+      Suspect      : Natural := 0;
+      Tarpitted    : Natural := 0;
+   end record;
+
+   protected Disk_Counts is
+      procedure Set (Value : Disk_Snapshot);
+      function Get return Disk_Snapshot;
+   private
+      Current : Disk_Snapshot;
+   end Disk_Counts;
+
+   protected body Disk_Counts is
+      procedure Set (Value : Disk_Snapshot) is
+      begin
+         Current := Value;
+      end Set;
+      function Get return Disk_Snapshot is (Current);
+   end Disk_Counts;
+
+   procedure Count_Disk (Config : Stabbypossum_Server_Config.Server_Config)
+   is
+      Base : constant String := To_String (Config.Basedir);
+      Now  : constant Ada.Calendar.Time := Ada.Calendar.Clock;
+      Spool_Root : constant String := Ada.Directories.Compose (Base, "spool");
+      Counts : Disk_Snapshot;
+      Ignored : Ada.Calendar.Time := Now;
+   begin
+      Counts.Oldest := Now;
+
+      --  The spool: what each partition holds in each state.
+      for Partition of Subdirectories (Spool_Root) loop
+         for State of Subdirectories
+           (Ada.Directories.Compose (Spool_Root, To_String (Partition.Key)))
+         loop
+            declare
+               Name    : constant String := To_String (State.Key);
+               Waiting : Boolean := False;
+               Files   : Natural;
+            begin
+               for W of Waiting_States loop
+                  Waiting := Waiting or else W.all = Name;
+               end loop;
+               Waiting := Waiting
+                 or else (Name'Length = 8
+                          and then Name (Name'First .. Name'First + 6)
+                            = "egress-");
+               Files := Count_Files
+                 (Ada.Directories.Compose
+                    (Ada.Directories.Compose
+                       (Spool_Root, To_String (Partition.Key)), Name),
+                  Counts.Oldest, Waiting);
+               if Files > 0 then
+                  Counts.Spool_Rows.Include
+                    (To_String (Partition.Key) & " / " & Name, Files);
+                  if Counts.State_Totals.Contains (Name) then
+                     Counts.State_Totals.Replace
+                       (Name, Counts.State_Totals.Element (Name) + Files);
+                  else
+                     Counts.State_Totals.Insert (Name, Files);
+                  end if;
+               end if;
+            end;
+         end loop;
+      end loop;
+
+      --  The accounts, and when each Home last moved.
+      declare
+         User_Root : constant String := Ada.Directories.Compose (Base, "user");
+      begin
+         for Account of Subdirectories (User_Root) loop
+            declare
+               UID  : constant String := To_String (Account.Key);
+               Home : constant String :=
+                 Ada.Directories.Compose (User_Root, UID);
+               Head : constant String :=
+                 Home & "/timeline-v1/home/head.json";
+               Following : constant Natural :=
+                 Count_Records (Ada.Directories.Compose (Home, "following"));
+               Followers : constant Natural :=
+                 Count_Records (Ada.Directories.Compose (Home, "followers"));
+               Moved : constant Duration :=
+                 (if Ada.Directories.Exists (Head)
+                  then Now - Ada.Directories.Modification_Time (Head)
+                  else Duration'Last);
+               Stale : constant Boolean :=
+                 Following > 0 and then Moved > 6.0 * 3_600.0;
+            begin
+               if Ada.Directories.Exists
+                 (Ada.Directories.Compose (Home, "user.json"))
+               then
+                  if Stale then
+                     Counts.Stale_Users := Counts.Stale_Users + 1;
+                  end if;
+                  Append
+                    (Counts.Users_HTML,
+                     "<tr" & (if Stale then " class=""warning""" else "")
+                     & "><td>" & Esc (UID) & "</td><td class=""right "
+                     & "aligned"">" & Num (Following) & "</td><td class="""
+                     & "right aligned"">" & Num (Followers) & "</td><td>"
+                     & (if Moved = Duration'Last then "never"
+                        else Age (Moved) & " ago")
+                     & "</td></tr>");
+               end if;
+            end;
+         end loop;
+      end;
+
+      Counts.Missing := Missing_Hosts (Base);
+      Counts.Suspect := Count_Files
+        (Ada.Directories.Compose
+           (Ada.Directories.Compose (Base, "dead-instance"), "suspect"),
+         Ignored, False);
+      Counts.Tarpitted := Count_Files
+        (Ada.Directories.Compose (Base, "tarpit-accounts"), Ignored, False);
+      Counts.Taken := Now;
+      Counts.Known := True;
+      Disk_Counts.Set (Counts);
+   exception
+      when Error : others =>
+         Stabbypossum_Log.Error_XULF
+           (Context => "stats.page",
+            Event   => "disk-count-failed",
+            Reason  => "exception",
+            File    => "src/ui/stabbypossum_stats_report.adb",
+            Line    => 1,
+            Site    => "xulf-4b7e2d19-8c3a-4f60-a5d1-9e2c7b0f6a84",
+            Extra   =>
+              Stabbypossum_Log.Field
+                ("exception", Ada.Exceptions.Exception_Name (Error))
+              & Stabbypossum_Log.Field ("retry", "next-flush"),
+            Required_Fields => "exception,retry");
+   end Count_Disk;
+
    function Body_HTML
      (Config : Stabbypossum_Server_Config.Server_Config;
       Now    : Ada.Calendar.Time := Ada.Calendar.Clock) return String
    is
       Base : constant String := To_String (Config.Basedir);
+      Counts : constant Disk_Snapshot := Disk_Counts.Get;
+      --  When the disk counts were taken, under the tables that show them.
+      Counted : constant String :=
+        "<p class=""hint"">"
+        & (if Counts.Known
+           then "Counted " & Age (Now - Counts.Taken) & " ago; recounted "
+             & "every five minutes."
+           else "Not counted yet: the first count runs at start.")
+        & "</p>";
 
       Stamps : Pair_Vectors.Vector;
       type Hour_Array is array (1 .. Chart_Hours) of Hour_Counts;
@@ -818,14 +973,6 @@ package body Stabbypossum_Stats_Report is
       Day : Hour_Counts;
       Same_Hour_Sum : Natural := 0;
       Same_Hour_Days : Natural := 0;
-
-      Spool_Root : constant String := Ada.Directories.Compose (Base, "spool");
-      Spool_Rows : Count_Maps.Map;
-      State_Totals : Count_Maps.Map;
-      Oldest : Ada.Calendar.Time := Now;
-
-      Users_HTML : Unbounded_String;
-      Stale_Users : Natural := 0;
 
       Disk : constant Stabbypossum_Host_Resources.Disk_Space :=
         Stabbypossum_Host_Resources.Disk (Base);
@@ -874,84 +1021,6 @@ package body Stabbypossum_Stats_Report is
          end loop;
       end loop;
 
-      --  The spool: what each partition holds in each state.
-      for Partition of Subdirectories (Spool_Root) loop
-         for State of Subdirectories
-           (Ada.Directories.Compose (Spool_Root, To_String (Partition.Key)))
-         loop
-            declare
-               Name    : constant String := To_String (State.Key);
-               Waiting : Boolean := False;
-               Files   : Natural;
-            begin
-               for W of Waiting_States loop
-                  Waiting := Waiting or else W.all = Name;
-               end loop;
-               Waiting := Waiting
-                 or else (Name'Length = 8
-                          and then Name (Name'First .. Name'First + 6)
-                            = "egress-");
-               Files := Count_Files
-                 (Ada.Directories.Compose
-                    (Ada.Directories.Compose
-                       (Spool_Root, To_String (Partition.Key)), Name),
-                  Oldest, Waiting);
-               if Files > 0 then
-                  Spool_Rows.Include
-                    (To_String (Partition.Key) & " / " & Name, Files);
-                  if State_Totals.Contains (Name) then
-                     State_Totals.Replace
-                       (Name, State_Totals.Element (Name) + Files);
-                  else
-                     State_Totals.Insert (Name, Files);
-                  end if;
-               end if;
-            end;
-         end loop;
-      end loop;
-
-      --  The accounts, and when each Home last moved.
-      declare
-         User_Root : constant String := Ada.Directories.Compose (Base, "user");
-      begin
-         for Account of Subdirectories (User_Root) loop
-            declare
-               UID  : constant String := To_String (Account.Key);
-               Home : constant String :=
-                 Ada.Directories.Compose (User_Root, UID);
-               Head : constant String :=
-                 Home & "/timeline-v1/home/head.json";
-               Following : constant Natural :=
-                 Count_Records (Ada.Directories.Compose (Home, "following"));
-               Followers : constant Natural :=
-                 Count_Records (Ada.Directories.Compose (Home, "followers"));
-               Moved : constant Duration :=
-                 (if Ada.Directories.Exists (Head)
-                  then Now - Ada.Directories.Modification_Time (Head)
-                  else Duration'Last);
-               Stale : constant Boolean :=
-                 Following > 0 and then Moved > 6.0 * 3_600.0;
-            begin
-               if Ada.Directories.Exists
-                 (Ada.Directories.Compose (Home, "user.json"))
-               then
-                  if Stale then
-                     Stale_Users := Stale_Users + 1;
-                  end if;
-                  Append
-                    (Users_HTML,
-                     "<tr" & (if Stale then " class=""warning""" else "")
-                     & "><td>" & Esc (UID) & "</td><td class=""right "
-                     & "aligned"">" & Num (Following) & "</td><td class="""
-                     & "right aligned"">" & Num (Followers) & "</td><td>"
-                     & (if Moved = Duration'Last then "never"
-                        else Age (Moved) & " ago")
-                     & "</td></tr>");
-               end if;
-            end;
-         end loop;
-      end;
-
       declare
          Average : constant Float :=
            (if Same_Hour_Days = 0 then 0.0
@@ -960,7 +1029,8 @@ package body Stabbypossum_Stats_Report is
            Total (Hours (Last_Hour).Hosts (Inbound));
          Duplicates : constant Natural :=
            Total (Hours (Last_Hour).Hosts (Duplicate));
-         Waiting : constant Duration := Now - Oldest;
+         Waiting : constant Duration :=
+           (if Counts.Known then Counts.Taken - Counts.Oldest else 0.0);
       begin
          Append
            (Result,
@@ -998,9 +1068,9 @@ package body Stabbypossum_Stats_Report is
                      else ""),
                     (if Disk.Known then Disk_Light (Free_Percent)
                      else Unknown))
-            & Tile ("Homes standing still", Num (Stale_Users),
+            & Tile ("Homes standing still", Num (Counts.Stale_Users),
                     "accounts that follow someone, no Home write in 6 h",
-                    Stale_Light (Stale_Users))
+                    Stale_Light (Counts.Stale_Users))
             & "</div>");
       end;
 
@@ -1049,9 +1119,10 @@ package body Stabbypossum_Stats_Report is
                      Sorted (Rejects))
             & Memory_Tables
             & Table ("Spool by state", "state", "jobs",
-                     Sorted (State_Totals), 30)
+                     Sorted (Counts.State_Totals), 30)
             & Table ("Spool by partition", "partition / state", "jobs",
-                     Sorted (Spool_Rows), 60));
+                     Sorted (Counts.Spool_Rows), 60)
+            & Counted);
       end;
 
       Append
@@ -1061,12 +1132,8 @@ package body Stabbypossum_Stats_Report is
          & "<thead><tr><th>account</th><th class=""right aligned"">"
          & "following</th><th class=""right aligned"">followers</th>"
          & "<th>last Home write</th></tr></thead><tbody>"
-         & To_String (Users_HTML) & "</tbody></table>");
+         & To_String (Counts.Users_HTML) & "</tbody></table>" & Counted);
 
-      declare
-         Instances : constant String :=
-           Ada.Directories.Compose (Base, "dead-instance");
-         Ignored : Ada.Calendar.Time := Now;
       begin
          Append
            (Result,
@@ -1074,18 +1141,14 @@ package body Stabbypossum_Stats_Report is
             & "<table class=""ui very compact celled unstackable table"">"
             & "<tbody>"
             & "<tr><td>missing hosts</td><td class=""right aligned"">"
-            & Num (Missing_Hosts (Base))
+            & Num (Counts.Missing)
             & "</td></tr>"
             & "<tr><td>suspect instances</td><td class=""right aligned"">"
-            & Num (Count_Files
-                     (Ada.Directories.Compose (Instances, "suspect"),
-                      Ignored, False))
+            & Num (Counts.Suspect)
             & "</td></tr>"
             & "<tr><td>accounts in the tarpit</td><td class=""right "
             & "aligned"">"
-            & Num (Count_Files
-                     (Ada.Directories.Compose (Base, "tarpit-accounts"),
-                      Ignored, False))
+            & Num (Counts.Tarpitted)
             & "</td></tr>"
             & "<tr><td>build</td><td class=""right aligned""><code>"
             & Esc (Stabbypossum_Version.Build) & "</code></td></tr>"
