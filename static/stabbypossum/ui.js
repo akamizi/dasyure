@@ -112,7 +112,16 @@
     }
 
     if (!response.ok) {
-      throw new Error(`${response.status} ${response.statusText}`);
+      //  The server says why in {"error": "..."}: show it, not the status
+      //  alone (a feed refused as empty read "422 Unprocessable Entity").
+      let reason = "";
+      try {
+        reason = (JSON.parse(await response.text()) || {}).error || "";
+      } catch (_) {
+        reason = "";
+      }
+      throw new Error(reason ? `${reason} (${response.status})`
+                             : `${response.status} ${response.statusText}`);
     }
 
     if (response.status === 204) {
@@ -2121,7 +2130,9 @@ function renderStatus(inputStatus, depth = 0) {
           body: JSON.stringify({ url: url.value.trim(), nsfw: nsfw.checked })
         });
         toast("Feed subscribed; existing articles were used as the baseline");
-        peoplePage();
+        //  The list again, with the new feed in it.
+        app.replaceChildren();
+        await feedsPage();
       });
     });
     return section;
@@ -2164,7 +2175,6 @@ function renderStatus(inputStatus, depth = 0) {
         });
         input.value = "";
         toast(`Following @${account.acct}`);
-        peoplePage();
       });
     });
   }
