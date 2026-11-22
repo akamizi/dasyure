@@ -192,6 +192,20 @@ begin
       Check (To_String (N.Kind) = "notification-follow-request", "an underscore in a type");
       Check (Names.Posted_Field ("") = "0" and then Names.Posted_Field ("garbage") = "0",
              "no created_at is posted 0");
+      declare
+         --  A boost whose Announce had no published is projected at
+         --  1970-01-01: the purge must age it from its arrival, a day ago.
+         Boost : constant Names.Copy_Name :=
+           Names.Make (Key_At (1), Names.Posted_Field ("1970-01-01T00:00:00.000Z"),
+                       Names.MD5 ("b"), Names.MD5 ("o"),
+                       Names.Kind_Field (False, ""), Key_At (1, 1));
+         Known : Boolean;
+         Since : constant Ada.Calendar.Time :=
+           Names.Reference_Time (Boost, Known);
+      begin
+         Check (Known and then Since > Ada.Calendar.Clock - 2.0 * 86_400.0,
+                "a boost without a post date ages from its arrival");
+      end;
       Check (not Names.Parse ("tmp-123.json").Valid
              and then not Names.Parse (Names.Image (N) & ".x").Valid,
              "other names are not copies");

@@ -55,6 +55,7 @@ package Stabbypossum_Maildir_Names is
    function Parse (File_Name : String) return Copy_Name;
 
    --  The earlier of posted and arrival; Known is False when neither reads.
+   --  A posted 19700101T000000Z (no date in the post) counts as none.
    function Reference_Time
      (Name  : Copy_Name;
       Known : out Boolean) return Ada.Calendar.Time;

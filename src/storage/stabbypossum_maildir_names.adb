@@ -202,7 +202,10 @@ package body Stabbypossum_Maildir_Names is
            + Duration (Metadata.Timestamp_Us mod 1_000_000) / 1_000_000.0;
          Has_Entered := True;
       end if;
-      if P /= "0" and then P'Length = 16 then
+      --  A post without a date is projected as 1970-01-01T00:00:00Z (a
+      --  boost's Announce without published): no date, the arrival counts.
+      if P /= "0" and then P /= "19700101T000000Z" and then P'Length = 16
+      then
          begin
             Posted := Ada.Calendar.Formatting.Time_Of
               (Year   => Ada.Calendar.Year_Number'Value (P (P'First .. P'First + 3)),
