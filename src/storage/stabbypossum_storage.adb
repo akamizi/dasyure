@@ -7631,7 +7631,10 @@ package body Stabbypossum_Storage is
                              Ada.Directories.Compose
                                (Object_Dir, MD5 & ".json");
                         begin
-                           if not Object_MD5_Referenced
+                           --  Old again too: an Update may have rewritten
+                           --  the object since the scan.
+                           if File_Older_Than (Path, 7)
+                             and then not Object_MD5_Referenced
                                (Config, References, MD5)
                            then
                               if Stabbypossum_FS.Delete_File_Under
