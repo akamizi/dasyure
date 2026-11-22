@@ -7546,7 +7546,6 @@ package body Stabbypossum_Storage is
       Index_Count : Natural := 0;
       Federated_Deleted : Stabbypossum_JSON.Value;
       Federated_Complete : Boolean;
-      References : Object_References;
    begin
       --  The historical object cache retained unreferenced remote statuses
       --  for seven days.  Apply the same policy to the semantic federated
@@ -7583,44 +7582,87 @@ package body Stabbypossum_Storage is
          when Stabbypossum_FS.Probe_Present =>
             --  One listing of each timeline for the whole scan, where each
             --  object listed every timeline again: 22 minutes of CPU on
-            --  the instance, and a whole listing alive all along.
-            Collect_Object_References (Config, References);
-            Stabbypossum_FS.Start_Search (Search, Object_Dir, "*.json", Filter);
-            while Stabbypossum_FS.More_Entries (Search) loop
-               Stabbypossum_FS.Get_Next_Entry (Search, Dir_Entry);
+            --  the instance, and a whole listing alive all along.  The scan
+            --  takes minutes and a copy can arrive for an old object during
+            --  it (Add_Object does not rewrite an object it has), so each
+            --  candidate is asked again against a second collection taken
+            --  after the scan, just before the deletes.
+            declare
+               Candidates : Line_Vectors.Vector;
+            begin
                declare
-                  Path : constant String :=
-                    Ada.Directories.Full_Name (Dir_Entry);
-                  Name : constant String :=
-                    Ada.Directories.Simple_Name (Dir_Entry);
-                  MD5  : constant String :=
-                    Name (Name'First .. Name'Last - 5);
+                  References : Object_References;
                begin
-                  if File_Older_Than (Path, 7)
-                    and then not Object_MD5_Referenced (Config, References, MD5)
-                  then
-                     if Stabbypossum_FS.Delete_File_Under (Object_Dir, Path) then
-                        Count := Count + 1;
-                     else
-                        Complete := False;
-                        Stabbypossum_Log.Error_XULF
-                          (Context => "storage.purge.object",
-                           Event   => "delete-failed",
-                           Reason  => "canonical-object-delete-not-confirmed",
-                           File    => "src/storage/stabbypossum_storage.adb",
-                           Line    => 1,
-                           Extra   =>
-                             Stabbypossum_Log.Field ("path", Path)
-                             & Stabbypossum_Log.Field ("retry", "true"),
-                           Required_Fields => "path,retry");
-                     end if;
-                  end if;
-               exception
-                  when others =>
-                     Complete := False;
+                  Collect_Object_References (Config, References);
+                  Stabbypossum_FS.Start_Search
+                    (Search, Object_Dir, "*.json", Filter);
+                  while Stabbypossum_FS.More_Entries (Search) loop
+                     Stabbypossum_FS.Get_Next_Entry (Search, Dir_Entry);
+                     declare
+                        Path : constant String :=
+                          Ada.Directories.Full_Name (Dir_Entry);
+                        Name : constant String :=
+                          Ada.Directories.Simple_Name (Dir_Entry);
+                        MD5  : constant String :=
+                          Name (Name'First .. Name'Last - 5);
+                     begin
+                        if File_Older_Than (Path, 7)
+                          and then not Object_MD5_Referenced
+                            (Config, References, MD5)
+                        then
+                           Candidates.Append (To_Unbounded_String (MD5));
+                        end if;
+                     exception
+                        when others =>
+                           Complete := False;
+                     end;
+                  end loop;
+                  Stabbypossum_FS.End_Search (Search);
                end;
-            end loop;
-            Stabbypossum_FS.End_Search (Search);
+               if not Candidates.Is_Empty then
+                  declare
+                     References : Object_References;
+                  begin
+                     Collect_Object_References (Config, References);
+                     for Candidate of Candidates loop
+                        declare
+                           MD5  : constant String := To_String (Candidate);
+                           Path : constant String :=
+                             Ada.Directories.Compose
+                               (Object_Dir, MD5 & ".json");
+                        begin
+                           if not Object_MD5_Referenced
+                               (Config, References, MD5)
+                           then
+                              if Stabbypossum_FS.Delete_File_Under
+                                  (Object_Dir, Path)
+                              then
+                                 Count := Count + 1;
+                              else
+                                 Complete := False;
+                                 Stabbypossum_Log.Error_XULF
+                                   (Context => "storage.purge.object",
+                                    Event   => "delete-failed",
+                                    Reason  =>
+                                      "canonical-object-delete-not-confirmed",
+                                    File    =>
+                                      "src/storage/stabbypossum_storage.adb",
+                                    Line    => 1,
+                                    Extra   =>
+                                      Stabbypossum_Log.Field ("path", Path)
+                                      & Stabbypossum_Log.Field
+                                          ("retry", "true"),
+                                    Required_Fields => "path,retry");
+                              end if;
+                           end if;
+                        exception
+                           when others =>
+                              Complete := False;
+                        end;
+                     end loop;
+                  end;
+               end if;
+            end;
 
             Stabbypossum_FS.Start_Search (Search, Object_Dir, "*.bak", Filter);
             while Stabbypossum_FS.More_Entries (Search) loop

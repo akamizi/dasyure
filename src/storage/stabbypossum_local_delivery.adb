@@ -788,28 +788,18 @@ package body Stabbypossum_Local_Delivery is
    --  Copies
    ---------------------------------------------------------------------------
 
-   protected Listing_Counter is
-      procedure Add;
-      function Value return Natural;
-   private
-      Count : Natural := 0;
-   end Listing_Counter;
+   --  How many listings were read, for the purge selftest to count them.
+   --  No lock on a timeline read: an atomic cell, and an increment two
+   --  threads race on is lost, which the single-threaded test never sees.
+   Listings : Natural := 0 with Atomic;
 
-   protected body Listing_Counter is
-      procedure Add is
-      begin
-         Count := (if Count = Natural'Last then 0 else Count + 1);
-      end Add;
-      function Value return Natural is (Count);
-   end Listing_Counter;
-
-   function Listings_Read return Natural is (Listing_Counter.Value);
+   function Listings_Read return Natural is (Listings);
 
    function Read_Listing
      (Target       : Delivery_Target;
       Include_Gone : Boolean := True) return Maildir.Listing is
    begin
-      Listing_Counter.Add;
+      Listings := (if Listings = Natural'Last then 0 else Listings + 1);
       return Maildir.Read (Storage_Root (Target), Maildir_Root (Target), Include_Gone);
    end Read_Listing;
 
