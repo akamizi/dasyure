@@ -4982,6 +4982,111 @@ def leak_rounds(xeno: Stabbypossum, stub: PeerStub, token: str, rounds: int, set
                         f"{LEAK_HEAP_GROWTH_MAX:,}: " + ", ".join(f"{row['heap']:,}" for row in rows))
 
 
+# Actors a leak-mix round speaks with, and what each sends: the kinds the
+# production inbox gets, where the leak rounds send only alice's notes and
+# likes.
+LEAK_MIX_ACTORS = 40
+
+
+def leak_mix(xeno: Stabbypossum, stub: PeerStub, token: str, rounds: int, settle: float,
+             artifacts: Path) -> None:
+    """Which inbound work keeps memory?  Two series of `rounds` rounds in
+    one server.  A round: LEAK_MIX_ACTORS remote actors each follow the
+    local user, post a public note, reply to the local post, like it,
+    boost it, update their profile and undo the follow -- the kinds the
+    production inbox gets.  Series "same" uses the same actors every
+    round (memory kept per activity); series "new" makes new actors
+    every round, which the server fetches with their keys, and deletes
+    them at the end of the round (memory kept per remote identity, as
+    production meets hundreds of them).  After each round the drained
+    server's least live heap of three samples is taken.  Reported, not
+    gated: it is a diagnosis."""
+    status, posted = xeno.api("POST", "/api/v1/statuses", token,
+                              f"status=leak-mix-target-{time.time_ns()}&visibility=public")
+    if status != 200:
+        raise AssertionError(f"leak mix: post {status} {posted!r}")
+    target = posted.get("uri", "")
+
+    def send(name: str, activity: dict) -> str:
+        for _ in range(20):
+            try:
+                code, _ = stub.deliver(name, xeno.inbox, activity)
+            except OSError:
+                code = 0
+            if code in (200, 202):
+                return "accepted"
+            if code != 429:
+                return f"status-{code}"
+            time.sleep(1.0)
+        return "busy"
+
+    def actor_work(name: str, number: int, delete: bool) -> list[str]:
+        tag = f"mix-{name}-{number}-{time.time_ns()}"
+        actor = stub.actor_id(name)
+        follow = stub.activity(name, "Follow", xeno.actor, ident=f"{tag}-follow", to=[xeno.actor], cc=[])
+        steps = [
+            follow,
+            stub.activity(name, "Create", stub.note(name, f"leak mix {tag}", ident=f"{tag}-note"),
+                          ident=f"{tag}-create"),
+            stub.activity(name, "Create",
+                          stub.note(name, f"leak mix reply {tag}", ident=f"{tag}-reply", in_reply_to=target),
+                          ident=f"{tag}-create-reply", cc=[xeno.actor]),
+            stub.activity(name, "Like", target, ident=f"{tag}-like", to=[xeno.actor], cc=[]),
+            stub.activity(name, "Announce", target, ident=f"{tag}-announce"),
+            stub.activity(name, "Update", dict(stub.actors[name], summary=f"<p>{tag}</p>"),
+                          ident=f"{tag}-update"),
+            stub.activity(name, "Undo", follow, ident=f"{tag}-undo", to=[xeno.actor], cc=[]),
+        ]
+        if delete:
+            steps.append({"@context": "https://www.w3.org/ns/activitystreams",
+                          "id": f"{actor}#delete-{tag}", "type": "Delete", "actor": actor,
+                          "object": actor, "to": [PUBLIC]})
+        return [send(name, step) for step in steps]
+
+    rows: list[dict] = []
+    same = [f"mixsame{index}" for index in range(LEAK_MIX_ACTORS)]
+    for name in same:
+        stub.add_actor(name)
+    try:
+        for series in ("same", "new"):
+            for number in range(1, rounds + 1):
+                names = same if series == "same" else [f"mixnew{number}x{index}"
+                                                        for index in range(LEAK_MIX_ACTORS)]
+                if series == "new":
+                    for name in names:
+                        stub.add_actor(name)
+                began = time.time()
+                with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                    answers = [answer for answers in pool.map(
+                        lambda name: actor_work(name, number, series == "new"), names) for answer in answers]
+                took = time.time() - began
+                # What the stub kept of this round is not needed again.
+                with stub.lock:
+                    stub.inbox.clear()
+                    stub.served.clear()
+                time.sleep(settle)
+                samples = [memory_sample(xeno)]
+                for _ in range(LEAK_SAMPLES - 1):
+                    time.sleep(2)
+                    samples.append(memory_sample(xeno, drained_by=0))
+                sample = min(samples, key=lambda item: item["heap"])
+                counted = {answer: answers.count(answer) for answer in sorted(set(answers))}
+                sample.update(series=series, round=number, seconds=round(took, 1), answers=counted)
+                rows.append(sample)
+                phase(f"leak mix {series} {number}/{rounds}: {len(answers)} activities in {took:.1f}s "
+                      f"{counted}, heap {sample['heap']:,} B, VmRSS {sample['VmRSS'] // 1024:,} KiB, "
+                      f"RssAnon {sample['RssAnon'] // 1024:,} KiB, {sample['queued']} queued")
+    finally:
+        (artifacts / "leak-mix.json").write_text(json.dumps(rows, indent=1))
+    for series in ("same", "new"):
+        heaps = [row["heap"] for row in rows if row["series"] == series]
+        if len(heaps) >= 4:
+            per_round = (min(heaps[-2:]) - min(heaps[1:3])) / max(1, len(heaps) - 3)
+            per_activity = per_round / (LEAK_MIX_ACTORS * (8 if series == "new" else 7))
+            phase(f"leak mix {series}: live heap {per_round:+,.0f} B a round from rounds 2-3 to the last two, "
+                  f"{per_activity:+,.0f} B an activity")
+
+
 # The HTTP budget (2 s), the hand-off inside it, and 0.1 s for the
 # marker's write and the put: above it the budget did not cut.
 SPOOL_SHARE_MAX_MS = 2600
@@ -5238,6 +5343,9 @@ def main() -> int:
                              "measured apart (e.g. 6000,6000)")
     parser.add_argument("--only-leak", action="store_true",
                         help="after the start, only the leak rounds")
+    parser.add_argument("--leak-mix", type=int, default=0,
+                        help="rounds per series of the leak mix (the production inbox's kinds, "
+                             "same and new actors); with it, only the leak mix runs")
     parser.add_argument("--no-stall", action="store_true",
                         help="skip the stall test (four hangs, about five minutes)")
     args = parser.parse_args()
@@ -5308,6 +5416,10 @@ def main() -> int:
                     print(f"FAIL: {failure}", flush=True)
                 print(("PASS" if not only else "FAIL") + " leak-only", flush=True)
                 return 0 if not only else 1
+            if args.leak_mix:
+                leak_mix(xeno, stub, cookie, args.leak_mix, args.leak_settle, artifacts)
+                print("DONE leak-mix", flush=True)
+                return 0
             if args.only_fanout:
                 only: list[str] = []
                 fanout_metadata(xeno, stub, cookie, only, artifacts)
