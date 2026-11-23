@@ -3,7 +3,10 @@ with Ada.Streams;
 with Stabbypossum_HTTP_Fields;
 package Stabbypossum_HTTP_Response is
    subtype Status_Number is Positive range 100 .. 599;
-   type Data_Mode is (Header_Only, Message, No_Data);
+   --  File_Body: the body is a file the server sends from disk, never
+   --  read into memory (a user's media can be megabytes, and every copy
+   --  of a body a handler task makes stays with that task).
+   type Data_Mode is (Header_Only, Message, No_Data, File_Body);
    type Data is private;
    function Build
      (Content_Type, Message_Body : String; Status_Code : Status_Number := 200) return Data;
@@ -13,6 +16,10 @@ package Stabbypossum_HTTP_Response is
    function Build
      (Content_Type : String; Message_Body : Ada.Streams.Stream_Element_Array;
       Status_Code : Status_Number := 200) return Data;
+   function Build_File
+     (Content_Type, Path : String; Size : Natural;
+      Status_Code : Status_Number := 200) return Data;
+   function File_Path (Item : Data) return String;
    function Acknowledge
      (Status_Code : Status_Number; Message_Body : String := "";
       Content_Type : String := "text/html") return Data;
@@ -39,5 +46,7 @@ private
       Kind : Data_Mode := No_Data;
       Fields : Stabbypossum_HTTP_Fields.List;
       Bytes : Ada.Strings.Unbounded.Unbounded_String;
+      File : Ada.Strings.Unbounded.Unbounded_String;
+      File_Bytes : Natural := 0;
    end record;
 end Stabbypossum_HTTP_Response;

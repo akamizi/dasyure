@@ -58,6 +58,20 @@ package body Stabbypossum_HTTP_Response is
    begin
       return Build (Content_Type, Stabbypossum_Byte_Strings.To_String (Message_Body), Status_Code);
    end Build;
+   function Build_File
+     (Content_Type, Path : String; Size : Natural;
+      Status_Code : Status_Number := 200) return Data
+   is
+      Result : Data;
+   begin
+      Result.Code := Status_Code;
+      Result.Kind := File_Body;
+      Result.File := To_Unbounded_String (Path);
+      Result.File_Bytes := Size;
+      Add_Header (Result, "Content-Type", Content_Type);
+      return Result;
+   end Build_File;
+   function File_Path (Item : Data) return String is (To_String (Item.File));
    function Acknowledge
      (Status_Code : Status_Number; Message_Body : String := "";
       Content_Type : String := "text/html") return Data
@@ -77,7 +91,8 @@ package body Stabbypossum_HTTP_Response is
    end Continue;
    function Mode (Item : Data) return Data_Mode is (Item.Kind);
    function Status_Code (Item : Data) return Status_Number is (Item.Code);
-   function Content_Length (Item : Data) return Natural is (Length (Item.Bytes));
+   function Content_Length (Item : Data) return Natural is
+     (if Item.Kind = File_Body then Item.File_Bytes else Length (Item.Bytes));
    function Content_Type (Item : Data) return String is (Header (Item, "content-type"));
    function Message_Body (Item : Data) return String is (To_String (Item.Bytes));
    function Header (Item : Data) return Stabbypossum_HTTP_Fields.List is (Item.Fields);

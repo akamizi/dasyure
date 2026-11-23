@@ -201,14 +201,16 @@ package body Stabbypossum_HTTP is
 
          declare
             Path : constant String := Ada.Directories.Compose (Dir, Name);
-            Data : constant String :=
+            --  Sent from disk by the HTTP layer, never read here (see
+            --  Stabbypossum_HTTP_Response.File_Body).
+            Size : constant Natural :=
               (if Stabbypossum_FS.Exists_Under (Dir, Path)
-               then Stabbypossum_FS.Read_Raw_File_Under (Dir, Path)
-               else "");
+               then Stabbypossum_FS.Served_Size (Path)
+               else 0);
             Media_Type : constant String :=
               Stabbypossum_String_Helpers.Media_Type_By_Ext (Path);
          begin
-            if Data = "" then
+            if Size = 0 then
                Stabbypossum_Log.Debug_XULF
                  (Context => "http.remote_emoji_asset",
                   Event   => "asset-rejected",
@@ -244,13 +246,13 @@ package body Stabbypossum_HTTP is
                  & Stabbypossum_Log.Field ("root", Dir)
                  & Stabbypossum_Log.Field ("file-path", Path)
                  & Stabbypossum_Log.Field ("content-type", Media_Type)
-                 & Stabbypossum_Log.Field ("response-bytes", Data'Length)
+                 & Stabbypossum_Log.Field ("response-bytes", Size)
                  & Stabbypossum_Log.Field ("accepted", "true")
                  & Stabbypossum_Log.Field ("retry", "false"),
                Required_Fields =>
                  "action,uri,name,root,file-path,content-type,"
                  & "response-bytes,accepted,retry");
-            return Stabbypossum_HTTP_Response.Build (Media_Type, Data);
+            return Stabbypossum_HTTP_Response.Build_File (Media_Type, Path, Size);
          end;
       end Remote_Emoji_Asset;
 

@@ -290,15 +290,17 @@ package body Stabbypossum_ActivityPub is
       end if;
 
       declare
-         Data : constant String :=
-           Stabbypossum_FS.Read_Raw_File_Under (Root, Path);
+         --  Sent from disk by the HTTP layer, never read here: a
+         --  media can be megabytes and a body copied by a handler task
+         --  stays with that task.
+         Size : constant Natural := Stabbypossum_FS.Served_Size (Path);
          Media_Type : constant String :=
            Stabbypossum_String_Helpers.Media_Type_By_Ext (Path);
       begin
          Stabbypossum_Log.Debug_XULF
            (Context => "activitypub.static_media",
             Event   => "asset-ready",
-            Reason  => "file-read-under-user-static-root",
+            Reason  => "file-found-under-user-static-root",
             File    => "src/activitypub/stabbypossum_activitypub.adb",
             Line    => 1,
             Site    => "xulf-48da353e-ac80-43a6-81ed-67e7484df143",
@@ -310,13 +312,13 @@ package body Stabbypossum_ActivityPub is
               & Stabbypossum_Log.Field ("root", Root)
               & Stabbypossum_Log.Field ("file-path", Path)
               & Stabbypossum_Log.Field ("content-type", Media_Type)
-              & Stabbypossum_Log.Field ("response-bytes", Data'Length)
+              & Stabbypossum_Log.Field ("response-bytes", Size)
               & Stabbypossum_Log.Field ("accepted", "true")
               & Stabbypossum_Log.Field ("retry", "false"),
             Required_Fields =>
               "action,uid,uri,name,root,file-path,content-type,"
               & "response-bytes,accepted,retry");
-         return Stabbypossum_HTTP_Response.Build (Media_Type, Data);
+         return Stabbypossum_HTTP_Response.Build_File (Media_Type, Path, Size);
       end;
    end Static_Media_Response;
 

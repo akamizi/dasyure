@@ -56,6 +56,9 @@ package Stabbypossum_FS is
    function Exists (Path : String) return Boolean;
    function Modification_Time (Path : String) return Ada.Calendar.Time;
    function Size (Path : String) return Ada.Directories.File_Size;
+   --  Size for a response sent from disk: 0 when it cannot be read (gone
+   --  since it was looked at; the open then answers 404).
+   function Served_Size (Path : String) return Natural;
    procedure Create_Path (Path : String);
    procedure Delete_File (Path : String);
    procedure Delete_Directory (Path : String);

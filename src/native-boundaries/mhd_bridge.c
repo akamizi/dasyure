@@ -339,6 +339,28 @@ int xeno_mhd_headers(void *connection, header_fn visit, void *context) {
 void *xeno_mhd_response(const char *body, size_t size) {
     return MHD_create_response_from_buffer(size, (void *)body, MHD_RESPMEM_MUST_COPY);
 }
+/* A file answered from disk: libmicrohttpd reads (or sendfiles) it into
+ * the socket and closes the descriptor when the response is destroyed, so
+ * the body never passes through the process's memory.  The last component
+ * is not followed if it is a link, and only a regular file is served.
+ * NULL with *missing set when the file is gone (404), clear otherwise. */
+void *xeno_mhd_file_response(const char *path, int *missing) {
+    *missing = 0;
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) {
+        *missing = (errno == ENOENT);
+        return NULL;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        close(fd);
+        return NULL;
+    }
+    struct MHD_Response *response =
+        MHD_create_response_from_fd64((uint64_t)st.st_size, fd);
+    if (!response) close(fd);
+    return response;
+}
 void xeno_mhd_copy_bytes(const char *source, void *destination, size_t size) {
     if (size) memcpy(destination, source, size);
 }

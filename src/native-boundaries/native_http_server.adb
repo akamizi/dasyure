@@ -23,6 +23,7 @@ package body Native_HTTP_Server is
    use type System.Address;
    use type C.int;
    use type C.size_t;
+   use type Replies.Data_Mode;
    use type Ada.Streams.Stream_Element_Count;
    type Admission_Callback is access function
      (Context, Connection : System.Address; Method, Target, Version : CS.chars_ptr)
@@ -49,6 +50,9 @@ package body Native_HTTP_Server is
      with Import, Convention => C, External_Name => "xeno_mhd_headers";
    function Native_Response (Data : System.Address; Size : C.size_t) return System.Address
      with Import, Convention => C, External_Name => "xeno_mhd_response";
+   function Native_File_Response
+     (Path : System.Address; Missing : access C.int) return System.Address
+     with Import, Convention => C, External_Name => "xeno_mhd_file_response";
    procedure Native_Copy_Bytes
      (Source : CS.chars_ptr; Destination : System.Address; Offset, Size : C.size_t)
      with Import, Convention => C, External_Name => "xeno_mhd_copy_slice";
@@ -252,13 +256,40 @@ package body Native_HTTP_Server is
          if Replies.Status_Code (Reply) < 200 then
             return Native_Error (Connection, 500);
          end if;
-         declare
-            Text : constant String := Replies.Message_Body (Reply);
-         begin
-         Output := Native_Response (Text'Address, C.size_t (Text'Length));
-         end;
-         if Output = System.Null_Address then
-            return Native_Error (Connection, 503);
+         if Replies.Mode (Reply) = Replies.File_Body then
+            --  Sent from disk: the file's bytes never enter this task.
+            declare
+               Path : aliased C.char_array := C.To_C (Replies.File_Path (Reply));
+               Missing : aliased C.int := 0;
+            begin
+               Output := Native_File_Response (Path'Address, Missing'Access);
+               if Output = System.Null_Address then
+                  if Missing /= 0 then
+                     --  Removed between the handler's look and this open.
+                     return Native_Error (Connection, 404);
+                  end if;
+                  Stabbypossum_Log.Error_XULF
+                    (Context => "http.response",
+                     Event   => "file-open-failed",
+                     Reason  => "open-fstat-or-response-failed",
+                     File    => "src/native-boundaries/native_http_server.adb",
+                     Line    => 1,
+                     Site    => "xulf-5c2e9a41-7b3d-4e86-9f10-a4d8b6c2e735",
+                     Extra   =>
+                       Stabbypossum_Log.Field ("file-path", Replies.File_Path (Reply))
+                       & Stabbypossum_Log.Field ("retry", "true"));
+                  return Native_Error (Connection, 503);
+               end if;
+            end;
+         else
+            declare
+               Text : constant String := Replies.Message_Body (Reply);
+            begin
+               Output := Native_Response (Text'Address, C.size_t (Text'Length));
+            end;
+            if Output = System.Null_Address then
+               return Native_Error (Connection, 503);
+            end if;
          end if;
          declare
             Headers : constant List := Replies.Header (Reply);

@@ -31,6 +31,11 @@ begin
    Item := Acknowledge (404);
    pragma Assert (Status_Code (Item) = 404 and then Mode (Item) = Header_Only);
    pragma Assert (Content_Length (Item) = 0);
+   Item := Build_File ("video/mp4", "/srv/s/post-a.mp4", 4_194_304);
+   pragma Assert (Mode (Item) = File_Body and then Status_Code (Item) = 200);
+   pragma Assert (File_Path (Item) = "/srv/s/post-a.mp4");
+   pragma Assert (Content_Length (Item) = 4_194_304 and then Message_Body (Item) = "");
+   pragma Assert (Content_Type (Item) = "video/mp4");
    Item := Continue;
    pragma Assert (Status_Code (Item) = 100 and then Mode (Item) = No_Data);
    Ada.Text_IO.Put_Line ("HTTP response binary body, ownership, cookies and redirects PASS");

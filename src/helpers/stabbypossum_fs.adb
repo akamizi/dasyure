@@ -771,6 +771,18 @@ package body Stabbypossum_FS is
       raise Program_Error with "unreachable modification-time retry state";
    end Modification_Time;
 
+   function Served_Size (Path : String) return Natural is
+      use type Ada.Directories.File_Size;
+      Bytes : Ada.Directories.File_Size;
+   begin
+      Bytes := Size (Path);
+      return (if Bytes > Ada.Directories.File_Size (Natural'Last)
+              then Natural'Last else Natural (Bytes));
+   exception
+      when others =>
+         return 0;
+   end Served_Size;
+
    function Size (Path : String) return Ada.Directories.File_Size is
    begin
       if not Check_Path ("size", Parent_Root (Path), Path) then

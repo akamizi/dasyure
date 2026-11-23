@@ -4988,6 +4988,53 @@ def leak_rounds(xeno: Stabbypossum, stub: PeerStub, token: str, rounds: int, set
 LEAK_MIX_ACTORS = 40
 
 
+# Production 2026-11-23 06:14: two clients took about fifty of a user's
+# media in parallel, five videos of 1.6-4.2 MB among them, and the live
+# heap went from 64.8 to 84.0 MiB and stayed there.
+MEDIA_BURST_FILES = 16
+MEDIA_BURST_BYTES = 4 * 2**20
+
+
+def media_burst(xeno: Stabbypossum, rounds: int) -> None:
+    """Does serving a user's media keep memory?  MEDIA_BURST_FILES files
+    of MEDIA_BURST_BYTES go in the user's static folder; a round GETs all
+    of them at once, then the drained server's least heap of three
+    samples is taken.  Reported, not gated: it is a diagnosis."""
+    static = xeno.data / "user" / UID / "static"
+    static.mkdir(parents=True, exist_ok=True)
+    names = []
+    for index in range(MEDIA_BURST_FILES):
+        name = f"post-{index:032x}.mp4"
+        (static / name).write_bytes(os.urandom(MEDIA_BURST_BYTES))
+        names.append(name)
+
+    def least() -> dict[str, int]:
+        samples = []
+        for _ in range(LEAK_SAMPLES):
+            samples.append(memory_sample(xeno))
+            time.sleep(2)
+        return min(samples, key=lambda item: item["heap"])
+
+    def take(name: str) -> int:
+        status, _, data = http_json("GET", f"{xeno.base}/{UID}/s/{name}",
+                                    {"Host": xeno.host, "Accept": "video/*"}, timeout=60)
+        if status != 200 or len(data) != MEDIA_BURST_BYTES:
+            raise AssertionError(f"media burst: {name} gave {status}, {len(data)} bytes")
+        return len(data)
+
+    before = least()
+    phase(f"media burst start: heap {before['heap']:,} B, VmRSS {before['VmRSS'] // 1024:,} KiB")
+    for number in range(1, rounds + 1):
+        started = time.monotonic()
+        with concurrent.futures.ThreadPoolExecutor(MEDIA_BURST_FILES) as pool:
+            served = sum(pool.map(take, names))
+        took = time.monotonic() - started
+        sample = least()
+        phase(f"media burst {number}/{rounds}: {served // 2**20} MiB in {took:.1f}s, heap "
+              f"{sample['heap']:,} B ({sample['heap'] - before['heap']:+,}), VmRSS "
+              f"{sample['VmRSS'] // 1024:,} KiB, RssAnon {sample['RssAnon'] // 1024:,} KiB")
+
+
 def leak_mix(xeno: Stabbypossum, stub: PeerStub, token: str, rounds: int, settle: float,
              artifacts: Path) -> None:
     """Which inbound work keeps memory?  Two series of `rounds` rounds in
@@ -5343,9 +5390,14 @@ def main() -> int:
                              "measured apart (e.g. 6000,6000)")
     parser.add_argument("--only-leak", action="store_true",
                         help="after the start, only the leak rounds")
+    parser.add_argument("--idle-minutes", type=int, default=0,
+                        help="only: build a spool tree shaped as production's, then let the server "
+                             "sit idle this many minutes and print its memory samples")
     parser.add_argument("--leak-mix", type=int, default=0,
                         help="rounds per series of the leak mix (the production inbox's kinds, "
                              "same and new actors); with it, only the leak mix runs")
+    parser.add_argument("--media-burst", type=int, default=0,
+                        help="only: rounds of parallel GETs of a user's large media, heap after each")
     parser.add_argument("--no-stall", action="store_true",
                         help="skip the stall test (four hangs, about five minutes)")
     args = parser.parse_args()
@@ -5373,6 +5425,8 @@ def main() -> int:
         for name in ("ivan", "judy", "kim"):  # imported: blocked, followed, muted
             stub.add_actor(name)
         xeno = Stabbypossum(artifacts, upstream, f"localhost:{tls_port}", certificate)
+        if args.media_burst:
+            xeno.extra_env = ["--cpus", "1"]
         try:
             xeno.start()
             phase("stabbypossum, tls fixture and stub up")
@@ -5416,6 +5470,31 @@ def main() -> int:
                     print(f"FAIL: {failure}", flush=True)
                 print(("PASS" if not only else "FAIL") + " leak-only", flush=True)
                 return 0 if not only else 1
+            if args.idle_minutes:
+                # Production's tree: 28 partitions, each state a folder of
+                # 16 shards, a few hundred files in the slow states.
+                spool = xeno.data / "spool"
+                states = ["tmp", "ingress", "validation", "ready", "local", "logical", "rate",
+                          "tarpit", "scheduling", "terminal"] + [f"egress-{k}" for k in range(8)]
+                for part in range(28):
+                    for state in states:
+                        for shard in "0123456789ABCDEF":
+                            (spool / f"p-idle{part}" / state / shard).mkdir(parents=True, exist_ok=True)
+                for index in range(2000):
+                    target = spool / "p-idle0" / ("logical" if index % 4 else "tarpit") / "0"
+                    (target / f"idle-{index}.json").write_text("{}")
+                phase(f"idle: {sum(1 for _ in spool.rglob('*'))} spool entries; sitting {args.idle_minutes} min")
+                time.sleep(args.idle_minutes * 60)
+                for line in (xeno.data / "stats" / "memory.txt").read_text().splitlines():
+                    fields = line.split("\t")
+                    print(f"idle sample {time.strftime('%H:%M', time.localtime(int(fields[0])))} "
+                          f"heap={int(fields[1]) / 2**20:.2f} MiB rss={int(fields[2]) / 2**20:.1f} {fields[4]}",
+                          flush=True)
+                return 0
+            if args.media_burst:
+                media_burst(xeno, args.media_burst)
+                print("DONE media-burst", flush=True)
+                return 0
             if args.leak_mix:
                 leak_mix(xeno, stub, cookie, args.leak_mix, args.leak_settle, artifacts)
                 print("DONE leak-mix", flush=True)
