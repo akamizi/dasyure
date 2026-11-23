@@ -1,7 +1,6 @@
 with Ada.Calendar;
 with Ada.Containers.Vectors;
 with Ada.Directories;
-with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 
 with Stabbypossum_FS;
@@ -70,22 +69,24 @@ package body Stabbypossum_Spool_Retention is
          then
             return False;
          end if;
+         --  Each needle searched a slice at a time: a payload read whole
+         --  left the largest on this thread's secondary stack for good.
          declare
-            Text : constant String :=
-              Stabbypossum_FS.Read_Raw_File_Under (Base, Path);
+            Readable : Boolean;
          begin
             for Item of Purged loop
-               if Ada.Strings.Fixed.Index
-                 (Text, Stabbypossum_Purge.Needle (Item)) > 0
+               if Stabbypossum_FS.Contains_Under
+                 (Base, Path, Stabbypossum_Purge.Needle (Item), Readable)
                then
                   return True;
                end if;
             end loop;
             for Index in 1 .. Stabbypossum_JSON.Length (Erased) loop
-               if Ada.Strings.Fixed.Index
-                 (Text,
+               if Stabbypossum_FS.Contains_Under
+                 (Base, Path,
                   Stabbypossum_JSON.As_String
-                    (Stabbypossum_JSON.Element (Erased, Index))) > 0
+                    (Stabbypossum_JSON.Element (Erased, Index)),
+                  Readable)
                then
                   return True;
                end if;

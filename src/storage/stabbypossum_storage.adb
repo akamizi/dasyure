@@ -3996,12 +3996,13 @@ package body Stabbypossum_Storage is
       All_OK : Boolean := True;
 
       procedure One (Path : String) is
+         Readable : Boolean := True;
       begin
          if Stabbypossum_FS.Modification_Time (Path) < Older_Than
            and then
              (Needle = ""
-              or else Ada.Strings.Fixed.Index
-                (Stabbypossum_FS.Read_Raw_File_Under (Base, Path), Needle) > 0)
+              or else Stabbypossum_FS.Contains_Under
+                (Base, Path, Needle, Readable))
          then
             if Stabbypossum_FS.Durable_Delete_Storage_File_Under (Base, Path)
             then
@@ -4019,6 +4020,18 @@ package body Stabbypossum_Storage is
                     & Stabbypossum_Log.Field ("retry", "true"),
                   Required_Fields => "path,retry");
             end if;
+         elsif not Readable then
+            All_OK := False;
+            Stabbypossum_Log.Error_XULF
+              (Context => "storage.ignored",
+               Event   => "read-failed",
+               Reason  => "unreadable",
+               File    => "src/storage/stabbypossum_storage.adb",
+               Line    => 3,
+               Extra   =>
+                 Stabbypossum_Log.Field ("path", Path)
+                 & Stabbypossum_Log.Field ("retry", "true"),
+               Required_Fields => "path,retry");
          end if;
       exception
          when Error : others =>

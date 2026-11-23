@@ -6077,15 +6077,24 @@ package body Stabbypossum_Queue is
          end if;
          declare
             Path : constant String := Ada.Directories.Compose (Folder, Simple);
-            Text : constant String :=
-              Stabbypossum_FS.Read_Raw_File_Under (Base, Path);
+            Readable : Boolean;
          begin
-            if Ada.Strings.Fixed.Index (Text, Stabbypossum_Purge.Needle (Item)) = 0 then
+            --  Searched a slice at a time, and read whole only when it
+            --  names the target: one read whole of every object left the
+            --  largest of them on this task's secondary stack for good.
+            if not Stabbypossum_FS.Contains_Under
+              (Base, Path, Stabbypossum_Purge.Needle (Item), Readable)
+            then
+               if not Readable then
+                  All_OK := False;
+                  Failed (Simple, "unreadable");
+               end if;
                return;
             end if;
             declare
                Object : constant Stabbypossum_JSON.Value :=
-                 Stabbypossum_JSON.Read (Text);
+                 Stabbypossum_JSON.Read
+                   (Stabbypossum_FS.Read_Raw_File_Under (Base, Path));
                ID     : constant String := String_Field (Object, "id");
                Kind   : constant String := String_Field (Object, "type");
                Author : constant String := Attributed_To (Object);

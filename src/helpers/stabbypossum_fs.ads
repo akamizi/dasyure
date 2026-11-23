@@ -128,6 +128,14 @@ package Stabbypossum_FS is
    --  Byte-preserving read for images and other non-text assets.  The
    --  returned String is an octet container; no decoding is performed.
    function Read_Raw_File_Under (Root, Path : String) return String;
+   --  Whether the file holds Needle, read 64 KiB at a time: a scan of a
+   --  folder for the files that name something never holds a whole file
+   --  (a task keeps the largest space its secondary stack ever took).
+   --  False when the file cannot be read; Readable says which.
+   function Contains_Under
+     (Root, Path : String;
+      Needle     : String;
+      Readable   : out Boolean) return Boolean;
    --  Bounded byte-preserving prefix read for format sniffing.  This never
    --  materializes the complete file when only a fixed magic header is needed.
    function Read_Raw_Prefix_Under

@@ -5178,6 +5178,108 @@ def media_burst(xeno: Stabbypossum, rounds: int) -> None:
                   f"{sample['VmRSS'] // 1024:,} KiB, RssAnon {sample['RssAnon'] // 1024:,} KiB")
 
 
+PURGE_BURST_FILLER = 20000
+PURGE_BURST_LARGEST = int(os.environ.get("PURGE_BURST_LARGEST", 2 * 2**20))
+
+
+def purge_burst(xeno: Stabbypossum, stub: PeerStub, token: str, rounds: int) -> None:
+    """Does a Purge keep memory?  In production every Purge row left 5 to
+    10 MiB of heap behind.  object/ is filled with PURGE_BURST_FILLER
+    objects of production's sizes, a few large; then each round measures
+    apart a remote-users row saved without Purge (the page), a row with
+    Purge on an account with posts and notifications here (the purge in
+    the maintenance task), and the administrator's erase of a post (the
+    same sweep in an HTTP task).  The drained server's least heap of
+    three samples after each.  Reported, not gated: it is a diagnosis."""
+    objects = xeno.data / "object"
+    objects.mkdir(parents=True, exist_ok=True)
+    rng = random.Random(7)
+    for index in range(PURGE_BURST_FILLER):
+        ident = f"https://filler.example/objects/{index}"
+        size = (rng.randint(1500, 4000) if index % 100 else rng.randint(65536, 262144)) \
+            if index % 5000 else PURGE_BURST_LARGEST
+        body = {"id": ident, "type": "Note", "attributedTo": f"https://filler.example/users/u{index % 300}",
+                "content": "<p>" + "x" * size + "</p>", "to": [PUBLIC]}
+        (objects / (hashlib.md5(ident.encode()).hexdigest() + ".json")).write_text(json.dumps(body))
+    name = f"@{UID}@xeno.example"
+    login = base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()
+    ui = {"Host": xeno.host, "Authorization": f"Basic {login}", "Cookie": xeno.guard,
+          "Accept": "text/html", "Content-Type": "application/x-www-form-urlencoded"}
+
+    def least() -> dict[str, int]:
+        samples = []
+        for _ in range(LEAK_SAMPLES):
+            samples.append(memory_sample(xeno))
+            time.sleep(2)
+        return min(samples, key=lambda item: item["heap"])
+
+    def row(actor: str, purge: bool) -> None:
+        form = {"action": "add", "target": actor, "reason": "Trolling"}
+        if purge:
+            form["purge"] = "1"
+        status, _, _ = http_json("POST", f"{xeno.base}/{UID}/admin/settings/remote-users", ui,
+                                 urllib.parse.urlencode(form).encode())
+        if status != 200:
+            raise AssertionError(f"purge burst: row for {actor}: {status}")
+
+    def posts(who: str, count: int) -> list[dict]:
+        stub.add_actor(who)
+        made = []
+        for number in range(count):
+            note = stub.note(who, f"hi {name} purge burst {who} {number}", ident=f"pb-{who}-{number}")
+            note["tag"] = [{"type": "Mention", "href": xeno.actor, "name": name}]
+            note["to"] = [PUBLIC, xeno.actor]
+            code, _ = stub.deliver(who, xeno.inbox, stub.activity(who, "Create", note, ident=f"pb-{who}-c{number}",
+                                                                   to=[PUBLIC, xeno.actor]))
+            if code not in (200, 202):
+                raise AssertionError(f"purge burst: post of {who}: {code}")
+            made.append(note)
+        return made
+
+    before = least()
+    phase(f"purge burst start: {PURGE_BURST_FILLER} objects, heap {before['heap']:,} B, "
+          f"VmRSS {before['VmRSS'] // 1024:,} KiB")
+    last = before
+    for number in range(1, rounds + 1):
+        stamp = time.time_ns()
+        victim, plain, leaker = f"pbv{number}x{stamp % 10000}", f"pbp{number}x{stamp % 10000}", \
+            f"pbe{number}x{stamp % 10000}"
+        posts(victim, 30)
+        posts(plain, 1)
+        leaked = posts(leaker, 1)[0]
+        time.sleep(8)
+        start = least()
+        phase(f"purge burst {number}/{rounds}: posts in, heap {start['heap']:,} B ({start['heap'] - last['heap']:+,})")
+        row(stub.actor_id(plain), purge=False)
+        time.sleep(5)
+        after_row = least()
+        phase(f"purge burst {number}/{rounds}: row without Purge, heap {after_row['heap']:,} B "
+              f"({after_row['heap'] - start['heap']:+,})")
+        actor = stub.actor_id(victim)
+        row(actor, purge=True)
+        policy = xeno.data / "user" / UID / "policy" / (hashlib.md5(actor.encode()).hexdigest() + ".json")
+        deadline = time.monotonic() + 300
+        while time.monotonic() < deadline and json.loads(policy.read_text()).get("purged", 0) == 0:
+            time.sleep(1)
+        if json.loads(policy.read_text()).get("purged", 0) == 0:
+            raise AssertionError(f"purge burst: the purge of {victim} never ran")
+        time.sleep(5)
+        after_purge = least()
+        phase(f"purge burst {number}/{rounds}: Purge, heap {after_purge['heap']:,} B "
+              f"({after_purge['heap'] - after_row['heap']:+,})")
+        status, _, data = http_json(
+            "POST", f"{xeno.base}/api/v1/stabbypossum/erase",
+            {"Host": xeno.host, "Accept": "application/json", "x-instance-ui": "1",
+             "Content-Type": "application/json", "Authorization": f"Bearer {token}"},
+            json.dumps({"id": hashlib.md5(leaked["id"].encode()).hexdigest(), "uri": leaked["id"]}).encode())
+        if status != 200:
+            raise AssertionError(f"purge burst: erase {status} {data!r}")
+        time.sleep(5)
+        last = least()
+        phase(f"purge burst {number}/{rounds}: erase, heap {last['heap']:,} B "
+              f"({last['heap'] - after_purge['heap']:+,}), VmRSS {last['VmRSS'] // 1024:,} KiB")
+
+
 def leak_mix(xeno: Stabbypossum, stub: PeerStub, token: str, rounds: int, settle: float,
              artifacts: Path) -> None:
     """Which inbound work keeps memory?  Two series of `rounds` rounds in
@@ -5541,6 +5643,8 @@ def main() -> int:
                              "same and new actors); with it, only the leak mix runs")
     parser.add_argument("--media-burst", type=int, default=0,
                         help="only: rounds of parallel GETs of a user's large media, heap after each")
+    parser.add_argument("--purge-burst", type=int, default=0,
+                        help="only: rounds of a flag row, a Purge and an erase, heap after each")
     parser.add_argument("--no-stall", action="store_true",
                         help="skip the stall test (four hangs, about five minutes)")
     args = parser.parse_args()
@@ -5568,7 +5672,7 @@ def main() -> int:
         for name in ("ivan", "judy", "kim"):  # imported: blocked, followed, muted
             stub.add_actor(name)
         xeno = Stabbypossum(artifacts, upstream, f"localhost:{tls_port}", certificate)
-        if args.media_burst:
+        if args.media_burst or args.purge_burst:
             xeno.extra_env = ["--cpus", "1"]
         try:
             xeno.start()
@@ -5637,6 +5741,10 @@ def main() -> int:
             if args.media_burst:
                 media_burst(xeno, args.media_burst)
                 print("DONE media-burst", flush=True)
+                return 0
+            if args.purge_burst:
+                purge_burst(xeno, stub, cookie, args.purge_burst)
+                print("DONE purge-burst", flush=True)
                 return 0
             if args.leak_mix:
                 leak_mix(xeno, stub, cookie, args.leak_mix, args.leak_settle, artifacts)

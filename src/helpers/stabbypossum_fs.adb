@@ -7,6 +7,7 @@ with Ada.Exceptions;
 with Ada.IO_Exceptions;
 with Ada.Streams;
 with Ada.Streams.Stream_IO;
+with Ada.Strings.Fixed;
 with Ada.Text_IO;
 
 with GNAT.Directory_Operations;
@@ -1622,6 +1623,59 @@ package body Stabbypossum_FS is
         (Root, Path, Positive'Last, Value, Status);
       Success := Status = Read_Succeeded;
    end Read_Exact_File_Under;
+
+   function Contains_Under
+     (Root, Path : String;
+      Needle     : String;
+      Readable   : out Boolean) return Boolean
+   is
+      package SIO renames Ada.Streams.Stream_IO;
+      Chunk  : constant := 65_536;
+      File   : SIO.File_Type;
+      Buffer : Ada.Streams.Stream_Element_Array (1 .. Chunk);
+      --  The tail of the slice before, so a needle across two slices is
+      --  found: at most Needle'Length - 1 characters, then the new slice.
+      Window : String (1 .. Chunk + Needle'Length);
+      Kept   : Natural := 0;
+      Last   : Ada.Streams.Stream_Element_Offset;
+      Found  : Boolean := False;
+   begin
+      Readable := False;
+      if Needle'Length = 0 or else Needle'Length > Chunk
+        or else not Check_Path ("read", Root, Path)
+      then
+         return False;
+      end if;
+      SIO.Open (File, SIO.In_File, Path, Form => "shared=no");
+      loop
+         SIO.Read (File, Buffer, Last);
+         exit when Last < 1;
+         for Index in 1 .. Last loop
+            Window (Kept + Integer (Index)) :=
+              Character'Val (Integer (Buffer (Index)));
+         end loop;
+         declare
+            Filled : constant Natural := Kept + Integer (Last);
+         begin
+            if Ada.Strings.Fixed.Index (Window (1 .. Filled), Needle) > 0 then
+               Found := True;
+               exit;
+            end if;
+            Kept := Natural'Min (Needle'Length - 1, Filled);
+            Window (1 .. Kept) := Window (Filled - Kept + 1 .. Filled);
+         end;
+      end loop;
+      SIO.Close (File);
+      Readable := True;
+      return Found;
+   exception
+      when others =>
+         if SIO.Is_Open (File) then
+            SIO.Close (File);
+         end if;
+         Readable := False;
+         return False;
+   end Contains_Under;
 
    function Read_Raw_File_Under (Root, Path : String) return String is
       Value : Unbounded_String;
