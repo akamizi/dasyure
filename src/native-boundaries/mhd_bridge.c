@@ -363,6 +363,12 @@ void *xeno_mhd_file_response(const char *path, int *missing) {
 void *xeno_mhd_body_alloc(size_t size) { return malloc(size ? size : 1); }
 void xeno_mhd_body_free(void *body) { free(body); }
 void *xeno_mhd_owned_response(void *body, size_t size) {
+    if (size == 0) {
+        /* Nothing to own: whether libmicrohttpd frees an empty buffer is
+         * not something to count on for every 202 and 204. */
+        free(body);
+        return MHD_create_response_from_buffer(0, (void *)"", MHD_RESPMEM_PERSISTENT);
+    }
     struct MHD_Response *response =
         MHD_create_response_from_buffer(size, body, MHD_RESPMEM_MUST_FREE);
     if (!response) free(body);

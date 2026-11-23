@@ -307,6 +307,17 @@ package body Native_HTTP_Server is
                end if;
             end;
             if Output = System.Null_Address then
+               Stabbypossum_Log.Error_XULF
+                 (Context => "http.response",
+                  Event   => "body-not-sent",
+                  Reason  => "body-allocation-or-response-failed",
+                  File    => "src/native-boundaries/native_http_server.adb",
+                  Line    => 1,
+                  Site    => "xulf-6b1e8d42-3a7c-4f95-9e20-c5d7a1b3f864",
+                  Extra   =>
+                    Stabbypossum_Log.Field
+                      ("body-bytes", Length (Replies.Body_Text (Reply)))
+                    & Stabbypossum_Log.Field ("retry", "true"));
                return Native_Error (Connection, 503);
             end if;
          end if;

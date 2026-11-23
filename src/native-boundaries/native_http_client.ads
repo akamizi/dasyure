@@ -15,6 +15,12 @@ package Native_HTTP_Client is
    function First_Byte_Timeout_MS return Long_Integer
      with Import, Convention => C,
           External_Name => "xeno_http_first_byte_timeout_ms";
+   --  The CA bundle read once for every TLS request (curl_bridge.c):
+   --  0 before the first request, 1 loaded, 2 not loaded (each request
+   --  then reads it itself).
+   function CA_Store_State return Integer
+     with Import, Convention => C,
+          External_Name => "xeno_http_ca_store_state";
    type IPv4 is array (1 .. 4) of Stabbypossum_IP_Safety_Helpers.Octet;
    subtype IPv6 is Stabbypossum_IP_Safety_Helpers.IPv6_Octets;
    type Stream is new Ada.Finalization.Limited_Controlled with private;

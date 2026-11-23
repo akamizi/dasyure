@@ -125,14 +125,14 @@ package body Stabbypossum_Stats_Report is
       else Green);
 
    --  Failures that all went to one host are that host's trouble, not
-   --  ours: at most yellow (a night hour of 12 deliveries, 11 to one slow
+   --  ours (none named: no telling, so not excused): at most yellow (a night hour of 12 deliveries, 11 to one slow
    --  server, showed red).
    function Outbound_Light
      (Delivered, Failed : Natural; Failing_Hosts : Natural) return Light
    is
      (if Delivered + Failed = 0 then Unknown
       elsif Percent (Failed, Delivered + Failed) > 60.0
-        and then Failing_Hosts > 1
+        and then Failing_Hosts /= 1
       then Red
       elsif Percent (Failed, Delivered + Failed) > 30.0 then Yellow
       else Green);

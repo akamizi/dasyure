@@ -481,6 +481,10 @@ package body Stabbypossum_S2S_HTTP is
    end record;
    type Recent_Timeout_Array is array (1 .. Recent_Timeout_Slots) of Recent_Timeout;
 
+   --  Whether the CA bundle that could not be loaded once has been
+   --  logged: once is enough, every request after it reads it again.
+   CA_Failure_Logged : Boolean := False with Atomic;
+
    protected Recent_Timeouts is
       function Holding (Host : String) return Boolean;
       procedure Note (Host : String);
@@ -829,6 +833,20 @@ package body Stabbypossum_S2S_HTTP is
       begin
          Stabbypossum_Outbound_Timing.Add_HTTP
            (Ada.Real_Time.To_Duration (Ada.Real_Time.Clock - Started));
+         if Native_HTTP_Client.CA_Store_State = 2
+           and then not CA_Failure_Logged
+         then
+            CA_Failure_Logged := True;
+            Stabbypossum_Log.Error_XULF
+              (Context => "s2s.http", Event => "ca-store-not-loaded",
+               Reason => "ca-bundle-unreadable",
+               File => "src/activitypub/stabbypossum_s2s_http.adb", Line => 1,
+               Site => "xulf-3c7e1a59-8d2f-4b64-a0e9-6f5b2d8c1e47",
+               Extra => Stabbypossum_Log.Field
+                          ("bundle", "/etc/ssl/certs/ca-certificates.crt")
+                 & Stabbypossum_Log.Field ("effect", "read-per-request")
+                 & Stabbypossum_Log.Field ("retry", "false"));
+         end if;
          if Raw.Status = Native_HTTP_Client.Forbidden_Address then
             Stabbypossum_Log.Error_XULF
               (Context => "s2s.http", Event => "url-rejected",
@@ -2695,6 +2713,12 @@ package body Stabbypossum_S2S_HTTP is
       return 404;
    end Local_Actor_Request;
 
+   --  The counts Actor_Get_Collections adds, and the mark the refresh
+   --  leaves when it asked and could not have them.
+   Counts_Fields : constant array (1 .. 4) of access constant String :=
+     [new String'("followers_count"), new String'("following_count"),
+      new String'("statuses_count"), new String'("instance_counts_asked")];
+
    --  The counts a key fetch left out (see Actor_Request): asked by the
    --  actor-refresh queue, on the admin's behalf, after the peer's POST
    --  has had its answer.
@@ -2704,10 +2728,7 @@ package body Stabbypossum_S2S_HTTP is
    is
       Admin : Stabbypossum_Storage.User;
    begin
-      if Config.Admin_Account = Null_Unbounded_String
-        or else not Stabbypossum_Storage.Open_User
-          (Config, To_String (Config.Admin_Account), Admin)
-      then
+      if Config.Admin_Account = Null_Unbounded_String then
          Stabbypossum_Log.Debug_XULF
            (Context => "s2s.actor",
             Event   => "counts-not-queued",
@@ -2717,6 +2738,21 @@ package body Stabbypossum_S2S_HTTP is
             Site    => "xulf-7a3d5e91-2c4b-4f68-8e17-b9c0d6a4f253",
             Extra   =>
               Stabbypossum_Log.Field ("actor", Actor)
+              & Stabbypossum_Log.Field ("retry", "false"));
+      elsif not Stabbypossum_Storage.Open_User
+        (Config, To_String (Config.Admin_Account), Admin)
+      then
+         Stabbypossum_Log.Error_XULF
+           (Context => "s2s.actor",
+            Event   => "counts-not-queued",
+            Reason  => "admin-account-unreadable",
+            File    => "src/activitypub/stabbypossum_s2s_http.adb",
+            Line    => 1,
+            Site    => "xulf-9d4f2b67-1e8a-4c35-b6d0-7a2e5c9f3b18",
+            Extra   =>
+              Stabbypossum_Log.Field ("actor", Actor)
+              & Stabbypossum_Log.Field
+                  ("admin", To_String (Config.Admin_Account))
               & Stabbypossum_Log.Field ("retry", "false"));
       elsif not Stabbypossum_Storage.Enqueue_Actor_Refresh (Admin, Actor) then
          Stabbypossum_Log.Error_XULF
@@ -2732,6 +2768,39 @@ package body Stabbypossum_S2S_HTTP is
       end if;
    end Queue_Counts;
 
+   --  A key fetch overwrites the cached actor without asking its counts:
+   --  the counts it had (or the mark that they were asked and could not
+   --  be had) are carried into the new copy.  True when there was
+   --  something to carry, so the counts need not be asked again: a key
+   --  fetched again and again (a forged keyId, a rotation) would
+   --  otherwise strip them and queue a refresh every time.
+   function Carry_Counts
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      Actor  : String;
+      Data   : in out Stabbypossum_JSON.Value) return Boolean
+   is
+      Previous : Stabbypossum_JSON.Value;
+      Carried  : Boolean := False;
+   begin
+      if Stabbypossum_JSON.Kind (Data) /= Stabbypossum_JSON.Object_Value
+        or else not Stabbypossum_Storage.Get_Object (Config, Actor, Previous)
+        or else Stabbypossum_JSON.Kind (Previous) /= Stabbypossum_JSON.Object_Value
+      then
+         return False;
+      end if;
+      for Name of Counts_Fields loop
+         if Stabbypossum_JSON.Has_Field (Previous, Name.all)
+           and then not Stabbypossum_JSON.Has_Field (Data, Name.all)
+         then
+            Stabbypossum_JSON.Set_Field
+              (Data, Name.all,
+               Stabbypossum_JSON.Value'(Stabbypossum_JSON.Get (Previous, Name.all)));
+            Carried := True;
+         end if;
+      end loop;
+      return Carried;
+   end Carry_Counts;
+
    function Actor_Request
      (Config : Stabbypossum_Server_Config.Server_Config;
       User   : Stabbypossum_Storage.User;
@@ -2740,6 +2809,7 @@ package body Stabbypossum_S2S_HTTP is
       Fresh  : Boolean := False;
       Counts : Boolean := True) return Integer
    is
+      Carried : Boolean := False;
       Status : Integer;
       Garbage : Boolean;
    begin
@@ -2842,6 +2912,8 @@ package body Stabbypossum_S2S_HTTP is
       if Valid_Status (Status) then
          if Counts then
             Data := Actor_Get_Collections (Config, User, Data);
+         else
+            Carried := Carry_Counts (Config, Actor, Data);
          end if;
 
          if not Stabbypossum_Storage.Overwrite_Object (Config, Actor, Data) then
@@ -2858,7 +2930,7 @@ package body Stabbypossum_S2S_HTTP is
                  & Stabbypossum_Log.Field ("retry", "false"));
             return 500;
          end if;
-         if not Counts then
+         if not Counts and then not Carried then
             Queue_Counts (Config, Actor);
          end if;
       end if;
@@ -2873,6 +2945,7 @@ package body Stabbypossum_S2S_HTTP is
       Fresh  : Boolean := False;
       Counts : Boolean := True) return Integer
    is
+      Carried : Boolean := False;
       Result : HTTP_Result;
       Status : Integer;
    begin
@@ -3011,6 +3084,8 @@ package body Stabbypossum_S2S_HTTP is
          Data := Read (To_String (Result.Payload));
          if Counts then
             Data := Actor_Get_Collections_Unsigned (Config, Data);
+         else
+            Carried := Carry_Counts (Config, Actor, Data);
          end if;
 
          if not Stabbypossum_Storage.Overwrite_Object (Config, Actor, Data) then
@@ -3027,7 +3102,7 @@ package body Stabbypossum_S2S_HTTP is
                  & Stabbypossum_Log.Field ("retry", "false"));
             return 500;
          end if;
-         if not Counts then
+         if not Counts and then not Carried then
             Queue_Counts (Config, Actor);
          end if;
       end if;

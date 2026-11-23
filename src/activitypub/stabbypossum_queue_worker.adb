@@ -30,7 +30,8 @@ separate (Stabbypossum_Queue)
       use Stabbypossum_JSON;
 
       --  Whether the cached actor carries the counts Actor_Get_Collections
-      --  adds (a key fetch stores it without them).
+      --  adds, or the mark that they were asked and could not be had (a
+      --  key fetch stores it without either).
       function Cached_Actor_Has_Counts
         (Config : Stabbypossum_Server_Config.Server_Config;
          Actor  : String) return Boolean
@@ -38,7 +39,8 @@ separate (Stabbypossum_Queue)
          Cached : Stabbypossum_JSON.Value;
       begin
          return Stabbypossum_Storage.Get_Object (Config, Actor, Cached)
-           and then Has_Field (Cached, "followers_count");
+           and then (Has_Field (Cached, "followers_count")
+                     or else Has_Field (Cached, "instance_counts_asked"));
       end Cached_Actor_Has_Counts;
 
       --  The first 240 bytes of a response body, printable ASCII only.
@@ -967,6 +969,13 @@ separate (Stabbypossum_Queue)
                   Actor_Object :=
                     Stabbypossum_S2S_HTTP.Actor_Get_Collections
                       (Config, User, Actor_Object, Throttle => True);
+                  --  Asked and not had (a hidden collection, a timeout):
+                  --  marked, so the hour's freshness holds for it too.
+                  if Kind (Actor_Object) = Object_Value
+                    and then not Has_Field (Actor_Object, "followers_count")
+                  then
+                     Set_Field (Actor_Object, "instance_counts_asked", True);
+                  end if;
 
                   if not Stabbypossum_Storage.Overwrite_Object
                     (Config, Refresh_Actor, Actor_Object)

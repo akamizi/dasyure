@@ -94,6 +94,8 @@ begin
           and then Outbound_Light (80, 20, 5) = Green
           and then Outbound_Light (60, 40, 5) = Yellow
           and then Outbound_Light (30, 70, 5) = Red, "outbound light");
+   Check (Outbound_Light (30, 70, 0) = Red,
+          "outbound: failures with no host named are not excused");
    Check (Outbound_Light (1, 11, 1) = Yellow,
           "outbound: every failure to one host is yellow, not red");
    Check (Duplicates_Light (100, 10) = Green

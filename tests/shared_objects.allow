@@ -104,6 +104,7 @@ src/activitypub/stabbypossum_followers_sync.adb:Last_Run  # [no-io] when the syn
 src/activitypub/stabbypossum_protocol_health.adb:Pending  # [no-io] protocol checks noted, written by the queue loop
 src/activitypub/stabbypossum_s2s_http.adb:Public_Verdict_Cache  # [no-io] DNS public/private verdicts
 src/activitypub/stabbypossum_s2s_http.adb:Recent_Timeouts  # [no-io] hosts that timed out lately
+src/activitypub/stabbypossum_s2s_http.adb:CA_Failure_Logged  # [no-io] an atomic flag: the unreadable CA bundle was logged once; two tasks racing log it twice
 src/app/stabbypossum_log.adb:Debug_Mode  # set once at start-up
 src/app/stabbypossum_log.adb:Log_Output  # [io] one line to stderr at a time; the only lock the watchdog takes, to say what it found
 src/app/stabbypossum_stats.adb:Store  # [no-io] the stats counters; written to disk by their own flusher task

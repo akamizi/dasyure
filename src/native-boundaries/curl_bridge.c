@@ -32,6 +32,9 @@ static CURLSH *share;
  * then reads it per request, as before. */
 #define CA_BUNDLE "/etc/ssl/certs/ca-certificates.crt"
 static X509_STORE *ca_store;
+/* 0 before the first request, 1 loaded, 2 could not be loaded. */
+static int ca_store_state;
+int xeno_http_ca_store_state(void) { return ca_store_state; }
 static CURLcode use_ca_store(CURL *curl, void *ssl_ctx, void *opaque) {
     (void)curl; (void)opaque;
     SSL_CTX_set1_cert_store((SSL_CTX *)ssl_ctx, ca_store);
@@ -66,6 +69,9 @@ static void initialize(void) {
         X509_STORE_free(ca_store);
         ca_store = NULL;
     }
+    /* As libcurl sets on the store it builds itself. */
+    if (ca_store) X509_STORE_set_flags(ca_store, X509_V_FLAG_PARTIAL_CHAIN);
+    ca_store_state = ca_store ? 1 : 2;
     share = curl_share_init();
     /* Only SSL sessions (and with them the parsed CA store) are shared.
      * The connection pool is not: it is the shared data libcurl works on
