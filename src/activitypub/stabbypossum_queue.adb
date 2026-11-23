@@ -5886,33 +5886,46 @@ package body Stabbypossum_Queue is
          Ada.Strings.Both)
       & "-000");
 
-   --  A copy whose post is the target's -- its own, a boost of it, a
-   --  notification about it, a quote of it -- leaves every timeline it is
-   --  in, a delete each, the way a Delete takes a copy out.
-   function Purge_Copies
-     (Config : Stabbypossum_Server_Config.Server_Config;
-      Item   : Stabbypossum_Purge.Target) return Boolean
+   --  Matches says yes to Status or to a post it carries: its boost, its
+   --  notification's post, its quote, and theirs in turn.  Four levels
+   --  hold any real nesting (a notification of a boost of a quote).
+   function Carries
+     (Status  : Stabbypossum_JSON.Value;
+      Matches : not null access function
+        (Status : Stabbypossum_JSON.Value) return Boolean;
+      Depth   : Natural := 4) return Boolean
+   is
+      use Stabbypossum_JSON;
+   begin
+      return Kind (Status) = Object_Value
+        and then
+          (Matches (Status)
+           or else
+             (Depth > 0
+              and then
+                (Carries (Object_Field (Status, "reblog"), Matches, Depth - 1)
+                 or else Carries
+                   (Object_Field (Status, "status"), Matches, Depth - 1)
+                 or else Carries
+                   (Object_Field (Object_Field (Status, "quote"),
+                                  "quoted_status"), Matches, Depth - 1))));
+   end Carries;
+
+   --  Every live copy, in every user's timelines and the federated one,
+   --  whose projection Holds says yes to leaves its timeline, a delete
+   --  each, the way a Delete takes a copy out.  Needle, when not "", is
+   --  text such a copy must hold, so the others are not parsed.
+   function Sweep_Copies
+     (Config  : Stabbypossum_Server_Config.Server_Config;
+      Holds   : not null access function
+        (Projection : Stabbypossum_JSON.Value) return Boolean;
+      Needle  : String;
+      Job     : String;
+      Removed : out Natural) return Boolean
    is
       use Stabbypossum_JSON;
       use type Stabbypossum_Local_Delivery.Timeline_Kind;
-      All_OK  : Boolean := True;
-      Removed : Natural := 0;
-
-      function Author (Status : Value) return String is
-        (String_Field (Object_Field (Status, "account"), "uri"));
-
-      function Holds (Projection : Value) return Boolean is
-        (Stabbypossum_Purge.Covers (Item, Author (Projection))
-         or else Stabbypossum_Purge.Covers
-           (Item, Author (Object_Field (Projection, "reblog")))
-         or else Stabbypossum_Purge.Covers
-           (Item, Author (Object_Field (Projection, "status")))
-         or else Stabbypossum_Purge.Covers
-           (Item, Author (Object_Field (Object_Field (Projection, "quote"),
-                                        "quoted_status")))
-         or else Stabbypossum_Purge.Covers
-           (Item, Author (Object_Field (Object_Field
-              (Object_Field (Projection, "reblog"), "quote"), "quoted_status"))));
+      All_OK : Boolean := True;
 
       procedure Sweep
         (Target   : Stabbypossum_Local_Delivery.Delivery_Target;
@@ -5923,7 +5936,7 @@ package body Stabbypossum_Queue is
          Complete : Boolean;
       begin
          Stabbypossum_Local_Delivery.Copies_Where
-           (Target, Holds'Access, Found, Complete);
+           (Target, Holds, Found, Complete, Needle);
          if not Complete then
             All_OK := False;
          end if;
@@ -5935,7 +5948,7 @@ package body Stabbypossum_Queue is
                  (Base            => To_String (Config.Basedir),
                   UID             => UID,
                   Parent_Job_ID   =>
-                    "purge-" & GNAT.MD5.Digest (String_Field (One, "entry_id")),
+                    Job & "-" & GNAT.MD5.Digest (String_Field (One, "entry_id")),
                   Timeline        => Timeline,
                   Operation       => Stabbypossum_Local_Delivery.Delete_Operation,
                   Entry_Key       => String_Field (One, "entry_key"),
@@ -5970,9 +5983,39 @@ package body Stabbypossum_Queue is
          end if;
       end One_User;
    begin
+      Removed := 0;
       Stabbypossum_Storage.For_Each_Local_User (Config, One_User'Access);
       Sweep (Stabbypossum_Local_Delivery.Federated_Target (Config), "",
              Stabbypossum_Local_Delivery.Federated_Timeline);
+      return All_OK;
+   exception
+      when others =>
+         return False;
+   end Sweep_Copies;
+
+   --  A copy whose post is the target's -- its own, a boost of it, a
+   --  notification about it, a quote of it -- leaves every timeline it is
+   --  in.
+   function Purge_Copies
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      Item   : Stabbypossum_Purge.Target) return Boolean
+   is
+      use Stabbypossum_JSON;
+      All_OK  : Boolean;
+      Removed : Natural;
+
+      function Author (Status : Value) return String is
+        (String_Field (Object_Field (Status, "account"), "uri"));
+
+      function By_Target (Status : Value) return Boolean is
+        (Stabbypossum_Purge.Covers (Item, Author (Status)));
+
+      function Holds (Projection : Value) return Boolean is
+        (Carries (Projection, By_Target'Access));
+   begin
+      All_OK := Sweep_Copies
+        (Config, Holds'Access, Needle => "", Job => "purge",
+         Removed => Removed);
       Stabbypossum_Log.Info_XULF
         (Context => "purge",
          Event   => "copies-cleared",
@@ -6163,6 +6206,199 @@ package body Stabbypossum_Queue is
          Required_Fields => "target,posts,actors,complete,retry");
       return All_OK;
    end Purge_Objects;
+
+   function Erase_Post
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      ID     : String;
+      Admin  : String) return Erase_Result
+   is
+      use Stabbypossum_JSON;
+      Result  : Erase_Result;
+      All_OK  : Boolean := True;
+      Stored  : Value;
+      Has_Stored : Boolean := False;
+      Author_Text : Unbounded_String;
+      Kind_Text   : Unbounded_String;
+
+      procedure Failed (Step, Reason : String) is
+      begin
+         All_OK := False;
+         Stabbypossum_Log.Error_XULF
+           (Context => "erase",
+            Event   => "step-failed",
+            Reason  => Reason,
+            File    => "src/activitypub/stabbypossum_queue.adb",
+            Line    => 1,
+            Extra   =>
+              Stabbypossum_Log.Field ("object-id", ID)
+              & Stabbypossum_Log.Field ("step", Step)
+              & Stabbypossum_Log.Field ("retry", "true"),
+            Required_Fields => "object-id,step,retry");
+      end Failed;
+
+      function Is_It (Status : Value) return Boolean is
+        (String_Field (Status, "uri") = ID);
+
+      function Holds (Projection : Value) return Boolean is
+        (Carries (Projection, Is_It'Access));
+
+      procedure One_User (UID : String) is
+         User : Stabbypossum_Storage.User;
+      begin
+         if Stabbypossum_Storage.Open_User (Config, UID, User)
+           and then not Stabbypossum_Storage.Delete_User_Copies (User, ID)
+         then
+            Failed ("user-copies", "delete-failed-" & UID);
+         end if;
+      end One_User;
+   begin
+      Has_Stored := Stabbypossum_Storage.Get_Object (Config, ID, Stored);
+      if Has_Stored then
+         Author_Text := To_Unbounded_String (Attributed_To (Stored));
+         Kind_Text := To_Unbounded_String (String_Field (Stored, "type"));
+      end if;
+      declare
+         Author : constant String := To_String (Author_Text);
+         Kind   : constant String := To_String (Kind_Text);
+      begin
+         if ID = "" or else Is_Local_URL (Config, ID)
+           or else Is_Local_URL (Config, Author)
+         then
+            Result.Local := True;
+            return Result;
+         end if;
+
+         --  First the mark, so that nothing writes it again while the rest
+         --  is done; without it nothing else is tried.
+         if not Stabbypossum_Storage.Mark_Erased (Config, ID) then
+            Failed ("mark", "erased-mark-not-written");
+            return Result;
+         end if;
+
+         --  A live post leaves the timelines, the notifications and its
+         --  parent's replies the way its author's Delete takes it out.
+         if Has_Stored and then Kind /= "Tombstone" and then Author /= "" then
+            declare
+               Acting  : Stabbypossum_Storage.User;
+               Message : Value := Create_Object;
+               Stub    : Value := Create_Object;
+               Has_Stub : Boolean := False;
+               Outcome : Input_Result;
+            begin
+               if not Stabbypossum_Storage.Open_User (Config, Admin, Acting) then
+                  Failed ("delete", "admin-account-unreadable");
+               else
+                  --  The Delete asks for the author; one never stored stands
+                  --  in until it is done.
+                  if not Stabbypossum_Storage.Object_Exists (Config, Author) then
+                     Set_Field (Stub, "id", Author);
+                     Set_Field (Stub, "type", "Person");
+                     Has_Stub := Stabbypossum_Storage.Overwrite_Object_Durable
+                       (Config, Author, Stub);
+                  end if;
+                  Set_Field (Message, "type", "Delete");
+                  Set_Field (Message, "id", ID & "#erase");
+                  Set_Field (Message, "actor", Author);
+                  Set_Field (Message, "object", ID);
+                  begin
+                     Outcome := Process_Input_Message
+                       (Config, True, Acting, Create_Object, Message,
+                        Verified_Key_ID  => Author,
+                        Parent_Job_ID    => "erase-" & GNAT.MD5.Digest (ID),
+                        Parent_Order_Key => Purge_Key);
+                     if Outcome = Transient_Error then
+                        Failed ("delete", "delete-not-applied");
+                     end if;
+                  exception
+                     when Error : others =>
+                        Failed ("delete",
+                                "exception-" & Ada.Exceptions.Exception_Name (Error));
+                  end;
+                  --  Only the stand-in written here goes: a real actor
+                  --  fetched meanwhile has keys.
+                  if Has_Stub
+                    and then Stabbypossum_Storage.Get_Object (Config, Author, Stub)
+                    and then Stabbypossum_JSON.Kind (Object_Field (Stub, "publicKey"))
+                      /= Stabbypossum_JSON.Object_Value
+                    and then not Stabbypossum_Storage.Delete_Object (Config, Author)
+                  then
+                     Failed ("delete", "author-stand-in-not-removed");
+                  end if;
+               end if;
+            end;
+         end if;
+
+         --  Whatever the Delete did, a tombstone with nothing of the post
+         --  takes its place.
+         declare
+            Left    : Value;
+            Grave   : Value := Create_Object;
+         begin
+            if not Stabbypossum_Storage.Get_Object (Config, ID, Left)
+              or else String_Field (Left, "type") /= "Tombstone"
+            then
+               Set_Field (Grave, "id", ID);
+               Set_Field (Grave, "type", "Tombstone");
+               if Kind /= "" and then Kind /= "Tombstone" then
+                  Set_Field (Grave, "formerType", Kind);
+               end if;
+               if Author /= "" then
+                  Set_Field (Grave, "attributedTo", Author);
+               end if;
+               Set_Field (Grave, "deleted", ISO_UTC_Now);
+               if not Stabbypossum_Storage.Overwrite_Object_Durable
+                 (Config, ID, Grave)
+               then
+                  Failed ("tombstone", "tombstone-not-written");
+               end if;
+            end if;
+         end;
+
+         if not Stabbypossum_Storage.Delete_Object_Indexes (Config, ID) then
+            Failed ("indexes", "delete-failed");
+         end if;
+
+         if not Sweep_Copies
+           (Config, Holds'Access, Needle => ID, Job => "erase",
+            Removed => Result.Copies)
+         then
+            Failed ("timelines", "sweep-incomplete");
+         end if;
+
+         Stabbypossum_Storage.For_Each_Local_User (Config, One_User'Access);
+
+         if not Stabbypossum_Storage.Clear_Ignored
+           (Config, Needle => ID,
+            Older_Than => Ada.Calendar.Clock + 86_400.0,
+            Removed => Result.Ignored)
+         then
+            Failed ("ignored", "sweep-incomplete");
+         end if;
+
+      end;
+
+      Result.Complete := All_OK;
+      Stabbypossum_Log.Info_XULF
+        (Context => "erase",
+         Event   => "post-erased",
+         Reason  => "admin-request",
+         File    => "src/activitypub/stabbypossum_queue.adb",
+         Line    => 1,
+         Extra   =>
+           Stabbypossum_Log.Field ("object-id", ID)
+           & Stabbypossum_Log.Field ("admin", Admin)
+           & Stabbypossum_Log.Field ("copies", Result.Copies)
+           & Stabbypossum_Log.Field ("ignored", Result.Ignored)
+           & Stabbypossum_Log.Field ("complete", Boolean'Image (All_OK))
+           & Stabbypossum_Log.Field ("retry", (if All_OK then "false" else "true")),
+         Required_Fields => "object-id,admin,copies,ignored,complete,retry");
+      return Result;
+   exception
+      when Error : others =>
+         Failed ("erase", "exception-" & Ada.Exceptions.Exception_Name (Error));
+         Result.Complete := False;
+         return Result;
+   end Erase_Post;
 
    procedure Run_Purges
      (Config  : Stabbypossum_Server_Config.Server_Config;

@@ -1,12 +1,12 @@
 with Stabbypossum_Legacy_Fields;
 with Stabbypossum_Purge;
 with Ada.Characters.Handling;
-with Ada.Calendar;
 with Ada.Calendar.Formatting;
 with Ada.Containers.Indefinite_Hashed_Sets;
 with Ada.Containers.Indefinite_Ordered_Sets;
 with Ada.Containers.Vectors;
 with Ada.Directories;
+with Ada.Exceptions;
 with Ada.Numerics.Discrete_Random;
 with Ada.Strings;
 with Ada.Strings.Fixed;
@@ -109,6 +109,10 @@ package body Stabbypossum_Storage is
      (User      : Stabbypossum_Storage.User;
       Cache_Dir : String;
       ID        : String) return String;
+   function User_Cache_Del
+     (User  : Stabbypossum_Storage.User;
+      ID    : String;
+      Cache : String) return Boolean;
    function Object_Path
      (Config : Stabbypossum_Server_Config.Server_Config;
       ID     : String) return String;
@@ -3316,6 +3320,22 @@ package body Stabbypossum_Storage is
          return True;
       end if;
 
+      --  Nor a post the administrator erased: what keeps it out is the
+      --  tombstone in its place, and this.
+      if Is_Erased (Config, ID) then
+         Stabbypossum_Log.Info_XULF
+           (Context => "storage.object",
+            Event   => "not-stored",
+            Reason  => "erased-post",
+            File    => "src/storage/stabbypossum_storage.adb",
+            Line    => 2,
+            Extra   =>
+              Stabbypossum_Log.Field ("object-id", ID)
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "object-id,retry");
+         return True;
+      end if;
+
       if not Write_JSON_File (Path, Object, Overwrite) then
          return False;
       end if;
@@ -3851,6 +3871,182 @@ package body Stabbypossum_Storage is
         and then Delete_File_If_Exists
           (Path (Path'First .. Path'Last - 5) & "_n.idx");
    end Delete_Object;
+
+   function Erased_Path
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      ID     : String) return String is
+     (Ada.Directories.Compose
+        (Ada.Directories.Compose (To_String (Config.Basedir), "erased"),
+         MD5_Hex (ID)));
+
+   function Mark_Erased
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      ID     : String) return Boolean is
+   begin
+      return ID /= ""
+        and then Stabbypossum_FS.Write_Durable_Exact_Storage_File_Under
+          (Root      => To_String (Config.Basedir),
+           Path      => Erased_Path (Config, ID),
+           Value     => ID,
+           Overwrite => True);
+   exception
+      when others =>
+         return False;
+   end Mark_Erased;
+
+   function Is_Erased
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      ID     : String) return Boolean is
+     (ID /= "" and then Stabbypossum_FS.Exists (Erased_Path (Config, ID)));
+
+   function Erased_Since
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      Since  : Ada.Calendar.Time) return Stabbypossum_JSON.Value
+   is
+      Base   : constant String := To_String (Config.Basedir);
+      Folder : constant String := Ada.Directories.Compose (Base, "erased");
+      Found  : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Array;
+
+      procedure One (Path : String) is
+      begin
+         if Stabbypossum_FS.Modification_Time (Path) >= Since then
+            declare
+               ID : constant String :=
+                 Stabbypossum_FS.Read_Raw_File_Under (Base, Path);
+            begin
+               if ID /= "" then
+                  Stabbypossum_JSON.Append
+                    (Found, Stabbypossum_JSON.Create (ID));
+               end if;
+            end;
+         end if;
+      exception
+         when Error : others =>
+            Stabbypossum_Log.Error_XULF
+              (Context => "storage.erased",
+               Event   => "mark-unreadable",
+               Reason  => Ada.Exceptions.Exception_Name (Error),
+               File    => "src/storage/stabbypossum_storage.adb",
+               Line    => 1,
+               Extra   =>
+                 Stabbypossum_Log.Field ("path", Path)
+                 & Stabbypossum_Log.Field ("retry", "true"),
+               Required_Fields => "path,retry");
+      end One;
+   begin
+      if Stabbypossum_FS.Exists (Folder)
+        and then not Stabbypossum_FS.Scan_Immediate_Files_Under
+          (Folder, One'Access)
+      then
+         Stabbypossum_Log.Error_XULF
+           (Context => "storage.erased",
+            Event   => "list-failed",
+            Reason  => "folder-unreadable",
+            File    => "src/storage/stabbypossum_storage.adb",
+            Line    => 1,
+            Extra   =>
+              Stabbypossum_Log.Field ("path", Folder)
+              & Stabbypossum_Log.Field ("retry", "true"),
+            Required_Fields => "path,retry");
+      end if;
+      return Found;
+   end Erased_Since;
+
+   function Delete_Object_Indexes
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      ID     : String) return Boolean
+   is
+      Path : constant String := Object_Path (Config, ID);
+      Stem : constant String := Path (Path'First .. Path'Last - 5);
+      --  Each is tried, whatever the one before it did.
+      L_OK : constant Boolean := Delete_File_If_Exists (Stem & "_l.idx");
+      A_OK : constant Boolean := Delete_File_If_Exists (Stem & "_a.idx");
+      E_OK : constant Boolean := Delete_File_If_Exists (Stem & "_e.idx");
+      C_OK : constant Boolean := Delete_File_If_Exists (Stem & "_c.idx");
+      P_OK : constant Boolean := Delete_File_If_Exists (Stem & "_p.idx");
+      N_OK : constant Boolean := Delete_File_If_Exists (Stem & "_n.idx");
+   begin
+      return L_OK and A_OK and E_OK and C_OK and P_OK and N_OK;
+   end Delete_Object_Indexes;
+
+   function Delete_User_Copies
+     (User : Stabbypossum_Storage.User;
+      ID   : String) return Boolean
+   is
+      --  Each is tried, whatever the one before it did.
+      Private_OK  : constant Boolean := User_Cache_Del (User, ID, "private");
+      Public_OK   : constant Boolean := User_Cache_Del (User, ID, "public");
+      Admire_OK   : constant Boolean := User_Cache_Del (User, ID, "admire");
+      Bookmark_OK : constant Boolean := User_Cache_Del (User, ID, "bookmark");
+      Pinned_OK   : constant Boolean := User_Cache_Del (User, ID, "pinned");
+      Dislike_OK  : constant Boolean := User_Cache_Del (User, ID, "dislike");
+   begin
+      return Private_OK and Public_OK and Admire_OK and Bookmark_OK
+        and Pinned_OK and Dislike_OK;
+   end Delete_User_Copies;
+
+   function Clear_Ignored
+     (Config     : Stabbypossum_Server_Config.Server_Config;
+      Needle     : String;
+      Older_Than : Ada.Calendar.Time;
+      Removed    : out Natural) return Boolean
+   is
+      Base   : constant String := To_String (Config.Basedir);
+      Folder : constant String := Ada.Directories.Compose (Base, "ignored");
+      All_OK : Boolean := True;
+
+      procedure One (Path : String) is
+      begin
+         if Stabbypossum_FS.Modification_Time (Path) < Older_Than
+           and then
+             (Needle = ""
+              or else Ada.Strings.Fixed.Index
+                (Stabbypossum_FS.Read_Raw_File_Under (Base, Path), Needle) > 0)
+         then
+            if Stabbypossum_FS.Durable_Delete_Storage_File_Under (Base, Path)
+            then
+               Removed := Removed + 1;
+            else
+               All_OK := False;
+               Stabbypossum_Log.Error_XULF
+                 (Context => "storage.ignored",
+                  Event   => "remove-failed",
+                  Reason  => "delete-failed",
+                  File    => "src/storage/stabbypossum_storage.adb",
+                  Line    => 1,
+                  Extra   =>
+                    Stabbypossum_Log.Field ("path", Path)
+                    & Stabbypossum_Log.Field ("retry", "true"),
+                  Required_Fields => "path,retry");
+            end if;
+         end if;
+      exception
+         when Error : others =>
+            All_OK := False;
+            Stabbypossum_Log.Error_XULF
+              (Context => "storage.ignored",
+               Event   => "remove-failed",
+               Reason  => Ada.Exceptions.Exception_Name (Error),
+               File    => "src/storage/stabbypossum_storage.adb",
+               Line    => 2,
+               Extra   =>
+                 Stabbypossum_Log.Field ("path", Path)
+                 & Stabbypossum_Log.Field ("retry", "true"),
+               Required_Fields => "path,retry");
+      end One;
+   begin
+      Removed := 0;
+      if Stabbypossum_FS.Exists (Folder)
+        and then not Stabbypossum_FS.Scan_Immediate_Files_Under
+          (Folder, One'Access)
+      then
+         All_OK := False;
+      end if;
+      return All_OK;
+   exception
+      when others =>
+         return False;
+   end Clear_Ignored;
 
    function Add_Timeline_Object
      (Config : Stabbypossum_Server_Config.Server_Config;

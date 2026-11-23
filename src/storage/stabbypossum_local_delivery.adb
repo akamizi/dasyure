@@ -1311,7 +1311,8 @@ package body Stabbypossum_Local_Delivery is
       Holds    : not null access function
         (Projection : Stabbypossum_JSON.Value) return Boolean;
       Found    : out Stabbypossum_JSON.Value;
-      Complete : out Boolean)
+      Complete : out Boolean;
+      Needle   : String := "")
    is
       Root : constant String := Maildir_Root (Target);
       List : constant Stabbypossum_Maildir.Listing :=
@@ -1327,7 +1328,10 @@ package body Stabbypossum_Local_Delivery is
               Stabbypossum_Maildir.Content
                 (Storage_Root (Target), Root, Item, Present);
          begin
-            if Present then
+            if Present
+              and then (Needle = ""
+                        or else Ada.Strings.Fixed.Index (Text, Needle) > 0)
+            then
                declare
                   Data : constant Value := Read (Text);
                   One  : Value := Create_Object;

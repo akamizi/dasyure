@@ -1,3 +1,4 @@
+with Ada.Calendar;
 with Ada.Strings.Unbounded;
 
 with Stabbypossum_JSON;
@@ -469,6 +470,44 @@ package Stabbypossum_Storage is
    function Delete_Object
      (Config : Stabbypossum_Server_Config.Server_Config;
       ID     : String) return Boolean;
+
+   --  A post the administrator erased from this server: erased/<md5>
+   --  holds its id, and from then on no road writes it to object/ again
+   --  (Store_Object answers as if it had).
+   function Mark_Erased
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      ID     : String) return Boolean;
+
+   function Is_Erased
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      ID     : String) return Boolean;
+
+   --  The ids of the posts erased since Since, for the sweeps that clear
+   --  what still names them.
+   function Erased_Since
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      Since  : Ada.Calendar.Time) return Stabbypossum_JSON.Value;
+
+   --  The object's index files (likes, boosts, reactions, replies,
+   --  parent, notifications), its .json left as it is.
+   function Delete_Object_Indexes
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      ID     : String) return Boolean;
+
+   --  The user's own copies of a post: private, public, admire,
+   --  bookmark, pinned, dislike.
+   function Delete_User_Copies
+     (User : Stabbypossum_Storage.User;
+      ID   : String) return Boolean;
+
+   --  Removes from ignored/ the activities that name Needle (any, when
+   --  Needle is "") and are older than Older_Than; Removed counts them.
+   --  False when the folder could not be read or a file not removed.
+   function Clear_Ignored
+     (Config     : Stabbypossum_Server_Config.Server_Config;
+      Needle     : String;
+      Older_Than : Ada.Calendar.Time;
+      Removed    : out Natural) return Boolean;
 
    function Add_Timeline_Object
      (Config : Stabbypossum_Server_Config.Server_Config;

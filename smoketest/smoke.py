@@ -1761,6 +1761,132 @@ def purge_clears_disk(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"a post after Purge was stored: {left}")
 
 
+def erase_from_server(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """The administrator's "Delete from the server" of a remote post that
+    carries personal data: nothing of it is left on the disk -- the post,
+    a boost of it, a quote of it, the mention's notification, the like and
+    the bookmark copies -- and it is not written again when it comes back
+    by the inbox, boosted, or searched.  Nothing is sent anywhere.  An
+    account that is not the administrator is refused, and a post of this
+    server is deleted by its author, not erased."""
+    stamp = time.time_ns()
+    word = f"zxqerase{stamp}"
+    name = f"@{UID}@xeno.example"
+    stub.add_actor("leaker")
+
+    def holding() -> list[str]:
+        found = subprocess.run(["grep", "-rl", word, str(xeno.data)], text=True, stdout=subprocess.PIPE).stdout
+        return [line.replace(str(xeno.data) + "/", "") for line in found.split()
+                if "/terminal/" not in line]
+
+    def deliver(who: str, activity: dict, what: str) -> None:
+        code, _ = stub.deliver(who, xeno.inbox, activity)
+        if code not in (200, 202):
+            raise AssertionError(f"{what}: {code}")
+
+    def erase(headers: dict, status_id: str, uri: str):
+        status, _, data = http_json(
+            "POST", f"{xeno.base}/api/v1/stabbypossum/erase",
+            {"Host": xeno.host, "Accept": "application/json", "x-instance-ui": "1",
+             "Content-Type": "application/json", **headers},
+            json.dumps({"id": status_id, "uri": uri}).encode())
+        return status, data
+
+    post = stub.note("leaker", f"hi {name} my phone is {word}", ident=f"erase-post-{stamp}")
+    post["tag"] = [{"type": "Mention", "href": xeno.actor, "name": name}]
+    post["to"] = [PUBLIC, xeno.actor]
+    stub.add_object(post)
+    create = stub.activity("leaker", "Create", post, ident=f"erase-create-{stamp}", to=[PUBLIC, xeno.actor])
+    deliver("leaker", create, "the post")
+    time.sleep(3)
+    deliver("alice", stub.activity("alice", "Announce", post["id"], ident=f"erase-boost-{stamp}"), "alice's boost")
+    quoting = stub.note("alice", f"hi {name} quoting erase {stamp}", ident=f"erase-quote-{stamp}")
+    quoting["quote"] = post["id"]
+    quoting["tag"] = [{"type": "Mention", "href": xeno.actor, "name": name}]
+    quoting["to"] = [PUBLIC, xeno.actor]
+    deliver("alice", stub.activity("alice", "Create", quoting, ident=f"erase-quote-create-{stamp}",
+                                   to=[PUBLIC, xeno.actor]), "alice's quote")
+
+    status_id = ""
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not status_id:
+        status, home = xeno.api("GET", "/api/v1/timelines/home?limit=80", token)
+        for item in (home if status == 200 else []):
+            inner = item.get("reblog") or {}
+            if word in (inner.get("content") or ""):
+                status_id = inner.get("id", "")
+        if not status_id:
+            time.sleep(0.5)
+    if not status_id:
+        raise AssertionError(f"alice's boost never reached Home: {holding()}")
+    for action in ("favourite", "bookmark"):
+        status, _ = xeno.api("POST", f"/api/v1/statuses/{status_id}/{action}", token, "")
+        if status != 200:
+            raise AssertionError(f"{action} the post: {status}")
+    before = holding()
+    for place in (f"user/{UID}/maildir-v1/home/", f"user/{UID}/maildir-v1/notifications/",
+                  f"user/{UID}/bookmark/", f"user/{UID}/admire/", "object/"):
+        if not any(p.startswith(place) for p in before):
+            raise AssertionError(f"the post never reached {place}: {before}")
+
+    plain = f"eraseplain{stamp % 100000}"
+    admin = base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()
+    status, _, answer = http_json(
+        "POST", f"{xeno.base}/{UID}/admin/settings/users",
+        {"Host": xeno.host, "Authorization": f"Basic {admin}", "Cookie": xeno.guard, "Accept": "text/html",
+         "x-instance-ui": "1", "Content-Type": "application/x-www-form-urlencoded"},
+        urllib.parse.urlencode({"action": "create", "uid": plain}).encode())
+    found = re.search(r"The password is (\S+) --", answer.decode("utf-8", "replace"))
+    if status != 200 or not found:
+        raise AssertionError(f"create an account that is not the administrator: {status}")
+    other = base64.b64encode(f"{plain}:{html.unescape(found.group(1))}".encode()).decode()
+    status, _ = erase({"Authorization": f"Basic {other}", "Cookie": xeno.guard}, status_id, post["id"])
+    if status != 403:
+        raise AssertionError(f"an account that is not the administrator erased a post: {status}")
+    if not holding():
+        raise AssertionError("the refused erase removed the post")
+
+    status, mine = xeno.api("POST", "/api/v1/statuses", token,
+                            urllib.parse.urlencode({"status": f"mine {stamp}", "visibility": "public"}))
+    if status != 200:
+        raise AssertionError(f"a post of this server: {status}")
+    status, _ = erase({"Authorization": f"Bearer {token}"}, mine["id"], mine["uri"])
+    if status != 422:
+        raise AssertionError(f"a post of this server was erased, not left to its author: {status}")
+
+    status, data = erase({"Authorization": f"Bearer {token}"}, status_id, post["id"])
+    if status != 200 or not json.loads(data).get("complete"):
+        raise AssertionError(f"erase: {status} {data!r}")
+    # The timeline copies go by the spool's local delivery, and the
+    # journal lets go of a segment some seconds after its last line.
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and holding():
+        time.sleep(0.5)
+    if holding():
+        raise AssertionError(f"the erase left the post on disk: {holding()}")
+    grave = json.loads((xeno.data / "object" / (hashlib.md5(post["id"].encode()).hexdigest() + ".json")).read_text())
+    if grave.get("type") != "Tombstone" or set(grave) - {"id", "type", "formerType", "attributedTo", "deleted",
+                                                          "instanceMutationKey"}:
+        raise AssertionError(f"what stands for the erased post holds more than its id: {grave!r}")
+    for path in ("/api/v1/timelines/home?limit=80", "/api/v1/timelines/public?limit=80",
+                 "/api/v1/notifications?limit=80", "/api/v1/bookmarks", "/api/v1/favourites"):
+        _, answer = xeno.api("GET", path, token)
+        if word in json.dumps(answer):
+            raise AssertionError(f"{path} still shows the erased post")
+    time.sleep(2)
+    if any(post["id"] in json.dumps(item["activity"]) for item in stub.received("Delete")):
+        raise AssertionError("the erase sent a Delete")
+
+    deliver("leaker", dict(create, id=f"{create['id']}-again"), "the post again")
+    deliver("alice", stub.activity("alice", "Announce", post["id"], ident=f"erase-boost-again-{stamp}"),
+            "a boost again")
+    xeno.api("GET", "/api/v2/search?" + urllib.parse.urlencode(
+        {"q": post["id"], "type": "statuses", "resolve": "true"}), token)
+    time.sleep(8)
+    if holding():
+        raise AssertionError(f"the erased post was written again: {holding()}")
+
+
 def delete_answered(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """A post that was answered, from elsewhere and from here, or liked, is
     deleted like any other: 200, then 404 to whoever asks for it."""
@@ -5905,6 +6031,9 @@ def main() -> int:
 
             purge_clears_disk(xeno, stub, cookie)
             phase("a flag with Purge clears the disk of an account and keeps it off")
+
+            erase_from_server(xeno, stub, cookie)
+            phase("a remote post deleted from the server by the administrator leaves nothing on the disk")
 
             authorized_fetch(xeno, stub, cookie)
             phase("authorized fetch: signed GETs only, key-only actors, blocked signers refused, keys fetched as /actor")

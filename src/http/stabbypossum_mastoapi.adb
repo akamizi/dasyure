@@ -44,6 +44,7 @@ with Stabbypossum_Mastoapi_Classification_Helpers;
 with Stabbypossum_Unpredictable_Token;
 with Stabbypossum_OAuth;
 with Stabbypossum_Path_Safety_Helpers;
+with Stabbypossum_Instance_Health_Helpers;
 with Stabbypossum_Queue;
 with Stabbypossum_Request_Auth;
 with Stabbypossum_S2S_HTTP;
@@ -9148,6 +9149,57 @@ package body Stabbypossum_MastoAPI is
       elsif URI = "/api/v1/stabbypossum/settings" then
          return Stabbypossum_UI.Save_Settings
            (Request, User, Config, API_Mode => True);
+      elsif URI = "/api/v1/stabbypossum/erase" then
+         --  "Delete from the server": the administrator's alone.  The
+         --  post is named by its status id; one no longer in object/
+         --  (only its copies are left) by its uri, which must be the id's.
+         if not Stabbypossum_Instance_Health_Helpers.Is_Instance_Admin
+           (Auth_UID, To_String (Config.Admin_Account))
+         then
+            return Stabbypossum_HTTP_Response.Acknowledge
+              (Stabbypossum_HTTP_Messages.S403,
+               "{""error"":""forbidden""}", "application/json");
+         end if;
+         declare
+            MD5 : constant String := Masto_ID_MD5
+              (Post_Parameter (Request, Payload, Data, "id"));
+            URI_Param : constant String :=
+              Post_Parameter (Request, Payload, Data, "uri");
+            Object : Stabbypossum_JSON.Value;
+            ID : constant String :=
+              (if MD5 = "" then ""
+               elsif Stabbypossum_Storage.Get_Object_By_MD5
+                 (Config, MD5, Object)
+                 and then String_Field (Object, "id") /= ""
+               then String_Field (Object, "id")
+               elsif URI_Param /= "" and then GNAT.MD5.Digest (URI_Param) = MD5
+               then URI_Param
+               else "");
+            Result : Stabbypossum_Queue.Erase_Result;
+         begin
+            if ID = "" then
+               return Stabbypossum_HTTP_Response.Acknowledge
+                 (Stabbypossum_HTTP_Messages.S404,
+                  "{""error"":""not found""}", "application/json");
+            end if;
+            Result := Stabbypossum_Queue.Erase_Post (Config, ID, Auth_UID);
+            if Result.Local then
+               return Stabbypossum_HTTP_Response.Acknowledge
+                 (Stabbypossum_HTTP_Messages.S422,
+                  "{""error"":""a post of this server is deleted by its author""}",
+                  "application/json");
+            end if;
+            return Stabbypossum_HTTP_Response.Acknowledge
+              ((if Result.Complete then Stabbypossum_HTTP_Messages.S200
+                else Stabbypossum_HTTP_Messages.S500),
+               "{""complete"":" & (if Result.Complete then "true" else "false")
+               & (if Result.Complete then ""
+                  else ",""error"":""not everything could be removed:"
+                       & " the log says what; delete it again""")
+               & ",""copies"":" & Natural'Image (Result.Copies)
+               & ",""ignored"":" & Natural'Image (Result.Ignored) & "}",
+               "application/json");
+         end;
       end if;
 
       declare

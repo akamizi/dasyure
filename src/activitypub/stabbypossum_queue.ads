@@ -115,6 +115,28 @@ package Stabbypossum_Queue is
       Backoff : in out Stabbypossum_Purge_Backoff.State;
       Now     : Ada.Calendar.Time := Ada.Calendar.Clock);
 
+   --  The administrator's "Delete from the server" of a remote post:
+   --  nothing of it stays here but a tombstone with its id, its author
+   --  and the date, and erased/ keeps it from being written again.  Its
+   --  copies leave every timeline, notifications and boosts and quotes
+   --  of it too; every user's own copies, and ignored/'s activities that
+   --  name it, are removed; the spool's terminal folder drops what names
+   --  it at its next sweep.  Nothing is sent to any server.  Complete is
+   --  False when a step failed (each one logged at ERR); running it again
+   --  does what is left.  A post of this server is not erased (Local):
+   --  its author deletes it, and the Delete goes out.
+   type Erase_Result is record
+      Local    : Boolean := False;
+      Complete : Boolean := False;
+      Copies   : Natural := 0;
+      Ignored  : Natural := 0;
+   end record;
+
+   function Erase_Post
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      ID     : String;
+      Admin  : String) return Erase_Result;
+
    function Repair_Following
      (Config : Stabbypossum_Server_Config.Server_Config;
       User   : Stabbypossum_Storage.User) return Boolean;

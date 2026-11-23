@@ -195,6 +195,14 @@
     return currentAccountPromise;
   }
 
+  function isLocalURL(value) {
+    try {
+      return new URL(value, siteURL).origin === siteURL.origin;
+    } catch (_) {
+      return true;
+    }
+  }
+
   function isOwnAccount(account) {
     try {
       const accountURL = new URL(account.url, siteURL);
@@ -981,6 +989,7 @@ function renderStatus(inputStatus, depth = 0) {
     let remove;
     let publish;
     let report;
+    let erase;
     if (own) {
       if (!privateState) {
         pin = node("button", "", status.pinned ? "Unpin" : "Pin");
@@ -1001,6 +1010,13 @@ function renderStatus(inputStatus, depth = 0) {
       report = node("button", "", "Report");
       report.type = "button";
       moreMenu.append(report);
+      // The administrator alone, and only on a post from elsewhere: a
+      // post of this server is deleted by its author.
+      if (canLimit && !isLocalURL(status.uri)) {
+        erase = node("button", "xeno-danger", "Delete from the server");
+        erase.type = "button";
+        moreMenu.append(erase);
+      }
     }
     more.append(moreSummary, moreMenu);
     actions.append(like, reply, repost, hate, more);
@@ -1192,6 +1208,24 @@ function renderStatus(inputStatus, depth = 0) {
           }
           article.remove();
           toast(privateState ? "Saved post discarded" : "Post deleted");
+        });
+      });
+    }
+
+    if (erase) {
+      erase.addEventListener("click", async () => {
+        more.removeAttribute("open");
+        if (!window.confirm(
+          "Delete this post from this server? Nothing of it stays on the disk "
+          + "and it cannot come back. Other servers are not told."
+        )) return;
+        await perform(erase, async () => {
+          await api("/api/v1/stabbypossum/erase", {
+            method: "POST",
+            body: JSON.stringify({ id: status.id, uri: status.uri })
+          });
+          article.remove();
+          toast("Post deleted from the server");
         });
       });
     }

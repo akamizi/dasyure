@@ -5,9 +5,11 @@ with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 
 with Stabbypossum_FS;
+with Stabbypossum_JSON;
 with Stabbypossum_Log;
 with Stabbypossum_Purge;
 with Stabbypossum_Spool_Helpers;
+with Stabbypossum_Storage;
 
 package body Stabbypossum_Spool_Retention is
    use type Ada.Calendar.Time;
@@ -53,9 +55,19 @@ package body Stabbypossum_Spool_Retention is
          then Stabbypossum_Purge.Targets (Config, Pending_Only => False)
          else Stabbypossum_Purge.Target_Vectors.Empty_Vector);
 
+      --  Nor one that names a post the administrator erased within the
+      --  retention: what reached terminal before the erase is no older
+      --  than that.  One that arrives later names a post this server no
+      --  longer stores, and goes with its age, like any other.
+      Erased : constant Stabbypossum_JSON.Value :=
+        (if Folder = Stabbypossum_Spool_Helpers.V2_Terminal
+         then Stabbypossum_Storage.Erased_Since (Config, Cutoff)
+         else Stabbypossum_JSON.Create_Array);
+
       function Purged_Payload (Path : String) return Boolean is
       begin
-         if Purged.Is_Empty then
+         if Purged.Is_Empty and then Stabbypossum_JSON.Length (Erased) = 0
+         then
             return False;
          end if;
          declare
@@ -65,6 +77,15 @@ package body Stabbypossum_Spool_Retention is
             for Item of Purged loop
                if Ada.Strings.Fixed.Index
                  (Text, Stabbypossum_Purge.Needle (Item)) > 0
+               then
+                  return True;
+               end if;
+            end loop;
+            for Index in 1 .. Stabbypossum_JSON.Length (Erased) loop
+               if Ada.Strings.Fixed.Index
+                 (Text,
+                  Stabbypossum_JSON.As_String
+                    (Stabbypossum_JSON.Element (Erased, Index))) > 0
                then
                   return True;
                end if;

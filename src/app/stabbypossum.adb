@@ -967,6 +967,45 @@ procedure Stabbypossum is
                      Backoff => Purge_Backoff);
                   if Ada.Calendar.Clock >= Next_User_Purge then
                      Next_User_Purge := Next_Midnight;
+                     --  ignored/ keeps a refused activity, personal data
+                     --  and all, as long as the spool's terminal keeps
+                     --  a payload, and no longer.
+                     declare
+                        Removed : Natural;
+                     begin
+                        if not Stabbypossum_Storage.Clear_Ignored
+                          (Config, Needle => "",
+                           Older_Than =>
+                             Ada.Calendar.Clock
+                             - Duration (Config.Spool_Terminal_Retention_Days)
+                               * 86_400.0,
+                           Removed => Removed)
+                        then
+                           Stabbypossum_Log.Error_XULF
+                             (Context => "storage.ignored",
+                              Event   => "sweep-failed",
+                              Reason  => "sweep-incomplete",
+                              File    => "src/app/stabbypossum.adb",
+                              Line    => 1,
+                              Extra   =>
+                                Stabbypossum_Log.Field ("removed", Removed)
+                                & Stabbypossum_Log.Field ("retry", "true"),
+                              Required_Fields => "removed,retry");
+                        elsif Removed > 0 then
+                           Stabbypossum_Log.Info_XULF
+                             (Context => "storage.ignored",
+                              Event   => "removed",
+                              Reason  => "retention",
+                              File    => "src/app/stabbypossum.adb",
+                              Line    => 1,
+                              Extra   =>
+                                Stabbypossum_Log.Field ("removed", Removed)
+                                & Stabbypossum_Log.Field
+                                  ("retention-days",
+                                   Config.Spool_Terminal_Retention_Days),
+                              Required_Fields => "removed,retention-days");
+                        end if;
+                     end;
                   end if;
                   Stabbypossum_Host_Resources.Return_Free_Memory;
                   Stabbypossum_Protocol_Health.Run (Config);

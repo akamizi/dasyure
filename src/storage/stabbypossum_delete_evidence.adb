@@ -64,7 +64,11 @@ package body Stabbypossum_Delete_Evidence is
          Read_OK := Stabbypossum_Storage.Get_Object (Config, ID, Object);
          if Read_OK then
             Path_Status := Stabbypossum_Storage.Object_Present;
-            Deleted := String_Field (Object, "type") = "Tombstone";
+            --  An erased post is gone from the moment its mark is
+            --  written, before its tombstone: a worker that probes in
+            --  between must not project it again.
+            Deleted := String_Field (Object, "type") = "Tombstone"
+              or else Stabbypossum_Storage.Is_Erased (Config, ID);
          else
             Path_Status := Stabbypossum_Storage.Probe_Object (Config, ID);
          end if;

@@ -212,12 +212,14 @@ package Stabbypossum_Local_Delivery is
    --  says yes to, as an array of {"entry_key", "entry_id", "object_id",
    --  "projection_kind"}: what a purge takes out with a delete each.
    --  Complete is False when the timeline could not be read whole.
+   --  A copy whose text does not hold Needle is passed over unparsed.
    procedure Copies_Where
      (Target   : Delivery_Target;
       Holds    : not null access function
         (Projection : Stabbypossum_JSON.Value) return Boolean;
       Found    : out Stabbypossum_JSON.Value;
-      Complete : out Boolean);
+      Complete : out Boolean;
+      Needle   : String := "");
 
    --  Clearing renames the notifications from new/ into cur/.
    procedure Clear_Notifications
