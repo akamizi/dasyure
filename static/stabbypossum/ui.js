@@ -111,6 +111,23 @@
       response = await request();
     }
 
+    //  429 is the server's congestion window, full while it is slow: the
+    //  request was not run, and Retry-After says when to ask again.  A
+    //  read asks again up to three times (a delivery mark refused once
+    //  stayed hidden until the page was loaded again).
+    for (
+      let attempt = 0;
+      attempt < 3
+        && response.status === 429
+        && (requestOptions.method === undefined || requestOptions.method === "GET");
+      attempt += 1
+    ) {
+      const seconds = Number.parseInt(response.headers.get("Retry-After") || "1", 10);
+      const wait = Math.min(Number.isFinite(seconds) && seconds > 0 ? seconds : 1, 5) * 1000;
+      await new Promise(resolve => window.setTimeout(resolve, wait + Math.random() * 500));
+      response = await request();
+    }
+
     if (!response.ok) {
       //  The server says why in {"error": "..."}: show it, not the status
       //  alone (a feed refused as empty read "422 Unprocessable Entity").
