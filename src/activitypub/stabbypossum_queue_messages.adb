@@ -945,35 +945,38 @@ separate (Stabbypossum_Queue)
          end loop;
       end;
 
-      Stabbypossum_Log.Debug_XULF
-        (Context => "queue.fanout",
-         Event   => "summary",
-         Reason  => "recipient-resolution-complete",
-         File    => "src/activitypub/stabbypossum_queue_messages.adb",
-         Line    => 4779,
-         Site    => "xulf-8044e922-98db-4826-bba8-11d3171c0d63",
-         Extra   =>
-           Stabbypossum_Log.Field ("action", "resolve-recipients-complete")
-           & Stabbypossum_Log.Field ("uid", To_String (User.UID))
-           & Stabbypossum_Log.Field ("actor", To_String (User.Actor))
-           & Stabbypossum_Log.Field ("activity-type", Type_Name)
-           & Stabbypossum_Log.Field ("activity-id", Object_ID (Message))
-           & Stabbypossum_Log.Field
-             ("object-id", Object_ID (Object_Field (Message, "object")))
-           & Stabbypossum_Log.Field
-             ("object-type", Object_Type (Object_Field (Message, "object")))
-           & Stabbypossum_Log.Field
-             ("recipient-count", Integer (Recipients.Length))
-           & Stabbypossum_Log.Field
-             ("recipient-list", JSON_Debug (String_Array (Recipients)))
-           & Stabbypossum_Log.Field ("inbox-count", Integer (Inboxes.Length))
-           & Stabbypossum_Log.Field
-             ("inbox-list", JSON_Debug (String_Array (Inboxes)))
-           & Stabbypossum_Log.Field ("retry", "false"),
-         Required_Fields =>
-           "action,uid,actor,activity-type,activity-id,object-id,"
-           & "object-type,recipient-count,recipient-list,inbox-count,"
-           & "inbox-list,retry");
+      --  Every recipient and inbox joined: built only when it is written.
+      if Stabbypossum_Log.Debug_Enabled then
+         Stabbypossum_Log.Debug_XULF
+           (Context => "queue.fanout",
+            Event   => "summary",
+            Reason  => "recipient-resolution-complete",
+            File    => "src/activitypub/stabbypossum_queue_messages.adb",
+            Line    => 4779,
+            Site    => "xulf-8044e922-98db-4826-bba8-11d3171c0d63",
+            Extra   =>
+              Stabbypossum_Log.Field ("action", "resolve-recipients-complete")
+              & Stabbypossum_Log.Field ("uid", To_String (User.UID))
+              & Stabbypossum_Log.Field ("actor", To_String (User.Actor))
+              & Stabbypossum_Log.Field ("activity-type", Type_Name)
+              & Stabbypossum_Log.Field ("activity-id", Object_ID (Message))
+              & Stabbypossum_Log.Field
+                ("object-id", Object_ID (Object_Field (Message, "object")))
+              & Stabbypossum_Log.Field
+                ("object-type", Object_Type (Object_Field (Message, "object")))
+              & Stabbypossum_Log.Field
+                ("recipient-count", Integer (Recipients.Length))
+              & Stabbypossum_Log.Field
+                ("recipient-list", JSON_Debug (String_Array (Recipients)))
+              & Stabbypossum_Log.Field ("inbox-count", Integer (Inboxes.Length))
+              & Stabbypossum_Log.Field
+                ("inbox-list", JSON_Debug (String_Array (Inboxes)))
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields =>
+              "action,uid,actor,activity-type,activity-id,object-id,"
+              & "object-type,recipient-count,recipient-list,inbox-count,"
+              & "inbox-list,retry");
+      end if;
 
       --  One copy per inbox, in batches of the journal: each line handed,
       --  one wait for every 64 (doc/spool-memory.md).

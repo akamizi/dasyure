@@ -90,10 +90,12 @@ begin
           and then Errors_Light (11) = Red, "error light");
    Check (Waiting_Light (60.0) = Green and then Waiting_Light (300.0) = Yellow
           and then Waiting_Light (700.0) = Red, "waiting light");
-   Check (Outbound_Light (0, 0) = Unknown
-          and then Outbound_Light (80, 20) = Green
-          and then Outbound_Light (60, 40) = Yellow
-          and then Outbound_Light (30, 70) = Red, "outbound light");
+   Check (Outbound_Light (0, 0, 0) = Unknown
+          and then Outbound_Light (80, 20, 5) = Green
+          and then Outbound_Light (60, 40, 5) = Yellow
+          and then Outbound_Light (30, 70, 5) = Red, "outbound light");
+   Check (Outbound_Light (1, 11, 1) = Yellow,
+          "outbound: every failure to one host is yellow, not red");
    Check (Duplicates_Light (100, 10) = Green
           and then Duplicates_Light (100, 30) = Yellow, "duplicates light");
    Check (Disk_Light (50.0) = Green and then Disk_Light (15.0) = Yellow

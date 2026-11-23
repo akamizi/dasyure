@@ -9,6 +9,12 @@ package Native_HTTP_Client is
    type Method is (Get, Head, Post);
    type Result is (OK, Invalid_Input, Forbidden_Address, Timed_Out,
                   TLS_Error, Transport_Error, Response_Too_Large, Internal_Error);
+   --  A server that took the request and says nothing is given up on
+   --  after this many milliseconds, whatever the caller's deadline (the
+   --  constant lives in curl_bridge.c; logs name both limits).
+   function First_Byte_Timeout_MS return Long_Integer
+     with Import, Convention => C,
+          External_Name => "xeno_http_first_byte_timeout_ms";
    type IPv4 is array (1 .. 4) of Stabbypossum_IP_Safety_Helpers.Octet;
    subtype IPv6 is Stabbypossum_IP_Safety_Helpers.IPv6_Octets;
    type Stream is new Ada.Finalization.Limited_Controlled with private;

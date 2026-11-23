@@ -17,6 +17,6 @@ project Feeds is
    end Compiler;
    package Linker is
       for Default_Switches ("Ada") use
-        ("-l:libjansson.so.4", "-lpthread", "-lxml2", "-lcurl");
+        ("-l:libjansson.so.4", "-lpthread", "-lxml2", "-lcurl", "-lssl", "-lcrypto");
    end Linker;
 end Feeds;

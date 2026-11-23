@@ -17,6 +17,6 @@ project Client is
         ("-std=c11", "-Wall", "-Wextra", "-Werror", "-g");
    end Compiler;
    package Linker is
-      for Default_Switches ("Ada") use ("-lcurl", "-lpthread");
+      for Default_Switches ("Ada") use ("-lcurl", "-lssl", "-lcrypto", "-lpthread");
    end Linker;
 end Client;

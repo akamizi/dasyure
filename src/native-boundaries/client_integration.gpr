@@ -17,6 +17,6 @@ project Client_Integration extends "server.gpr" is
    package Linker is
       for Default_Switches ("Ada") use
         ("-L" & external ("MHD_LIB", "/usr/lib/x86_64-linux-gnu"),
-         "-lmicrohttpd", "-lcurl", "-lpthread");
+         "-lmicrohttpd", "-lcurl", "-lssl", "-lcrypto", "-lpthread");
    end Linker;
 end Client_Integration;

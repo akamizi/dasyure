@@ -15,7 +15,8 @@ package Stabbypossum_Stats_Report is
    function Inbound_Light (Last_Hour : Natural; Average : Float) return Light;
    function Errors_Light (This_Hour : Natural) return Light;
    function Waiting_Light (Oldest_Seconds : Duration) return Light;
-   function Outbound_Light (Delivered, Failed : Natural) return Light;
+   function Outbound_Light
+     (Delivered, Failed : Natural; Failing_Hosts : Natural) return Light;
    function Duplicates_Light (Inbound, Duplicates : Natural) return Light;
    function Disk_Light (Free_Percent : Float) return Light;
    function Stale_Light (Stale_Users : Natural) return Light;

@@ -59,7 +59,7 @@ project Stabbypossum is
    package Linker is
       for Switches ("Ada") use
         ("-L" & external ("MHD_LIB", "/usr/lib/x86_64-linux-gnu"),
-         "-lcrypto", external ("JANSSON_LINK", "-ljansson"),
+         "-lssl", "-lcrypto", external ("JANSSON_LINK", "-ljansson"),
          "-lpthread", "-lmicrohttpd", "-lcurl", "-lz", "-lxml2",
          --  Markdown is a larger language than it looks, and cmark-gfm
          --  is the one that knows all of it, tables included.  The

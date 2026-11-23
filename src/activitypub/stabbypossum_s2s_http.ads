@@ -172,18 +172,24 @@ package Stabbypossum_S2S_HTTP is
       return Stabbypossum_JSON.Value;
 
    --  Fresh: past the cache, as when the cached key no longer verifies.
+   --  Counts: ask the actor's three collections for its counts before
+   --  returning.  False for a key a signature waits on: the counts are
+   --  asked by the actor-refresh queue instead (an outbox can take
+   --  seconds, and the peer's POST waited on it).
    function Actor_Request
      (Config : Stabbypossum_Server_Config.Server_Config;
       User   : Stabbypossum_Storage.User;
       Actor  : String;
       Data   : out Stabbypossum_JSON.Value;
-      Fresh  : Boolean := False) return Integer;
+      Fresh  : Boolean := False;
+      Counts : Boolean := True) return Integer;
 
    function Actor_Request_Unsigned
      (Config : Stabbypossum_Server_Config.Server_Config;
       Actor  : String;
       Data   : out Stabbypossum_JSON.Value;
-      Fresh  : Boolean := False) return Integer;
+      Fresh  : Boolean := False;
+      Counts : Boolean := True) return Integer;
 
    function Get_Actor_Inbox
      (Config : Stabbypossum_Server_Config.Server_Config;

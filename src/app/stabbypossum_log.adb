@@ -126,6 +126,8 @@ package body Stabbypossum_Log is
       Ada.Text_IO.Flush (Ada.Text_IO.Standard_Error);
    end Panic_Debug_XULF;
 
+   function Debug_Enabled return Boolean is (Debug_Mode);
+
    procedure Initialize (Debug_Enabled : Boolean) is
    begin
       Debug_Mode := Debug_Enabled;

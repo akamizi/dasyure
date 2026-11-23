@@ -1,3 +1,4 @@
+with Native_HTTP_Client;
 with Ada.Real_Time;
 with Stabbypossum_Actor;
 with Stabbypossum_Legacy_Fields;
@@ -27,6 +28,18 @@ separate (Stabbypossum_Queue)
       Outcome  : out Stabbypossum_Spool_Helpers.Job_Result)
    is
       use Stabbypossum_JSON;
+
+      --  Whether the cached actor carries the counts Actor_Get_Collections
+      --  adds (a key fetch stores it without them).
+      function Cached_Actor_Has_Counts
+        (Config : Stabbypossum_Server_Config.Server_Config;
+         Actor  : String) return Boolean
+      is
+         Cached : Stabbypossum_JSON.Value;
+      begin
+         return Stabbypossum_Storage.Get_Object (Config, Actor, Cached)
+           and then Has_Field (Cached, "followers_count");
+      end Cached_Actor_Has_Counts;
 
       --  The first 240 bytes of a response body, printable ASCII only.
       function Response_Excerpt (Text : String) return String is
@@ -925,10 +938,13 @@ separate (Stabbypossum_Queue)
                   Required_Fields => "action,uid,actor,retry");
             --  A placeholder is never fresh: it is there because the real
             --  actor was never fetched, and this is what fetches it.
+            --  An actor fetched for a key has no counts yet: they are
+            --  what this refresh is for, however fresh the actor.
             elsif Stabbypossum_Storage.Object_Age_Seconds
               (Config, Refresh_Actor) < 3600.0
               and then not Stabbypossum_Storage.Is_Placeholder_Actor
                 (Config, Refresh_Actor)
+              and then Cached_Actor_Has_Counts (Config, Refresh_Actor)
             then
                Stabbypossum_Log.Debug_XULF
                  (Context => "queue.actor-refresh",
@@ -1921,6 +1937,11 @@ separate (Stabbypossum_Queue)
                  & Stabbypossum_Log.Field
                    ("max-retry-count", Effective_Retry_Max)
                  & Stabbypossum_Log.Field ("timeout-seconds", Integer (Timeout))
+                 --  The other limit: a server that took the request and
+                 --  says nothing is given up on sooner than the deadline.
+                 & Stabbypossum_Log.Field
+                   ("first-byte-timeout-seconds",
+                    Integer (Native_HTTP_Client.First_Byte_Timeout_MS / 1000))
                  --  Where the time went: resolving names, the HTTP
                  --  exchanges (more than one when the peer's signature
                  --  support was looked up or a signature was retried),

@@ -38,7 +38,7 @@ for project in ${projects}; do
   alr -n exec -- gprbuild -P "${project}.gpr" -p -j"${jobs}"
 done
 gcc -I src/native-boundaries -o "${bin}/curl_share_lock_selftest" \
-  tests/curl_share_lock_selftest.c -lcurl -lpthread
+  tests/curl_share_lock_selftest.c -lcurl -lssl -lcrypto -lpthread
 "${bin}/curl_share_lock_selftest"
 echo "ok   curl_share_lock_selftest"
 

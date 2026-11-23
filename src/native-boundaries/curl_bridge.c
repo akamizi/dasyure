@@ -1,4 +1,6 @@
 #include <curl/curl.h>
+#include <openssl/ssl.h>
+#include <openssl/x509.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -20,10 +22,21 @@
 
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 static CURLcode initialized;
-/* One share object for the whole process: with SSL sessions shared, libcurl
- * also keeps its parsed CA store across easy handles instead of reading and
- * parsing the certificate bundle again for every single request. */
+/* One share object for the whole process: SSL sessions shared keep the TLS
+ * handshake short.  It does not keep the CA store: libcurl caches that in
+ * the multi handle, and every request here has its own. */
 static CURLSH *share;
+/* The CA bundle, read and parsed once for the process; every TLS context
+ * takes it (OpenSSL counts the references), where every request read and
+ * parsed the whole bundle again.  NULL when it cannot be read: libcurl
+ * then reads it per request, as before. */
+#define CA_BUNDLE "/etc/ssl/certs/ca-certificates.crt"
+static X509_STORE *ca_store;
+static CURLcode use_ca_store(CURL *curl, void *ssl_ctx, void *opaque) {
+    (void)curl; (void)opaque;
+    SSL_CTX_set1_cert_store((SSL_CTX *)ssl_ctx, ca_store);
+    return CURLE_OK;
+}
 /* One mutex per kind of shared data, as libcurl expects.  On 2026-10-01
  * one mutex served every kind while the connection pool was shared too:
  * libcurl held the pool's lock and, inside it, asked for the SSL session
@@ -48,6 +61,11 @@ static void initialize(void) {
     if (initialized != CURLE_OK) return;
     for (int kind = 0; kind < CURL_LOCK_DATA_LAST; kind++)
         pthread_mutex_init(&share_locks[kind], NULL);
+    ca_store = X509_STORE_new();
+    if (ca_store && X509_STORE_load_locations(ca_store, CA_BUNDLE, NULL) != 1) {
+        X509_STORE_free(ca_store);
+        ca_store = NULL;
+    }
     share = curl_share_init();
     /* Only SSL sessions (and with them the parsed CA store) are shared.
      * The connection pool is not: it is the shared data libcurl works on
@@ -128,6 +146,9 @@ static int watch_first_byte(void *opaque, curl_off_t dltotal, curl_off_t dlnow,
     if (curl_easy_getinfo(out->easy, CURLINFO_TOTAL_TIME_T, &now) != CURLE_OK) return 0;
     return now - started > FIRST_BYTE_TIMEOUT_US;
 }
+
+/* For the logs: a timeout may be this one, not the caller's deadline. */
+long xeno_http_first_byte_timeout_ms(void) { return FIRST_BYTE_TIMEOUT_US / 1000; }
 
 struct stream {
     CURL *easy;
@@ -284,6 +305,12 @@ int xeno_http_request(const char *host, const char *target, const char *ip,
     }
     SET(CURLOPT_SSL_VERIFYPEER, 1L);
     SET(CURLOPT_SSL_VERIFYHOST, 2L);
+    if (ca_store) {
+        /* No file for libcurl to read: the context gets the parsed store. */
+        SET(CURLOPT_CAINFO, NULL);
+        SET(CURLOPT_CAPATH, NULL);
+        SET(CURLOPT_SSL_CTX_FUNCTION, use_ca_store);
+    }
     if (share) SET(CURLOPT_SHARE, share);
     SET(CURLOPT_HTTPHEADER, headers);
     SET(CURLOPT_WRITEFUNCTION, write_body);

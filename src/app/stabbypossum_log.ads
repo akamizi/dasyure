@@ -1,5 +1,9 @@
 package Stabbypossum_Log is
    procedure Initialize (Debug_Enabled : Boolean);
+   --  For a debug line whose fields cost something to build (lists of
+   --  every recipient): Ada builds the arguments before Debug_XULF can
+   --  drop the line.
+   function Debug_Enabled return Boolean;
 
    procedure Debug (Message : String);
    procedure Info (Message : String);

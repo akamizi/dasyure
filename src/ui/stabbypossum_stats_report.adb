@@ -124,9 +124,16 @@ package body Stabbypossum_Stats_Report is
       elsif Oldest_Seconds > 120.0 then Yellow
       else Green);
 
-   function Outbound_Light (Delivered, Failed : Natural) return Light is
+   --  Failures that all went to one host are that host's trouble, not
+   --  ours: at most yellow (a night hour of 12 deliveries, 11 to one slow
+   --  server, showed red).
+   function Outbound_Light
+     (Delivered, Failed : Natural; Failing_Hosts : Natural) return Light
+   is
      (if Delivered + Failed = 0 then Unknown
-      elsif Percent (Failed, Delivered + Failed) > 60.0 then Red
+      elsif Percent (Failed, Delivered + Failed) > 60.0
+        and then Failing_Hosts > 1
+      then Red
       elsif Percent (Failed, Delivered + Failed) > 30.0 then Yellow
       else Green);
 
@@ -1031,6 +1038,8 @@ package body Stabbypossum_Stats_Report is
            Total (Hours (Last_Hour).Hosts (Duplicate));
          Waiting : constant Duration :=
            (if Counts.Known then Counts.Taken - Counts.Oldest else 0.0);
+         Failing : Count_Maps.Map renames
+           Hours (Last_Hour).Hosts (Outbound_Failed);
       begin
          Append
            (Result,
@@ -1053,8 +1062,12 @@ package body Stabbypossum_Stats_Report is
                     Pct (Percent (Failed (Last_Hour),
                                   Delivered (Last_Hour) + Failed (Last_Hour))),
                     Num (Failed (Last_Hour)) & " of "
-                    & Num (Delivered (Last_Hour) + Failed (Last_Hour)),
-                    Outbound_Light (Delivered (Last_Hour), Failed (Last_Hour)))
+                    & Num (Delivered (Last_Hour) + Failed (Last_Hour))
+                    & (if Natural (Failing.Length) = 1
+                       then ", all to " & Esc (Count_Maps.Key (Failing.First))
+                       else ""),
+                    Outbound_Light (Delivered (Last_Hour), Failed (Last_Hour),
+                                    Natural (Failing.Length)))
             & Tile ("Duplicates, last hour",
                     Pct (Percent (Duplicates, Inbound_Total)),
                     Num (Duplicates) & " of " & Num (Inbound_Total)

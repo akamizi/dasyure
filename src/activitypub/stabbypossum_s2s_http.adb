@@ -703,20 +703,39 @@ package body Stabbypossum_S2S_HTTP is
          return;
       end if;
 
-      Stabbypossum_Log.Error_XULF
-        (Context => "s2s.http",
-         Event   => "url-rejected",
-         Reason  =>
-           (if Stabbypossum_HTTP_Out_Helpers.Has_Dangerous_Percent_Encoding
-                 (URL)
-            then "url-has-encoded-dot-slash-or-backslash"
-            else "unsafe-outbound-url"),
-         File    => "src/activitypub/stabbypossum_s2s_http.adb",
-         Line    => 603,
-         Extra   =>
-           Stabbypossum_Log.Field ("operation", Operation)
-           & Stabbypossum_Log.Field ("url", URL)
-           & Stabbypossum_Log.Field ("retry", "false"));
+      if not Stabbypossum_HTTP_Out_Helpers.Is_Safe_Remote_URL (URL)
+        or else Host = ""
+      then
+         --  A URL a peer gave us that is not one to follow (a `//` in
+         --  its path, an at:// id, an encoded dot or slash): the peer's
+         --  doing, refused, nothing of ours failed.
+         Stabbypossum_Log.Warn_XULF
+           (Context => "s2s.http",
+            Event   => "url-rejected",
+            Reason  =>
+              (if Stabbypossum_HTTP_Out_Helpers.Has_Dangerous_Percent_Encoding
+                    (URL)
+               then "url-has-encoded-dot-slash-or-backslash"
+               else "unsafe-outbound-url"),
+            File    => "src/activitypub/stabbypossum_s2s_http.adb",
+            Line    => 603,
+            Extra   =>
+              Stabbypossum_Log.Field ("operation", Operation)
+              & Stabbypossum_Log.Field ("url", URL)
+              & Stabbypossum_Log.Field ("retry", "false"));
+      else
+         Stabbypossum_Log.Error_XULF
+           (Context => "s2s.http",
+            Event   => "url-rejected",
+            Reason  => "host-not-public",
+            File    => "src/activitypub/stabbypossum_s2s_http.adb",
+            Line    => 603,
+            Extra   =>
+              Stabbypossum_Log.Field ("operation", Operation)
+              & Stabbypossum_Log.Field ("url", URL)
+              & Stabbypossum_Log.Field ("host", Host)
+              & Stabbypossum_Log.Field ("retry", "false"));
+      end if;
    end Check_Outbound_URL;
 
    function Outbound_URL_Allowed
@@ -2676,12 +2695,50 @@ package body Stabbypossum_S2S_HTTP is
       return 404;
    end Local_Actor_Request;
 
+   --  The counts a key fetch left out (see Actor_Request): asked by the
+   --  actor-refresh queue, on the admin's behalf, after the peer's POST
+   --  has had its answer.
+   procedure Queue_Counts
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      Actor  : String)
+   is
+      Admin : Stabbypossum_Storage.User;
+   begin
+      if Config.Admin_Account = Null_Unbounded_String
+        or else not Stabbypossum_Storage.Open_User
+          (Config, To_String (Config.Admin_Account), Admin)
+      then
+         Stabbypossum_Log.Debug_XULF
+           (Context => "s2s.actor",
+            Event   => "counts-not-queued",
+            Reason  => "no-admin-account",
+            File    => "src/activitypub/stabbypossum_s2s_http.adb",
+            Line    => 1,
+            Site    => "xulf-7a3d5e91-2c4b-4f68-8e17-b9c0d6a4f253",
+            Extra   =>
+              Stabbypossum_Log.Field ("actor", Actor)
+              & Stabbypossum_Log.Field ("retry", "false"));
+      elsif not Stabbypossum_Storage.Enqueue_Actor_Refresh (Admin, Actor) then
+         Stabbypossum_Log.Error_XULF
+           (Context => "s2s.actor",
+            Event   => "counts-not-queued",
+            Reason  => "actor-refresh-enqueue-failed",
+            File    => "src/activitypub/stabbypossum_s2s_http.adb",
+            Line    => 1,
+            Site    => "xulf-0e8b6c2f-5d1a-4e93-a7b4-3f9d2c8e6a15",
+            Extra   =>
+              Stabbypossum_Log.Field ("actor", Actor)
+              & Stabbypossum_Log.Field ("retry", "false"));
+      end if;
+   end Queue_Counts;
+
    function Actor_Request
      (Config : Stabbypossum_Server_Config.Server_Config;
       User   : Stabbypossum_Storage.User;
       Actor  : String;
       Data   : out Stabbypossum_JSON.Value;
-      Fresh  : Boolean := False) return Integer
+      Fresh  : Boolean := False;
+      Counts : Boolean := True) return Integer
    is
       Status : Integer;
       Garbage : Boolean;
@@ -2783,7 +2840,9 @@ package body Stabbypossum_S2S_HTTP is
          Required_Fields => "source,actor,status,signed");
 
       if Valid_Status (Status) then
-         Data := Actor_Get_Collections (Config, User, Data);
+         if Counts then
+            Data := Actor_Get_Collections (Config, User, Data);
+         end if;
 
          if not Stabbypossum_Storage.Overwrite_Object (Config, Actor, Data) then
             Stabbypossum_Log.Error_XULF
@@ -2799,6 +2858,9 @@ package body Stabbypossum_S2S_HTTP is
                  & Stabbypossum_Log.Field ("retry", "false"));
             return 500;
          end if;
+         if not Counts then
+            Queue_Counts (Config, Actor);
+         end if;
       end if;
 
       return Status;
@@ -2808,7 +2870,8 @@ package body Stabbypossum_S2S_HTTP is
      (Config : Stabbypossum_Server_Config.Server_Config;
       Actor  : String;
       Data   : out Stabbypossum_JSON.Value;
-      Fresh  : Boolean := False) return Integer
+      Fresh  : Boolean := False;
+      Counts : Boolean := True) return Integer
    is
       Result : HTTP_Result;
       Status : Integer;
@@ -2946,7 +3009,9 @@ package body Stabbypossum_S2S_HTTP is
          end if;
 
          Data := Read (To_String (Result.Payload));
-         Data := Actor_Get_Collections_Unsigned (Config, Data);
+         if Counts then
+            Data := Actor_Get_Collections_Unsigned (Config, Data);
+         end if;
 
          if not Stabbypossum_Storage.Overwrite_Object (Config, Actor, Data) then
             Stabbypossum_Log.Error_XULF
@@ -2961,6 +3026,9 @@ package body Stabbypossum_S2S_HTTP is
                  & Stabbypossum_Log.Field ("signed", "false")
                  & Stabbypossum_Log.Field ("retry", "false"));
             return 500;
+         end if;
+         if not Counts then
+            Queue_Counts (Config, Actor);
          end if;
       end if;
 
@@ -2993,7 +3061,7 @@ package body Stabbypossum_S2S_HTTP is
       Fresh         : Boolean := False) return Integer
    is
       Unsigned_Status : constant Integer :=
-        Actor_Request_Unsigned (Config, Actor, Data, Fresh);
+        Actor_Request_Unsigned (Config, Actor, Data, Fresh, Counts => False);
       Signer : Stabbypossum_Storage.User;
       Signer_UID : Unbounded_String := To_Unbounded_String (Preferred_UID);
       Signer_Available : Boolean := False;
@@ -3052,7 +3120,8 @@ package body Stabbypossum_S2S_HTTP is
          return Unsigned_Status;
       end if;
 
-      Signed_Status := Actor_Request (Config, Signer, Actor, Data, Fresh);
+      Signed_Status :=
+        Actor_Request (Config, Signer, Actor, Data, Fresh, Counts => False);
       Stabbypossum_Log.Debug_XULF
         (Context => "s2s.signature.actor-key",
          Event   =>
