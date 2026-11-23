@@ -7,6 +7,7 @@ with Stabbypossum_HTTP_Fields;
 with Stabbypossum_HTTP_In_Helpers;
 with Stabbypossum_Slow_Client_Helpers;
 with Native_HTTP_Uploads;
+with Native_Unbounded_Copy;
 with Ada.Streams;
 with Ada.Exceptions;
 with Ada.Characters.Handling;
@@ -48,8 +49,13 @@ package body Native_HTTP_Server is
      (Connection : System.Address; Visit : Header_Callback; Context : System.Address)
       return C.int
      with Import, Convention => C, External_Name => "xeno_mhd_headers";
-   function Native_Response (Data : System.Address; Size : C.size_t) return System.Address
-     with Import, Convention => C, External_Name => "xeno_mhd_response";
+   function Native_Body_Alloc (Size : C.size_t) return System.Address
+     with Import, Convention => C, External_Name => "xeno_mhd_body_alloc";
+   procedure Native_Body_Free (Body_Bytes : System.Address)
+     with Import, Convention => C, External_Name => "xeno_mhd_body_free";
+   function Native_Owned_Response
+     (Body_Bytes : System.Address; Size : C.size_t) return System.Address
+     with Import, Convention => C, External_Name => "xeno_mhd_owned_response";
    function Native_File_Response
      (Path : System.Address; Missing : access C.int) return System.Address
      with Import, Convention => C, External_Name => "xeno_mhd_file_response";
@@ -282,10 +288,23 @@ package body Native_HTTP_Server is
                end if;
             end;
          else
+            --  Copied in slices into a buffer libmicrohttpd frees once
+            --  sent, never whole onto this task's secondary stack.
             declare
-               Text : constant String := Replies.Message_Body (Reply);
+               Text : constant Unbounded_String := Replies.Body_Text (Reply);
+               Size : constant C.size_t := C.size_t (Length (Text));
+               Bytes : constant System.Address := Native_Body_Alloc (Size);
             begin
-               Output := Native_Response (Text'Address, C.size_t (Text'Length));
+               if Bytes /= System.Null_Address then
+                  begin
+                     Native_Unbounded_Copy.Copy (Text, Bytes);
+                  exception
+                     when others =>
+                        Native_Body_Free (Bytes);
+                        raise;
+                  end;
+                  Output := Native_Owned_Response (Bytes, Size);
+               end if;
             end;
             if Output = System.Null_Address then
                return Native_Error (Connection, 503);

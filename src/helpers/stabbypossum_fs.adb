@@ -1546,15 +1546,29 @@ package body Stabbypossum_FS is
                return;
             end if;
 
+            --  A slice at a time: a buffer the file's size lived on the
+            --  task's stack, and a task keeps the pages its stack touched.
             if Size > 0 then
                declare
-                  Buffer : Ada.Streams.Stream_Element_Array
-                    (1 .. Ada.Streams.Stream_Element_Offset (Size));
+                  Chunk : constant := 65_536;
+                  Buffer : Ada.Streams.Stream_Element_Array (1 .. Chunk);
+                  Text : String (1 .. Chunk);
+                  Left : SIO.Count := Size;
                begin
-                  SIO.Read (File, Buffer, Last);
-                  for Index in Buffer'First .. Last loop
-                     Append
-                       (Value, Character'Val (Integer (Buffer (Index))));
+                  while Left > 0 loop
+                     SIO.Read
+                       (File,
+                        Buffer
+                          (1 .. Ada.Streams.Stream_Element_Offset
+                                  (SIO.Count'Min (Left, Chunk))),
+                        Last);
+                     exit when Last < 1;
+                     for Index in 1 .. Last loop
+                        Text (Integer (Index)) :=
+                          Character'Val (Integer (Buffer (Index)));
+                     end loop;
+                     Append (Value, Text (1 .. Integer (Last)));
+                     Left := Left - SIO.Count (Last);
                   end loop;
                end;
             end if;

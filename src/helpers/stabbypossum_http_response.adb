@@ -95,6 +95,7 @@ package body Stabbypossum_HTTP_Response is
      (if Item.Kind = File_Body then Item.File_Bytes else Length (Item.Bytes));
    function Content_Type (Item : Data) return String is (Header (Item, "content-type"));
    function Message_Body (Item : Data) return String is (To_String (Item.Bytes));
+   function Body_Text (Item : Data) return Unbounded_String is (Item.Bytes);
    function Header (Item : Data) return Stabbypossum_HTTP_Fields.List is (Item.Fields);
    function Header (Item : Data; Name : String) return String is
      (Stabbypossum_HTTP_Fields.Get_Values (Item.Fields, Name));

@@ -5711,10 +5711,16 @@ package body Stabbypossum_UI is
          end if;
 
          declare
-            Data : constant String :=
-              Stabbypossum_FS.Read_Raw_File_Under (Root, Path);
+            --  Read into the response's own buffer: no whole copy of the
+            --  file on this task's secondary stack.
+            Data : Unbounded_String;
+            Read : Boolean;
             Media_Type : constant String := Content_Type (Path);
          begin
+            Stabbypossum_FS.Read_Exact_File_Under (Root, Path, Data, Read);
+            if not Read then
+               Data := Null_Unbounded_String;
+            end if;
             Stabbypossum_Log.Debug_XULF
               (Context => "ui.static_asset",
                Event   => "asset-ready",
@@ -5729,7 +5735,7 @@ package body Stabbypossum_UI is
                  & Stabbypossum_Log.Field ("root", Root)
                  & Stabbypossum_Log.Field ("file-path", Path)
                  & Stabbypossum_Log.Field ("content-type", Media_Type)
-                 & Stabbypossum_Log.Field ("response-bytes", Data'Length)
+                 & Stabbypossum_Log.Field ("response-bytes", Length (Data))
                  & Stabbypossum_Log.Field ("exists", "true")
                  & Stabbypossum_Log.Field ("accepted", "true")
                  & Stabbypossum_Log.Field ("retry", "false"),

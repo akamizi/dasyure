@@ -29,6 +29,9 @@ package Stabbypossum_HTTP_Response is
    function Content_Length (Item : Data) return Natural;
    function Content_Type (Item : Data) return String;
    function Message_Body (Item : Data) return String;
+   --  The body itself, shared, not copied: read it in slices (see
+   --  Native_Unbounded_Copy), never whole onto the secondary stack.
+   function Body_Text (Item : Data) return Ada.Strings.Unbounded.Unbounded_String;
    function Message_Body (Item : Data) return Ada.Streams.Stream_Element_Array;
    type Authentication_Mode is (Basic);
    procedure Set_Authentication (Item : in out Data; Realm : String; Mode : Authentication_Mode);

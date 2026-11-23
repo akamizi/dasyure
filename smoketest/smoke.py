@@ -5022,17 +5022,34 @@ def media_burst(xeno: Stabbypossum, rounds: int) -> None:
             raise AssertionError(f"media burst: {name} gave {status}, {len(data)} bytes")
         return len(data)
 
+    def take_css(gzip: bool) -> int:
+        headers = {"Host": xeno.host, "Accept": "text/css"}
+        if gzip:
+            headers["Accept-Encoding"] = "gzip"
+        status, _, data = http_json("GET", f"{xeno.base}/static/semantic-ui/semantic.journal.min.css",
+                                    headers, timeout=60)
+        if status != 200 or not data:
+            raise AssertionError(f"static burst: {status}, {len(data)} bytes")
+        return len(data)
+
+    # The media first, then a large stylesheet sent whole and gzipped: the
+    # paths every other response takes (the copy on the way to the socket,
+    # the compression).
+    series = [("media", lambda _: sum(take(name) for name in [_])),
+              ("static", lambda _: take_css(False)),
+              ("static gzip", lambda _: take_css(True))]
     before = least()
-    phase(f"media burst start: heap {before['heap']:,} B, VmRSS {before['VmRSS'] // 1024:,} KiB")
-    for number in range(1, rounds + 1):
-        started = time.monotonic()
-        with concurrent.futures.ThreadPoolExecutor(MEDIA_BURST_FILES) as pool:
-            served = sum(pool.map(take, names))
-        took = time.monotonic() - started
-        sample = least()
-        phase(f"media burst {number}/{rounds}: {served // 2**20} MiB in {took:.1f}s, heap "
-              f"{sample['heap']:,} B ({sample['heap'] - before['heap']:+,}), VmRSS "
-              f"{sample['VmRSS'] // 1024:,} KiB, RssAnon {sample['RssAnon'] // 1024:,} KiB")
+    phase(f"burst start: heap {before['heap']:,} B, VmRSS {before['VmRSS'] // 1024:,} KiB")
+    for label, fetch in series:
+        for number in range(1, rounds + 1):
+            started = time.monotonic()
+            with concurrent.futures.ThreadPoolExecutor(MEDIA_BURST_FILES) as pool:
+                served = sum(pool.map(fetch, names))
+            took = time.monotonic() - started
+            sample = least()
+            phase(f"{label} burst {number}/{rounds}: {served // 1024:,} KiB in {took:.1f}s, heap "
+                  f"{sample['heap']:,} B ({sample['heap'] - before['heap']:+,}), VmRSS "
+                  f"{sample['VmRSS'] // 1024:,} KiB, RssAnon {sample['RssAnon'] // 1024:,} KiB")
 
 
 def leak_mix(xeno: Stabbypossum, stub: PeerStub, token: str, rounds: int, settle: float,

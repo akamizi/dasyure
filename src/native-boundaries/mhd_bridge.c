@@ -336,9 +336,6 @@ int xeno_mhd_headers(void *connection, header_fn visit, void *context) {
     MHD_get_connection_values(connection, MHD_HEADER_KIND, visit_header, &walk);
     return walk.valid;
 }
-void *xeno_mhd_response(const char *body, size_t size) {
-    return MHD_create_response_from_buffer(size, (void *)body, MHD_RESPMEM_MUST_COPY);
-}
 /* A file answered from disk: libmicrohttpd reads (or sendfiles) it into
  * the socket and closes the descriptor when the response is destroyed, so
  * the body never passes through the process's memory.  The last component
@@ -359,6 +356,16 @@ void *xeno_mhd_file_response(const char *path, int *missing) {
     struct MHD_Response *response =
         MHD_create_response_from_fd64((uint64_t)st.st_size, fd);
     if (!response) close(fd);
+    return response;
+}
+/* A body Ada copies into in slices, then handed to libmicrohttpd, which
+ * frees it once sent (or here, when the response cannot be made). */
+void *xeno_mhd_body_alloc(size_t size) { return malloc(size ? size : 1); }
+void xeno_mhd_body_free(void *body) { free(body); }
+void *xeno_mhd_owned_response(void *body, size_t size) {
+    struct MHD_Response *response =
+        MHD_create_response_from_buffer(size, body, MHD_RESPMEM_MUST_FREE);
+    if (!response) free(body);
     return response;
 }
 void xeno_mhd_copy_bytes(const char *source, void *destination, size_t size) {

@@ -1,5 +1,4 @@
 with Ada.Exceptions;
-with Ada.Streams;
 with Ada.Strings.Unbounded;
 
 with Stabbypossum_HTTP_Fields;
@@ -11,12 +10,8 @@ with Stabbypossum_Log;
 
 package body Stabbypossum_HTTP_Compression is
    use Ada.Strings.Unbounded;
-   use type Ada.Streams.Stream_Element_Offset;
    use type Stabbypossum_HTTP_Response.Data_Mode;
    Compression_Level : constant Integer := 9;
-   function Compress_GZip_Max
-     (Data : Ada.Streams.Stream_Element_Array) return Unbounded_String
-     renames Native_GZip.Compress_Max;
 
    function Finalize
      (Request  : Stabbypossum_HTTP_Request.Data;
@@ -163,11 +158,12 @@ package body Stabbypossum_HTTP_Compression is
          end if;
 
          declare
-            Source_Data : constant Ada.Streams.Stream_Element_Array :=
-              Stabbypossum_HTTP_Response.Message_Body (Response);
             Compressed : Unbounded_String;
          begin
-            Compressed := Compress_GZip_Max (Source_Data);
+            --  From the body itself, in slices: never a whole copy of it
+            --  on this task's secondary stack.
+            Compressed := Native_GZip.Compress_Max
+              (Stabbypossum_HTTP_Response.Body_Text (Response));
 
             declare
                Result : Stabbypossum_HTTP_Response.Data :=
@@ -193,7 +189,8 @@ package body Stabbypossum_HTTP_Compression is
                   Line    => 257,
                   Site    => "xulf-02f19a0a-3d89-459a-a552-e803b6ecef4d",
                   Extra   => Decision_Fields
-                    (Source_Bytes     => Source_Data'Length,
+                    (Source_Bytes     =>
+                       Integer (Stabbypossum_HTTP_Response.Content_Length (Response)),
                      Compressed_Bytes => Compressed_Length,
                      Applied          => True,
                      Varied           => True),
