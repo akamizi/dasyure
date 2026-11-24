@@ -5196,6 +5196,7 @@ package body Stabbypossum_UI is
                   Reason  => "unsafe-parameter",
                   File    => "src/ui/stabbypossum_ui.adb",
                   Line    => 1130,
+                  Site    => "xulf-b179bd3c-2441-4cdf-bde4-c363acb30f55",
                   Extra   =>
                     Stabbypossum_Log.Field ("uid", To_String (User.UID))
                     & Stabbypossum_Log.Field ("param", Param)

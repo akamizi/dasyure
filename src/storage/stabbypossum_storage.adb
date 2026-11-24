@@ -3314,6 +3314,7 @@ package body Stabbypossum_Storage is
             Reason  => "purged-source",
             File    => "src/storage/stabbypossum_storage.adb",
             Line    => 1,
+            Site    => "xulf-4902af64-3c56-462a-a2cd-215d7ebadb49",
             Extra   =>
               Stabbypossum_Log.Field ("object-id", ID)
               & Stabbypossum_Log.Field ("retry", "false"),
@@ -3330,6 +3331,7 @@ package body Stabbypossum_Storage is
             Reason  => "erased-post",
             File    => "src/storage/stabbypossum_storage.adb",
             Line    => 2,
+            Site    => "xulf-7497f8e2-1b74-4673-9a59-8f2bf3fc66e2",
             Extra   =>
               Stabbypossum_Log.Field ("object-id", ID)
               & Stabbypossum_Log.Field ("retry", "false"),

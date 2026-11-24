@@ -188,7 +188,7 @@ package body Stabbypossum_Remote_Emoji_Content is
           (Tag_Name, Remote_URL, Content_Type, Payload_Text'Length);
    begin
       if not Remote_Emoji_Accepted (Check) then
-         Stabbypossum_Log.Debug_XULF
+         Stabbypossum_Log.Info_XULF
            (Context => "remote_emoji.cache",
             Event   => "rejected",
             Reason  => "remote-emoji-policy-rejected",

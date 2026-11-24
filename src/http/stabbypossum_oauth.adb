@@ -530,7 +530,7 @@ package body Stabbypossum_OAuth is
               or else not Stabbypossum_OAuth_Helpers.Redirect_URI_Matches
                 (String_Field (App, "redirect_uri"), Redirect_URI)
             then
-               Stabbypossum_Log.Debug_XULF
+               Stabbypossum_Log.Info_XULF
                  (Context => "oauth.authorize",
                   Event   => "reject",
                   Reason  => "redirect-uri-mismatch-or-bad-args",
@@ -707,7 +707,7 @@ package body Stabbypossum_OAuth is
          if not Stabbypossum_OAuth_Helpers.Redirect_URI_Matches
            (String_Field (App, "redirect_uri"), Redir)
          then
-            Stabbypossum_Log.Debug_XULF
+            Stabbypossum_Log.Info_XULF
               (Context => "oauth.login",
                Event   => "reject",
                Reason  => "redirect-uri-mismatch",

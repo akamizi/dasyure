@@ -767,6 +767,7 @@ separate (Stabbypossum_Queue)
                   Reason  => "invalid-trusted-update-shape",
                   File    => "src/activitypub/stabbypossum_queue_worker.adb",
                   Line    => 1,
+                  Site    => "xulf-4d249cc2-6fe3-4864-983e-6ff57957c883",
                   Extra   =>
                     Stabbypossum_Log.Field ("uid", To_String (User.UID))
                     & Stabbypossum_Log.Field

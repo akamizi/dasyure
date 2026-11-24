@@ -1181,7 +1181,7 @@ package body Stabbypossum_ActivityPub is
       User    : Stabbypossum_Storage.User;
    begin
       if Source = "" or else Target = "" then
-         Stabbypossum_Log.Debug_XULF
+         Stabbypossum_Log.Info_XULF
            (Context => "webmention.hook",
             Event   => "rejected",
             Reason  => "bad-source-or-target",
@@ -1202,7 +1202,7 @@ package body Stabbypossum_ActivityPub is
       end if;
 
       if not Starts_With (Target, Baseurl) then
-         Stabbypossum_Log.Debug_XULF
+         Stabbypossum_Log.Info_XULF
            (Context => "webmention.hook",
             Event   => "rejected",
             Reason  => "unknown-target",
@@ -1224,7 +1224,7 @@ package body Stabbypossum_ActivityPub is
          if UID = ""
            or else not Stabbypossum_Storage.Open_User (Config, UID, User)
          then
-            Stabbypossum_Log.Debug_XULF
+            Stabbypossum_Log.Info_XULF
               (Context => "webmention.hook",
                Event   => "rejected",
                Reason  => "target-user-not-found",
@@ -2391,7 +2391,7 @@ package body Stabbypossum_ActivityPub is
            and then not Canonical_Request
            and then not Alias_Request
          then
-            Stabbypossum_Log.Debug_XULF
+            Stabbypossum_Log.Info_XULF
               (Context => "activitypub.post",
                Event   => "reject",
                Reason  => "non-canonical-inbox-host",
@@ -2520,7 +2520,7 @@ package body Stabbypossum_ActivityPub is
             Required_Fields => "request-path,host,date,digest,signature");
 
          if Lexical.Status /= Stabbypossum_JSON_Lexical_Boundary.Scan_OK then
-            Stabbypossum_Log.Debug_XULF
+            Stabbypossum_Log.Info_XULF
               (Context => "activitypub.post",
                Event   => "reject",
                Reason  => "strict-json-boundary",
@@ -2601,7 +2601,7 @@ package body Stabbypossum_ActivityPub is
             Message := Stabbypossum_JSON.Read (Payload);
          exception
             when others =>
-               Stabbypossum_Log.Debug_XULF
+               Stabbypossum_Log.Info_XULF
                  (Context => "activitypub.post",
                   Event   => "reject",
                   Reason  => "json-parse-error",
@@ -2618,7 +2618,7 @@ package body Stabbypossum_ActivityPub is
       end;
 
       if Stabbypossum_JSON.Kind (Message) /= Stabbypossum_JSON.Object_Value then
-         Stabbypossum_Log.Debug_XULF
+         Stabbypossum_Log.Info_XULF
            (Context => "activitypub.post",
             Event   => "reject",
             Reason  => "json-not-object",
@@ -2887,7 +2887,7 @@ package body Stabbypossum_ActivityPub is
       if not Split_User_Path (Path, To_String (Config.Prefix), UID, Rest)
         or else To_String (Rest) /= "inbox"
       then
-         Stabbypossum_Log.Debug_XULF
+         Stabbypossum_Log.Info_XULF
            (Context => "activitypub.post",
             Event   => "reject",
             Reason  => "unsupported-path",
@@ -2910,7 +2910,7 @@ package body Stabbypossum_ActivityPub is
       end if;
 
       if not Stabbypossum_Storage.Open_User (Config, To_String (UID), User) then
-         Stabbypossum_Log.Debug_XULF
+         Stabbypossum_Log.Info_XULF
            (Context => "activitypub.post",
             Event   => "reject",
             Reason  =>
@@ -3081,6 +3081,30 @@ package body Stabbypossum_ActivityPub is
         (Ada.Strings.Fixed.Trim (Duration'Image (Value), Ada.Strings.Both));
 
    begin
+      --  Every delivery not taken leaves a line, whoever refused it:
+      --  where the refusal has its own line this one names the answer;
+      --  where it has none, this is the only trace.  A refused signature
+      --  has its own (signature-refused).
+      if Integer (Stabbypossum_HTTP_Response.Status_Code (Reply)) not in 200 .. 299
+        and then Length (Times.Key_Error) = 0
+      then
+         Stabbypossum_Log.Info_XULF
+           (Context => "activitypub.post",
+            Event   => "refused",
+            Reason  => "status-"
+              & Ada.Strings.Fixed.Trim
+                  (Integer'Image
+                     (Integer (Stabbypossum_HTTP_Response.Status_Code (Reply))),
+                   Ada.Strings.Both),
+            File    => "src/activitypub/stabbypossum_activitypub.adb",
+            Line    => 1,
+            Site    => "xulf-637ae5e0-4308-4a98-8846-20afc3f6524b",
+            Extra   =>
+              Stabbypossum_Log.Field ("request-path", Stabbypossum_HTTP_Request.URI (Request))
+              & Stabbypossum_Log.Field ("key-id", Key_Of (To_String (Times.Key_ID)))
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "request-path,retry");
+      end if;
       if Took > Slow_Inbox then
          Stabbypossum_Log.Warn_XULF
            (Context => "activitypub.post",

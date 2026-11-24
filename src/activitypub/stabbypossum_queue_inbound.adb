@@ -990,7 +990,7 @@ separate (Stabbypossum_Queue)
       end if;
 
       if Matches (Type_Name, "Add|View|Read|Remove") then
-         Stabbypossum_Log.Debug_XULF
+         Stabbypossum_Log.Info_XULF
            (Context => "queue.input",
             Event   => "drop",
             Reason  => "ignored-type",
@@ -1019,7 +1019,7 @@ separate (Stabbypossum_Queue)
       end if;
 
       if Type_Name = "EmojiReact" and then Config.Disable_EmojiReact then
-         Stabbypossum_Log.Debug_XULF
+         Stabbypossum_Log.Info_XULF
            (Context => "queue.input",
             Event   => "drop",
             Reason  => "disabled-emojireact",
@@ -1042,7 +1042,7 @@ separate (Stabbypossum_Queue)
               or else Target = ""
               or else not Stabbypossum_Storage.Object_Exists (Config, Target)
             then
-               Stabbypossum_Log.Debug_XULF
+               Stabbypossum_Log.Info_XULF
                  (Context => "queue.input",
                   Event   => "drop",
                   Reason  => "unknown-delete-target",
@@ -1086,7 +1086,7 @@ separate (Stabbypossum_Queue)
                 (Config, Actor, Actor_Object);
          begin
             if Status = 404 or else Status = 410 or else Status < 0 then
-               Stabbypossum_Log.Debug_XULF
+               Stabbypossum_Log.Info_XULF
                  (Context => "queue.input",
                   Event   => "drop",
                   Reason  => "actor-fetch-final",
@@ -1124,7 +1124,7 @@ separate (Stabbypossum_Queue)
                 (Config, User, Actor, Actor_Object);
          begin
             if Status = 404 or else Status = 410 or else Status < 0 then
-               Stabbypossum_Log.Debug_XULF
+               Stabbypossum_Log.Info_XULF
                  (Context => "queue.input",
                   Event   => "drop",
                   Reason  => "actor-fetch-final",
@@ -1165,7 +1165,7 @@ separate (Stabbypossum_Queue)
             if not Stabbypossum_S2S_HTTP.Check_Signature
               (Config, User, Request, Key_ID, Error)
             then
-               Stabbypossum_Log.Debug_XULF
+               Stabbypossum_Log.Info_XULF
                  (Context => "queue.input",
                   Event   => "drop",
                   Reason  => "bad-signature",
@@ -1326,7 +1326,7 @@ separate (Stabbypossum_Queue)
                        & Stabbypossum_Log.Field ("retry", "true"));
                end if;
 
-               Stabbypossum_Log.Debug_XULF
+               Stabbypossum_Log.Info_XULF
                  (Context => "queue.input",
                   Event   => "drop",
                   Reason  => "unsupported-type",
@@ -1367,7 +1367,7 @@ separate (Stabbypossum_Queue)
                     & Stabbypossum_Log.Field ("retry", "false"),
                   Required_Fields => "uid,actor,activity-type,activity-id,retry");
             end if;
-            Stabbypossum_Log.Debug_XULF
+            Stabbypossum_Log.Info_XULF
               (Context => "queue.disposition",
                Event   => "rejected",
                Reason  =>
@@ -1404,7 +1404,7 @@ separate (Stabbypossum_Queue)
         and then Stabbypossum_JSON.Kind (Object) = Stabbypossum_JSON.Object_Value
         and then Hashtag_Blocked (User, Object)
       then
-         Stabbypossum_Log.Debug_XULF
+         Stabbypossum_Log.Info_XULF
            (Context => "queue.input",
             Event   => "drop",
             Reason  => "blocked-hashtag",
@@ -1456,7 +1456,7 @@ separate (Stabbypossum_Queue)
           (Stabbypossum_JSON.Kind (Object) = Stabbypossum_JSON.Object_Value and then Is_Public (Object))
         and then not Stabbypossum_Storage.Is_Following (User, Actor)
       then
-         Stabbypossum_Log.Debug_XULF
+         Stabbypossum_Log.Info_XULF
            (Context => "queue.input",
             Event   => "drop",
             Reason  => "unknown-dm-sender",
@@ -1489,7 +1489,7 @@ separate (Stabbypossum_Queue)
                     Ada.Calendar.Clock - Actor_Time;
                begin
                   if Actor_Time < Suspicious then
-                     Stabbypossum_Log.Debug_XULF
+                     Stabbypossum_Log.Info_XULF
                        (Context => "queue.input",
                         Event   => "drop",
                         Reason  => "suspicious-actor-date",
@@ -1508,7 +1508,7 @@ separate (Stabbypossum_Queue)
                           "scope,uid,actor,type,activity-id,published,retry");
                      return Processed;
                   elsif Age < Duration (Config.Min_Account_Age) then
-                     Stabbypossum_Log.Debug_XULF
+                     Stabbypossum_Log.Info_XULF
                        (Context => "queue.input",
                         Event   => "drop",
                         Reason  => "young-actor",
@@ -1974,7 +1974,7 @@ separate (Stabbypossum_Queue)
                     and then Stabbypossum_Storage.Is_Hidden
                       (User, Reply_ID)
                   then
-                     Stabbypossum_Log.Debug_XULF
+                     Stabbypossum_Log.Info_XULF
                        (Context => "queue.input",
                         Event   => "drop",
                         Reason  => "reply-to-hidden",
@@ -1998,7 +1998,7 @@ separate (Stabbypossum_Queue)
                     (Utype, "Note|Article")
                     and then Content_Match (Config, Object)
                   then
-                     Stabbypossum_Log.Debug_XULF
+                     Stabbypossum_Log.Info_XULF
                        (Context => "queue.input",
                         Event   => "drop",
                         Reason  => "content-filter",
@@ -2031,7 +2031,7 @@ separate (Stabbypossum_Queue)
                      -- refetch and reconcile against, so the safe response
                      -- is to drop the object rather than store it under an
                      -- attribution its signer cannot back.
-                     Stabbypossum_Log.Debug_XULF
+                     Stabbypossum_Log.Info_XULF
                        (Context => "queue.input",
                         Event   => "drop",
                         Reason  => "create-attributed-to-key-mismatch",
@@ -2414,7 +2414,7 @@ separate (Stabbypossum_Queue)
             elsif Stabbypossum_Groups.Federation.Is_Relayed_Activity
               (Object_Type (Object))
             then
-               Stabbypossum_Log.Debug_XULF
+               Stabbypossum_Log.Info_XULF
                  (Context => "queue.input",
                   Event   => "drop",
                   Reason  => "announce-of-activity",
@@ -2431,7 +2431,7 @@ separate (Stabbypossum_Queue)
             elsif Stabbypossum_Storage.Is_Silenced (User, Actor)
               and then not Is_Message_Mine (User, Target)
             then
-               Stabbypossum_Log.Debug_XULF
+               Stabbypossum_Log.Info_XULF
                  (Context => "queue.input",
                   Event   => "drop",
                   Reason  => "announce-muted-actor",
@@ -2450,7 +2450,7 @@ separate (Stabbypossum_Queue)
             elsif Stabbypossum_Storage.Is_Limited (User, Actor)
               and then not Is_Message_Mine (User, Target)
             then
-               Stabbypossum_Log.Debug_XULF
+               Stabbypossum_Log.Info_XULF
                  (Context => "queue.input",
                   Event   => "drop",
                   Reason  => "announce-limited-actor",
@@ -2643,7 +2643,7 @@ separate (Stabbypossum_Queue)
                         elsif Stabbypossum_Storage.Is_Silenced
                           (User, Original_Actor)
                         then
-                           Stabbypossum_Log.Debug_XULF
+                           Stabbypossum_Log.Info_XULF
                              (Context => "queue.input",
                               Event   => "drop",
                               Reason  => "announce-about-muted-actor",
@@ -2735,7 +2735,7 @@ separate (Stabbypossum_Queue)
                               --  A boost of a post deleted here, by its
                               --  author or by the administrator: nothing
                               --  to show, and nothing to note on it.
-                              Stabbypossum_Log.Debug_XULF
+                              Stabbypossum_Log.Info_XULF
                                 (Context => "queue.input",
                                  Event   => "drop",
                                  Reason  => "announce-of-deleted-post",
@@ -2935,7 +2935,7 @@ separate (Stabbypossum_Queue)
                         elsif Action =
                           Stabbypossum_Delete_Evidence_Helpers.Reject_Upsert
                         then
-                           Stabbypossum_Log.Debug_XULF
+                           Stabbypossum_Log.Info_XULF
                              (Context => "queue.input",
                               Event   => "drop",
                               Reason  =>
@@ -2960,7 +2960,7 @@ separate (Stabbypossum_Queue)
                                 "scope,uid,actor,object-id,object-type,"
                                 & "activity-id,retry");
                         elsif Atto = "" then
-                           Stabbypossum_Log.Debug_XULF
+                           Stabbypossum_Log.Info_XULF
                              (Context => "queue.input",
                               Event   => "drop",
                               Reason  => "update-missing-attributed-to",
@@ -3009,7 +3009,7 @@ separate (Stabbypossum_Queue)
                                 "scope,uid,actor,object-id,attributed-to,key-id,activity-id,retry");
                         elsif Stabbypossum_Delete_Evidence.Owner_Of (Existing) /= Atto
                         then
-                           Stabbypossum_Log.Debug_XULF
+                           Stabbypossum_Log.Info_XULF
                              (Context => "queue.input",
                               Event   => "drop",
                               Reason  => "update-stored-owner-mismatch",
@@ -3028,7 +3028,7 @@ separate (Stabbypossum_Queue)
                         elsif Is_Local_URL (Config, ID)
                           and then not Is_Message_Mine (User, ID)
                         then
-                           Stabbypossum_Log.Debug_XULF
+                           Stabbypossum_Log.Info_XULF
                              (Context => "queue.input",
                               Event   => "drop",
                               Reason  => "local-update-not-owned",
@@ -3117,7 +3117,7 @@ separate (Stabbypossum_Queue)
                           & Stabbypossum_Log.Field ("retry", "true"));
                   end if;
 
-                  Stabbypossum_Log.Debug_XULF
+                  Stabbypossum_Log.Info_XULF
                     (Context => "queue.input",
                      Event   => "drop",
                      Reason  => "unsupported-update-type",
@@ -3172,7 +3172,7 @@ separate (Stabbypossum_Queue)
                Atto := To_Unbounded_String (Attributed_To (Stored));
 
                if Atto = Null_Unbounded_String then
-                  Stabbypossum_Log.Debug_XULF
+                  Stabbypossum_Log.Info_XULF
                     (Context => "queue.input",
                      Event   => "drop",
                      Reason  => "delete-target-missing-attributed-to",
@@ -3191,7 +3191,7 @@ separate (Stabbypossum_Queue)
                elsif To_String (Atto) /= Actor
                  and then To_String (Atto) /= To_String (Key_ID)
                then
-                  Stabbypossum_Log.Debug_XULF
+                  Stabbypossum_Log.Info_XULF
                     (Context => "queue.input",
                      Event   => "drop",
                      Reason  => "delete-attributed-to-mismatch",
@@ -3212,7 +3212,7 @@ separate (Stabbypossum_Queue)
                elsif Is_Local_URL (Config, Target)
                  and then not Is_Message_Mine (User, Target)
                then
-                  Stabbypossum_Log.Debug_XULF
+                  Stabbypossum_Log.Info_XULF
                     (Context => "queue.input",
                      Event   => "drop",
                      Reason  => "delete-local-object-not-mine",
@@ -3288,7 +3288,7 @@ separate (Stabbypossum_Queue)
                   end if;
                end if;
             else
-               Stabbypossum_Log.Debug_XULF
+               Stabbypossum_Log.Info_XULF
                  (Context => "queue.input",
                   Event   => "drop",
                   Reason  => "delete-unknown-object",
@@ -3439,7 +3439,7 @@ separate (Stabbypossum_Queue)
                        & Stabbypossum_Log.Field ("retry", "true"));
                end if;
             elsif Old_Account /= To_String (Key_ID) then
-               Stabbypossum_Log.Debug_XULF
+               Stabbypossum_Log.Info_XULF
                  (Context => "queue.input",
                   Event   => "drop",
                   Reason  => "move-key-mismatch",
@@ -3509,7 +3509,7 @@ separate (Stabbypossum_Queue)
                   if not Value_Contains
                     (Object_Field (New_Actor, "alsoKnownAs"), Old_Account)
                   then
-                     Stabbypossum_Log.Debug_XULF
+                     Stabbypossum_Log.Info_XULF
                        (Context => "queue.input",
                         Event   => "drop",
                         Reason  => "move-missing-alsoknownas",
@@ -3608,7 +3608,7 @@ separate (Stabbypossum_Queue)
                  & Stabbypossum_Log.Field ("retry", "true"));
          end if;
 
-         Stabbypossum_Log.Debug_XULF
+         Stabbypossum_Log.Info_XULF
            (Context => "queue.input",
             Event   => "drop",
             Reason  => "unsupported-type",

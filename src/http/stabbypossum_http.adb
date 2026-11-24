@@ -598,6 +598,7 @@ package body Stabbypossum_HTTP is
             Reason  => "invalid-path",
             File    => "src/http/stabbypossum_http.adb",
             Line    => 348,
+            Site    => "xulf-5bac3f3e-9ebd-4008-a81d-6b2c35151301",
             Extra   =>
               Stabbypossum_Log.Field ("method", Stabbypossum_HTTP_Request.Method (Request))
               & Stabbypossum_Log.Field ("uri", URI));
@@ -885,7 +886,7 @@ package body Stabbypossum_HTTP is
          begin
             Stabbypossum_C2S_Congestion.Try_Acquire (Acquired, Snapshot);
             if not Acquired then
-               Stabbypossum_Log.Debug_XULF
+               Stabbypossum_Log.Info_XULF
                  (Context => "rate-limit.c2s",
                   Event   => "reject",
                   Reason  => "congestion-window-full",

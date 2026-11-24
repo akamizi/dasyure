@@ -176,7 +176,7 @@ package body Stabbypossum_Webfinger_Aliases is
       Error := Null_Unbounded_String;
       if not Stabbypossum_Webfinger_Alias_Helpers.Valid (Raw) then
          Error := To_Unbounded_String ("invalid-webfinger-alias");
-         Stabbypossum_Log.Debug_XULF
+         Stabbypossum_Log.Info_XULF
            (Context => "webfinger.alias",
             Event   => "rejected",
             Reason  => "invalid-webfinger-alias",
@@ -231,7 +231,7 @@ package body Stabbypossum_Webfinger_Aliases is
              = Stabbypossum_URL_Helpers.Normalize_Host (To_String (Config.Host))
          then
             Error := To_Unbounded_String ("alias-is-canonical-account");
-            Stabbypossum_Log.Debug_XULF
+            Stabbypossum_Log.Info_XULF
               (Context => "webfinger.alias",
                Event   => "rejected",
                Reason  => "alias-is-canonical-account",
@@ -347,7 +347,7 @@ package body Stabbypossum_Webfinger_Aliases is
       Error := Null_Unbounded_String;
       if not Stabbypossum_Webfinger_Alias_Helpers.Valid (Raw) then
          Error := To_Unbounded_String ("invalid-webfinger-alias");
-         Stabbypossum_Log.Debug_XULF
+         Stabbypossum_Log.Info_XULF
            (Context => "webfinger.alias",
             Event   => "rejected",
             Reason  => "invalid-webfinger-alias",

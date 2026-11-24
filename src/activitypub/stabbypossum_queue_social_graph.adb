@@ -25,6 +25,7 @@ separate (Stabbypossum_Queue)
                else "administrator-account"),
             File    => "src/activitypub/stabbypossum_queue_social_graph.adb",
             Line    => 1,
+            Site    => "xulf-263cbe98-b851-4634-8587-fbc7af11a937",
             Extra   =>
               Stabbypossum_Log.Field ("uid", To_String (User.UID))
               & Stabbypossum_Log.Field ("retry", "false"),
@@ -33,7 +34,7 @@ separate (Stabbypossum_Queue)
       end if;
 
       if New_Account = "" then
-         Stabbypossum_Log.Debug_XULF
+         Stabbypossum_Log.Info_XULF
            (Context => "queue.migrate",
             Event   => "rejected",
             Reason  => "alias-not-set",
@@ -52,7 +53,7 @@ separate (Stabbypossum_Queue)
         (Config, User, New_Account, New_Actor);
 
       if Status < 200 or else Status > 299 then
-         Stabbypossum_Log.Debug_XULF
+         Stabbypossum_Log.Info_XULF
            (Context => "queue.migrate",
             Event   => "rejected",
             Reason  => "actor-fetch-failed",
@@ -74,7 +75,7 @@ separate (Stabbypossum_Queue)
       end if;
 
       if Stabbypossum_JSON.Kind (New_Actor) /= Stabbypossum_JSON.Object_Value then
-         Stabbypossum_Log.Debug_XULF
+         Stabbypossum_Log.Info_XULF
            (Context => "queue.migrate",
             Event   => "rejected",
             Reason  => "actor-not-object",
@@ -103,7 +104,7 @@ separate (Stabbypossum_Queue)
       if not Value_Contains
         (Object_Field (New_Actor, "alsoKnownAs"), To_String (User.Actor))
       then
-         Stabbypossum_Log.Debug_XULF
+         Stabbypossum_Log.Info_XULF
            (Context => "queue.migrate",
             Event   => "rejected",
             Reason  => "missing-also-known-as",

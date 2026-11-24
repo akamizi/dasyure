@@ -7141,6 +7141,7 @@ package body Stabbypossum_MastoAPI is
                Reason  => "unsafe-input",
                File    => "src/http/stabbypossum_mastoapi.adb",
                Line    => 5835,
+               Site    => "xulf-ed8694a0-531a-4770-adc1-3ecb7839e56e",
                Extra   =>
                  Stabbypossum_Log.Field ("uid", Auth_UID)
                  & Stabbypossum_Log.Field ("retry", "false"));
@@ -7786,7 +7787,7 @@ package body Stabbypossum_MastoAPI is
                if not Stabbypossum_Mental_Health.May_Enumerate_Contacts
                  (Auth_UID, To_String (User.UID))
                then
-                  Stabbypossum_Log.Debug_XULF
+                  Stabbypossum_Log.Info_XULF
                     (Context => "mastoapi.contact-list",
                      Event   => "rejected",
                      Reason  => "non-owner-identity-enumeration",
@@ -7833,7 +7834,7 @@ package body Stabbypossum_MastoAPI is
                   if not Stabbypossum_Mental_Health.May_Enumerate_Contacts
                     (Auth_UID, To_String (User.UID))
                   then
-                     Stabbypossum_Log.Debug_XULF
+                     Stabbypossum_Log.Info_XULF
                        (Context => "mastoapi.contact-list",
                         Event   => "rejected",
                         Reason  => "non-owner-identity-enumeration",
@@ -9346,7 +9347,7 @@ package body Stabbypossum_MastoAPI is
       elsif URI = "/api/v1/accounts/verify_credentials" then
          if not Is_Authenticated (Auth_UID)
          then
-            Stabbypossum_Log.Debug_XULF
+            Stabbypossum_Log.Info_XULF
               (Context => "mastoapi.get",
                Event   => "reject",
                Reason  => "authentication-required",
@@ -9389,7 +9390,7 @@ package body Stabbypossum_MastoAPI is
             end if;
          end;
 
-         Stabbypossum_Log.Debug_XULF
+         Stabbypossum_Log.Info_XULF
            (Context => "mastoapi.get",
             Event   => "reject",
             Reason  => "credentials-empty",
@@ -9412,7 +9413,7 @@ package body Stabbypossum_MastoAPI is
            ("application/json", Relationships (Request, Config, Auth_UID));
       elsif URI = "/api/v1/timelines/home" then
          if not Is_Authenticated (Auth_UID) then
-            Stabbypossum_Log.Debug_XULF
+            Stabbypossum_Log.Info_XULF
               (Context => "mastoapi.get",
                Event   => "reject",
                Reason  => "authentication-required",
@@ -9521,7 +9522,7 @@ package body Stabbypossum_MastoAPI is
       elsif URI = "/api/v1/timelines/public" then
          if not Is_Authenticated (Auth_UID)
          then
-            Stabbypossum_Log.Debug_XULF
+            Stabbypossum_Log.Info_XULF
               (Context => "mastoapi.get",
                Event   => "reject",
                Reason  => "authentication-required",
@@ -9684,7 +9685,7 @@ package body Stabbypossum_MastoAPI is
          end if;
       elsif URI = "/api/v1/notifications" then
          if not Is_Authenticated (Auth_UID) then
-            Stabbypossum_Log.Debug_XULF
+            Stabbypossum_Log.Info_XULF
               (Context => "mastoapi.get",
                Event   => "reject",
                Reason  => "authentication-required",

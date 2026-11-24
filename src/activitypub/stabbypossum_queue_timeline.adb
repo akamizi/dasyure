@@ -18,7 +18,7 @@ separate (Stabbypossum_Queue)
       end if;
 
       if Stabbypossum_Storage.Is_Instance_Blocked (Config, ID) then
-         Stabbypossum_Log.Debug_XULF
+         Stabbypossum_Log.Info_XULF
            (Context => "queue.timeline_request",
             Event   => "reject",
             Reason  => "blocked-instance",
@@ -80,7 +80,7 @@ separate (Stabbypossum_Queue)
            (To_String (Kind), "Note|Page|Article|Video|Audio|Event|Question")
          then
             if Content_Match (Config, Object) then
-               Stabbypossum_Log.Debug_XULF
+               Stabbypossum_Log.Info_XULF
                  (Context => "queue.timeline_request",
                   Event   => "reject",
                   Reason  => "content-filter",
@@ -93,7 +93,7 @@ separate (Stabbypossum_Queue)
                     & Stabbypossum_Log.Field ("level", Level),
                   Required_Fields => "id,kind,level");
             elsif Hashtag_Blocked (User, Object) then
-               Stabbypossum_Log.Debug_XULF
+               Stabbypossum_Log.Info_XULF
                  (Context => "queue.timeline_request",
                   Event   => "reject",
                   Reason  => "hashtag-blocked",

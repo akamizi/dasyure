@@ -1362,6 +1362,7 @@ package body Stabbypossum_S2S_HTTP is
          Reason  => "problem-details",
          File    => "src/activitypub/stabbypossum_s2s_http.adb",
          Line    => 1,
+         Site    => "xulf-39f1a151-9dc2-409b-b4e5-93f27a148401",
          Extra   =>
            Stabbypossum_Log.Field ("inbox", Inbox)
            & Stabbypossum_Log.Field ("status", Result.Status)
@@ -3037,7 +3038,7 @@ package body Stabbypossum_S2S_HTTP is
          if To_String (Result.Content_Type) = ""
            or else To_String (Result.Payload) = ""
          then
-            Stabbypossum_Log.Debug_XULF
+            Stabbypossum_Log.Info_XULF
               (Context => "s2s.actor",
                Event   => "reject",
                Reason  => "empty-response",
@@ -3061,7 +3062,7 @@ package body Stabbypossum_S2S_HTTP is
          if not Stabbypossum_HTTP_In_Helpers.Is_Activity_JSON_Content_Type
            (To_String (Result.Content_Type))
          then
-            Stabbypossum_Log.Debug_XULF
+            Stabbypossum_Log.Info_XULF
               (Context => "s2s.actor",
                Event   => "reject",
                Reason  => "unsupported-content-type",
