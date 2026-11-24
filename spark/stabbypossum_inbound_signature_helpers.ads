@@ -29,20 +29,6 @@ is
             else
               Actor_Key_Invalid);
 
-   --  The refusal of a key whose own actor is gone: Verify_Signature's
-   --  text for that actor answering 410, word for word.  Exact, never a
-   --  search in the text: a keyId whose query, or whose longer path,
-   --  named another actor would otherwise pass for that actor's own.
-   Gone_Prefix : constant String := "actor request error ";
-   Gone_Suffix : constant String := "  410";
-
-   function Is_Gone_Key_Error (Error, Actor : String) return Boolean is
-     (Actor'Length in 1 .. 65_536
-      and then Error'Length = Gone_Prefix'Length + Actor'Length
-                                + Gone_Suffix'Length
-      and then Error = Gone_Prefix & Actor & Gone_Suffix)
-     with Global => null;
-
    function Authorized_Fetch_Fallback_Allowed
      (Status : Integer) return Boolean
      with

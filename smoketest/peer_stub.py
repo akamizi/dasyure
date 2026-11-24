@@ -109,7 +109,6 @@ class PeerStub:
         self.inbox: list[dict] = []       # activities received, with signature verdict
         self.key_cache: dict[str, str] = {}
         self.inbox_status: dict[str, int] = {}  # actor name -> status its inbox answers instead of 202
-        self.gone: set[str] = set()  # actor names whose actor document answers 410 Gone
         # Inbox owner -> seconds its inbox takes to answer: a slow server.
         # Each received item gets "t_end", when the answer was sent.
         self.inbox_delay: dict[str, float] = {}
@@ -447,8 +446,6 @@ class PeerStub:
                     (stub.busy, "text/plain", "Temporarily unavailable.") if stub.busy
                     else (401, "text/plain", "Signature required.")
                     if parts.path in stub.signed_only and not self.headers.get("Signature")
-                    else (410, "application/json", {"error": "gone"})
-                    if parts.path.startswith("/actors/") and parts.path.split("/")[2] in stub.gone
                     else stub._route(parts.path, parse_qs(parts.query)))
                 with stub.lock:
                     stub.served.append({"t": time.time(), "method": "GET", "path": self.path,
