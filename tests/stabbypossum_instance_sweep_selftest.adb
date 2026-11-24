@@ -5,6 +5,7 @@
 --  failed" and a clear one resurrects it, and a row written by hand is
 --  never touched by either.
 
+with Stabbypossum_Policy_Reasons;
 with Ada.Command_Line;
 with Ada.Directories;
 with Ada.Strings.Fixed;
@@ -147,7 +148,9 @@ begin
         (Root, "handmade.test"));
    pragma Assert
      (Rows.Active (Root, Rows.Instance_Table (Root), "quiet.test", Item)
-      and then To_String (Item.Reason) = "Unresponsive"
+      and then To_String (Item.Reason)
+                 = Stabbypossum_Policy_Reasons.Id
+                     (Stabbypossum_Policy_Reasons.Unresponsive)
       and then not Item.Has_Values
       and then Rows.Effective (Item, Instance => True).Maximum = 10
       and then not Rows.Is_Block (Item, Instance => True));
@@ -229,7 +232,9 @@ begin
          Found : Rows.Row;
       begin
          return Rows.Active (Root, Rows.Instance_Table (Root), Host, Found)
-           and then To_String (Found.Reason) = "Unresponsive";
+           and then To_String (Found.Reason)
+                      = Stabbypossum_Policy_Reasons.Id
+                          (Stabbypossum_Policy_Reasons.Unresponsive);
       end Held;
 
       Applied : Integer;

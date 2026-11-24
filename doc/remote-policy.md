@@ -140,19 +140,29 @@ flag has a name, a latency and a maximum, and the admin can change
 its numbers or remove it. The page lists only the added flags, not the
 built-in ones.
 
+- A flag is a UUID and its numbers; the name is only what a person
+  reads. The built-in flags have fixed UUIDs, the same on every
+  Stabbypossum, and their names and numbers cannot be changed. An added
+  flag gets a random UUID when it is made.
 - A name is printable text, in any alphabet, with signs such as § or
   parentheses, at most 40 characters, with single spaces between words.
   The comma and the double quote are refused: they would split the
-  CSV line of the export. It cannot be a built-in name, old or new,
-  nor the name of another added flag; ASCII letters are compared in
-  any case. It is not changed: remove the flag and add a
-  new one.
-- Each flag is one file, `flags/<md5 of the name, ASCII letters in
-  lower case>.json`.
+  CSV line of the export. A name already shown by a built-in flag or
+  by another added one gets "-2", "-3" and so on; ASCII letters are
+  compared in any case. The name of an added flag can be changed on
+  the page, and every row that carries the flag shows the new one.
+- Each flag is one file, `flags/<uuid>.json`, holding its UUID, name,
+  numbers and creation date.
 - The added flags come after the built-in ones in the menu of both
-  pages. A row stores only the flag's name, so a change to the numbers
-  reaches every row that carries it. A flag that becomes a block ends
-  the follows at the nightly pass.
+  pages. A row stores only the flag's UUID, so a change to the numbers
+  or to the name reaches every row that carries it. A flag that
+  becomes a block ends the follows at the nightly pass. A row written
+  before the UUIDs named its flag: it is still read, and the start
+  writes it again with the UUID, after giving each added flag its own.
+- The page exports the added flags as `flags.csv`, a line each: id,
+  name, latency, maximum, period, expiry. Importing such a file adds
+  the flags whose id is not here; one whose id is here stays as it is
+  here, and a name already taken gets a suffix.
 - A flag that any row carries, on the instance page or on any user's,
   cannot be removed: the page says how many rows carry it, and they
   have to be changed first.

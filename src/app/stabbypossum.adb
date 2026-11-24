@@ -35,7 +35,9 @@ with Stabbypossum_Log;
 with Stabbypossum_Misc_Format_Helpers;
 with Stabbypossum_Number_Format_Helpers;
 with Stabbypossum_Instance_Auto_Block;
+with Stabbypossum_Policy_Flags;
 with Stabbypossum_Remote_Policy_Convert;
+with Stabbypossum_Remote_Policy_Rows;
 with Stabbypossum_Remote_Policy_Follows;
 with Stabbypossum_Sweep_Schedule;
 with Stabbypossum_Account_Tarpit;
@@ -4997,6 +4999,28 @@ begin
          --  The old block, mute and probe stores become rows before
          --  anything is taken in: nothing reads them any more.
          Stabbypossum_Remote_Policy_Convert.Run (Config);
+         --  Flags become UUIDs, then the rows carry them; what cannot be
+         --  moved is logged at ERR and tried again at the next start.
+         declare
+            --  Both run: a flag that could not be moved leaves its rows
+            --  as they are, and every other row is moved all the same.
+            Flags_Moved : constant Boolean := Stabbypossum_Policy_Flags.Migrate
+              (Ada.Strings.Unbounded.To_String (Config.Basedir));
+            Rows_Moved  : constant Boolean :=
+              Stabbypossum_Remote_Policy_Rows.Migrate
+                (Ada.Strings.Unbounded.To_String (Config.Basedir));
+         begin
+         if not (Flags_Moved and Rows_Moved) then
+            Stabbypossum_Log.Error_XULF
+              (Context => "remote.policy",
+               Event   => "migration-incomplete",
+               Reason  => "uuid",
+               File    => "src/app/stabbypossum.adb",
+               Line    => 1,
+               Extra   => Stabbypossum_Log.Field ("retry", "true"),
+               Required_Fields => "retry");
+         end if;
+         end;
 
          --  The key /actor signs with.  Without it what the server asks
          --  on nobody's behalf goes out signed by an account as before,

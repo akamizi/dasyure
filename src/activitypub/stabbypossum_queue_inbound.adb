@@ -2730,6 +2730,28 @@ separate (Stabbypossum_Queue)
                                    & Stabbypossum_Log.Field ("retry", "false"),
                                  Required_Fields =>
                                    "scope,uid,actor,original-actor,status,target,activity-id,retry");
+                           elsif String_Field (Announced, "type") = "Tombstone"
+                           then
+                              --  A boost of a post deleted here, by its
+                              --  author or by the administrator: nothing
+                              --  to show, and nothing to note on it.
+                              Stabbypossum_Log.Debug_XULF
+                                (Context => "queue.input",
+                                 Event   => "drop",
+                                 Reason  => "announce-of-deleted-post",
+                                 File    => "src/activitypub/stabbypossum_queue_inbound.adb",
+                                 Line    => 6230,
+                                 Site    => "xulf-d5840f3d-a76c-416e-bdee-3d5466d0b6c1",
+                                 Extra   =>
+                                   Stabbypossum_Log.Field
+                                     ("uid", To_String (User.UID))
+                                   & Stabbypossum_Log.Field
+                                     ("target", Effective_Target)
+                                   & Stabbypossum_Log.Field
+                                     ("activity-id", Activity_ID)
+                                   & Stabbypossum_Log.Field ("retry", "false"),
+                                 Required_Fields =>
+                                   "uid,target,activity-id,retry");
                            elsif Actor /= Relay_Actor
                              and then not Group_Relays
                              and then not Stabbypossum_Storage.Admire_Object

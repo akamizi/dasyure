@@ -86,6 +86,26 @@ is
         when Malformed_ActivityPub => "Malformed ActivityPub",
         when Missing_Host => "Missing Host");
 
+   --  What a row stores and the code knows a built-in flag by: fixed,
+   --  the same on every server.  The name is only what a person reads.
+   function Id (Item : Reason) return String is
+     (case Item is
+        when Spam            => "48ddec00-90dd-423a-8f77-72c27def0809",
+        when Trolling        => "8be4ddbb-a298-40bd-84a7-cf1db6825d86",
+        when Advertisement   => "42c10175-2424-4e9c-9b8f-8b55aa75e399",
+        when Propaganda      => "e7e6dcd1-c049-4986-b55f-42fa39449e98",
+        when Harassment      => "94565d9a-5bfc-4bf6-8ce4-b8502441dcb1",
+        when Phishing        => "72df0fb3-5aae-4320-ad4d-141e31d15f57",
+        when Illegal_Content => "ffc327af-b5e6-4758-b730-e206ca0b0700",
+        when Antisocial      => "267419a9-7bd4-4d56-9487-d028c1748542",
+        when Boost_Spam      => "8beab8fd-b769-437f-933c-135dc347d5b4",
+        when Client_Block    => "812b0352-a7d3-484f-b314-ef17dbfcc942",
+        when Client_Mute     => "b8b25e2e-9bba-4221-a850-b401e23ebfcc",
+        when Unresponsive    => "1e45c2d3-f4e4-4630-82d0-ddd62a63a77b",
+        when Not_ActivityPub => "b94d80d4-e266-4553-a198-2742b07b8f45",
+        when Malformed_ActivityPub => "3f5e3233-14ba-4b93-a9c7-604c4421b09b",
+        when Missing_Host    => "b62f3aa8-e0de-4441-ae99-ca01553140e8");
+
    --  The name rows were stored with until 2026-10-22.
    function Old_Name (Item : Reason) return String is
      (case Item is

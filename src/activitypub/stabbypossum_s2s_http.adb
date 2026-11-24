@@ -2755,7 +2755,8 @@ package body Stabbypossum_S2S_HTTP is
                   ("admin", To_String (Config.Admin_Account))
               & Stabbypossum_Log.Field ("retry", "false"));
       elsif not Stabbypossum_Storage.Enqueue_Actor_Refresh (Admin, Actor) then
-         Stabbypossum_Log.Error_XULF
+         --  The publisher said why, at ERR unless it was a race.
+         Stabbypossum_Log.Debug_XULF
            (Context => "s2s.actor",
             Event   => "counts-not-queued",
             Reason  => "actor-refresh-enqueue-failed",

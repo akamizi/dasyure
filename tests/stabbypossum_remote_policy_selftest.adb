@@ -8,6 +8,8 @@ with Ada.Directories;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Ada.Text_IO;
 
+with GNAT.MD5;
+
 with Stabbypossum_Flag_Notice;
 with Stabbypossum_FS;
 with Stabbypossum_Policy_Flags;
@@ -144,8 +146,9 @@ begin
             and then Effective (Found, Instance => False)
                        = (Latency => 30 * Reasons.Day, Maximum => 0,
                           Per => Per_Day, Expiry => 0)
-            and then To_String (Found.Reason) = "Client Mute",
-          "a mute from a client app is 30 days and 0, read with its new name");
+            and then To_String (Found.Reason)
+                       = Reasons.Id (Reasons.Client_Mute),
+          "a mute from a client app is 30 days and 0, read with its UUID");
 
    --  The expiry: stored with the row, a day by default, nothing when
    --  nothing passes; the shorter wins; rate stops what waited past it.
@@ -258,6 +261,7 @@ begin
         Ada.Directories.Compose (Ada.Directories.Compose (Base, "user"), "bob");
       Uses_Count : Natural;
       Gone       : Flags.Flag;
+      Spoiler_Id : constant String := Flags.New_Id;
    begin
       Check (Flags.Valid_Name ("Spoilers 2")
                and then Flags.Valid_Name ("no-dash (ok)")
@@ -287,28 +291,45 @@ begin
       Check (Flags.Is_Builtin ("SPAM") and then Flags.Is_Builtin ("block")
                and then not Flags.Is_Builtin ("Spoilers"),
              "built-in names, old ones too, in any case");
-      Check (Flags.Save
-               (Base, (Name => To_Unbounded_String ("Spoilers"),
+      Check (Flags.Is_Id (Spoiler_Id)
+               and then Flags.Save
+               (Base, (Id => To_Unbounded_String (Spoiler_Id),
+                       Name => To_Unbounded_String ("Spoilers"),
                        Values => Spoilers, Created => 1)),
              "flag saved");
       Found.Resurrected := False;
       Found.Has_Values := False;
+      --  A row written before the UUIDs, by the name in any case.
       Found.Reason := To_Unbounded_String ("spoilers");
       Check (Save (Base, Users, Found)
                and then Find (Base, Users, Actor, Found)
                and then Found.Has_Flag
-               and then To_String (Found.Reason) = "Spoilers"
+               and then To_String (Found.Reason) = Spoiler_Id
                and then Effective (Found, Instance => False) = Spoilers,
-             "a row carries the numbers of an added flag");
+             "a row carries the UUID and the numbers of an added flag");
+      Check (Flag_Name (Base, Spoiler_Id) = "Spoilers"
+               and then Flags.Unique_Name (Base, "spoilers", "") = "spoilers-2"
+               and then Flags.Unique_Name (Base, "Spoilers", Spoiler_Id)
+                          = "Spoilers"
+               and then Flags.Unique_Name (Base, "Spam", "") = "Spam-2",
+             "names are read by UUID; one taken gets a suffix");
+      Check (Flags.Save
+               (Base, (Id => To_Unbounded_String (Spoiler_Id),
+                       Name => To_Unbounded_String ("Plot Twists"),
+                       Values => Spoilers, Created => 1))
+               and then Find (Base, Users, Actor, Found)
+               and then To_String (Found.Reason) = Spoiler_Id
+               and then Flag_Name (Base, Spoiler_Id) = "Plot Twists",
+             "a renamed flag reaches its rows without touching them");
       Check (Stabbypossum_FS.Write_Text_File_Under
                (Base, Ada.Directories.Compose (Home, "user.json"), "{}")
                and then Find (Home, Users, Actor, Found)
                and then Effective (Found, Instance => False) = Spoilers,
              "read from the user's folder too");
-      Check (Uses (Base, "SPOILERS", Uses_Count) and then Uses_Count = 1,
+      Check (Uses (Base, Spoiler_Id, Uses_Count) and then Uses_Count = 1,
              "the rows that carry a flag are counted");
-      Check (Flags.Remove (Base, "spoilers")
-               and then not Flags.Find (Base, "Spoilers", Gone),
+      Check (Flags.Remove (Base, Spoiler_Id)
+               and then not Flags.Find_Id (Base, Spoiler_Id, Gone),
              "flag removed");
    end;
 
@@ -338,7 +359,8 @@ begin
              "old lists written");
       Stabbypossum_Remote_Policy_Convert.Run (Config);
       Check (Find (Base, Table, Old, Found)
-               and then To_String (Found.Reason) = "Antisocial"
+               and then To_String (Found.Reason)
+                          = Reasons.Id (Reasons.Antisocial)
                and then Is_Block (Found, Instance => False),
              "a mute became a block row");
       Check (Find (Base, Table, Quiet, Found)
@@ -356,12 +378,14 @@ begin
       --  row gives way to a block.
       Check (Put (Base, Table, Old, "trolling", Origin_Hand, Instance => False)
                and then Find (Base, Table, Old, Found)
-               and then To_String (Found.Reason) = "Antisocial",
+               and then To_String (Found.Reason)
+                          = Reasons.Id (Reasons.Antisocial),
              "a block is not softened");
       Check (Put (Base, Table, Quiet, "block", Origin_Automatic,
                   Instance => False)
                and then Find (Base, Table, Quiet, Found)
-               and then To_String (Found.Reason) = "Antisocial",
+               and then To_String (Found.Reason)
+                          = Reasons.Id (Reasons.Antisocial),
              "a block replaces a lighter row");
       Check (Resurrect (Base, Table, Quiet)
                and then Find (Base, Table, Quiet, Found)
@@ -371,6 +395,111 @@ begin
                and then Find (Base, Table, Old, Found)
                and then not Found.Resurrected,
              "a converted row is not resurrected by an event");
+   end;
+
+   --  The upgrade: flags filed under their name's md5 and rows naming
+   --  their flag, as production has them, moved to UUIDs at start; a
+   --  move cut short (the new file written, the old not yet deleted) and
+   --  done again gives the same flag, not a second one.
+   declare
+      Up      : constant String := Ada.Directories.Compose (Base, "upgrade");
+      Folder  : constant String := Ada.Directories.Compose (Up, "flags");
+      Old_File : constant String :=
+        Ada.Directories.Compose (Folder, GNAT.MD5.Digest ("old flag") & ".json");
+      Old_Text : constant String :=
+        "{""schema"":1,""name"":""Old Flag"",""latency"":3600,"
+        & """maximum"":2,""period"":""day"",""expiry"":60,""created"":1}";
+      Host    : constant String := "upgrade.example";
+      Actor   : constant String := "https://upgrade.example/users/u";
+      Home    : constant String :=
+        Ada.Directories.Compose (Ada.Directories.Compose (Up, "user"), "bob");
+      Users   : constant String := Ada.Directories.Compose (Home, "policy");
+      Mine    : constant Limit :=
+        (Latency => 3600, Maximum => 2, Per => Per_Day, Expiry => 60);
+      Item    : Row;
+      Moved   : Stabbypossum_Policy_Flags.Flag;
+      First_Id : Unbounded_String;
+      Files   : Natural;
+
+      function Row_Text (Table, Target : String) return String is
+        (Stabbypossum_FS.Read_Text_File_Under
+           (Up, Ada.Directories.Compose
+                  (Table, GNAT.MD5.Digest (Target) & ".json")));
+
+      function Count_Files return Natural is
+         N : Natural := 0;
+         procedure One (Path : String) is
+            pragma Unreferenced (Path);
+         begin
+            N := N + 1;
+         end One;
+      begin
+         if not Stabbypossum_FS.Scan_Immediate_Files_Under
+           (Folder, One'Access)
+         then
+            return 0;
+         end if;
+         return N;
+      end Count_Files;
+
+      function Has (Text, Part : String) return Boolean is
+        (Ada.Strings.Fixed.Index (Text, Part) > 0);
+   begin
+      Check (Stabbypossum_FS.Write_Text_File_Under (Up, Old_File, Old_Text)
+               and then Stabbypossum_FS.Write_Text_File_Under
+                 (Up, Ada.Directories.Compose (Home, "user.json"), "{}")
+               and then Stabbypossum_FS.Create_Path_Under (Up, Users)
+               and then Stabbypossum_FS.Create_Path_Under
+                 (Up, Instance_Table (Up))
+               and then Stabbypossum_FS.Write_Text_File_Under
+                 (Up, Ada.Directories.Compose
+                    (Instance_Table (Up), GNAT.MD5.Digest (Host) & ".json"),
+                  "{""schema"":1,""target"":""" & Host & """,""reason"":"
+                  & """old flag"",""origin"":""hand"",""resurrected"":false,"
+                  & """created"":1,""changed"":1}")
+               and then Stabbypossum_FS.Write_Text_File_Under
+                 (Up, Ada.Directories.Compose
+                    (Users, GNAT.MD5.Digest (Actor) & ".json"),
+                  "{""schema"":1,""target"":""" & Actor & """,""reason"":"
+                  & """client mute"",""origin"":""client"","
+                  & """resurrected"":false,""created"":1,""changed"":1}"),
+             "upgrade: the old layout written");
+      Check (Find (Up, Instance_Table (Up), Host, Item)
+               and then Effective (Item, Instance => False) = Mine,
+             "upgrade: before the move a row by name has its flag's numbers");
+      Check (Stabbypossum_Policy_Flags.Migrate (Up) and then Stabbypossum_Remote_Policy_Rows.Migrate (Up),
+             "upgrade: moved");
+      Check (Stabbypossum_Policy_Flags.Find (Up, "Old Flag", Moved)
+               and then Stabbypossum_Policy_Flags.Is_Id (To_String (Moved.Id))
+               and then To_String (Moved.Name) = "Old Flag"
+               and then Moved.Values = Mine
+               and then not Ada.Directories.Exists (Old_File)
+               and then Count_Files = 1,
+             "upgrade: one flag, its UUID, its name and numbers, the old file gone");
+      First_Id := Moved.Id;
+      Check (Has (Row_Text (Instance_Table (Up), Host),
+                  """flag"":""" & To_String (First_Id) & """")
+               and then not Has (Row_Text (Instance_Table (Up), Host), "reason")
+               and then Has (Row_Text (Users, Actor),
+                             """flag"":""" & Reasons.Id (Reasons.Client_Mute)
+                             & """")
+               and then Find (Up, Instance_Table (Up), Host, Item)
+               and then Effective (Item, Instance => False) = Mine,
+             "upgrade: the rows carry the UUIDs, the numbers unchanged");
+      --  Cut short: the old file back beside the moved one.
+      Check (Stabbypossum_FS.Write_Text_File_Under (Up, Old_File, Old_Text)
+               and then Stabbypossum_Policy_Flags.Migrate (Up) and then Stabbypossum_Remote_Policy_Rows.Migrate (Up)
+               and then Stabbypossum_Policy_Flags.Migrate (Up) and then Stabbypossum_Remote_Policy_Rows.Migrate (Up),
+             "upgrade: done again, twice");
+      Check (Stabbypossum_Policy_Flags.Find (Up, "Old Flag", Moved)
+               and then Moved.Id = First_Id
+               and then not Stabbypossum_Policy_Flags.Find (Up, "Old Flag-2", Moved)
+               and then not Ada.Directories.Exists (Old_File)
+               and then Count_Files = 1,
+             "upgrade: a move done again gives the same flag, not a second");
+      Check (Has (Row_Text (Instance_Table (Up), Host),
+                  """flag"":""" & To_String (First_Id) & """"),
+             "upgrade: the row still carries the same UUID");
    end;
 
    if Failures > 0 then

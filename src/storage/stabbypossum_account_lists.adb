@@ -148,7 +148,7 @@ package body Stabbypossum_Account_Lists is
          when Blocked =>
             Add (Stabbypossum_Storage.Blocked_List (User));
          when Policy =>
-            Append (Text, "Account,Reason,Latency,Maximum,Period,Resurrected"
+            Append (Text, "Account,Reason,Latency,Maximum,Period,Resurrected,Flag"
                     & ASCII.LF);
             declare
                Home : constant String := To_String (User.Basedir);
@@ -169,12 +169,15 @@ package body Stabbypossum_Account_Lists is
                   Lines.Include
                     ((if Address /= "" then Address
                       else To_String (Item.Target))
-                     & "," & To_String (Item.Reason)
+                     & "," & Stabbypossum_Remote_Policy_Rows.Flag_Name
+                               (To_String (Config.Basedir),
+                                To_String (Item.Reason))
                      & "," & Image (Rule.Latency)
                      & "," & Image (Rule.Maximum)
                      & "," & Stabbypossum_Remote_Policy_Rows.Period_Name
                                (Rule.Per)
-                     & "," & (if Item.Resurrected then "true" else "false"));
+                     & "," & (if Item.Resurrected then "true" else "false")
+                     & "," & To_String (Item.Reason));
                end Row_Line;
             begin
                if not Stabbypossum_Remote_Policy_Rows.Scan

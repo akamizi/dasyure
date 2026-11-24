@@ -4,7 +4,8 @@
 --    user/<uid>/policy/<md5 actor>.json      a user's rows on remote users
 --
 --  A row names its target (a host, or an actor URL, as the caller
---  normalized it), the reason, and where it came from.  A user row
+--  normalized it), the flag by its UUID, and where it came from; a
+--  row written before the UUIDs named the flag, and is read as well.  A user row
 --  holds only between that remote account and that local user.  The
 --  numbers are stored only when somebody set them by hand or the row
 --  was made with numbers of its own; otherwise they come from the
@@ -21,6 +22,8 @@ package Stabbypossum_Remote_Policy_Rows is
 
    type Row is record
       Target      : Unbounded_String;
+      --  The flag's UUID (Stabbypossum_Policy_Reasons.Id for a built-in
+      --  one); only a damaged row holds a name nothing knows.
       Reason      : Unbounded_String;
       --  "hand", or the event that made the row.
       Origin      : Unbounded_String;
@@ -43,15 +46,29 @@ package Stabbypossum_Remote_Policy_Rows is
    function Instance_Table (Base : String) return String;
    function User_Table (Base, Uid : String) return String;
 
-   --  Fills Has_Flag and Flag_Values when the reason names a flag the
-   --  administrator added, and gives the reason the flag's own spelling.
-   --  Base is the instance's folder.
+   --  Fills Has_Flag and Flag_Values when the reason is a flag the
+   --  administrator added, and gives the row its UUID.  Base is the
+   --  instance's folder.
    procedure Attach_Flag (Base : String; Item : in out Row);
 
+   --  The UUID of the flag Text names: a UUID, a built-in name (new or
+   --  old) or an added flag's name.  "" when nothing is known by it.
+   --  Base is the instance's folder.
+   function Resolve (Base, Text : String) return String;
+
+   --  What a person reads for the flag Id: its name, or Id itself when
+   --  no flag has it.  Base is the instance's folder.
+   function Flag_Name (Base, Id : String) return String;
+
    --  How many rows, on the instance table and on every user's, carry
-   --  the reason Name, in any case.  False when a table could not be
-   --  read completely.  Base is the instance's folder.
-   function Uses (Base, Name : String; Count : out Natural) return Boolean;
+   --  the flag Id.  False when a table could not be read completely.
+   --  Base is the instance's folder.
+   function Uses (Base, Id : String; Count : out Natural) return Boolean;
+
+   --  Once, at start: every row still naming its flag is written with
+   --  the UUID.  A row whose name nothing knows stays as it is (logged
+   --  at ERR when read).  Base is the instance's folder.
+   function Migrate (Base : String) return Boolean;
 
    --  The numbers the row stands for.  On an instance a maximum of 0
    --  brings the longest wait with it.

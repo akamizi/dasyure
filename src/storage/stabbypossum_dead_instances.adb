@@ -181,7 +181,7 @@ package body Stabbypossum_Dead_Instances is
    procedure Log_Store_Failure (Action, Host : String);
 
    Missing : constant String :=
-     Stabbypossum_Policy_Reasons.Name (Stabbypossum_Policy_Reasons.Missing_Host);
+     Stabbypossum_Policy_Reasons.Id (Stabbypossum_Policy_Reasons.Missing_Host);
 
    --  The row file is looked for before it is read: almost no host has one.
    function Is_Dead (URL_Or_Host : String) return Boolean is

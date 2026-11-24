@@ -239,7 +239,7 @@ package body Stabbypossum_Stats_Report is
    --  The instance's rows that mark a host missing.
    function Missing_Hosts (Base : String) return Natural is
       package Rows renames Stabbypossum_Remote_Policy_Rows;
-      Name  : constant String := Stabbypossum_Policy_Reasons.Name
+      Name  : constant String := Stabbypossum_Policy_Reasons.Id
         (Stabbypossum_Policy_Reasons.Missing_Host);
       Count : Natural := 0;
       procedure Visit (Item : Rows.Row) is

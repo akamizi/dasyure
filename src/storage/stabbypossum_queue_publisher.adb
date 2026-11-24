@@ -796,6 +796,39 @@ package body Stabbypossum_Queue_Publisher is
       V2_Runtime.Publish
         (Base, Stabbypossum_Spool_Envelope_Helpers.User_Scope, UID, Kind, UID,
          Data, "", V2_Due_After (Forward_Seconds), Status);
+      if not Published_OK (Status) then
+         --  The same request being written at this moment is a race:
+         --  the next one asks again.  Anything else is a failure.
+         if Status = Stabbypossum_Durable_Spool.V2.Try_Again then
+            Stabbypossum_Log.Debug_XULF
+              (Context => "queue.publisher",
+               Event   => "user-request-not-published",
+               Reason  => "try-again",
+               File    => "src/storage/stabbypossum_queue_publisher.adb",
+               Line    => 1,
+               Site    => "xulf-d51b2336-7482-4b75-b674-337b78caf38d",
+               Extra   =>
+                 Stabbypossum_Log.Field ("uid", UID)
+                 & Stabbypossum_Log.Field
+                   ("kind", Stabbypossum_Spool_Envelope_Helpers.Job_Kind'Image (Kind))
+                 & Stabbypossum_Log.Field ("value", Value),
+               Required_Fields => "uid,kind,value");
+         else
+            Stabbypossum_Log.Error_XULF
+              (Context => "queue.publisher",
+               Event   => "user-request-not-published",
+               Reason  => V2_Publication_Status'Image (Status),
+               File    => "src/storage/stabbypossum_queue_publisher.adb",
+               Line    => 2,
+               Extra   =>
+                 Stabbypossum_Log.Field ("uid", UID)
+                 & Stabbypossum_Log.Field
+                   ("kind", Stabbypossum_Spool_Envelope_Helpers.Job_Kind'Image (Kind))
+                 & Stabbypossum_Log.Field ("value", Value)
+                 & Stabbypossum_Log.Field ("retry", "false"),
+               Required_Fields => "uid,kind,value,retry");
+         end if;
+      end if;
       return Published_OK (Status);
    end Publish_User_Request;
 

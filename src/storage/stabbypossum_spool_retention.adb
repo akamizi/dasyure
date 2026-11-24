@@ -69,30 +69,36 @@ package body Stabbypossum_Spool_Retention is
          then
             return False;
          end if;
-         --  Each needle searched a slice at a time: a payload read whole
-         --  left the largest on this thread's secondary stack for good.
+         --  Every needle in one read, a slice at a time: a payload read
+         --  whole left the largest on this thread's secondary stack for
+         --  good.
          declare
+            Needles  : Stabbypossum_FS.Needle_List
+              (1 .. Natural (Purged.Length)
+                    + Stabbypossum_JSON.Length (Erased));
+            Next     : Positive := 1;
             Readable : Boolean;
+            Found    : Boolean;
          begin
             for Item of Purged loop
-               if Stabbypossum_FS.Contains_Under
-                 (Base, Path, Stabbypossum_Purge.Needle (Item), Readable)
-               then
-                  return True;
-               end if;
+               Needles (Next) :=
+                 To_Unbounded_String (Stabbypossum_Purge.Needle (Item));
+               Next := Next + 1;
             end loop;
             for Index in 1 .. Stabbypossum_JSON.Length (Erased) loop
-               if Stabbypossum_FS.Contains_Under
-                 (Base, Path,
-                  Stabbypossum_JSON.As_String
-                    (Stabbypossum_JSON.Element (Erased, Index)),
-                  Readable)
-               then
-                  return True;
-               end if;
+               Needles (Next) := To_Unbounded_String
+                 (Stabbypossum_JSON.As_String
+                    (Stabbypossum_JSON.Element (Erased, Index)));
+               Next := Next + 1;
             end loop;
+            Found := Stabbypossum_FS.Contains_Any_Under
+              (Base, Path, Needles, Readable);
+            if not Readable then
+               --  Counted, and the sweep's line says it is incomplete.
+               Failures := Failures + 1;
+            end if;
+            return Found;
          end;
-         return False;
       end Purged_Payload;
 
       --  One decision per payload, and the only one this folder has:

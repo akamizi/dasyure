@@ -2142,10 +2142,11 @@ package body Stabbypossum_Storage is
          return False;
    end Account_Block_Row;
 
+   --  Rows carry their flag's UUID.
    Client_Mute : constant String :=
-     Stabbypossum_Policy_Reasons.Name (Stabbypossum_Policy_Reasons.Client_Mute);
+     Stabbypossum_Policy_Reasons.Id (Stabbypossum_Policy_Reasons.Client_Mute);
    Limited_Reason : constant String :=
-     Stabbypossum_Policy_Reasons.Name (Stabbypossum_Policy_Reasons.Boost_Spam);
+     Stabbypossum_Policy_Reasons.Id (Stabbypossum_Policy_Reasons.Boost_Spam);
 
    function Is_Manually_Muted
      (User : Stabbypossum_Storage.User;

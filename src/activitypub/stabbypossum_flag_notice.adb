@@ -531,7 +531,7 @@ package body Stabbypossum_Flag_Notice is
          return;
       end if;
       Item.Reason := To_Unbounded_String
-        (Stabbypossum_Policy_Reasons.Name
+        (Stabbypossum_Policy_Reasons.Id
            (Stabbypossum_Policy_Reasons.Not_ActivityPub));
       Item.Has_Values := False;
       Item.Has_Flag := False;

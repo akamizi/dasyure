@@ -131,10 +131,21 @@ package Stabbypossum_FS is
    --  Whether the file holds Needle, read 64 KiB at a time: a scan of a
    --  folder for the files that name something never holds a whole file
    --  (a task keeps the largest space its secondary stack ever took).
-   --  False when the file cannot be read; Readable says which.
+   --  False when the file cannot be read; Readable says which.  A file
+   --  gone since it was listed is readable and holds nothing: a race.
    function Contains_Under
      (Root, Path : String;
       Needle     : String;
+      Readable   : out Boolean) return Boolean;
+
+   type Needle_List is
+     array (Positive range <>) of Ada.Strings.Unbounded.Unbounded_String;
+
+   --  The same for several needles in one read of the file: True when it
+   --  holds any of them.
+   function Contains_Any_Under
+     (Root, Path : String;
+      Needles    : Needle_List;
       Readable   : out Boolean) return Boolean;
    --  Bounded byte-preserving prefix read for format sniffing.  This never
    --  materializes the complete file when only a fixed magic header is needed.

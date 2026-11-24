@@ -15,6 +15,7 @@ import concurrent.futures
 import email.utils
 import hashlib
 import html
+import uuid
 import http.client
 import json
 import random
@@ -1885,6 +1886,10 @@ def erase_from_server(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     time.sleep(8)
     if holding():
         raise AssertionError(f"the erased post was written again: {holding()}")
+    boosted_again = subprocess.run(["grep", "-rl", f"erase-boost-again-{stamp}", str(xeno.data / "user" / UID)],
+                                   text=True, stdout=subprocess.PIPE).stdout.split()
+    if any("/maildir-v1/" in path for path in boosted_again):
+        raise AssertionError(f"a boost of the erased post made an entry: {boosted_again}")
 
 
 def delete_answered(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
@@ -2238,7 +2243,7 @@ def unanswered_follow(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
 
     def row_reason() -> str:
         try:
-            return json.loads(row.read_text()).get("reason", "")
+            return reason_of(xeno, json.loads(row.read_text()))
         except (OSError, ValueError):
             return ""
 
@@ -2371,6 +2376,43 @@ def spool_files_with(xeno: Stabbypossum, state: str, tag: str) -> list:
     return found
 
 
+# The built-in flags' fixed UUIDs (spark/stabbypossum_policy_reasons.ads).
+BUILTIN_FLAG = {
+    "Spam": "48ddec00-90dd-423a-8f77-72c27def0809",
+    "Trolling": "8be4ddbb-a298-40bd-84a7-cf1db6825d86",
+    "Advertisement": "42c10175-2424-4e9c-9b8f-8b55aa75e399",
+    "Propaganda": "e7e6dcd1-c049-4986-b55f-42fa39449e98",
+    "Harassment": "94565d9a-5bfc-4bf6-8ce4-b8502441dcb1",
+    "Phishing": "72df0fb3-5aae-4320-ad4d-141e31d15f57",
+    "Illegal Content": "ffc327af-b5e6-4758-b730-e206ca0b0700",
+    "Antisocial": "267419a9-7bd4-4d56-9487-d028c1748542",
+    "Boost Spam": "8beab8fd-b769-437f-933c-135dc347d5b4",
+    "Client Block": "812b0352-a7d3-484f-b314-ef17dbfcc942",
+    "Client Mute": "b8b25e2e-9bba-4221-a850-b401e23ebfcc",
+    "Unresponsive": "1e45c2d3-f4e4-4630-82d0-ddd62a63a77b",
+    "Not ActivityPub": "b94d80d4-e266-4553-a198-2742b07b8f45",
+    "Malformed ActivityPub": "3f5e3233-14ba-4b93-a9c7-604c4421b09b",
+    "Missing Host": "b62f3aa8-e0de-4441-ae99-ca01553140e8",
+}
+
+
+def reason_of(xeno: Stabbypossum, item: dict | None) -> str:
+    """The name of a row's flag: a row stores the flag's UUID; one written
+    before the UUIDs, as policy_row writes, still names it."""
+    if not item:
+        return ""
+    flag = item.get("flag", "")
+    if not flag:
+        return item.get("reason", "")
+    for name, ident in BUILTIN_FLAG.items():
+        if ident == flag:
+            return name
+    try:
+        return json.loads((xeno.data / "flags" / f"{flag}.json").read_text()).get("name", flag)
+    except (OSError, ValueError):
+        return flag
+
+
 def policy_row(xeno: Stabbypossum, actor: str, row: dict) -> None:
     """A row of the user's remote policy table, written as the page will."""
     table = xeno.data / "user" / UID / "policy"
@@ -2424,14 +2466,14 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
     if "<th>Latency</th>" in text or 'name="latency"' in text:
         raise AssertionError("the user page shows numbers to the administrator")
     for name in ("Spam", "Antisocial", "Boost Spam", "Client Block", "Client Mute", "Unresponsive"):
-        if f'<option value="{name}"' not in text:
+        if f'<option value="{BUILTIN_FLAG[name]}">{name}</option>' not in text:
             raise AssertionError(f"the flag menu lacks {name}")
 
     status, text = send("remote-users", {"action": "add", "target": flagged, "reason": "Trolling",
                                          "latency": "2", "latency_unit": "days",
                                          "maximum": "5", "period": "day"})
     item = row(users, flagged)
-    if status != 200 or not item or item.get("reason") != "Trolling" or item.get("origin") != "hand" \
+    if status != 200 or not item or reason_of(xeno, item) != "Trolling" or item.get("origin") != "hand" \
             or "maximum" in item:
         raise AssertionError(f"a flag added by hand, numbers ignored: {status} {item!r}")
     if f'data-target="{flagged}"' not in text:
@@ -2441,11 +2483,11 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
 
     status, _ = send("remote-users", {"action": "change", "target": flagged, "reason": "Client Block"})
     item = row(users, flagged)
-    if status != 200 or not item or item.get("reason") != "Client Block" or "maximum" in item:
+    if status != 200 or not item or reason_of(xeno, item) != "Client Block" or "maximum" in item:
         raise AssertionError(f"a flag changed by hand: {status} {item!r}")
 
     status, _ = send("remote-users", {"action": "change", "target": flagged, "reason": "made up"})
-    if row(users, flagged).get("reason") != "Client Block":
+    if reason_of(xeno, row(users, flagged)) != "Client Block":
         raise AssertionError("a flag outside the menu was taken on the user page")
 
     status, _ = send("remote-users", {"action": "remove", "target": flagged})
@@ -2457,7 +2499,7 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
     boosty = stub.actor_id("boosty")
     policy_row(xeno, boosty, {"reason": "limited"})
     status, text = page("remote-users")
-    if status != 200 or '<option value="Boost Spam" selected>' not in text:
+    if status != 200 or f'<option value="{BUILTIN_FLAG["Boost Spam"]}" selected>' not in text:
         raise AssertionError(f"an old limited row does not show as Boost Spam: {status}")
     send("remote-users", {"action": "remove", "target": boosty})
 
@@ -2465,8 +2507,8 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
     if status != 200 or 'value="limited.example"' not in text:
         raise AssertionError(f"Limit does not open the instance page with the host: {status}")
     if "Flag remote instances" not in text or 'name="latency"' in text \
-            or '<option value="Probe Failed"' in text or '<option value="Unresponsive"' not in text \
-            or '<option value="Client Block"' not in text:
+            or '>Probe Failed</option>' in text or '>Unresponsive</option>' not in text \
+            or '>Client Block</option>' not in text:
         raise AssertionError("the instance page is not the flag page with the whole menu")
     status, _ = send("remote-instances", {"action": "add", "target": "Limited.Example.", "reason": "testing"})
     if row(instances, "limited.example") is not None:
@@ -2475,22 +2517,24 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
                                              "reason": "Antisocial", "latency": "1",
                                              "latency_unit": "days", "maximum": "5", "period": "day"})
     item = row(instances, "limited.example")
-    if status != 200 or not item or item.get("reason") != "Antisocial" or "maximum" in item:
+    if status != 200 or not item or reason_of(xeno, item) != "Antisocial" or "maximum" in item:
         raise AssertionError(f"an instance flagged, numbers ignored: {status} {item!r}")
-    if 'data-target="limited.example"' not in text or '<option value="Missing Host"' not in text:
+    if 'data-target="limited.example"' not in text or '>Missing Host</option>' not in text:
         raise AssertionError("the instance page lacks the row or the Missing Host flag")
     if '<a href="https://limited.example/" target="_blank" rel="noopener noreferrer">limited.example</a>' not in text:
         raise AssertionError("the flagged instance is not a link to it in a new tab")
     # A row with numbers of its own keeps them while its reason is kept.
+    # A row as an older page wrote it: its own name and numbers, no UUID.
+    item.pop("flag", None)
     item["reason"], item["latency"], item["maximum"], item["period"] = "Blocco Gratuito", 1296000, 3, "day"
     (instances / (hashlib.md5(b"limited.example").hexdigest() + ".json")).write_text(json.dumps(item))
     send("remote-instances", {"action": "change", "target": "limited.example", "reason": "Blocco Gratuito"})
     item = row(instances, "limited.example")
-    if not item or (item.get("reason"), item.get("maximum")) != ("Blocco Gratuito", 3):
+    if not item or (reason_of(xeno, item), item.get("maximum")) != ("Blocco Gratuito", 3):
         raise AssertionError(f"a row kept its reason and lost its numbers: {item!r}")
     send("remote-instances", {"action": "change", "target": "limited.example", "reason": "Spam"})
     item = row(instances, "limited.example")
-    if not item or item.get("reason") != "Spam" or "maximum" in item:
+    if not item or reason_of(xeno, item) != "Spam" or "maximum" in item:
         raise AssertionError(f"a row given a flag kept its own numbers: {item!r}")
     status, _ = send("remote-instances", {"action": "remove", "target": "limited.example"})
     if row(instances, "limited.example") is not None:
@@ -2556,7 +2600,7 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
                 time.sleep(0.5)
             busy_row = row(instances, stub.authority_host) or {}
             if (xeno.log().count("their-server-did-not-answer") == seen
-                    or busy_row.get("reason") != "Spam"):
+                    or reason_of(xeno, busy_row) != "Spam"):
                 raise AssertionError(f"an instance answering {busy} was taken for one with nobody "
                                      f"to report to: {busy_row!r}")
         finally:
@@ -2566,9 +2610,9 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
     status, text = send("remote-instances", {"action": "add", "target": "silent.example",
                                              "reason": "Spam", "notify": "1"})
     deadline = time.monotonic() + 60
-    while time.monotonic() < deadline and (row(instances, "silent.example") or {}).get("reason") != "Not ActivityPub":
+    while time.monotonic() < deadline and reason_of(xeno, row(instances, "silent.example")) != "Not ActivityPub":
         time.sleep(1)
-    if (row(instances, "silent.example") or {}).get("reason") != "Not ActivityPub":
+    if reason_of(xeno, row(instances, "silent.example")) != "Not ActivityPub":
         raise AssertionError(f"an instance with nobody to report to is not Not ActivityPub: "
                              f"{row(instances, 'silent.example')!r}")
     send("remote-instances", {"action": "remove", "target": "silent.example"})
@@ -2596,10 +2640,17 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
     flags = xeno.data / "flags"
 
     def flag(name: str) -> dict | None:
-        try:
-            return json.loads((flags / (hashlib.md5(name.lower().encode()).hexdigest() + ".json")).read_text())
-        except (OSError, ValueError):
-            return None
+        """The added flag shown as name: flags/<uuid>.json, found by name."""
+        for path in (flags.glob("*.json") if flags.is_dir() else []):
+            try:
+                item = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            if item.get("name", "").lower() == name.lower():
+                if path.stem != item.get("id"):
+                    raise AssertionError(f"a flag not filed under its UUID: {path.name} {item!r}")
+                return item
+        return None
 
     status, text = page("flags")
     if status != 200 or "No flags added." not in text or 'class="xeno-flag-row" data-flag="Spam"' in text:
@@ -2611,48 +2662,84 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
             '<td>&mdash;</td></tr>' not in builtin or "<input" in builtin or "<button" in builtin:
         raise AssertionError("the built-in flags are not shown to read only")
     numbers = {"latency": "2", "latency_unit": "days", "maximum": "4", "period": "day"}
+    # The name is only a label: one already shown, by a built-in flag too,
+    # gets a suffix; a bad name, or a flag without numbers, is refused.
     send("flags", {"action": "add", "name": "spam", **numbers})
     send("flags", {"action": "add", "name": "a,b", **numbers})
     send("flags", {"action": "add", "name": "Spoilers"})
-    if flag("spam") is not None or flag("a,b") is not None or flag("Spoilers") is not None:
-        raise AssertionError("a built-in name, a bad name or a flag without numbers was written")
+    if flag("spam-2") is None or flag("a,b") is not None or flag("Spoilers") is not None:
+        raise AssertionError("a built-in name was not given a suffix, or a bad name or a flag without numbers "
+                             "was written")
+    send("flags", {"action": "remove", "id": flag("spam-2")["id"]})
     section = "\u00a7 130 StGB"
     send("flags", {"action": "add", "name": section, **numbers})
     if (flag(section) or {}).get("name") != section:
         raise AssertionError(f"a flag named with a section sign: {flag(section)!r}")
     status, text = page("remote-instances")
-    if f'<option value="{section}"' not in text:
-        raise AssertionError("an added flag is not in the menu of the instance page")
-    send("flags", {"action": "remove", "name": section})
+    if f'<option value="{flag(section)["id"]}">{html.escape(section, quote=True)}</option>' not in text:
+        raise AssertionError("an added flag is not in the menu of the instance page, by its UUID")
+    send("flags", {"action": "remove", "id": flag(section)["id"]})
     status, text = send("flags", {"action": "add", "name": "Spoilers", **numbers})
     item = flag("Spoilers")
     if status != 200 or not item or (item.get("name"), item.get("latency"), item.get("maximum"), item.get("period"),
                                      item.get("expiry")) \
             != ("Spoilers", 2 * 86400, 4, "day", 86400) or 'data-flag="Spoilers"' not in text:
         raise AssertionError(f"an added flag: {status} {item!r}")
+    spoilers = item["id"]
     status, text = page("remote-users")
-    if '<option value="Spoilers"' not in text:
+    if f'<option value="{spoilers}">Spoilers</option>' not in text:
         raise AssertionError("the added flag is not in the menu of the user page")
-    send("remote-users", {"action": "add", "target": flagged, "reason": "spoilers"})
+    send("remote-users", {"action": "add", "target": flagged, "reason": spoilers})
     item = row(users, flagged)
-    if not item or item.get("reason") != "Spoilers" or "maximum" in item:
-        raise AssertionError(f"a row with an added flag: {item!r}")
-    send("flags", {"action": "change", "name": "Spoilers", "latency": "1", "latency_unit": "days",
+    if not item or item.get("flag") != spoilers or "reason" in item or "maximum" in item:
+        raise AssertionError(f"a row with an added flag does not carry its UUID alone: {item!r}")
+    send("flags", {"action": "change", "id": spoilers, "latency": "1", "latency_unit": "days",
                    "maximum": "0", "period": "day"})
     if ((flag("Spoilers") or {}).get("maximum"), (flag("Spoilers") or {}).get("expiry")) != (0, 0):
         raise AssertionError(f"a flag changed by hand, no expiry when nothing passes: {flag('Spoilers')!r}")
-    send("flags", {"action": "change", "name": "Spoilers", "latency": "1", "latency_unit": "days",
+    send("flags", {"action": "change", "id": spoilers, "latency": "1", "latency_unit": "days",
                    "maximum": "3", "period": "day", "expiry": "6", "expiry_unit": "hours"})
     if ((flag("Spoilers") or {}).get("maximum"), (flag("Spoilers") or {}).get("expiry")) != (3, 6 * 3600):
         raise AssertionError(f"a flag given an expiry of its own: {flag('Spoilers')!r}")
-    send("flags", {"action": "change", "name": "Spoilers", "latency": "1", "latency_unit": "days",
-                   "maximum": "0", "period": "day"})
-    status, text = send("flags", {"action": "remove", "name": "Spoilers"})
-    if flag("Spoilers") is None or "is carried by 1 row" not in text:
+    # Renamed: the row is not touched, and shows the new name.
+    before = (users / (hashlib.md5(flagged.encode()).hexdigest() + ".json")).read_text()
+    send("flags", {"action": "change", "id": spoilers, "name": "Plot Twists", "latency": "1",
+                   "latency_unit": "days", "maximum": "0", "period": "day"})
+    status, text = page("remote-users")
+    if (flag("Plot Twists") or {}).get("id") != spoilers or flag("Spoilers") is not None \
+            or (users / (hashlib.md5(flagged.encode()).hexdigest() + ".json")).read_text() != before \
+            or f'<option value="{spoilers}" selected>Plot Twists</option>' not in text:
+        raise AssertionError(f"a renamed flag: {flag('Plot Twists')!r}")
+    # Export, then import: the triple id, name, policy.  An id already
+    # here stays as it is here; a new id whose name is taken gets -2.
+    status, text = send("flags", {"action": "export"})
+    if status != 200 or not text.startswith("id,name,latency,maximum,period,expiry\n") \
+            or f"{spoilers},Plot Twists,86400,0,day,0" not in text:
+        raise AssertionError(f"flags.csv: {status} {text[:200]!r}")
+    fresh, clash = str(uuid.uuid4()), str(uuid.uuid4())
+    csv = (f"id,name,latency,maximum,period,expiry\n{spoilers},Renamed Elsewhere,1,1,day,60\n"
+           f"{fresh},Imported,3600,2,week,7200\n{clash},Plot Twists,60,1,hour,60\nnot a line\n").encode()
+    boundary = f"smoke{time.time_ns()}"
+    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"action\"\r\n\r\nimport\r\n"
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"flags_csv\"; filename=\"flags.csv\"\r\n"
+            f"Content-Type: text/csv\r\n\r\n").encode() + csv + f"\r\n--{boundary}--\r\n".encode()
+    status, _, answer = http_json("POST", f"{xeno.base}/{UID}/admin/settings/flags",
+                                  {**admin, "Content-Type": f"multipart/form-data; boundary={boundary}"}, body)
+    imported = flag("Imported") or {}
+    if status != 200 or b"Imported 2 flags; 1 already here" not in answer \
+            or (imported.get("id"), imported.get("latency"), imported.get("maximum"), imported.get("period"),
+                imported.get("expiry")) != (fresh, 3600, 2, "week", 7200) \
+            or (flag("Plot Twists-2") or {}).get("id") != clash or flag("Renamed Elsewhere") is not None \
+            or (flag("Plot Twists") or {}).get("id") != spoilers:
+        raise AssertionError(f"flags imported: {status} {answer[:300]!r}")
+    send("flags", {"action": "remove", "id": fresh})
+    send("flags", {"action": "remove", "id": clash})
+    status, text = send("flags", {"action": "remove", "id": spoilers})
+    if flag("Plot Twists") is None or "is carried by 1 row" not in text:
         raise AssertionError(f"a flag carried by a row was removed: {status}")
     send("remote-users", {"action": "remove", "target": flagged})
-    send("flags", {"action": "remove", "name": "Spoilers"})
-    if flag("Spoilers") is not None:
+    send("flags", {"action": "remove", "id": spoilers})
+    if flag("Plot Twists") is not None:
         raise AssertionError("a flag nobody carries was not removed")
     status, _ = page("flags", reader, plain)
     if status == 200:
@@ -4414,7 +4501,7 @@ def protocol_health(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     while time.monotonic() < deadline and row() is None:
         time.sleep(1)
     flagged = row()
-    if not flagged or flagged.get("reason") != "Malformed ActivityPub" \
+    if not flagged or reason_of(xeno, flagged) != "Malformed ActivityPub" \
             or flagged.get("origin") != "protocol-check":
         raise AssertionError(f"a domain answering mostly badly got the row {flagged!r}")
     if '"info":"flagged"' not in xeno.log():
@@ -6032,7 +6119,7 @@ def main() -> int:
                     item = json.loads(eve_row.read_text())
                 except (OSError, ValueError):
                     return False
-                return item.get("reason") == "Antisocial" and not item.get("resurrected")
+                return reason_of(xeno, item) == "Antisocial" and not item.get("resurrected")
 
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline and not eve_blocked():
