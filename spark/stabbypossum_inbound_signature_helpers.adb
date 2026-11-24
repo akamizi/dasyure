@@ -55,10 +55,12 @@ is
    begin
       if not Secure_Mode or else Local_Reader then
          return Serve_Whole;
-      elsif Signature = Signature_Verified then
-         return (if Signer_Blocked then Refuse_Signer else Serve_Whole);
+      elsif Signature = Signature_Verified and then not Signer_Blocked then
+         return Serve_Whole;
       elsif Is_Actor then
          return Serve_Key_Only;
+      elsif Signature = Signature_Verified then
+         return Refuse_Signer;
       elsif Signature = Signature_Transient then
          return Try_Later;
       else

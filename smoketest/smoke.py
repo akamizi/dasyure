@@ -1729,7 +1729,8 @@ def authorized_fetch(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     filters by rel.  With the admin's box ticked an unsigned GET of a
     post is refused 401, with Vary: Signature; an unsigned GET of the
     account gets its key only; a signed one gets everything, unless the
-    account's rules block the signer: 403.  A key behind a peer's
+    account's rules block the signer: 403, but the account itself still
+    gives its key.  A key behind a peer's
     authorized fetch is asked for signed by /actor.  Unticked, all is as
     before."""
     login = base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()
@@ -1801,6 +1802,12 @@ def authorized_fetch(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         status, _, _ = signed_get("afblocked", post_path)
         if status != 403:
             raise AssertionError(f"a blocked signer's GET: {status}")
+        # The key is given out whatever the flags say (doc/authorized-fetch.md).
+        status, _, body = signed_get("afblocked", actor_path)
+        reduced = json.loads(body) if status == 200 else {}
+        if "publicKey" not in reduced or not set(reduced) <= {
+                "@context", "id", "type", "preferredUsername", "inbox", "outbox", "publicKey"}:
+            raise AssertionError(f"a blocked signer's GET of the account: {status} {sorted(reduced)}")
 
         stub.add_actor("afkey")
         key_path = urllib.parse.urlsplit(stub.actor_id("afkey")).path

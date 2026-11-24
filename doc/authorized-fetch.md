@@ -56,7 +56,10 @@ replies) gets:
 The account itself, asked unsigned, is given reduced to what checks a
 signature from it: `id`, `type`, `preferredUsername`, `inbox`, `outbox`
 and `publicKey`. A server that reads keys without signing can still
-check what this server delivers. Signed, it is given whole.
+check what this server delivers. Signed, it is given whole; signed by
+somebody the rules block, it is given reduced, never refused. Handing
+out the key and the flags are two layers apart: a server that cannot
+read the key cannot check what is delivered to it.
 
 Every such answer carries `Vary: Signature`, so a cache does not give
 one reader what was meant for another.

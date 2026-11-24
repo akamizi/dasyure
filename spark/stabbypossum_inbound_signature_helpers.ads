@@ -76,8 +76,9 @@ is
    --  ActivityPub document gets.  Without the mode, or for a reader
    --  signed in here, what it always got.  Else only a signer whose
    --  signature verifies and whom the rules do not block; an actor's
-   --  own document is the one exception, its key only, to anybody,
-   --  since a signature from it is checked against that key.
+   --  own document is the one exception, its key only, to anybody, a
+   --  blocked signer too: the key is how a signature from it is
+   --  checked, and giving it out is not the flags' business.
    type Fetch_Verdict is
      (Serve_Whole,      --  the document as it is
       Serve_Key_Only,   --  an actor reduced to what checks its key
@@ -96,9 +97,10 @@ is
        Post =>
          Authorized_Fetch_Verdict'Result =
            (if not Secure_Mode or else Local_Reader then Serve_Whole
-            elsif Signature = Signature_Verified then
-              (if Signer_Blocked then Refuse_Signer else Serve_Whole)
+            elsif Signature = Signature_Verified and then not Signer_Blocked
+            then Serve_Whole
             elsif Is_Actor then Serve_Key_Only
+            elsif Signature = Signature_Verified then Refuse_Signer
             elsif Signature = Signature_Transient then Try_Later
             else Refuse_Unsigned)
          and then
