@@ -784,6 +784,13 @@ package body Stabbypossum_Sanitizer_Session is
                                                 .Data (Envelope),
                                               "message"),
                                            "id"))
+                                   --  Ours going out: the inbox it was for.
+                                   & Stabbypossum_Log.Field
+                                       ("inbox",
+                                        Stabbypossum_JSON.String_Field
+                                          (Stabbypossum_Spool_Envelope.V2
+                                             .Data (Envelope),
+                                           "inbox"))
                                    & Stabbypossum_Log.Field
                                        ("waited-seconds", Verdict.Waited_S)
                                    & Stabbypossum_Log.Field
