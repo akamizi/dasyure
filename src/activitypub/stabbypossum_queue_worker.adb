@@ -1031,10 +1031,7 @@ separate (Stabbypossum_Queue)
                        & Stabbypossum_Log.Field ("uid", To_String (User.UID))
                        & Stabbypossum_Log.Field ("actor", Refresh_Actor)
                        & Stabbypossum_Log.Field ("status", Status)
-                       & Stabbypossum_Log.Field
-                         ("retry", (if Status in 401 | 403 | 404 | 410
-                                    then "false"
-                                    else "true")),
+                       & Stabbypossum_Log.Field ("retry", "false"),
                      Required_Fields => "action,uid,actor,status,retry");
 
                   if Status = 404 or else Status = 410 then
@@ -1047,13 +1044,13 @@ separate (Stabbypossum_Queue)
                         null;
                      end;
                   else
-                     --  A server that refuses to show us the actor says
-                     --  the same thing an hour later: the next refresh
-                     --  asks again, this one stops.
-                     Outcome :=
-                       (if Status = 401 or else Status = 403
-                        then Stabbypossum_Spool_Helpers.Permanent_Error
-                        else Stabbypossum_Spool_Helpers.Transient_Error);
+                     --  A server that refuses to show us the actor, or does
+                     --  not answer, is asked again by the next refresh --
+                     --  the next key fetch, or the actor grown stale (36
+                     --  hours after the touch below) -- so this one stops.  Retried, an unreachable host was asked
+                     --  eleven times in five hours and ended in quarantine
+                     --  at ERR, for a peer that was simply down.
+                     Outcome := Stabbypossum_Spool_Helpers.Permanent_Error;
                      declare
                         Ignored_Actor : constant Integer :=
                           Stabbypossum_Storage.Actor_Failure

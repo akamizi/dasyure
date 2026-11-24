@@ -2114,6 +2114,18 @@ def consistency_removes_broken(xeno: Stabbypossum, stub: PeerStub, token: str) -
     while time.monotonic() < deadline and notification_id():
         time.sleep(1)
     if notification_id():
+        # A run that began between the two marks above found the
+        # notification without its old one and started its own count,
+        # and asked the post again, which the stub gave back: broken once
+        # more, the next run reads the old mark.  Then it must go.
+        obj.unlink(missing_ok=True)
+        (root / f"{UID}-notifications" / hashlib.md5(mention.encode()).hexdigest()).write_text(
+            str(int(time.time()) - 4 * 24 * 3600))
+        (root / "last-run").write_text(str(int(time.time()) - 7 * 3600))
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline and notification_id():
+            time.sleep(1)
+    if notification_id():
         raise AssertionError("a notification whose post was broken for days was not removed")
     if '"broken-three-days"' not in xeno.log():
         raise AssertionError("the removal left no line in the log")

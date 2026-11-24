@@ -1992,6 +1992,10 @@ package body Stabbypossum_ActivityPub is
       Spool_Start     : Ada.Calendar.Time := Ada.Calendar.Clock;
       Signature       : Duration := 0.0;
       Spool           : Duration := 0.0;
+      --  Whose signature it was, and why it was not taken: who keeps a
+      --  sender waiting is the question a slow answer asks.
+      Key_ID          : Unbounded_String;
+      Key_Error       : Unbounded_String;
    end record;
 
    function Handle_Post_Timed
@@ -2480,6 +2484,9 @@ package body Stabbypossum_ActivityPub is
                       then To_String (UID) else ""));
          begin
             Times.Signature := Ada.Calendar.Clock - Times.Signature_Start;
+            Times.Key_ID := To_Unbounded_String
+              (Stabbypossum_HTTP_Request.Header (Request, "Signature"));
+            Times.Key_Error := To_Unbounded_String (To_String (Error));
             if Verification = Stabbypossum_S2S_HTTP.Signature_Transient then
                return Problem (Stabbypossum_HTTP_Messages.S503, "signature verification temporarily unavailable");
             elsif Verification /= Stabbypossum_S2S_HTTP.Signature_Verified then
@@ -2971,6 +2978,24 @@ package body Stabbypossum_ActivityPub is
 
       function Seconds (Value : Duration) return String is
         (Ada.Strings.Fixed.Trim (Duration'Image (Value), Ada.Strings.Both));
+
+      --  keyId="..." out of a Signature header; "" without one (an RFC
+      --  9421 signature names it in Signature-Input).
+      function Key_Of (Header : String) return String is
+         Mark  : constant String := "keyId=""";
+         First : constant Natural := Ada.Strings.Fixed.Index (Header, Mark);
+      begin
+         if First = 0 then
+            return "";
+         end if;
+         declare
+            From : constant Positive := First + Mark'Length;
+            Last : constant Natural :=
+              Ada.Strings.Fixed.Index (Header (From .. Header'Last), """");
+         begin
+            return (if Last = 0 then "" else Header (From .. Last - 1));
+         end;
+      end Key_Of;
    begin
       if Took > Slow_Inbox then
          Stabbypossum_Log.Warn_XULF
@@ -2987,6 +3012,8 @@ package body Stabbypossum_ActivityPub is
               & Stabbypossum_Log.Field ("spool-seconds", Seconds (Times.Spool))
               & Stabbypossum_Log.Field
                 ("other-seconds", Seconds (Took - Times.Signature - Times.Spool))
+              & Stabbypossum_Log.Field ("key-id", Key_Of (To_String (Times.Key_ID)))
+              & Stabbypossum_Log.Field ("signature-error", To_String (Times.Key_Error))
               & Stabbypossum_Log.Field ("retry", "false"),
             Required_Fields =>
               "request-path,seconds,signature-seconds,spool-seconds,other-seconds,retry");
