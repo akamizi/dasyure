@@ -439,7 +439,7 @@ package body Stabbypossum_Auth is
       end if;
 
       if Header = "" then
-         Stabbypossum_Log.Info_XULF
+         Stabbypossum_Log.Debug_XULF
            (Context => "auth.ui-session",
             Event   => "reject",
             Reason  => "no-cookie-header",
@@ -453,7 +453,7 @@ package body Stabbypossum_Auth is
             Required_Fields => "is-ui,header-bytes,session-bytes");
          return "";
       elsif Session = "" then
-         Stabbypossum_Log.Info_XULF
+         Stabbypossum_Log.Debug_XULF
            (Context => "auth.ui-session",
             Event   => "reject",
             Reason  => "no-session-cookie",
@@ -472,7 +472,7 @@ package body Stabbypossum_Auth is
          UID : constant String := UI_Session_Token_UID (Config, Session);
       begin
          if UID = "" then
-            Stabbypossum_Log.Info_XULF
+            Stabbypossum_Log.Debug_XULF
               (Context => "auth.ui-session",
                Event   => "reject",
                Reason  => "unknown-or-expired-token",
@@ -491,7 +491,7 @@ package body Stabbypossum_Auth is
             return UID;
          end if;
 
-         Stabbypossum_Log.Info_XULF
+         Stabbypossum_Log.Debug_XULF
            (Context => "auth.ui-session",
             Event   => "reject",
             Reason  => "user-open-failed",
@@ -507,7 +507,7 @@ package body Stabbypossum_Auth is
       return "";
    exception
       when E : others =>
-         Stabbypossum_Log.Info_XULF
+         Stabbypossum_Log.Debug_XULF
            (Context => "auth.ui-session",
             Event   => "reject",
             Reason  => "exception",
