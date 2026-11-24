@@ -117,6 +117,8 @@ project Spark_Helpers is
       "stabbypossum_remote_policy.ads",
       "stabbypossum_remote_policy.adb",
       "stabbypossum_policy_reasons.ads",
+      "stabbypossum_policy_levels.ads",
+      "stabbypossum_policy_levels.adb",
       "stabbypossum_instance_policy_helpers.ads",
       "stabbypossum_instance_policy_helpers.adb",
       "stabbypossum_inbound_disposition_helpers.ads",

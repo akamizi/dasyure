@@ -5,10 +5,10 @@
 --  dead-instance/suspect/, MD5 of the normalized host as the name; any
 --  other answer, a 404 or a 403 included, is a machine that is there, and
 --  ends the suspicion.  A suspicion that lasts the threshold becomes a
---  "Missing Host" row on the instance's table, written as the
---  administrator would write it (origin protocol-check): nothing is sent
---  to the host or asked of it until somebody removes the row.  The row is
---  no penalty, so what the host sends passes and no follow is ended.
+--  "Missing Host" row on the instance's table: flag None, origin
+--  missing-host, kept until somebody removes it.  Nothing is sent to the
+--  host or asked of it, what it sends is stopped, and the nightly pass
+--  ends the follows, as for every None.
 --
 --  Only ActivityPub traffic counts and only ActivityPub traffic is held
 --  back: a blog feed or a webhook that is down for a weekend is none of

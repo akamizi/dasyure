@@ -109,6 +109,14 @@ package Stabbypossum_Queue is
       User    : Stabbypossum_Storage.User;
       Message : Stabbypossum_JSON.Value) return Stabbypossum_JSON.Value;
 
+   --  The federated timeline keeps its newest Federated_Keep entries;
+   --  the older leave it by the delete a Delete makes (their posts stay
+   --  stored).  Run by the maintenance loop (doc/federated-user.md).
+   Federated_Keep : constant := 256;
+
+   procedure Trim_Federated
+     (Config : Stabbypossum_Server_Config.Server_Config);
+
    procedure Run_Purges
      (Config  : Stabbypossum_Server_Config.Server_Config;
       Users   : Boolean;
@@ -231,7 +239,6 @@ package Stabbypossum_Queue is
      (Config : Stabbypossum_Server_Config.Server_Config;
       User   : Stabbypossum_Storage.User;
       Actor  : String;
-      Reason : String := "Client Block";
       Origin : String := "client") return Boolean;
 
    --  Blocking a whole instance ends every relationship with it, for

@@ -13,7 +13,7 @@ with Stabbypossum_Dead_Instance_Helpers;
 with Stabbypossum_FS;
 with Stabbypossum_JSON; use Stabbypossum_JSON;
 with Stabbypossum_Log;
-with Stabbypossum_Policy_Reasons;
+with Stabbypossum_Policy_Levels;
 with Stabbypossum_Remote_Policy_Rows;
 with Stabbypossum_URL_Helpers;
 with Native_JSON_Values;
@@ -180,9 +180,6 @@ package body Stabbypossum_Dead_Instances is
 
    procedure Log_Store_Failure (Action, Host : String);
 
-   Missing : constant String :=
-     Stabbypossum_Policy_Reasons.Id (Stabbypossum_Policy_Reasons.Missing_Host);
-
    --  The row file is looked for before it is read: almost no host has one.
    function Is_Dead (URL_Or_Host : String) return Boolean is
       package Rows renames Stabbypossum_Remote_Policy_Rows;
@@ -195,7 +192,7 @@ package body Stabbypossum_Dead_Instances is
           (Base, Ada.Directories.Compose
              (Rows.Instance_Table (Base), GNAT.MD5.Digest (Host) & ".json"))
         and then Rows.Active (Base, Rows.Instance_Table (Base), Host, Item)
-        and then To_String (Item.Reason) = Missing;
+        and then To_String (Item.Origin) = Rows.Origin_Missing_Host;
    exception
       when others =>
          return False;
@@ -212,8 +209,8 @@ package body Stabbypossum_Dead_Instances is
          return;
       end if;
       if Rows.Put (Base, Table, Host,
-                   Reason   => Missing,
-                   Origin   => Rows.Origin_Protocol_Check,
+                   Level    => Stabbypossum_Policy_Levels.None,
+                   Origin   => Rows.Origin_Missing_Host,
                    Instance => True)
       then
          Stabbypossum_Log.Warn_XULF

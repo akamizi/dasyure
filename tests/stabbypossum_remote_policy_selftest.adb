@@ -1,6 +1,7 @@
 --  The remote policy table: the harsher rule wins number by number, a
---  row comes back as it was written, and its numbers come from the
---  reason unless somebody set them.
+--  row comes back as it was written, and its numbers are its flag's, one
+--  of the five (doc/flags-five-levels.md); a row of before is read, and
+--  moved at start, as the nearest of the five.
 
 with Ada.Command_Line;
 with Ada.Strings.Fixed;
@@ -12,8 +13,7 @@ with GNAT.MD5;
 
 with Stabbypossum_Flag_Notice;
 with Stabbypossum_FS;
-with Stabbypossum_Policy_Flags;
-with Stabbypossum_Policy_Reasons;
+with Stabbypossum_Policy_Levels; use Stabbypossum_Policy_Levels;
 with Stabbypossum_Remote_Policy_Convert;
 with Stabbypossum_Server_Config;
 with Stabbypossum_Remote_Policy; use Stabbypossum_Remote_Policy;
@@ -22,7 +22,6 @@ with Stabbypossum_Remote_Policy_Rows; use Stabbypossum_Remote_Policy_Rows;
 with Stabbypossum_Remote_Policy_Gate;
 procedure Stabbypossum_Remote_Policy_Selftest is
 
-   package Reasons renames Stabbypossum_Policy_Reasons;
 
    Failures : Natural := 0;
 
@@ -41,8 +40,9 @@ procedure Stabbypossum_Remote_Policy_Selftest is
         (Ada.Directories.Compose (Ada.Directories.Current_Directory, "obj"),
          "remote-policy-selftest-root"));
 
-   Spam     : constant Limit := Reasons.Weights (Reasons.Spam);
-   Trolling : constant Limit := Reasons.Weights (Reasons.Trolling);
+   --  Two rules of before, as numbers.
+   Spam     : constant Limit := (10 * Day, 10, Per_Week, Day);
+   Trolling : constant Limit := (96 * Hour, 3, Per_Day, Day);
    Both     : constant Limit := Harsher (Trolling, Spam);
 
    Users : constant String := User_Table (Base, "bob");
@@ -92,7 +92,7 @@ begin
    Ada.Directories.Create_Path (Base);
 
    --  10 a week is fewer than 3 a day; 10 days is longer than 96 hours.
-   Check (Both.Latency = 10 * Reasons.Day, "longer latency wins");
+   Check (Both.Latency = 10 * Day, "longer latency wins");
    Check (Both.Maximum = 10 and then Both.Per = Per_Week,
           "lower rate wins over the same period");
    Check (Harsher (No_Penalty, Trolling) = Trolling, "no penalty loses to anything");
@@ -105,50 +105,61 @@ begin
    Check (not Find (Base, Users, Actor, Found), "no row yet");
    Check (Save (Base, Users,
                 (Target => To_Unbounded_String (Actor),
-                 Reason => To_Unbounded_String ("trolling"),
+                 Level  => Chill,
                  Origin => To_Unbounded_String ("hand"),
                  others => <>)),
           "save");
-   Check (Find (Base, Users, Actor, Found), "found");
-   Check (Effective (Found, Instance => False) = Trolling,
-          "numbers come from the reason");
-
-   Found.Has_Values := True;
-   Found.Values := (Latency => 7 * Reasons.Day, Maximum => 2, Per => Per_Day,
-                    Expiry => 2 * Reasons.Hour);
-   Check (Save (Base, Users, Found), "save by hand");
    Check (Find (Base, Users, Actor, Found)
-            and then Effective (Found, Instance => False) = Found.Values
-            and then Found.Values.Maximum = 2
-            and then Found.Values.Expiry = 2 * Reasons.Hour,
-          "numbers set by hand come back, the expiry with them");
+            and then Found.Level = Chill
+            and then Effective (Found, Instance => False) = Weights (Chill),
+          "the numbers are the flag's");
 
    Found.Resurrected := True;
-   Check (Save (Base, Users, Found), "save resurrected");
-   Check (Find (Base, Users, Actor, Found)
+   Check (Save (Base, Users, Found)
+            and then Find (Base, Users, Actor, Found)
             and then Effective (Found, Instance => False) = No_Penalty,
           "resurrected has no penalty");
-
    Check (Scan (Base, Users, Count'Access) and then Seen = 1, "scan");
-
-   Found.Has_Values := False;
    Found.Resurrected := False;
-   Found.Reason := To_Unbounded_String ("no such reason");
+   Found.Purge := True;
    Check (Save (Base, Users, Found)
             and then Find (Base, Users, Actor, Found)
-            and then Effective (Found, Instance => False)
-                       = Reasons.Weights (Reasons.Antisocial),
-          "an unreadable reason is a block");
+            and then Is_Block (Found, Instance => False),
+          "purge keeps the target out whatever the flag");
+   Check (Remove (Base, Users, Actor)
+            and then not Find (Base, Users, Actor, Found),
+          "removed by hand");
 
-   Found.Reason := To_Unbounded_String ("client mute");
-   Check (Save (Base, Users, Found)
-            and then Find (Base, Users, Actor, Found)
-            and then Effective (Found, Instance => False)
-                       = (Latency => 30 * Reasons.Day, Maximum => 0,
-                          Per => Per_Day, Expiry => 0)
-            and then To_String (Found.Reason)
-                       = Reasons.Id (Reasons.Client_Mute),
-          "a mute from a client app is 30 days and 0, read with its UUID");
+   --  The five, and the nearest of them.
+   Check (Weights (Direct) = No_Penalty, "Direct is no penalty");
+   Check (Is_Block (Weights (None)) and then not Is_Block (Weights (Slow)),
+          "only None is a block");
+   declare
+      Item : Level;
+      Known : Boolean;
+   begin
+      Parse ("chill", Item, Known);
+      Check (Known and then Item = Chill, "a flag by its name in any case");
+      Parse ("Trolling", Item, Known);
+      Check (not Known, "a reason of before is no flag");
+   end;
+   for L in Level loop
+      Check (Nearest (Weights (L)) = L, "each flag is its own nearest");
+   end loop;
+   Check (Nearest ((Latency => 0, Maximum => 0, Per => Per_Day, Expiry => 0))
+            = None,
+          "a maximum of 0 is None");
+   Check (Nearest (Trolling) = Slow and then Nearest (Spam) = Slow,
+          "four or ten days are nearest three");
+   Check (Nearest ((Latency => 2 * Hour, Maximum => Max_Count, Per => Per_Day,
+                    Expiry => Day)) = Fast,
+          "two hours are nearest one");
+   --  Half way between an hour and a day, and half way between their
+   --  maximums (10080 and 630 per 5040 hours; 765 a month is 5355): a
+   --  tie, and the harsher wins.
+   Check (Nearest ((Latency => 45_000, Maximum => 765, Per => Per_Month,
+                    Expiry => Day)) = Chill,
+          "on a tie, the harsher");
 
    --  The expiry: stored with the row, a day by default, nothing when
    --  nothing passes; the shorter wins; rate stops what waited past it.
@@ -156,16 +167,16 @@ begin
             and then Default_Expiry (5) = Default_Expiry_Seconds,
           "default expiry");
    Check (Harsher ((Latency => 0, Maximum => 5, Per => Per_Day,
-                    Expiry => 3 * Reasons.Hour),
+                    Expiry => 3 * Hour),
                    (Latency => 0, Maximum => 9, Per => Per_Day,
-                    Expiry => 2 * Reasons.Day)).Expiry = 3 * Reasons.Hour,
+                    Expiry => 2 * Day)).Expiry = 3 * Hour,
           "the shorter expiry wins");
-   Check (At_Rate ((Latency => Reasons.Hour, Maximum => 5, Per => Per_Day,
-                    Expiry => Reasons.Hour),
-                   In_Rate => Reasons.Hour, Over => True) = Stop
-            and then At_Rate ((Latency => Reasons.Hour, Maximum => 5,
-                               Per => Per_Day, Expiry => Reasons.Hour),
-                              In_Rate => Reasons.Hour - 1,
+   Check (At_Rate ((Latency => Hour, Maximum => 5, Per => Per_Day,
+                    Expiry => Hour),
+                   In_Rate => Hour, Over => True) = Stop
+            and then At_Rate ((Latency => Hour, Maximum => 5,
+                               Per => Per_Day, Expiry => Hour),
+                              In_Rate => Hour - 1,
                               Over => True) = Hold,
           "rate stops what waited in it past its expiry");
 
@@ -174,27 +185,27 @@ begin
    --  out its latency and then passes, and is not sent to rate again.
    declare
       Flagged : constant Limit :=
-        (Latency => 14 * Reasons.Day, Maximum => 1, Per => Per_Week,
-         Expiry => Reasons.Day);
+        (Latency => 14 * Day, Maximum => 1, Per => Per_Week,
+         Expiry => Day);
    begin
       Check (At_Validation (Flagged, Social => False, Waited => 0,
                             Counted => False) = Queue_For_Rate,
              "under a maximum, to rate at once, before its latency");
-      Check (At_Validation (Flagged, Social => False, Waited => Reasons.Day,
+      Check (At_Validation (Flagged, Social => False, Waited => Day,
                             Counted => True) = Hold,
              "counted, its latency not over: held");
       Check (At_Validation (Flagged, Social => False,
-                            Waited => 14 * Reasons.Day, Counted => True) = Pass,
+                            Waited => 14 * Day, Counted => True) = Pass,
              "counted, its latency over: passes, not to rate again");
       Check (At_Validation ((Flagged with delta Maximum => 0), Social => False,
-                            Waited => 14 * Reasons.Day, Counted => True) = Stop,
+                            Waited => 14 * Day, Counted => True) = Stop,
              "counted, then blocked while it waited: stopped");
       Check (At_Validation ((Flagged with delta Maximum => Max_Count),
                             Social => False, Waited => 0,
                             Counted => False) = Hold,
              "no maximum: only the latency holds it");
-      Check (At_Rate (Flagged, In_Rate => Reasons.Day - 1, Over => True) = Hold
-               and then At_Rate (Flagged, In_Rate => Reasons.Day,
+      Check (At_Rate (Flagged, In_Rate => Day - 1, Over => True) = Hold
+               and then At_Rate (Flagged, In_Rate => Day,
                                  Over => True) = Stop,
              "its window full: waits a day in rate, not fifteen");
    end;
@@ -206,7 +217,7 @@ begin
         N.Account_Text ("@t@e.org", "@u@here", "here", "Trolling", Trolling);
       Blocked : constant String :=
         N.Account_Text ("@t@e.org", "@u@here", "here", "Client Block",
-                        Reasons.Weights (Reasons.Client_Block));
+                        Weights (None));
       Rate_Only : constant String :=
         N.Instance_Text ("here", "e.org", "Flood",
                          (Latency => 0, Maximum => 7, Per => Per_Day,
@@ -234,9 +245,9 @@ begin
    --  but a block on the account always does.
    declare
       Flood : constant Limit :=
-        (Latency => 4 * Reasons.Day, Maximum => 7, Per => Per_Day,
+        (Latency => 4 * Day, Maximum => 7, Per => Per_Day,
          Expiry => Default_Expiry_Seconds);
-      Block : constant Limit := Reasons.Weights (Reasons.Client_Block);
+      Block : constant Limit := Weights (None);
    begin
       Check (Prevailing (True, Flood, True, Trolling) = Flood,
              "the instance's numbers hold over a lighter account row");
@@ -250,92 +261,69 @@ begin
              "one row alone, or none");
    end;
 
-   --  A flag the administrator added: its numbers reach the row, read
-   --  from the instance's folder or from the user's.
-   declare
-      package Flags renames Stabbypossum_Policy_Flags;
-      Spoilers : constant Limit :=
-        (Latency => 2 * Reasons.Day, Maximum => 4, Per => Per_Day,
-         Expiry => Default_Expiry_Seconds);
-      Home  : constant String :=
-        Ada.Directories.Compose (Ada.Directories.Compose (Base, "user"), "bob");
-      Uses_Count : Natural;
-      Gone       : Flags.Flag;
-      Spoiler_Id : constant String := Flags.New_Id;
-   begin
-      Check (Flags.Valid_Name ("Spoilers 2")
-               and then Flags.Valid_Name ("no-dash (ok)")
-               and then Flags.Valid_Name
-                 (Character'Val (16#C2#) & Character'Val (16#A7#)
-                  & " 130 StGB")
-               and then Flags.Valid_Name ((1 .. 40 => 'x'))
-               and then not Flags.Valid_Name ((1 .. 41 => 'x'))
-               and then not Flags.Valid_Name ("")
-               and then not Flags.Valid_Name (" Spoilers")
-               and then not Flags.Valid_Name ("two  spaces")
-               and then not Flags.Valid_Name ("a,b")
-               and then not Flags.Valid_Name ("a""b")
-               and then not Flags.Valid_Name ("tab" & ASCII.HT)
-               and then not Flags.Valid_Name ("bad " & Character'Val (16#C3#)),
-             "flag names");
-      declare
-         Sections : String (1 .. 80);
-      begin
-         for I in 1 .. 40 loop
-            Sections (2 * I - 1 .. 2 * I) :=
-              Character'Val (16#C2#) & Character'Val (16#A7#);
-         end loop;
-         Check (Flags.Valid_Name (Sections),
-                "forty section signs are forty characters, not eighty");
-      end;
-      Check (Flags.Is_Builtin ("SPAM") and then Flags.Is_Builtin ("block")
-               and then not Flags.Is_Builtin ("Spoilers"),
-             "built-in names, old ones too, in any case");
-      Check (Flags.Is_Id (Spoiler_Id)
-               and then Flags.Save
-               (Base, (Id => To_Unbounded_String (Spoiler_Id),
-                       Name => To_Unbounded_String ("Spoilers"),
-                       Values => Spoilers, Created => 1)),
-             "flag saved");
-      Found.Resurrected := False;
-      Found.Has_Values := False;
-      --  A row written before the UUIDs, by the name in any case.
-      Found.Reason := To_Unbounded_String ("spoilers");
-      Check (Save (Base, Users, Found)
-               and then Find (Base, Users, Actor, Found)
-               and then Found.Has_Flag
-               and then To_String (Found.Reason) = Spoiler_Id
-               and then Effective (Found, Instance => False) = Spoilers,
-             "a row carries the UUID and the numbers of an added flag");
-      Check (Flag_Name (Base, Spoiler_Id) = "Spoilers"
-               and then Flags.Unique_Name (Base, "spoilers", "") = "spoilers-2"
-               and then Flags.Unique_Name (Base, "Spoilers", Spoiler_Id)
-                          = "Spoilers"
-               and then Flags.Unique_Name (Base, "Spam", "") = "Spam-2",
-             "names are read by UUID; one taken gets a suffix");
-      Check (Flags.Save
-               (Base, (Id => To_Unbounded_String (Spoiler_Id),
-                       Name => To_Unbounded_String ("Plot Twists"),
-                       Values => Spoilers, Created => 1))
-               and then Find (Base, Users, Actor, Found)
-               and then To_String (Found.Reason) = Spoiler_Id
-               and then Flag_Name (Base, Spoiler_Id) = "Plot Twists",
-             "a renamed flag reaches its rows without touching them");
-      Check (Stabbypossum_FS.Write_Text_File_Under
-               (Base, Ada.Directories.Compose (Home, "user.json"), "{}")
-               and then Find (Home, Users, Actor, Found)
-               and then Effective (Found, Instance => False) = Spoilers,
-             "read from the user's folder too");
-      Check (Uses (Base, Spoiler_Id, Uses_Count) and then Uses_Count = 1,
-             "the rows that carry a flag are counted");
-      Check (Flags.Remove (Base, Spoiler_Id)
-               and then not Flags.Find_Id (Base, Spoiler_Id, Gone),
-             "flag removed");
-   end;
 
-   Check (Remove (Base, Users, Actor)
-            and then not Find (Base, Users, Actor, Found),
-          "removed by hand");
+   --  The rows of before, one of each kind, moved at start to the
+   --  nearest of the five; the administrator's flags go after.
+   declare
+      Up     : constant String := Ada.Directories.Compose (Base, "upgrade");
+      Table  : constant String := Instance_Table (Up);
+      Flag_Id : constant String := "0b9f3a62-6c1d-4e8a-9f20-5d7c1e4b8a31";
+      Item   : Row;
+
+      procedure Put_Row (Target, Fields : String) is
+      begin
+         Check (Stabbypossum_FS.Write_Text_File_Under
+                  (Up, Ada.Directories.Compose
+                     (Table, GNAT.MD5.Digest (Target) & ".json"),
+                   "{""schema"":1,""target"":""" & Target & """," & Fields
+                   & ",""resurrected"":false,""created"":1,""changed"":1}"),
+                "upgrade: row " & Target);
+      end Put_Row;
+
+      function Moved (Target : String; Want : Level) return Boolean is
+        (Find (Up, Table, Target, Item) and then Item.Level = Want
+         and then Ada.Strings.Fixed.Index
+           (Stabbypossum_FS.Read_Text_File_Under
+              (Up, Ada.Directories.Compose
+                 (Table, GNAT.MD5.Digest (Target) & ".json")),
+            """flag"":""" & Name (Want) & """") > 0);
+   begin
+      Check (Stabbypossum_FS.Create_Path_Under (Up, Table)
+               and then Stabbypossum_FS.Write_Text_File_Under
+                 (Up, Ada.Directories.Compose
+                    (Ada.Directories.Compose (Up, "flags"), Flag_Id & ".json"),
+                  "{""schema"":2,""id"":""" & Flag_Id & """,""name"":"
+                  & """Spoilers"",""latency"":7200,""maximum"":2,"
+                  & """period"":""hour"",""expiry"":3600,""created"":1}"),
+             "upgrade: an added flag");
+      Put_Row ("builtin.example", """reason"":""trolling"",""origin"":""hand""");
+      Put_Row ("client.example", """reason"":""client mute"",""origin"":""client""");
+      Put_Row ("added.example", """flag"":""" & Flag_Id & """,""origin"":""hand""");
+      Put_Row ("numbers.example", """reason"":""Flood"",""origin"":""hand"","
+               & """latency"":86400,""maximum"":3,""period"":""day""");
+      Put_Row ("missing.example", """reason"":""Missing Host"","
+               & """origin"":""protocol-check""");
+      Put_Row ("damaged.example", """reason"":""no such reason"",""origin"":""hand""");
+      Check (not Migrate (Up), "upgrade: moved, one row left");
+      Check (Moved ("builtin.example", Slow), "upgrade: a reason of before");
+      Check (Moved ("client.example", Slow), "upgrade: a client mute is Slow");
+      Check (Moved ("added.example", Fast), "upgrade: an added flag");
+      Check (Moved ("numbers.example", Chill), "upgrade: numbers of its own");
+      Check (Moved ("missing.example", None)
+               and then To_String (Item.Origin) = Origin_Missing_Host,
+             "upgrade: Missing Host is None, known by its origin");
+      Check (Find (Up, Table, "damaged.example", Item) and then Item.Level = None
+               and then not Moved ("damaged.example", None),
+             "upgrade: a row naming nothing known is read as None, left as it is");
+      Check (Ada.Directories.Exists (Ada.Directories.Compose (Up, "flags")),
+             "upgrade: the added flags stay while a row is not moved");
+      Check (Remove (Up, Table, "damaged.example") and then Migrate (Up)
+               and then not Ada.Directories.Exists
+                 (Ada.Directories.Compose (Up, "flags")),
+             "upgrade: every row moved, the added flags are gone");
+      Check (Migrate (Up) and then Moved ("added.example", Fast),
+             "upgrade: done again, nothing changes");
+   end;
 
    --  The old per-user lists become rows, and their files go.
    declare
@@ -358,17 +346,10 @@ begin
                   (Ada.Directories.Compose (Home, "limited"), "b"), Quiet),
              "old lists written");
       Stabbypossum_Remote_Policy_Convert.Run (Config);
-      Check (Find (Base, Table, Old, Found)
-               and then To_String (Found.Reason)
-                          = Reasons.Id (Reasons.Antisocial)
-               and then Is_Block (Found, Instance => False),
-             "a mute became a block row");
-      Check (Find (Base, Table, Quiet, Found)
-               and then Effective (Found, Instance => False)
-                          = (Latency => 15 * Reasons.Day, Maximum => 3,
-                             Per => Per_Day,
-                             Expiry => Default_Expiry_Seconds),
-             "hiding boosts became 15 days and 3 a day");
+      Check (Find (Base, Table, Old, Found) and then Found.Level = None,
+             "a mute of before became None");
+      Check (Find (Base, Table, Quiet, Found) and then Found.Level = Slow,
+             "hiding boosts became Slow");
       Check (not Ada.Directories.Exists
                (Ada.Directories.Compose
                   (Ada.Directories.Compose (Home, "muted"), "a")),
@@ -376,16 +357,14 @@ begin
 
       --  A standing block is not softened by a lighter row; a lighter
       --  row gives way to a block.
-      Check (Put (Base, Table, Old, "trolling", Origin_Hand, Instance => False)
+      Check (Put (Base, Table, Old, Chill, Origin_Hand, Instance => False)
                and then Find (Base, Table, Old, Found)
-               and then To_String (Found.Reason)
-                          = Reasons.Id (Reasons.Antisocial),
+               and then Found.Level = None,
              "a block is not softened");
-      Check (Put (Base, Table, Quiet, "block", Origin_Automatic,
+      Check (Put (Base, Table, Quiet, None, Origin_Automatic,
                   Instance => False)
                and then Find (Base, Table, Quiet, Found)
-               and then To_String (Found.Reason)
-                          = Reasons.Id (Reasons.Antisocial),
+               and then Found.Level = None,
              "a block replaces a lighter row");
       Check (Resurrect (Base, Table, Quiet)
                and then Find (Base, Table, Quiet, Found)
@@ -395,111 +374,12 @@ begin
                and then Find (Base, Table, Old, Found)
                and then not Found.Resurrected,
              "a converted row is not resurrected by an event");
-   end;
-
-   --  The upgrade: flags filed under their name's md5 and rows naming
-   --  their flag, as production has them, moved to UUIDs at start; a
-   --  move cut short (the new file written, the old not yet deleted) and
-   --  done again gives the same flag, not a second one.
-   declare
-      Up      : constant String := Ada.Directories.Compose (Base, "upgrade");
-      Folder  : constant String := Ada.Directories.Compose (Up, "flags");
-      Old_File : constant String :=
-        Ada.Directories.Compose (Folder, GNAT.MD5.Digest ("old flag") & ".json");
-      Old_Text : constant String :=
-        "{""schema"":1,""name"":""Old Flag"",""latency"":3600,"
-        & """maximum"":2,""period"":""day"",""expiry"":60,""created"":1}";
-      Host    : constant String := "upgrade.example";
-      Actor   : constant String := "https://upgrade.example/users/u";
-      Home    : constant String :=
-        Ada.Directories.Compose (Ada.Directories.Compose (Up, "user"), "bob");
-      Users   : constant String := Ada.Directories.Compose (Home, "policy");
-      Mine    : constant Limit :=
-        (Latency => 3600, Maximum => 2, Per => Per_Day, Expiry => 60);
-      Item    : Row;
-      Moved   : Stabbypossum_Policy_Flags.Flag;
-      First_Id : Unbounded_String;
-      Files   : Natural;
-
-      function Row_Text (Table, Target : String) return String is
-        (Stabbypossum_FS.Read_Text_File_Under
-           (Up, Ada.Directories.Compose
-                  (Table, GNAT.MD5.Digest (Target) & ".json")));
-
-      function Count_Files return Natural is
-         N : Natural := 0;
-         procedure One (Path : String) is
-            pragma Unreferenced (Path);
-         begin
-            N := N + 1;
-         end One;
-      begin
-         if not Stabbypossum_FS.Scan_Immediate_Files_Under
-           (Folder, One'Access)
-         then
-            return 0;
-         end if;
-         return N;
-      end Count_Files;
-
-      function Has (Text, Part : String) return Boolean is
-        (Ada.Strings.Fixed.Index (Text, Part) > 0);
-   begin
-      Check (Stabbypossum_FS.Write_Text_File_Under (Up, Old_File, Old_Text)
-               and then Stabbypossum_FS.Write_Text_File_Under
-                 (Up, Ada.Directories.Compose (Home, "user.json"), "{}")
-               and then Stabbypossum_FS.Create_Path_Under (Up, Users)
-               and then Stabbypossum_FS.Create_Path_Under
-                 (Up, Instance_Table (Up))
-               and then Stabbypossum_FS.Write_Text_File_Under
-                 (Up, Ada.Directories.Compose
-                    (Instance_Table (Up), GNAT.MD5.Digest (Host) & ".json"),
-                  "{""schema"":1,""target"":""" & Host & """,""reason"":"
-                  & """old flag"",""origin"":""hand"",""resurrected"":false,"
-                  & """created"":1,""changed"":1}")
-               and then Stabbypossum_FS.Write_Text_File_Under
-                 (Up, Ada.Directories.Compose
-                    (Users, GNAT.MD5.Digest (Actor) & ".json"),
-                  "{""schema"":1,""target"":""" & Actor & """,""reason"":"
-                  & """client mute"",""origin"":""client"","
-                  & """resurrected"":false,""created"":1,""changed"":1}"),
-             "upgrade: the old layout written");
-      Check (Find (Up, Instance_Table (Up), Host, Item)
-               and then Effective (Item, Instance => False) = Mine,
-             "upgrade: before the move a row by name has its flag's numbers");
-      Check (Stabbypossum_Policy_Flags.Migrate (Up) and then Stabbypossum_Remote_Policy_Rows.Migrate (Up),
-             "upgrade: moved");
-      Check (Stabbypossum_Policy_Flags.Find (Up, "Old Flag", Moved)
-               and then Stabbypossum_Policy_Flags.Is_Id (To_String (Moved.Id))
-               and then To_String (Moved.Name) = "Old Flag"
-               and then Moved.Values = Mine
-               and then not Ada.Directories.Exists (Old_File)
-               and then Count_Files = 1,
-             "upgrade: one flag, its UUID, its name and numbers, the old file gone");
-      First_Id := Moved.Id;
-      Check (Has (Row_Text (Instance_Table (Up), Host),
-                  """flag"":""" & To_String (First_Id) & """")
-               and then not Has (Row_Text (Instance_Table (Up), Host), "reason")
-               and then Has (Row_Text (Users, Actor),
-                             """flag"":""" & Reasons.Id (Reasons.Client_Mute)
-                             & """")
-               and then Find (Up, Instance_Table (Up), Host, Item)
-               and then Effective (Item, Instance => False) = Mine,
-             "upgrade: the rows carry the UUIDs, the numbers unchanged");
-      --  Cut short: the old file back beside the moved one.
-      Check (Stabbypossum_FS.Write_Text_File_Under (Up, Old_File, Old_Text)
-               and then Stabbypossum_Policy_Flags.Migrate (Up) and then Stabbypossum_Remote_Policy_Rows.Migrate (Up)
-               and then Stabbypossum_Policy_Flags.Migrate (Up) and then Stabbypossum_Remote_Policy_Rows.Migrate (Up),
-             "upgrade: done again, twice");
-      Check (Stabbypossum_Policy_Flags.Find (Up, "Old Flag", Moved)
-               and then Moved.Id = First_Id
-               and then not Stabbypossum_Policy_Flags.Find (Up, "Old Flag-2", Moved)
-               and then not Ada.Directories.Exists (Old_File)
-               and then Count_Files = 1,
-             "upgrade: a move done again gives the same flag, not a second");
-      Check (Has (Row_Text (Instance_Table (Up), Host),
-                  """flag"":""" & To_String (First_Id) & """"),
-             "upgrade: the row still carries the same UUID");
+      Check (Put (Base, Table, "https://example.org/users/odd", Slow,
+                  Origin_Protocol_Check, Instance => False)
+               and then Resurrect (Base, Table, "https://example.org/users/odd")
+               and then Find (Base, Table, "https://example.org/users/odd", Found)
+               and then not Found.Resurrected,
+             "a row of the protocol check is not resurrected by an event");
    end;
 
    if Failures > 0 then

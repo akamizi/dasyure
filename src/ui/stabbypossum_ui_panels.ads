@@ -42,7 +42,7 @@ package Stabbypossum_UI_Panels is
       Groups,        --  remote communities this account takes part in
       Remote_Users,  --  this account's rules on remote accounts
       Remote_Instances, --  the instance's rules on remote instances
-      Flags,         --  the flags added to the built-in reasons
+      Flags,         --  the five flags and their numbers, to read
       Users,         --  the accounts on this instance: add, and remove
       SMTP,          --  the mail account this instance sends through
       Following,     --  who this account follows, and how to follow more

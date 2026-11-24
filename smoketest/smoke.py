@@ -1115,7 +1115,7 @@ def search_consent(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"search found {found!r}, expected the open and the picky post")
 
     letters = {}
-    for path in (xeno.data / "maildir-v1" / "federated").rglob("*.json"):
+    for path in (xeno.data / "user" / "federated" / "maildir-v1" / "home").rglob("*.json"):
         text = path.read_text(errors="replace")
         for kind in names:
             if f"{marker} by {kind}" in text:
@@ -1158,13 +1158,14 @@ def remote_emoji(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     deadline = time.monotonic() + 30
     entry = None
     while time.monotonic() < deadline and entry is None:
-        status, public = xeno.api("GET", "/api/v1/timelines/public?limit=80", token)
+        # alice is followed: her note is in Home.
+        status, public = xeno.api("GET", "/api/v1/timelines/home?limit=80", token)
         entry = next((item for item in (public if status == 200 else [])
                       if marker in item.get("content", "")), None)
         if entry is None:
             time.sleep(0.5)
     if entry is None:
-        raise AssertionError("the emoji note never reached the federated timeline")
+        raise AssertionError("the emoji note never reached Home")
     shown = {e.get("shortcode"): e.get("url", "") for e in entry.get("emojis") or []}
     registry = json.loads((xeno.data / "remote-emojis.json").read_text())
     for name in names:
@@ -1468,6 +1469,9 @@ def blocked_left_out(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         if any(seen()[k] != v for k, v in expected.items()):
             raise AssertionError(f"{what}: {seen()}")
 
+    # The reply names nobody here: it is for nobody, the federated
+    # timeline's (doc/federated-user.md), where the viewer's block still
+    # leaves it out for the viewer.
     others = anonymous("/api/v1/timelines/public?limit=1") is not None
     wait({"federated": True, "thread": True} | ({"others": True} if others else {}), "before the block")
     status, found = xeno.api("GET", f"/api/v2/search?q=pippo@{stub.authority}&type=accounts&resolve=true", token)
@@ -1477,6 +1481,133 @@ def blocked_left_out(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     if status != 200:
         raise AssertionError(f"block pippo: {status}")
     wait({"federated": False, "thread": False} | ({"others": True} if others else {}), "after the block")
+
+
+def federated_user_rule(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """A message reaches either the timelines of the users it is for or the
+    federated timeline, never both (doc/federated-user.md).  A post of
+    somebody followed is in Home only; one of somebody nobody follows is in
+    the federated timeline only; a reply from an account the user holds back
+    is in the user's own tarpit and shows nowhere -- not the federated
+    timeline, not the thread -- until the user's rule lets it; the system
+    user federated is no account."""
+    stamp = time.time_ns()
+
+    def timeline(path: str, needle: str, headers_token: str | None = token) -> bool:
+        status, items = xeno.api("GET", path, headers_token) if headers_token else (0, [])
+        return status == 200 and needle in json.dumps(items)
+
+    followed = stub.note("alice", f"followed {stamp}", ident=f"fed-followed-{stamp}")
+    code, _ = stub.deliver("alice", xeno.inbox, stub.activity("alice", "Create", followed,
+                                                              ident=f"fed-followed-create-{stamp}"))
+    stub.add_actor("erin")
+    stranger = stub.note("erin", f"stranger {stamp}", ident=f"fed-stranger-{stamp}")
+    code2, _ = stub.deliver("erin", xeno.inbox, stub.activity("erin", "Create", stranger,
+                                                              ident=f"fed-stranger-create-{stamp}"))
+    if (code, code2) != (202, 202) and not (code in (200, 202) and code2 in (200, 202)):
+        raise AssertionError(f"deliveries: {code} {code2}")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not (
+            timeline("/api/v1/timelines/home?limit=80", f"followed {stamp}")
+            and timeline("/api/v1/timelines/public?limit=80", f"stranger {stamp}")):
+        time.sleep(0.5)
+    where = {"followed in home": timeline("/api/v1/timelines/home?limit=80", f"followed {stamp}"),
+             "followed in federated": timeline("/api/v1/timelines/public?limit=80", f"followed {stamp}"),
+             "stranger in home": timeline("/api/v1/timelines/home?limit=80", f"stranger {stamp}"),
+             "stranger in federated": timeline("/api/v1/timelines/public?limit=80", f"stranger {stamp}")}
+    if where != {"followed in home": True, "followed in federated": False,
+                 "stranger in home": False, "stranger in federated": True}:
+        raise AssertionError(f"either a user's timeline or the federated one: {where}")
+
+    # The user holds an account back (Slow: three days) and it answers.
+    stub.add_actor("piada")
+    piada = stub.actor_id("piada")
+    policy_row(xeno, piada, {"flag": "Slow"})
+    status, mine = xeno.api("POST", "/api/v1/statuses", token,
+                            urllib.parse.urlencode({"status": f"answer me {stamp}", "visibility": "public"}))
+    if status != 200:
+        raise AssertionError(f"the post to answer: {status}")
+    name = f"@{UID}@xeno.example"
+    reply = stub.note("piada", f"held reply {stamp}", ident=f"fed-held-{stamp}", in_reply_to=mine["uri"])
+    reply["tag"] = [{"type": "Mention", "href": xeno.actor, "name": name}]
+    reply["to"] = [PUBLIC, xeno.actor]
+    code, _ = stub.deliver("piada", xeno.inbox, stub.activity("piada", "Create", reply,
+                                                              ident=f"fed-held-create-{stamp}",
+                                                              to=[PUBLIC, xeno.actor]))
+    if code not in (200, 202):
+        raise AssertionError(f"the held reply: {code}")
+    tag = f"fed-held-{stamp}"
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not (spool_files_with(xeno, "rate", tag)
+                                               or spool_files_with(xeno, "tarpit", tag)):
+        time.sleep(0.5)
+    if not (spool_files_with(xeno, "rate", tag) or spool_files_with(xeno, "tarpit", tag)):
+        raise AssertionError("the held reply is not waiting in the user's rate or tarpit")
+    time.sleep(3)
+    _, thread = xeno.api("GET", f"/api/v1/statuses/{mine['id']}/context", token)
+    shown = {"federated": timeline("/api/v1/timelines/public?limit=80", f"held reply {stamp}"),
+             "home": timeline("/api/v1/timelines/home?limit=80", f"held reply {stamp}"),
+             "thread": f"held reply {stamp}" in json.dumps(thread)}
+    if any(shown.values()):
+        raise AssertionError(f"a reply the user holds back shows: {shown}")
+
+    # An instance's flag holds what is for nobody in the federated user's own
+    # rate or tarpit.  The sender is on a host of its own, so the row holds
+    # nobody else; its actor is written as the server keeps one, key and all.
+    host = LANE_HOSTS[6]
+    port = stub.authority.rsplit(":", 1)[1]
+    far = f"https://{host}:{port}/actors/fedfar"
+    (xeno.data / "object" / (hashlib.md5(far.encode()).hexdigest() + ".json")).write_text(json.dumps(
+        {"@context": ["https://www.w3.org/ns/activitystreams", "https://w3id.org/security/v1"],
+         "id": far, "type": "Person", "preferredUsername": "fedfar", "inbox": f"https://{host}:{port}/inbox/fedfar",
+         "publicKey": {"id": far + "#main-key", "owner": far, "publicKeyPem": stub.public_key}}))
+    row = xeno.data / "policy" / (hashlib.md5(host.encode()).hexdigest() + ".json")
+    row.parent.mkdir(parents=True, exist_ok=True)
+    row.write_text(json.dumps({"schema": 1, "target": host, "flag": "Slow", "origin": "hand",
+                               "resurrected": False, "created": int(time.time()), "changed": int(time.time())}))
+    try:
+        ftag = f"fed-far-{stamp}"
+        note = {"@context": "https://www.w3.org/ns/activitystreams", "id": f"{far}/notes/{ftag}",
+                "type": "Note", "attributedTo": far, "content": f"<p>far {stamp}</p>",
+                "published": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "to": [PUBLIC]}
+        create = {"@context": "https://www.w3.org/ns/activitystreams", "id": f"{far}/activities/{ftag}",
+                  "type": "Create", "actor": far, "object": note, "to": [PUBLIC]}
+        body = json.dumps(create).encode()
+        parts = urllib.parse.urlsplit(xeno.inbox)
+        headers = sign_headers(stub.private_key, far + "#main-key", "POST", parts.path, parts.netloc, body)
+        status, _, _ = http_json("POST", xeno.inbox, headers, body)
+        if status not in (200, 202):
+            raise AssertionError(f"the far sender's post: {status}")
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and not (spool_files_with(xeno, "rate", ftag)
+                                                   or spool_files_with(xeno, "tarpit", ftag)):
+            time.sleep(0.5)
+        held = spool_files_with(xeno, "rate", ftag) + spool_files_with(xeno, "tarpit", ftag)
+        if not held or not all(json.loads(path.read_text()).get("uid") == "federated" for path in held):
+            raise AssertionError(f"an instance's flag did not hold a post for nobody in the federated "
+                                 f"user's partition: {held}")
+        if timeline("/api/v1/timelines/public?limit=80", f"far {stamp}"):
+            raise AssertionError("a post an instance's flag holds is in the federated timeline")
+    finally:
+        row.unlink(missing_ok=True)
+
+    # The system user federated is no account: no WebFinger, no actor, no
+    # sign-in, not among the users.
+    for path in (f"/.well-known/webfinger?resource=acct:federated@{xeno.host}", "/federated"):
+        status, _, _ = http_json("GET", xeno.base + path, {"Host": xeno.host, "Accept": "application/activity+json"})
+        if status == 200:
+            raise AssertionError(f"the federated user answers {path} with 200")
+    fake = base64.b64encode(b"federated:anything").decode()
+    status, _, _ = http_json("GET", f"{xeno.base}/federated/admin",
+                             {"Host": xeno.host, "Authorization": f"Basic {fake}", "Accept": "text/html"})
+    if status == 200:
+        raise AssertionError("the federated user signed in")
+    login = base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()
+    status, _, users = http_json("GET", f"{xeno.base}/{UID}/admin/settings/users",
+                                 {"Host": xeno.host, "Authorization": f"Basic {login}", "Cookie": xeno.guard,
+                                  "Accept": "text/html"})
+    if status != 200 or b">federated<" in users:
+        raise AssertionError(f"the federated user is listed among the users: {status}")
 
 
 def long_target(xeno: Stabbypossum) -> None:
@@ -1664,7 +1795,7 @@ def authorized_fetch(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         stub.add_actor("afblocked")
         status, _, _ = http_json("POST", f"{xeno.base}/{UID}/admin/settings/remote-users", ui,
                                  urllib.parse.urlencode({"action": "add", "target": stub.actor_id("afblocked"),
-                                                         "reason": "Client Block"}).encode())
+                                                         "flag": "None"}).encode())
         if status != 200:
             raise AssertionError(f"blocking the signer: {status}")
         status, _, _ = signed_get("afblocked", post_path)
@@ -1729,7 +1860,7 @@ def purge_clears_disk(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"the boost never reached Home: {holding()}")
 
     status, _, page = http_json("POST", f"{xeno.base}/{UID}/admin/settings/remote-users", ui,
-                                urllib.parse.urlencode({"action": "add", "target": actor, "reason": "Trolling",
+                                urllib.parse.urlencode({"action": "add", "target": actor, "flag": "Slow",
                                                         "purge": "1"}).encode())
     if status != 200 or b'name="purge" value="1" checked' not in page:
         raise AssertionError(f"a flag with Purge: {status}")
@@ -1990,8 +2121,10 @@ def unfetched_author(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     marker = f"unfetched-{time.time_ns()}"
     carol = stub.actor_id("carol")  # not registered: her actor answers 404
     note = stub.note("carol", f"by carol {marker}", ident=marker)
-    code, _ = stub.deliver("alice", xeno.inbox,
-                           stub.activity("alice", "Announce", note["id"], ident=f"{marker}-boost"))
+    # Boosted by somebody nobody here follows: the federated timeline's.
+    stub.add_actor("dora")
+    code, _ = stub.deliver("dora", xeno.inbox,
+                           stub.activity("dora", "Announce", note["id"], ident=f"{marker}-boost"))
     if code not in (200, 202):
         raise AssertionError(f"boost delivery: {code}")
     deadline = time.monotonic() + 30
@@ -2085,11 +2218,14 @@ def unfetchable_boost(xeno: Stabbypossum, stub: PeerStub) -> None:
     lines: list[str] = []
     while time.monotonic() < deadline:
         lines = [line for line in xeno.log().splitlines() if marker in line]
-        if any('"announce-skipped"' in line for line in lines):
+        # alice is followed: the boost is the user's and is let go there
+        # (announce-object-unavailable); one for nobody is let go by the
+        # federated user (announce-skipped).
+        if any('"announce-skipped"' in line or '"announce-object-unavailable"' in line for line in lines):
             break
         time.sleep(0.5)
     else:
-        raise AssertionError("a boost of an unfetchable object left no announce-skipped line")
+        raise AssertionError("a boost of an unfetchable object left no line saying it was let go")
     time.sleep(3)
     lines = [line for line in xeno.log().splitlines() if marker in line]
     if any('"level":"error"' in line or '"url-rejected"' in line for line in lines):
@@ -2112,15 +2248,17 @@ def consistency_removes_broken(xeno: Stabbypossum, stub: PeerStub, token: str) -
     if code not in (200, 202):
         raise AssertionError(f"note delivery: {code}")
 
+    # A note from somebody followed, naming the user: it is the user's,
+    # in Home (doc/federated-user.md), not in the federated timeline.
     def in_federated() -> bool:
-        status, public = xeno.api("GET", "/api/v1/timelines/public?limit=80", token)
-        return any(marker in (item.get("content") or "") for item in (public if status == 200 else []))
+        status, home = xeno.api("GET", "/api/v1/timelines/home?limit=80", token)
+        return any(marker in (item.get("content") or "") for item in (home if status == 200 else []))
 
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline and not in_federated():
         time.sleep(0.5)
     if not in_federated():
-        raise AssertionError("the note never reached the federated timeline")
+        raise AssertionError("the note never reached Home")
 
     def notification_id() -> str:
         status, listed = xeno.api("GET", "/api/v1/notifications?limit=80", token)
@@ -2140,8 +2278,8 @@ def consistency_removes_broken(xeno: Stabbypossum, stub: PeerStub, token: str) -
     obj = xeno.data / "object" / (hashlib.md5(note["id"].encode()).hexdigest() + ".json")
     obj.unlink()
     root = xeno.data / "consistency"
-    (root / "federated").mkdir(parents=True, exist_ok=True)
-    (root / "federated" / hashlib.md5(note["id"].encode()).hexdigest()).write_text(
+    (root / f"{UID}-home").mkdir(parents=True, exist_ok=True)
+    (root / f"{UID}-home" / hashlib.md5(note["id"].encode()).hexdigest()).write_text(
         str(int(time.time()) - 4 * 24 * 3600))
     (root / f"{UID}-notifications").mkdir(parents=True, exist_ok=True)
     (root / f"{UID}-notifications" / hashlib.md5(mention.encode()).hexdigest()).write_text(
@@ -2152,7 +2290,7 @@ def consistency_removes_broken(xeno: Stabbypossum, stub: PeerStub, token: str) -
     while time.monotonic() < deadline and in_federated():
         time.sleep(1)
     if in_federated():
-        raise AssertionError("an entry broken for days was not removed from the federated timeline")
+        raise AssertionError("an entry broken for days was not removed from Home")
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline and notification_id():
         time.sleep(1)
@@ -2298,15 +2436,16 @@ def unanswered_follow(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
 
     def row_reason() -> str:
         try:
-            return reason_of(xeno, json.loads(row.read_text()))
+            item = json.loads(row.read_text())
+            return flag_of(item) + "/" + item.get("origin", "")
         except (OSError, ValueError):
             return ""
 
     deadline = time.monotonic() + 90
-    while time.monotonic() < deadline and row_reason() != "Unresponsive":
+    while time.monotonic() < deadline and row_reason() != "Chill/unanswered-follow":
         time.sleep(1)
-    if row_reason() != "Unresponsive":
-        raise AssertionError("ghost, silent for three days, got no Unresponsive row")
+    if row_reason() != "Chill/unanswered-follow":
+        raise AssertionError(f"ghost, silent for three days, got no Chill row: {row_reason()}")
     if '"follow-unanswered-three-days"' not in xeno.log():
         raise AssertionError("the tarpit left no line in the log")
 
@@ -2431,41 +2570,9 @@ def spool_files_with(xeno: Stabbypossum, state: str, tag: str) -> list:
     return found
 
 
-# The built-in flags' fixed UUIDs (spark/stabbypossum_policy_reasons.ads).
-BUILTIN_FLAG = {
-    "Spam": "48ddec00-90dd-423a-8f77-72c27def0809",
-    "Trolling": "8be4ddbb-a298-40bd-84a7-cf1db6825d86",
-    "Advertisement": "42c10175-2424-4e9c-9b8f-8b55aa75e399",
-    "Propaganda": "e7e6dcd1-c049-4986-b55f-42fa39449e98",
-    "Harassment": "94565d9a-5bfc-4bf6-8ce4-b8502441dcb1",
-    "Phishing": "72df0fb3-5aae-4320-ad4d-141e31d15f57",
-    "Illegal Content": "ffc327af-b5e6-4758-b730-e206ca0b0700",
-    "Antisocial": "267419a9-7bd4-4d56-9487-d028c1748542",
-    "Boost Spam": "8beab8fd-b769-437f-933c-135dc347d5b4",
-    "Client Block": "812b0352-a7d3-484f-b314-ef17dbfcc942",
-    "Client Mute": "b8b25e2e-9bba-4221-a850-b401e23ebfcc",
-    "Unresponsive": "1e45c2d3-f4e4-4630-82d0-ddd62a63a77b",
-    "Not ActivityPub": "b94d80d4-e266-4553-a198-2742b07b8f45",
-    "Malformed ActivityPub": "3f5e3233-14ba-4b93-a9c7-604c4421b09b",
-    "Missing Host": "b62f3aa8-e0de-4441-ae99-ca01553140e8",
-}
-
-
-def reason_of(xeno: Stabbypossum, item: dict | None) -> str:
-    """The name of a row's flag: a row stores the flag's UUID; one written
-    before the UUIDs, as policy_row writes, still names it."""
-    if not item:
-        return ""
-    flag = item.get("flag", "")
-    if not flag:
-        return item.get("reason", "")
-    for name, ident in BUILTIN_FLAG.items():
-        if ident == flag:
-            return name
-    try:
-        return json.loads((xeno.data / "flags" / f"{flag}.json").read_text()).get("name", flag)
-    except (OSError, ValueError):
-        return flag
+def flag_of(item: dict | None) -> str:
+    """The flag of a row, one of the five (doc/flags-five-levels.md)."""
+    return (item or {}).get("flag", "")
 
 
 def policy_row(xeno: Stabbypossum, actor: str, row: dict) -> None:
@@ -2480,15 +2587,13 @@ def policy_row(xeno: Stabbypossum, actor: str, row: dict) -> None:
 
 def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
     """The two pages of rules, used as a person uses them.  Flag opens the
-    reader's page with the account filled in; a flag is added, changed
-    and removed by hand, and nobody, the administrator neither, sees or
-    sets numbers there.  A row stored with an old reason name shows the
-    new one.  Limit opens the instance page with the host filled in, and
-    an instance is flagged there from the same menu, numbers ignored; a
-    row with numbers of its own keeps them until it is given a flag.  The administrator adds
-    a flag of their own, which shows in the menu, carries its numbers to
-    the rows, and cannot be removed while a row carries it.  Another
-    account cannot open the instance page nor the flags."""
+    reader's page with the account filled in; a row is added with one of
+    the five flags (doc/flags-five-levels.md), Direct when none is
+    chosen, changed and removed by hand, and nobody sees or sets numbers
+    there.  A row of before reads as the nearest of the five.  Limit opens
+    the instance page with the host filled in.  The Flags page shows the
+    five, to read.  Another account cannot open the instance page nor
+    the flags."""
     login = base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()
     admin = {"Host": xeno.host, "Authorization": f"Basic {login}", "Cookie": xeno.guard,
              "Accept": "text/html"}
@@ -2510,6 +2615,7 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
         except (OSError, ValueError):
             return None
 
+    five = ("Direct", "Fast", "Chill", "Slow", "None")
     users = xeno.data / "user" / UID / "policy"
     instances = xeno.data / "policy"
     stub.add_actor("flagged")
@@ -2519,78 +2625,54 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
     if status != 200 or f'value="{flagged}"' not in text or "Flag remote users" not in text:
         raise AssertionError(f"Flag does not open the page with the account: {status}")
     if "<th>Latency</th>" in text or 'name="latency"' in text:
-        raise AssertionError("the user page shows numbers to the administrator")
-    for name in ("Spam", "Antisocial", "Boost Spam", "Client Block", "Client Mute", "Unresponsive"):
-        if f'<option value="{BUILTIN_FLAG[name]}">{name}</option>' not in text:
-            raise AssertionError(f"the flag menu lacks {name}")
+        raise AssertionError("the user page shows numbers")
+    menu = re.search(r'<select name="flag">(.*?)</select>', text)
+    if not menu or re.findall(r'<option value="([^"]*)"', menu.group(1)) != list(five) \
+            or '<option value="Direct" selected>' not in menu.group(1):
+        raise AssertionError(f"the menu is not the five, Direct first: {menu and menu.group(1)!r}")
 
-    status, text = send("remote-users", {"action": "add", "target": flagged, "reason": "Trolling",
-                                         "latency": "2", "latency_unit": "days",
-                                         "maximum": "5", "period": "day"})
+    status, text = send("remote-users", {"action": "add", "target": flagged})
     item = row(users, flagged)
-    if status != 200 or not item or reason_of(xeno, item) != "Trolling" or item.get("origin") != "hand" \
-            or "maximum" in item:
-        raise AssertionError(f"a flag added by hand, numbers ignored: {status} {item!r}")
+    if status != 200 or flag_of(item) != "Direct" or item.get("origin") != "hand" or "reason" in item:
+        raise AssertionError(f"a row added without a flag is not Direct: {status} {item!r}")
     if f'data-target="{flagged}"' not in text:
-        raise AssertionError("the added flag is not listed")
+        raise AssertionError("the added row is not listed")
     if f'<a href="{flagged}" target="_blank" rel="noopener noreferrer">{flagged}</a>' not in text:
         raise AssertionError("the flagged account is not a link to it in a new tab")
-
-    status, _ = send("remote-users", {"action": "change", "target": flagged, "reason": "Client Block"})
-    item = row(users, flagged)
-    if status != 200 or not item or reason_of(xeno, item) != "Client Block" or "maximum" in item:
-        raise AssertionError(f"a flag changed by hand: {status} {item!r}")
-
-    status, _ = send("remote-users", {"action": "change", "target": flagged, "reason": "made up"})
-    if reason_of(xeno, row(users, flagged)) != "Client Block":
-        raise AssertionError("a flag outside the menu was taken on the user page")
-
+    for name in five:
+        status, _ = send("remote-users", {"action": "change", "target": flagged, "flag": name})
+        if status != 200 or flag_of(row(users, flagged)) != name:
+            raise AssertionError(f"a row changed to {name}: {status} {row(users, flagged)!r}")
+    status, _ = send("remote-users", {"action": "change", "target": flagged, "flag": "Trolling"})
+    if flag_of(row(users, flagged)) != "None":
+        raise AssertionError("a flag outside the five was taken")
     status, _ = send("remote-users", {"action": "remove", "target": flagged})
     if status != 200 or row(users, flagged) is not None:
-        raise AssertionError(f"a flag removed by hand is still there: {status}")
+        raise AssertionError(f"a row removed by hand is still there: {status}")
 
-    # A row written before the rename keeps its file and shows the new name.
+    # A row of before reads as the nearest of the five.
     stub.add_actor("boosty")
     boosty = stub.actor_id("boosty")
     policy_row(xeno, boosty, {"reason": "limited"})
     status, text = page("remote-users")
-    if status != 200 or f'<option value="{BUILTIN_FLAG["Boost Spam"]}" selected>' not in text:
-        raise AssertionError(f"an old limited row does not show as Boost Spam: {status}")
+    shown = re.search(r'data-target="' + re.escape(boosty) + r'".*?<option value="(\w+)" selected>', text, re.S)
+    if status != 200 or not shown or shown.group(1) != "Slow":
+        raise AssertionError(f"an old limited row does not show as Slow: {status}")
     send("remote-users", {"action": "remove", "target": boosty})
 
     status, text = page("remote-instances?host=limited.example")
     if status != 200 or 'value="limited.example"' not in text:
         raise AssertionError(f"Limit does not open the instance page with the host: {status}")
     if "Flag remote instances" not in text or 'name="latency"' in text \
-            or '>Probe Failed</option>' in text or '>Unresponsive</option>' not in text \
-            or '>Client Block</option>' not in text:
-        raise AssertionError("the instance page is not the flag page with the whole menu")
-    status, _ = send("remote-instances", {"action": "add", "target": "Limited.Example.", "reason": "testing"})
-    if row(instances, "limited.example") is not None:
-        raise AssertionError("an instance row with a reason off the menu was written")
-    status, text = send("remote-instances", {"action": "add", "target": "Limited.Example.",
-                                             "reason": "Antisocial", "latency": "1",
-                                             "latency_unit": "days", "maximum": "5", "period": "day"})
+            or '<option value="Chill">Chill</option>' not in text:
+        raise AssertionError("the instance page is not the flag page with the five")
+    status, text = send("remote-instances", {"action": "add", "target": "Limited.Example.", "flag": "Chill",
+                                             "latency": "1", "maximum": "5"})
     item = row(instances, "limited.example")
-    if status != 200 or not item or reason_of(xeno, item) != "Antisocial" or "maximum" in item:
+    if status != 200 or flag_of(item) != "Chill" or "maximum" in item:
         raise AssertionError(f"an instance flagged, numbers ignored: {status} {item!r}")
-    if 'data-target="limited.example"' not in text or '>Missing Host</option>' not in text:
-        raise AssertionError("the instance page lacks the row or the Missing Host flag")
     if '<a href="https://limited.example/" target="_blank" rel="noopener noreferrer">limited.example</a>' not in text:
         raise AssertionError("the flagged instance is not a link to it in a new tab")
-    # A row with numbers of its own keeps them while its reason is kept.
-    # A row as an older page wrote it: its own name and numbers, no UUID.
-    item.pop("flag", None)
-    item["reason"], item["latency"], item["maximum"], item["period"] = "Blocco Gratuito", 1296000, 3, "day"
-    (instances / (hashlib.md5(b"limited.example").hexdigest() + ".json")).write_text(json.dumps(item))
-    send("remote-instances", {"action": "change", "target": "limited.example", "reason": "Blocco Gratuito"})
-    item = row(instances, "limited.example")
-    if not item or (reason_of(xeno, item), item.get("maximum")) != ("Blocco Gratuito", 3):
-        raise AssertionError(f"a row kept its reason and lost its numbers: {item!r}")
-    send("remote-instances", {"action": "change", "target": "limited.example", "reason": "Spam"})
-    item = row(instances, "limited.example")
-    if not item or reason_of(xeno, item) != "Spam" or "maximum" in item:
-        raise AssertionError(f"a row given a flag kept its own numbers: {item!r}")
     status, _ = send("remote-instances", {"action": "remove", "target": "limited.example"})
     if row(instances, "limited.example") is not None:
         raise AssertionError("an instance row removed by hand is still there")
@@ -2605,20 +2687,20 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
                 if r["activity"].get("to") == [told]
                 and word in json.dumps(r["activity"].get("object", {}))]
 
-    status, text = send("remote-users", {"action": "add", "target": told, "reason": "Trolling", "notify": "1"})
+    status, text = send("remote-users", {"action": "add", "target": told, "flag": "Slow", "notify": "1"})
     deadline = time.monotonic() + 20
-    while time.monotonic() < deadline and not notices('flagged your account as &quot;Trolling&quot;'):
+    while time.monotonic() < deadline and not notices('flagged your account as &quot;Slow&quot;'):
         time.sleep(0.5)
-    if not notices('flagged your account as &quot;Trolling&quot;') or "They are being told." not in text:
+    if not notices('flagged your account as &quot;Slow&quot;') or "They are being told." not in text:
         raise AssertionError(f"a flagged account was not told: {status}")
-    send("remote-users", {"action": "change", "target": told, "reason": "Client Block", "notify": "1"})
+    send("remote-users", {"action": "change", "target": told, "flag": "None", "notify": "1"})
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline and not notices("nothing you send me reaches me anymore"):
         time.sleep(0.5)
     if not notices("nothing you send me reaches me anymore"):
         raise AssertionError("a blocked account was not told, though the notice is the one exception")
     before = len(stub.received("Create", actor=xeno.actor))
-    send("remote-users", {"action": "change", "target": told, "reason": "Client Block", "notify": "1"})
+    send("remote-users", {"action": "change", "target": told, "flag": "None", "notify": "1"})
     send("remote-users", {"action": "remove", "target": told})
     time.sleep(2)
     if len(stub.received("Create", actor=xeno.actor)) != before:
@@ -2627,7 +2709,7 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
     # A flagged instance's admin gets a report naming its instance actor.
     stub.add_instance_actor()
     status, text = send("remote-instances", {"action": "add", "target": f"https://{stub.authority}",
-                                             "reason": "Spam", "notify": "1"})
+                                             "flag": "Slow", "notify": "1"})
     def reports() -> list:
         return [r for r in stub.received("Flag")
                 if r["activity"].get("object") == [stub.actor_id("instance")]
@@ -2648,29 +2730,46 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
         stub.busy = busy
         try:
             send("remote-instances", {"action": "add", "target": f"https://{stub.authority}",
-                                      "reason": "Spam", "notify": "1"})
+                                      "flag": "Slow", "notify": "1"})
             deadline = time.monotonic() + 60
             while (time.monotonic() < deadline
                    and xeno.log().count("their-server-did-not-answer") == seen):
                 time.sleep(0.5)
             busy_row = row(instances, stub.authority_host) or {}
             if (xeno.log().count("their-server-did-not-answer") == seen
-                    or reason_of(xeno, busy_row) != "Spam"):
+                    or flag_of(busy_row) != "Slow"):
                 raise AssertionError(f"an instance answering {busy} was taken for one with nobody "
                                      f"to report to: {busy_row!r}")
         finally:
             stub.busy = 0
         send("remote-instances", {"action": "remove", "target": stub.authority_host})
-    # One with neither an instance actor nor an admin is Not ActivityPub.
+    # One with neither an instance actor nor an admin does not speak
+    # ActivityPub: None, by the protocol check.
     status, text = send("remote-instances", {"action": "add", "target": "silent.example",
-                                             "reason": "Spam", "notify": "1"})
+                                             "flag": "Slow", "notify": "1"})
+
+    def silent_marked() -> bool:
+        item = row(instances, "silent.example") or {}
+        return flag_of(item) == "None" and item.get("origin") == "protocol-check"
+
     deadline = time.monotonic() + 60
-    while time.monotonic() < deadline and reason_of(xeno, row(instances, "silent.example")) != "Not ActivityPub":
+    while time.monotonic() < deadline and not silent_marked():
         time.sleep(1)
-    if reason_of(xeno, row(instances, "silent.example")) != "Not ActivityPub":
-        raise AssertionError(f"an instance with nobody to report to is not Not ActivityPub: "
+    if not silent_marked():
+        raise AssertionError(f"an instance with nobody to report to is not None by the protocol check: "
                              f"{row(instances, 'silent.example')!r}")
     send("remote-instances", {"action": "remove", "target": "silent.example"})
+
+    # The Flags page: the five and their numbers, to read.
+    status, text = page("flags")
+    if status != 200 or "<input" in text.split("xeno-flags", 1)[-1] \
+            or '<tr class="xeno-flag" data-flag="Fast"><td>Fast</td><td>1 hour</td><td>2 / hour</td>' \
+               '<td>1 hour</td></tr>' not in text \
+            or '<tr class="xeno-flag" data-flag="Direct"><td>Direct</td><td>none</td><td>no limit</td>' \
+               '<td>&mdash;</td></tr>' not in text \
+            or '<tr class="xeno-flag" data-flag="None"><td>None</td><td>30 days</td><td>0 / month</td>' \
+               '<td>&mdash;</td></tr>' not in text:
+        raise AssertionError(f"the flags page is not the five to read: {status}")
 
     plain = f"policyplain{time.time_ns() % 100000}"
     status, answer = send("users", {"action": "create", "uid": plain})
@@ -2686,122 +2785,13 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
     status, _ = page("remote-instances", reader, plain)
     if status == 200:
         raise AssertionError("a reader opened the instance page")
-    status, _ = send("remote-instances", {"action": "add", "target": "reader.example",
-                                          "reason": "x", "latency": "1", "latency_unit": "days",
-                                          "maximum": "1", "period": "day"}, reader, plain)
+    status, _ = send("remote-instances", {"action": "add", "target": "reader.example", "flag": "None"},
+                     reader, plain)
     if status != 403 or row(instances, "reader.example") is not None:
         raise AssertionError(f"a reader wrote a row on the instance page: {status}")
-
-    flags = xeno.data / "flags"
-
-    def flag(name: str) -> dict | None:
-        """The added flag shown as name: flags/<uuid>.json, found by name."""
-        for path in (flags.glob("*.json") if flags.is_dir() else []):
-            try:
-                item = json.loads(path.read_text())
-            except (OSError, ValueError):
-                continue
-            if item.get("name", "").lower() == name.lower():
-                if path.stem != item.get("id"):
-                    raise AssertionError(f"a flag not filed under its UUID: {path.name} {item!r}")
-                return item
-        return None
-
-    status, text = page("flags")
-    if status != 200 or "No flags added." not in text or 'class="xeno-flag-row" data-flag="Spam"' in text:
-        raise AssertionError(f"the flags page lists built-in flags as editable or does not open: {status}")
-    builtin = text[text.find("xeno-builtin-flags"):]
-    if '<tr class="xeno-builtin-flag" data-flag="Spam"><td>Spam</td><td>10 days</td><td>10 / week</td>' \
-            '<td>1 day</td></tr>' not in builtin \
-            or '<tr class="xeno-builtin-flag" data-flag="Phishing"><td>Phishing</td><td>30 days</td><td>0</td>' \
-            '<td>&mdash;</td></tr>' not in builtin or "<input" in builtin or "<button" in builtin:
-        raise AssertionError("the built-in flags are not shown to read only")
-    numbers = {"latency": "2", "latency_unit": "days", "maximum": "4", "period": "day"}
-    # The name is only a label: one already shown, by a built-in flag too,
-    # gets a suffix; a bad name, or a flag without numbers, is refused.
-    send("flags", {"action": "add", "name": "spam", **numbers})
-    send("flags", {"action": "add", "name": "a,b", **numbers})
-    send("flags", {"action": "add", "name": "Spoilers"})
-    if flag("spam-2") is None or flag("a,b") is not None or flag("Spoilers") is not None:
-        raise AssertionError("a built-in name was not given a suffix, or a bad name or a flag without numbers "
-                             "was written")
-    send("flags", {"action": "remove", "id": flag("spam-2")["id"]})
-    section = "\u00a7 130 StGB"
-    send("flags", {"action": "add", "name": section, **numbers})
-    if (flag(section) or {}).get("name") != section:
-        raise AssertionError(f"a flag named with a section sign: {flag(section)!r}")
-    status, text = page("remote-instances")
-    if f'<option value="{flag(section)["id"]}">{html.escape(section, quote=True)}</option>' not in text:
-        raise AssertionError("an added flag is not in the menu of the instance page, by its UUID")
-    send("flags", {"action": "remove", "id": flag(section)["id"]})
-    status, text = send("flags", {"action": "add", "name": "Spoilers", **numbers})
-    item = flag("Spoilers")
-    if status != 200 or not item or (item.get("name"), item.get("latency"), item.get("maximum"), item.get("period"),
-                                     item.get("expiry")) \
-            != ("Spoilers", 2 * 86400, 4, "day", 86400) or 'data-flag="Spoilers"' not in text:
-        raise AssertionError(f"an added flag: {status} {item!r}")
-    spoilers = item["id"]
-    status, text = page("remote-users")
-    if f'<option value="{spoilers}">Spoilers</option>' not in text:
-        raise AssertionError("the added flag is not in the menu of the user page")
-    send("remote-users", {"action": "add", "target": flagged, "reason": spoilers})
-    item = row(users, flagged)
-    if not item or item.get("flag") != spoilers or "reason" in item or "maximum" in item:
-        raise AssertionError(f"a row with an added flag does not carry its UUID alone: {item!r}")
-    send("flags", {"action": "change", "id": spoilers, "latency": "1", "latency_unit": "days",
-                   "maximum": "0", "period": "day"})
-    if ((flag("Spoilers") or {}).get("maximum"), (flag("Spoilers") or {}).get("expiry")) != (0, 0):
-        raise AssertionError(f"a flag changed by hand, no expiry when nothing passes: {flag('Spoilers')!r}")
-    send("flags", {"action": "change", "id": spoilers, "latency": "1", "latency_unit": "days",
-                   "maximum": "3", "period": "day", "expiry": "6", "expiry_unit": "hours"})
-    if ((flag("Spoilers") or {}).get("maximum"), (flag("Spoilers") or {}).get("expiry")) != (3, 6 * 3600):
-        raise AssertionError(f"a flag given an expiry of its own: {flag('Spoilers')!r}")
-    # Renamed: the row is not touched, and shows the new name.
-    before = (users / (hashlib.md5(flagged.encode()).hexdigest() + ".json")).read_text()
-    send("flags", {"action": "change", "id": spoilers, "name": "Plot Twists", "latency": "1",
-                   "latency_unit": "days", "maximum": "0", "period": "day"})
-    status, text = page("remote-users")
-    if (flag("Plot Twists") or {}).get("id") != spoilers or flag("Spoilers") is not None \
-            or (users / (hashlib.md5(flagged.encode()).hexdigest() + ".json")).read_text() != before \
-            or f'<option value="{spoilers}" selected>Plot Twists</option>' not in text:
-        raise AssertionError(f"a renamed flag: {flag('Plot Twists')!r}")
-    # Export, then import: the triple id, name, policy.  An id already
-    # here stays as it is here; a new id whose name is taken gets -2.
-    status, text = send("flags", {"action": "export"})
-    if status != 200 or not text.startswith("id,name,latency,maximum,period,expiry\n") \
-            or f"{spoilers},Plot Twists,86400,0,day,0" not in text:
-        raise AssertionError(f"flags.csv: {status} {text[:200]!r}")
-    fresh, clash = str(uuid.uuid4()), str(uuid.uuid4())
-    csv = (f"id,name,latency,maximum,period,expiry\n{spoilers},Renamed Elsewhere,1,1,day,60\n"
-           f"{fresh},Imported,3600,2,week,7200\n{clash},Plot Twists,60,1,hour,60\nnot a line\n").encode()
-    boundary = f"smoke{time.time_ns()}"
-    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"action\"\r\n\r\nimport\r\n"
-            f"--{boundary}\r\nContent-Disposition: form-data; name=\"flags_csv\"; filename=\"flags.csv\"\r\n"
-            f"Content-Type: text/csv\r\n\r\n").encode() + csv + f"\r\n--{boundary}--\r\n".encode()
-    status, _, answer = http_json("POST", f"{xeno.base}/{UID}/admin/settings/flags",
-                                  {**admin, "Content-Type": f"multipart/form-data; boundary={boundary}"}, body)
-    imported = flag("Imported") or {}
-    if status != 200 or b"Imported 2 flags; 1 already here" not in answer \
-            or (imported.get("id"), imported.get("latency"), imported.get("maximum"), imported.get("period"),
-                imported.get("expiry")) != (fresh, 3600, 2, "week", 7200) \
-            or (flag("Plot Twists-2") or {}).get("id") != clash or flag("Renamed Elsewhere") is not None \
-            or (flag("Plot Twists") or {}).get("id") != spoilers:
-        raise AssertionError(f"flags imported: {status} {answer[:300]!r}")
-    send("flags", {"action": "remove", "id": fresh})
-    send("flags", {"action": "remove", "id": clash})
-    status, text = send("flags", {"action": "remove", "id": spoilers})
-    if flag("Plot Twists") is None or "is carried by 1 row" not in text:
-        raise AssertionError(f"a flag carried by a row was removed: {status}")
-    send("remote-users", {"action": "remove", "target": flagged})
-    send("flags", {"action": "remove", "id": spoilers})
-    if flag("Plot Twists") is not None:
-        raise AssertionError("a flag nobody carries was not removed")
     status, _ = page("flags", reader, plain)
     if status == 200:
         raise AssertionError("a reader opened the flags page")
-    status, _ = send("flags", {"action": "add", "name": "Reader", **numbers}, reader, plain)
-    if status != 403 or flag("Reader") is not None:
-        raise AssertionError(f"a reader added a flag: {status}")
 
 
 def stopped_going_out(xeno: Stabbypossum, actor: str, kind: str) -> bool:
@@ -2818,17 +2808,19 @@ def stopped_going_out(xeno: Stabbypossum, actor: str, kind: str) -> bool:
 
 
 def remote_policy(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
-    """A maximum of one a day lets the first message through and queues
-    the second in rate; a block from a client stops what comes in
-    terminal, without refusing it at the door.  The same holds for what
-    we send: to a blocked account nothing goes, the social graph
-    included, and to a one-a-day account the second post waits in rate."""
+    """Fast, two an hour and an hour's latency (doc/flags-five-levels.md):
+    the first two messages are counted and wait out the hour in tarpit,
+    marked; the third waits in rate.  None stops what comes in terminal,
+    without refusing it at the door.  The same holds for what we send: to
+    an account on None nothing goes, the social graph included, and to
+    one on Fast whose hour is full a post waits in rate.  The expiry in
+    rate is an hour on Fast; At_Rate's unit test covers it."""
     stub.add_actor("flooder")
     stub.add_actor("blocked")
     flooder = stub.actor_id("flooder")
     blocked = stub.actor_id("blocked")
-    policy_row(xeno, flooder, {"reason": "spam", "latency": 0, "maximum": 1, "period": "day"})
-    policy_row(xeno, blocked, {"reason": "client block"})
+    policy_row(xeno, flooder, {"flag": "Fast"})
+    policy_row(xeno, blocked, {"flag": "None"})
 
     # Written to the user, so it is the user's: a row on a sender is the
     # reader's own and holds only for what comes to that reader.
@@ -2841,56 +2833,24 @@ def remote_policy(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         note["tag"] = [{"type": "Mention", "href": xeno.actor}]
         return stub.activity(name, "Create", note, ident=f"{ident}-create", to=[xeno.actor], cc=[])
 
+    def counted_in_tarpit(mark: str) -> bool:
+        return any('"counted":true' in f.read_text().replace(" ", "")
+                   for f in spool_files_with(xeno, "tarpit", mark))
+
     tag = f"rate-{time.time_ns()}"
-    for n in (1, 2):
+    for n in (1, 2, 3):
         code, _ = stub.deliver("flooder", inbox, direct("flooder", f"flood {tag}-{n}", f"{tag}-{n}"))
         if code not in (200, 202):
             raise AssertionError(f"flooder delivery {n}: {code}")
-        # One after the other, so the first is counted before the second asks.
+        # One after the other, so each is counted before the next asks.
         deadline = time.monotonic() + 30
-        while time.monotonic() < deadline and n == 1 and spool_files_with(xeno, "rate", f"{tag}-1"):
+        while time.monotonic() < deadline and not (counted_in_tarpit(f"{tag}-{n}")
+                                                   or spool_files_with(xeno, "rate", f"{tag}-{n}")):
             time.sleep(0.5)
-        time.sleep(2)
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline and not spool_files_with(xeno, "rate", f"{tag}-2"):
-        time.sleep(0.5)
-    if not spool_files_with(xeno, "rate", f"{tag}-2"):
-        raise AssertionError("the second message of a one-a-day sender did not wait in rate")
-    if spool_files_with(xeno, "rate", f"{tag}-1"):
-        raise AssertionError("the first message of a one-a-day sender is still in rate")
-
-    # The maximum first, the latency after: a sender with both is counted
-    # in rate as its message arrives, and the message then waits out its
-    # latency in tarpit, marked as counted.  One whose window is already
-    # full waits in rate, not for the length of its latency in tarpit.
-    stub.add_actor("patient")
-    stub.add_actor("crowded")
-    patient = stub.actor_id("patient")
-    crowded = stub.actor_id("crowded")
-    policy_row(xeno, patient, {"reason": "Spam", "latency": 3600, "maximum": 5, "period": "day"})
-    policy_row(xeno, crowded, {"reason": "Spam", "latency": 3600, "maximum": 1, "period": "day"})
-    full = xeno.data / "policy-count"
-    full.mkdir(parents=True, exist_ok=True)
-    (full / hashlib.md5(f"user {UID} {crowded}".encode()).hexdigest()).write_text(f"{int(time.time())}\n")
-    ptag = f"patient-{time.time_ns()}"
-    ctag = f"crowded-{time.time_ns()}"
-    for name, mark in (("patient", ptag), ("crowded", ctag)):
-        code, _ = stub.deliver(name, inbox, direct(name, f"{name} {mark}", mark))
-        if code not in (200, 202):
-            raise AssertionError(f"{name} delivery: {code}")
-    deadline = time.monotonic() + 30
-    held = []
-    while time.monotonic() < deadline and not held:
-        held = [f for f in spool_files_with(xeno, "tarpit", ptag)
-                if '"counted":true' in f.read_text().replace(" ", "")]
-        time.sleep(0.5)
-    if not held:
-        raise AssertionError("a counted message does not wait out its latency in tarpit, marked")
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline and not spool_files_with(xeno, "rate", ctag):
-        time.sleep(0.5)
-    if not spool_files_with(xeno, "rate", ctag) or spool_files_with(xeno, "tarpit", ctag):
-        raise AssertionError("a message whose window is full did not wait in rate before its latency")
+    if not (counted_in_tarpit(f"{tag}-1") and counted_in_tarpit(f"{tag}-2")):
+        raise AssertionError("the first two messages of a Fast sender are not counted and waiting in tarpit")
+    if not spool_files_with(xeno, "rate", f"{tag}-3") or spool_files_with(xeno, "tarpit", f"{tag}-3"):
+        raise AssertionError("the third message of a Fast sender within the hour did not wait in rate")
 
     btag = f"blocked-{time.time_ns()}"
     code, _ = stub.deliver("blocked", inbox, direct("blocked", f"stopped {btag}", btag))
@@ -2913,44 +2873,27 @@ def remote_policy(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     # failed, and the worker asked again at once, over and over.
     stub.add_actor("edge")
     edge = stub.actor_id("edge")
-    policy_row(xeno, edge, {"reason": "Spam", "latency": 0, "maximum": 1, "period": "day"})
+    policy_row(xeno, edge, {"flag": "Fast"})
     room = int(time.time()) + 75
     room += (30 - room % 60) % 60          # half way through a minute
     counts = xeno.data / "policy-count"
     counts.mkdir(parents=True, exist_ok=True)
-    (counts / hashlib.md5(f"user {UID} {edge}".encode()).hexdigest()).write_text(f"{room - 86400}\n")
-    # A sender whose day is already full and whose expiry is a minute:
-    # its message is asked again when it expires, not when room comes
-    # back tomorrow, and goes to terminal.  Checked after the edge case,
-    # which waits anyway.
-    stub.add_actor("stale")
-    stale = stub.actor_id("stale")
-    policy_row(xeno, stale, {"reason": "Spam", "latency": 0, "maximum": 1, "period": "day", "expiry": 60})
-    (counts / hashlib.md5(f"user {UID} {stale}".encode()).hexdigest()).write_text(f"{int(time.time())}\n")
-    stag = f"stale-{time.time_ns()}"
-    code, _ = stub.deliver("stale", inbox, direct("stale", f"stale {stag}", stag))
-    if code not in (200, 202):
-        raise AssertionError(f"stale delivery: {code}")
-    stale_sent = time.time()
-
+    (counts / hashlib.md5(f"user {UID} {edge}".encode()).hexdigest()).write_text(
+        f"{room - 3600}\n{room - 3600}\n")
     etag = f"edge-{time.time_ns()}"
     code, _ = stub.deliver("edge", inbox, direct("edge", f"edge {etag}", etag))
     if code not in (200, 202):
         raise AssertionError(f"edge delivery: {code}")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not spool_files_with(xeno, "rate", etag):
+        time.sleep(0.5)
+    if not spool_files_with(xeno, "rate", etag):
+        raise AssertionError("a message of a Fast sender whose hour is full did not wait in rate")
     deadline = time.time() + (room - time.time()) + 90
     while time.time() < deadline and (time.time() < room or spool_files_with(xeno, "rate", etag)):
         time.sleep(1)
     if spool_files_with(xeno, "rate", etag):
         raise AssertionError("a message whose window freed did not leave rate")
-    deadline = stale_sent + 200
-    while time.time() < deadline and not spool_files_with(xeno, "terminal", stag):
-        time.sleep(1)
-    if not spool_files_with(xeno, "terminal", stag) or spool_files_with(xeno, "rate", stag):
-        raise AssertionError("a message past its expiry was not stopped from rate")
-    # Said as an expiry, with how long it waited, not as a block.
-    if not re.search(r'"context":"spool.rate","info":"stopped","reason":"expired".*"expiry-seconds": ?60\b',
-                     xeno.log()):
-        raise AssertionError("a message past its expiry left no expired line")
     loops = xeno.log().count('"context":"spool.rate","info":"move-failed"')
     if loops:
         raise AssertionError(f"rate moved a message onto its own minute: {loops} failed moves")
@@ -2974,7 +2917,7 @@ def remote_policy(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         time.sleep(0.5)
     if not answers_to_severed("Accept"):
         raise AssertionError("severed's follow was not accepted")
-    policy_row(xeno, severed, {"reason": "Client Block"})
+    policy_row(xeno, severed, {"flag": "None"})
     (xeno.data / "policy-follows").mkdir(parents=True, exist_ok=True)
     (xeno.data / "policy-follows" / "last-run").write_text(str(int(time.time()) - 2 * 86400))
     # The nightly pass ends the follow, and the Reject it writes is
@@ -2987,14 +2930,16 @@ def remote_policy(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     if answers_to_severed("Reject"):
         raise AssertionError("a Reject reached a follower under a row with maximum 0")
 
-    # Ours, going out: a block stops it, a maximum of one a day lets one
-    # post through and queues the next in rate.
+    # Ours, going out: None stops it; on Fast, with the hour already full,
+    # a post waits in rate.
     stub.add_actor("deaf")
     stub.add_actor("listener")
     deaf = stub.actor_id("deaf")
     listener = stub.actor_id("listener")
-    policy_row(xeno, deaf, {"reason": "Client Block"})
-    policy_row(xeno, listener, {"reason": "Spam", "latency": 0, "maximum": 1, "period": "day"})
+    policy_row(xeno, deaf, {"flag": "None"})
+    policy_row(xeno, listener, {"flag": "Fast"})
+    (counts / hashlib.md5(f"to user {UID} {listener}".encode()).hexdigest()).write_text(
+        f"{int(time.time())}\n{int(time.time())}\n")
 
     def to(name: str, text: str) -> str:
         body = urllib.parse.urlencode({"status": f"@{name}@{stub.authority} {text}", "visibility": "direct"})
@@ -3019,19 +2964,12 @@ def remote_policy(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
 
     otag = f"out-{time.time_ns()}"
     deaf_post = to("deaf", f"never {otag}-deaf")
-    first_post = to("listener", f"first {otag}-1")
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline and not got(f"{otag}-1"):
-        time.sleep(0.5)
-    if not got(f"{otag}-1"):
-        raise AssertionError("the first post to a one-a-day account did not go out")
-    mark_turns(first_post, "green")
     second_post = to("listener", f"second {otag}-2")
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline and not spool_files_with(xeno, "rate", f"{otag}-2"):
         time.sleep(0.5)
     if not spool_files_with(xeno, "rate", f"{otag}-2") or got(f"{otag}-2"):
-        raise AssertionError("the second post to a one-a-day account did not wait in rate")
+        raise AssertionError("a post to a Fast account whose hour is full did not wait in rate")
     mark_turns(second_post, "purple")
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline and not stopped_going_out(xeno, deaf, "Create"):
@@ -3764,7 +3702,7 @@ def account_lists(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"muted export has no header: {exports['muted']!r}")
     # The table goes out as it is.
     status, _, table = get(f"{page}/policy.csv")
-    if status != 200 or not any(line.startswith(f"mallory@{stub.authority},Client Block,")
+    if status != 200 or not any(line.startswith(f"mallory@{stub.authority},None,")
                                 for line in table.splitlines()):
         raise AssertionError(f"the policy table export misses mallory's row: {status} {table!r}")
     status, _, _ = get(f"{page}/nobody.csv")
@@ -3780,8 +3718,10 @@ def account_lists(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
           lambda: any(item["activity"].get("object") == judy
                       for item in stub.received("Follow", actor=xeno.actor)))
     until("ivan was not blocked", lambda: relationship("ivan").get("blocking"))
-    # An imported mute comes in as a "block" row, as an imported block.
-    until("kim was not blocked", lambda: relationship("kim").get("blocking"))
+    # An imported mute is Slow, as a mute from a client app: muted, not
+    # blocked (doc/flags-five-levels.md).
+    until("kim was not muted", lambda: relationship("kim").get("muting")
+          and not relationship("kim").get("blocking"))
     # Each list's last import is counted on the page, and a line that is
     # not an account is shown with its number rather than dropped.
     until("the page did not count the imports",
@@ -4179,10 +4119,10 @@ NUCLEI_FAILING = ("low", "medium", "high", "critical")
 def dead_instances(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """A "Missing Host" row, end to end.  The register writes it after
     three days without an answer -- that arithmetic is
-    stabbypossum_dead_instances_selftest's; here the admin writes it, which
-    is the same row.  While it stands nothing goes to the host; what the
-    host sends still comes in, and the row stays; removed by hand, the host
-    hears from us again.  Run after the cases, because the stub is the one
+    stabbypossum_dead_instances_selftest's; here the test writes it as the
+    register does: None, origin missing-host.  While it stands nothing
+    goes to the host and what it sends is stopped, and the row stays;
+    removed by hand, the host hears from us again.  Run after the cases, because the stub is the one
     peer every case talks to."""
     peer = stub.authority_host
     table = xeno.data / "policy"
@@ -4199,8 +4139,8 @@ def dead_instances(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         return any(marker in json.dumps(item["activity"]) for item in stub.received("Create", actor=xeno.actor))
 
     table.mkdir(parents=True, exist_ok=True)
-    row.write_text(json.dumps({"schema": 1, "target": peer, "reason": "Missing Host",
-                               "origin": "hand", "resurrected": False,
+    row.write_text(json.dumps({"schema": 1, "target": peer, "flag": "None",
+                               "origin": "missing-host", "resurrected": False,
                                "created": int(time.time()), "changed": int(time.time())}))
 
     # Missing: nothing is sent to it.
@@ -4212,12 +4152,20 @@ def dead_instances(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     if '"dead-instance"' not in xeno.log():
         raise AssertionError("holding back a missing host left no line in the log")
 
-    # It speaks: what it sends comes in, and the row stays.
-    like = stub.activity("alice", "Like", silent_uri, ident=f"alive-{time.time_ns()}",
-                         to=[xeno.actor], cc=[])
+    # It speaks: what it sends is stopped, as from any None, and the row
+    # stays.
+    ident = f"alive-{time.time_ns()}"
+    like = stub.activity("alice", "Like", silent_uri, ident=ident, to=[xeno.actor], cc=[])
     code, _ = stub.deliver("alice", xeno.inbox, like)
-    if code not in (200, 202):
-        raise AssertionError(f"a signed activity from a missing host was refused: {code}")
+    if code in (200, 202):
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and not any(
+                '"verdict":"rejected"' in f.read_text().replace(" ", "")
+                for f in spool_files_with(xeno, "terminal", ident)):
+            time.sleep(0.5)
+        if not any('"verdict":"rejected"' in f.read_text().replace(" ", "")
+                   for f in spool_files_with(xeno, "terminal", ident)):
+            raise AssertionError("what a missing host sent was not stopped")
     if not row.exists():
         raise AssertionError("a signed activity removed the Missing Host row")
 
@@ -4560,7 +4508,7 @@ def protocol_health(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     while time.monotonic() < deadline and row() is None:
         time.sleep(1)
     flagged = row()
-    if not flagged or reason_of(xeno, flagged) != "Malformed ActivityPub" \
+    if not flagged or flag_of(flagged) != "Slow" \
             or flagged.get("origin") != "protocol-check":
         raise AssertionError(f"a domain answering mostly badly got the row {flagged!r}")
     if '"info":"flagged"' not in xeno.log():
@@ -5360,7 +5308,7 @@ def purge_burst(xeno: Stabbypossum, stub: PeerStub, token: str, rounds: int) -> 
         return min(samples, key=lambda item: item["heap"])
 
     def row(actor: str, purge: bool) -> None:
-        form = {"action": "add", "target": actor, "reason": "Trolling"}
+        form = {"action": "add", "target": actor, "flag": "Slow"}
         if purge:
             form["purge"] = "1"
         status, _, _ = http_json("POST", f"{xeno.base}/{UID}/admin/settings/remote-users", ui,
@@ -6178,7 +6126,7 @@ def main() -> int:
                     item = json.loads(eve_row.read_text())
                 except (OSError, ValueError):
                     return False
-                return reason_of(xeno, item) == "Antisocial" and not item.get("resurrected")
+                return flag_of(item) == "None" and not item.get("resurrected")
 
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline and not eve_blocked():
@@ -6285,6 +6233,9 @@ def main() -> int:
 
             blocked_left_out(xeno, stub, cookie)
             phase("whom the user blocked is left out of the federated timeline and of a thread, for the user only")
+
+            federated_user_rule(xeno, stub, cookie)
+            phase("a message is in its users' timelines or in the federated one, never both")
 
             purge_clears_disk(xeno, stub, cookie)
             phase("a flag with Purge clears the disk of an account and keeps it off")
@@ -6429,7 +6380,7 @@ def main() -> int:
             phase(f"vjm finished exit={result.returncode}")
 
             dead_instances(xeno, stub, cookie)
-            phase("a Missing Host is not contacted, what it sends comes in, and its row is removed by hand")
+            phase("a Missing Host is not contacted, what it sends is stopped, and its row is removed by hand")
 
             known_stranger_not_delivered(xeno, stub, cookie)
             phase("a public post does not go to a known server where nobody follows or is followed")

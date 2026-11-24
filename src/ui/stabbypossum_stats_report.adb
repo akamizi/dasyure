@@ -8,7 +8,6 @@ with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Stabbypossum_Host_Resources;
 with Stabbypossum_Log;
 with Stabbypossum_Markdown_Render;
-with Stabbypossum_Policy_Reasons;
 with Stabbypossum_Remote_Policy_Rows;
 with Stabbypossum_Spool_Gauges;
 with Stabbypossum_Spool_IO.V2;
@@ -239,12 +238,12 @@ package body Stabbypossum_Stats_Report is
    --  The instance's rows that mark a host missing.
    function Missing_Hosts (Base : String) return Natural is
       package Rows renames Stabbypossum_Remote_Policy_Rows;
-      Name  : constant String := Stabbypossum_Policy_Reasons.Id
-        (Stabbypossum_Policy_Reasons.Missing_Host);
       Count : Natural := 0;
       procedure Visit (Item : Rows.Row) is
       begin
-         if To_String (Item.Reason) = Name and then not Item.Resurrected then
+         if To_String (Item.Origin) = Rows.Origin_Missing_Host
+           and then not Item.Resurrected
+         then
             Count := Count + 1;
          end if;
       end Visit;

@@ -8,7 +8,7 @@ with Stabbypossum_Actor;
 with Stabbypossum_Escaping_Helpers;
 with Stabbypossum_JSON; use Stabbypossum_JSON;
 with Stabbypossum_Log;
-with Stabbypossum_Policy_Reasons;
+with Stabbypossum_Policy_Levels;
 with Stabbypossum_Queue_Common;
 with Stabbypossum_Remote_Policy_Follows;
 with Stabbypossum_Remote_Policy_Rows;
@@ -530,11 +530,8 @@ package body Stabbypossum_Flag_Notice is
          Log ("not-marked", "row-gone", Host);
          return;
       end if;
-      Item.Reason := To_Unbounded_String
-        (Stabbypossum_Policy_Reasons.Id
-           (Stabbypossum_Policy_Reasons.Not_ActivityPub));
-      Item.Has_Values := False;
-      Item.Has_Flag := False;
+      Item.Level := Stabbypossum_Policy_Levels.None;
+      Item.Origin := To_Unbounded_String (Rows.Origin_Protocol_Check);
       Item.Resurrected := False;
       Item.Changed := Rows.Now_Seconds;
       if not Rows.Save (Base, Table, Item) then

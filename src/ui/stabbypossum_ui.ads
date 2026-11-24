@@ -119,19 +119,11 @@ package Stabbypossum_UI is
       Config   : Stabbypossum_Server_Config.Server_Config;
       Instance : Boolean) return Stabbypossum_HTTP_Response.Data;
 
-   --  The flags the administrator added to the built-in reasons, with
-   --  their numbers; the built-in ones are not listed.
+   --  The five flags and their numbers, to read
+   --  (doc/flags-five-levels.md).
    function Flags_Page
      (User   : Stabbypossum_Storage.User;
-      Config : Stabbypossum_Server_Config.Server_Config;
-      Notice : String := "") return Stabbypossum_HTTP_Response.Data;
-
-   --  Adds, changes or removes one flag, and answers with the page.  A
-   --  flag that a row carries is not removed.
-   function Save_Flags
-     (Request : Stabbypossum_HTTP_Request.Data;
-      User    : Stabbypossum_Storage.User;
-      Config  : Stabbypossum_Server_Config.Server_Config)
+      Config : Stabbypossum_Server_Config.Server_Config)
       return Stabbypossum_HTTP_Response.Data;
 
    --  The account lists: each one taken away as a Mastodon CSV, and

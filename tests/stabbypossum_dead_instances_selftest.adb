@@ -3,7 +3,6 @@
 --  older first failure into the suspect's file, the way the smoke test
 --  backdates its markers.
 
-with Stabbypossum_Policy_Reasons;
 with Ada.Command_Line;
 with Ada.Calendar;
 with Ada.Calendar.Conversions;
@@ -124,10 +123,9 @@ begin
    Check (Stabbypossum_Dead_Instances.Is_Dead (URL), "four days of silence: missing");
    Check (Stabbypossum_Dead_Instances.Is_Dead (Host), "missing by bare host too");
    Check (not Ada.Directories.Exists (Suspect), "the suspicion is done with");
-   Check (Has (Row, Stabbypossum_Policy_Reasons.Id
-                      (Stabbypossum_Policy_Reasons.Missing_Host))
-            and then Has (Row, "protocol-check"),
-          "a Missing Host row, written as the admin would");
+   Check (Has (Row, """flag"":""None""")
+            and then Has (Row, """origin"":""missing-host"""),
+          "a Missing Host row: None, known by its origin");
 
    --  An answer does not remove the row; only somebody removing it does.
    Stabbypossum_Dead_Instances.Record_Answer (URL);
@@ -156,7 +154,7 @@ begin
    end;
    Backdate (4);
    Stabbypossum_Dead_Instances.Record_Failure (URL, "timeout");
-   Check (Has (Row, """Spam""") and then not Has (Row, "Missing Host"),
+   Check (Has (Row, """Spam""") and then not Has (Row, "missing-host"),
           "a standing row is never replaced");
    Check (not Stabbypossum_Dead_Instances.Is_Dead (URL), "a Spam row is not missing");
    Ada.Directories.Delete_File (Row);

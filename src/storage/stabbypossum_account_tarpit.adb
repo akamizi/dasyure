@@ -7,7 +7,7 @@ with Stabbypossum_FS;
 with Stabbypossum_Graph_Repair;
 with Stabbypossum_JSON;
 with Stabbypossum_Log;
-with Stabbypossum_Policy_Reasons;
+with Stabbypossum_Policy_Levels;
 with Stabbypossum_Remote_Policy_Rows;
 with Stabbypossum_Storage;
 
@@ -17,8 +17,7 @@ package body Stabbypossum_Account_Tarpit is
 
    Here : constant String := "src/storage/stabbypossum_account_tarpit.adb";
 
-   --  The row of the user whose Follow waits: "Unresponsive", seven
-   --  days and ten a day.  A row already standing on them is kept.
+   --  The row of the user whose Follow waits: Chill.  A row already standing on them is kept.
    function Hold (User : Stabbypossum_Storage.User; Actor : String)
       return Boolean
    is
@@ -26,8 +25,7 @@ package body Stabbypossum_Account_Tarpit is
    begin
       return Stabbypossum_Remote_Policy_Rows.Put
         (Home, Ada.Directories.Compose (Home, "policy"), Actor,
-         Reason   => Stabbypossum_Policy_Reasons.Name
-           (Stabbypossum_Policy_Reasons.Unresponsive),
+         Level    => Stabbypossum_Policy_Levels.Chill,
          Origin   => Stabbypossum_Remote_Policy_Rows.Origin_Unanswered_Follow,
          Instance => False);
    end Hold;

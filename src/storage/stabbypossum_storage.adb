@@ -36,7 +36,7 @@ with Stabbypossum_Mail_From_Helpers;
 with Stabbypossum_Number_Format_Helpers;
 with Stabbypossum_Notification_Ref_Helpers;
 with Stabbypossum_Payload_Limits_Helpers;
-with Stabbypossum_Policy_Reasons;
+with Stabbypossum_Policy_Levels;
 with Stabbypossum_Purge_Helpers;
 with Stabbypossum_Queue_Worker_Helpers;
 with Stabbypossum_Remote_Policy_Rows;
@@ -78,6 +78,7 @@ package body Stabbypossum_Storage is
    use type Ada.Calendar.Time;
    use type Interfaces.C.int;
    use type System.Address;
+   use type Stabbypossum_Policy_Levels.Level;
 
    subtype Random_Value is Natural range 0 .. 16#7fff_ffff#;
    package Random_Nonce is new Ada.Numerics.Discrete_Random (Random_Value);
@@ -1048,6 +1049,7 @@ package body Stabbypossum_Storage is
    begin
       if Password = ""
         or else not Validate_UID (UID)
+        or else UID = Federated_UID
         or else Stabbypossum_FS.Exists (UDir)
         or else Stabbypossum_FS.Exists
           (Ada.Directories.Compose
@@ -2142,11 +2144,15 @@ package body Stabbypossum_Storage is
          return False;
    end Account_Block_Row;
 
-   --  Rows carry their flag's UUID.
-   Client_Mute : constant String :=
-     Stabbypossum_Policy_Reasons.Id (Stabbypossum_Policy_Reasons.Client_Mute);
-   Limited_Reason : constant String :=
-     Stabbypossum_Policy_Reasons.Id (Stabbypossum_Policy_Reasons.Boost_Spam);
+   --  A mute is any of the three flags between Direct and None
+   --  (doc/flags-five-levels.md): what a client app's mute sets, and what
+   --  it reads back as muted.
+   function Is_Mute_Level
+     (Item : Stabbypossum_Remote_Policy_Rows.Row) return Boolean is
+     (not Item.Resurrected
+      and then Item.Level in Stabbypossum_Policy_Levels.Fast
+                           | Stabbypossum_Policy_Levels.Chill
+                           | Stabbypossum_Policy_Levels.Slow);
 
    function Is_Manually_Muted
      (User : Stabbypossum_Storage.User;
@@ -2154,8 +2160,14 @@ package body Stabbypossum_Storage is
    is
       Item : Stabbypossum_Remote_Policy_Rows.Row;
    begin
-      return Account_Block_Row (User, Actor, Item)
-        and then To_String (Item.Reason) = Client_Mute;
+      return Actor /= ""
+        and then To_String (User.Basedir) /= ""
+        and then Stabbypossum_Remote_Policy_Rows.Active
+          (To_String (User.Basedir), Account_Table (User), Actor, Item)
+        and then Is_Mute_Level (Item);
+   exception
+      when others =>
+         return False;
    end Is_Manually_Muted;
 
    function Is_Automatically_Muted
@@ -2175,24 +2187,10 @@ package body Stabbypossum_Storage is
       return Is_Manually_Muted (User, Actor);
    end Is_Muted;
 
-   function Is_Limited (User : Stabbypossum_Storage.User; Actor : String)
-      return Boolean
-   is
-      Item : Stabbypossum_Remote_Policy_Rows.Row;
-   begin
-      return Actor /= ""
-        and then Stabbypossum_Remote_Policy_Rows.Active
-          (To_String (User.Basedir), Account_Table (User), Actor, Item)
-        and then To_String (Item.Reason) = Limited_Reason;
-   exception
-      when others =>
-         return False;
-   end Is_Limited;
-
    function Put_Account_Row
      (User   : Stabbypossum_Storage.User;
       Actor  : String;
-      Reason : String;
+      Level  : Stabbypossum_Policy_Levels.Level;
       Origin : String) return Boolean
    is
       Base : constant String := To_String (User.Basedir);
@@ -2203,12 +2201,12 @@ package body Stabbypossum_Storage is
       end if;
       OK := Stabbypossum_Remote_Policy_Rows.Put
         (Base, Account_Table (User), Actor,
-         Reason => Reason, Origin => Origin, Instance => False);
+         Level => Level, Origin => Origin, Instance => False);
       if not OK then
          Stabbypossum_Log.Error_XULF
            (Context => "storage.account_row",
             Event   => "row-not-written",
-            Reason  => Reason,
+            Reason  => Stabbypossum_Policy_Levels.Name (Level),
             File    => "src/storage/stabbypossum_storage.adb",
             Line    => 1,
             Site    => "xulf-2b7e4c19-5a83-4d6f-9e01-8c3f7a5d2b64",
@@ -2237,21 +2235,54 @@ package body Stabbypossum_Storage is
          return False;
    end Remove_Account_Row;
 
-   function Limit_Actor
-     (User  : Stabbypossum_Storage.User;
-      Actor : String) return Boolean is
+   --  What an unblock or an unmute from a client app leaves: no row, or,
+   --  when the row holds a purge, the purge on Direct -- a phone must not
+   --  drop a deletion somebody asked for.
+   function Lift_Account_Row
+     (User : Stabbypossum_Storage.User;
+      Old  : Stabbypossum_Remote_Policy_Rows.Row) return Boolean
+   is
+      Item : Stabbypossum_Remote_Policy_Rows.Row := Old;
+      OK   : Boolean;
    begin
-      return Put_Account_Row
-        (User, Actor, Limited_Reason, Stabbypossum_Remote_Policy_Rows.Origin_Hand);
-   end Limit_Actor;
+      if not Old.Purge then
+         OK := Remove_Account_Row (User, To_String (Old.Target));
+      else
+         Item.Level := Stabbypossum_Policy_Levels.Direct;
+         Item.Changed := Stabbypossum_Remote_Policy_Rows.Now_Seconds;
+         OK := Stabbypossum_Remote_Policy_Rows.Save
+           (To_String (User.Basedir), Account_Table (User), Item);
+      end if;
+      if not OK then
+         Stabbypossum_Log.Error_XULF
+           (Context => "storage.account_row",
+            Event   => "row-not-lifted",
+            Reason  => "write-failed",
+            File    => "src/storage/stabbypossum_storage.adb",
+            Line    => 3,
+            Site    => "xulf-9d4e2a71-6b3c-4f85-a1d0-3e7c5b9f2a48",
+            Extra   =>
+              Stabbypossum_Log.Field ("uid", To_String (User.UID))
+              & Stabbypossum_Log.Field ("actor", To_String (Old.Target))
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "uid,actor,retry");
+      end if;
+      return OK;
+   exception
+      when Error : others =>
+         Stabbypossum_Log.Error_XULF
+           (Context => "storage.account_row",
+            Event   => "row-not-lifted",
+            Reason  => Ada.Exceptions.Exception_Name (Error),
+            File    => "src/storage/stabbypossum_storage.adb",
+            Line    => 5,
+            Extra   =>
+              Stabbypossum_Log.Field ("actor", To_String (Old.Target))
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "actor,retry");
+         return False;
+   end Lift_Account_Row;
 
-   function Unlimit_Actor
-     (User  : Stabbypossum_Storage.User;
-      Actor : String) return Boolean is
-   begin
-      return not Is_Limited (User, Actor)
-        or else Remove_Account_Row (User, Actor);
-   end Unlimit_Actor;
 
    function Account_Health_Path
      (User  : Stabbypossum_Storage.User;
@@ -2263,21 +2294,52 @@ package body Stabbypossum_Storage is
    function Mute_Actor
      (User   : Stabbypossum_Storage.User;
       Actor  : String;
-      Reason : String := "Client Mute";
       Origin : String := "client") return Boolean
    is
       Base   : constant String := To_String (User.Basedir);
       Locked : Boolean := False;
-      OK     : Boolean;
+      OK     : Boolean := True;
+      Old    : Stabbypossum_Remote_Policy_Rows.Row;
+      Now    : constant Natural := Stabbypossum_Remote_Policy_Rows.Now_Seconds;
+      Had    : Boolean;
    begin
       if Base = "" or else Actor = "" then
          return False;
       end if;
       Account_Block_Mutex.Acquire;
       Locked := True;
-      OK := Put_Account_Row (User, Actor, Reason, Origin)
-        and then Stabbypossum_FS.Delete_File_Under
-          (Base, Account_Health_Path (User, Actor));
+      --  A mute is Slow; it never softens None, which only an unblock lifts.
+      Had := Stabbypossum_Remote_Policy_Rows.Active
+        (Base, Account_Table (User), Actor, Old);
+      if not (Had and then Old.Level = Stabbypossum_Policy_Levels.None) then
+         OK := Stabbypossum_Remote_Policy_Rows.Save
+           (Base, Account_Table (User),
+            (Target      => To_Unbounded_String (Actor),
+             Level       => Stabbypossum_Policy_Levels.Slow,
+             Origin      => To_Unbounded_String (Origin),
+             Resurrected => False,
+             Created     => (if Had then Old.Created else Now),
+             Changed     => Now,
+             Purge       => Had and then Old.Purge,
+             Purged      => (if Had then Old.Purged else 0)));
+         if not OK then
+            Stabbypossum_Log.Error_XULF
+              (Context => "storage.account_row",
+               Event   => "row-not-written",
+               Reason  => "Slow",
+               File    => "src/storage/stabbypossum_storage.adb",
+               Line    => 4,
+               Site    => "xulf-5e8b1c47-2d9a-4a63-b7f0-6c2e8d4a1b95",
+               Extra   =>
+                 Stabbypossum_Log.Field ("uid", To_String (User.UID))
+                 & Stabbypossum_Log.Field ("actor", Actor)
+                 & Stabbypossum_Log.Field ("origin", Origin)
+                 & Stabbypossum_Log.Field ("retry", "false"),
+               Required_Fields => "uid,actor,origin,retry");
+         end if;
+      end if;
+      OK := OK and then Stabbypossum_FS.Delete_File_Under
+        (Base, Account_Health_Path (User, Actor));
       Account_Block_Mutex.Release;
       Locked := False;
       return OK;
@@ -2296,14 +2358,18 @@ package body Stabbypossum_Storage is
       Base   : constant String := To_String (User.Basedir);
       Locked : Boolean := False;
       OK     : Boolean;
+      Old    : Stabbypossum_Remote_Policy_Rows.Row;
    begin
       if Base = "" or else Actor = "" then
          return False;
       end if;
       Account_Block_Mutex.Acquire;
       Locked := True;
-      OK := (not Is_Manually_Muted (User, Actor)
-             or else Remove_Account_Row (User, Actor))
+      --  Only Fast, Chill or Slow is lifted; None stays.
+      OK := (not (Stabbypossum_Remote_Policy_Rows.Active
+                    (Base, Account_Table (User), Actor, Old)
+                  and then Is_Mute_Level (Old))
+             or else Lift_Account_Row (User, Old))
         and then Stabbypossum_FS.Delete_File_Under
           (Base, Account_Health_Path (User, Actor));
       Account_Block_Mutex.Release;
@@ -2358,18 +2424,18 @@ package body Stabbypossum_Storage is
 
    function Is_Client_Mute_Row
      (Item : Stabbypossum_Remote_Policy_Rows.Row) return Boolean is
-     (Stabbypossum_Remote_Policy_Rows.Is_Block (Item, Instance => False)
-      and then To_String (Item.Reason) = Client_Mute);
+     (Is_Mute_Level (Item));
 
    function Is_Automatic_Block_Row
      (Item : Stabbypossum_Remote_Policy_Rows.Row) return Boolean is
      (Stabbypossum_Remote_Policy_Rows.Is_Block (Item, Instance => False)
       and then Stabbypossum_Remote_Policy_Rows.Is_Automatic (Item));
 
+   --  What a client app reads back as blocked: None.
    function Is_Other_Block_Row
      (Item : Stabbypossum_Remote_Policy_Rows.Row) return Boolean is
-     (Stabbypossum_Remote_Policy_Rows.Is_Block (Item, Instance => False)
-      and then To_String (Item.Reason) /= Client_Mute);
+     (not Item.Resurrected
+      and then Item.Level = Stabbypossum_Policy_Levels.None);
 
    function Muted_List
      (User : Stabbypossum_Storage.User) return Stabbypossum_JSON.Value is
@@ -2389,25 +2455,35 @@ package body Stabbypossum_Storage is
    is
       Item : Stabbypossum_Remote_Policy_Rows.Row;
    begin
-      return Account_Block_Row (User, Actor, Item)
-        and then To_String (Item.Reason) /= Client_Mute;
+      return Account_Block_Row (User, Actor, Item);
    end Is_Blocked;
 
    function Block_Actor
      (User   : Stabbypossum_Storage.User;
       Actor  : String;
-      Reason : String := "Client Block";
       Origin : String := "client") return Boolean is
    begin
-      return Put_Account_Row (User, Actor, Reason, Origin);
+      return Put_Account_Row
+        (User, Actor, Stabbypossum_Policy_Levels.None, Origin);
    end Block_Actor;
 
    function Unblock_Actor
      (User  : Stabbypossum_Storage.User;
-      Actor : String) return Boolean is
+      Actor : String) return Boolean
+   is
+      Old : Stabbypossum_Remote_Policy_Rows.Row;
    begin
-      return not Is_Blocked (User, Actor)
-        or else Remove_Account_Row (User, Actor);
+      --  Only None is lifted; any other flag is left as it is.
+      return Actor = ""
+        or else To_String (User.Basedir) = ""
+        or else not (Stabbypossum_Remote_Policy_Rows.Active
+                       (To_String (User.Basedir), Account_Table (User),
+                        Actor, Old)
+                     and then Old.Level = Stabbypossum_Policy_Levels.None)
+        or else Lift_Account_Row (User, Old);
+   exception
+      when others =>
+         return False;
    end Unblock_Actor;
 
    function Blocked_List
@@ -2562,10 +2638,7 @@ package body Stabbypossum_Storage is
             end;
          when Stabbypossum_Account_Block_Helpers.Create_Automatic_Block =>
             if not Put_Account_Row
-                (User, Actor,
-                 Stabbypossum_Policy_Reasons.Name
-                   (Stabbypossum_Policy_Reasons.Antisocial),
-                 Event_Name)
+                (User, Actor, Stabbypossum_Policy_Levels.None, Event_Name)
               or else not Stabbypossum_FS.Delete_File_Under (Base, Stats_Path)
             then
                Result := -1;
@@ -6848,7 +6921,9 @@ package body Stabbypossum_Storage is
       begin
          if Probe = Stabbypossum_Purge_Helpers.Reference_Found then
             return;
-         elsif UID = "." or else UID = ".." then
+         elsif UID = "." or else UID = ".." or else UID = Federated_UID then
+            --  The federated user's Home is the federated timeline, asked
+            --  on its own.
             return;
          elsif not Stabbypossum_FS.Exists_Under
              (To_String (Config.Basedir), Ada.Directories.Compose (Path, "user.json"))
@@ -7102,7 +7177,9 @@ package body Stabbypossum_Storage is
          UID : constant String := Ada.Directories.Simple_Name (Path);
          User : Stabbypossum_Storage.User;
       begin
-         if UID = "." or else UID = ".." then
+         if UID = "." or else UID = ".." or else UID = Federated_UID then
+            --  The federated user's Home is the federated timeline,
+            --  collected on its own.
             return;
          elsif not Stabbypossum_FS.Exists_Under
              (To_String (Config.Basedir), Ada.Directories.Compose (Path, "user.json"))

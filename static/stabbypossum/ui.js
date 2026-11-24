@@ -2641,7 +2641,8 @@ function renderStatus(inputStatus, depth = 0) {
       notificationsPage();
       break;
     case "federated":
-      timelinePage("/api/v1/timelines/public", false, 8);
+      // 32 a page: the federated timeline keeps 256 entries, eight pages.
+      timelinePage("/api/v1/timelines/public", false, 32);
       break;
     case "groups":
       timelinePage("/api/v1/stabbypossum/groups", false);

@@ -14,7 +14,7 @@ with Stabbypossum_Dead_Instances;
 with Stabbypossum_FS;
 with Stabbypossum_JSON;
 with Stabbypossum_Log;
-with Stabbypossum_Policy_Reasons;
+with Stabbypossum_Policy_Levels;
 with Stabbypossum_Protocol_Health_Helpers;
 with Stabbypossum_Remote_Policy_Follows;
 with Stabbypossum_Remote_Policy_Rows;
@@ -25,7 +25,7 @@ package body Stabbypossum_Protocol_Health is
 
    package Helpers renames Stabbypossum_Protocol_Health_Helpers;
    package Rows renames Stabbypossum_Remote_Policy_Rows;
-   package Reasons renames Stabbypossum_Policy_Reasons;
+   package Levels renames Stabbypossum_Policy_Levels;
    use type Helpers.Outcome;
    use type Helpers.Class;
 
@@ -212,7 +212,8 @@ package body Stabbypossum_Protocol_Health is
    procedure Flag
      (Config : Stabbypossum_Server_Config.Server_Config;
       Host   : String;
-      Reason : Reasons.Reason)
+      Level  : Levels.Level;
+      What   : String)
    is
       Base  : constant String := To_String (Config.Basedir);
       Table : constant String := Rows.Instance_Table (Base);
@@ -223,7 +224,7 @@ package body Stabbypossum_Protocol_Health is
       end if;
       if not Rows.Put
           (Base, Table, Host,
-           Reason   => Reasons.Name (Reason),
+           Level    => Level,
            Origin   => Rows.Origin_Protocol_Check,
            Instance => True)
         or else not Rows.Find (Base, Table, Host, Item)
@@ -236,7 +237,7 @@ package body Stabbypossum_Protocol_Health is
             Line    => 2,
             Extra   =>
               Stabbypossum_Log.Field ("host", Host)
-              & Stabbypossum_Log.Field ("flag", Reasons.Name (Reason))
+              & Stabbypossum_Log.Field ("flag", Levels.Name (Level))
               & Stabbypossum_Log.Field ("retry", "true"),
             Required_Fields => "host,flag,retry");
          return;
@@ -244,14 +245,15 @@ package body Stabbypossum_Protocol_Health is
       Stabbypossum_Log.Warn_XULF
         (Context => "protocol.health",
          Event   => "flagged",
-         Reason  => Reasons.Name (Reason),
+         Reason  => What,
          File    => Here,
          Line    => 3,
          Extra   =>
            Stabbypossum_Log.Field ("host", Host)
+           & Stabbypossum_Log.Field ("flag", Levels.Name (Level))
            & Stabbypossum_Log.Field ("origin", Rows.Origin_Protocol_Check)
            & Stabbypossum_Log.Field ("retry", "false"),
-         Required_Fields => "host,origin,retry");
+         Required_Fields => "host,flag,origin,retry");
       if Rows.Is_Block (Item, Instance => True) then
          Stabbypossum_Remote_Policy_Follows.Sever (Config, "", Item);
       end if;
@@ -293,9 +295,9 @@ package body Stabbypossum_Protocol_Health is
             end loop;
             case Helpers.Classify (Good, Bad, Seen) is
                when Helpers.Not_ActivityPub =>
-                  Flag (Config, Host, Reasons.Not_ActivityPub);
+                  Flag (Config, Host, Levels.None, "not-activitypub");
                when Helpers.Malformed =>
-                  Flag (Config, Host, Reasons.Malformed_ActivityPub);
+                  Flag (Config, Host, Levels.Slow, "malformed-activitypub");
                when Helpers.Healthy | Helpers.Undecided =>
                   null;
             end case;

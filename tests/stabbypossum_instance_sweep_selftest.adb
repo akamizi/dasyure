@@ -5,7 +5,7 @@
 --  failed" and a clear one resurrects it, and a row written by hand is
 --  never touched by either.
 
-with Stabbypossum_Policy_Reasons;
+with Stabbypossum_Policy_Levels;
 with Ada.Command_Line;
 with Ada.Directories;
 with Ada.Strings.Fixed;
@@ -24,6 +24,7 @@ with Stabbypossum_Sweep_Schedule;
 procedure Stabbypossum_Instance_Sweep_Selftest is
    use Ada.Strings.Unbounded;
    use type Ada.Directories.File_Kind;
+   use type Stabbypossum_Policy_Levels.Level;
 
    package Rows renames Stabbypossum_Remote_Policy_Rows;
    --  The spool nests by scope, state and bucket, and the shape is the
@@ -148,11 +149,8 @@ begin
         (Root, "handmade.test"));
    pragma Assert
      (Rows.Active (Root, Rows.Instance_Table (Root), "quiet.test", Item)
-      and then To_String (Item.Reason)
-                 = Stabbypossum_Policy_Reasons.Id
-                     (Stabbypossum_Policy_Reasons.Unresponsive)
-      and then not Item.Has_Values
-      and then Rows.Effective (Item, Instance => True).Maximum = 10
+      and then Item.Level = Stabbypossum_Policy_Levels.Chill
+      and then Rows.Effective (Item, Instance => True).Maximum = 3
       and then not Rows.Is_Block (Item, Instance => True));
 
    --  The sweep asks again about the rows the code wrote: the two
@@ -232,9 +230,7 @@ begin
          Found : Rows.Row;
       begin
          return Rows.Active (Root, Rows.Instance_Table (Root), Host, Found)
-           and then To_String (Found.Reason)
-                      = Stabbypossum_Policy_Reasons.Id
-                          (Stabbypossum_Policy_Reasons.Unresponsive);
+           and then Found.Level = Stabbypossum_Policy_Levels.Chill;
       end Held;
 
       Applied : Integer;

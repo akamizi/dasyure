@@ -2452,25 +2452,6 @@ separate (Stabbypossum_Queue)
                     & Stabbypossum_Log.Field ("retry", "false"),
                   Required_Fields =>
                     "scope,uid,actor,target,activity-id,retry");
-            elsif Stabbypossum_Storage.Is_Limited (User, Actor)
-              and then not Is_Message_Mine (User, Target)
-            then
-               Stabbypossum_Log.Info_XULF
-                 (Context => "queue.input",
-                  Event   => "drop",
-                  Reason  => "announce-limited-actor",
-                  File    => "src/activitypub/stabbypossum_queue_inbound.adb",
-                  Line    => 6152,
-                  Site    => "xulf-f5e3d059-d0c3-5563-9cd5-31d481e36b1a",
-                  Extra   =>
-                    Stabbypossum_Log.Field ("scope", "user")
-                    & Stabbypossum_Log.Field ("uid", To_String (User.UID))
-                    & Stabbypossum_Log.Field ("actor", Actor)
-                    & Stabbypossum_Log.Field ("target", Target)
-                    & Stabbypossum_Log.Field ("activity-id", Activity_ID)
-                    & Stabbypossum_Log.Field ("retry", "false"),
-                  Required_Fields =>
-                    "scope,uid,actor,target,activity-id,retry");
             else
                declare
                   Canonical_Target : Stabbypossum_Storage.Text;

@@ -784,6 +784,10 @@ package body Stabbypossum_Sanitizer_Session is
                                                 .Data (Envelope),
                                               "message"),
                                            "id"))
+                                   & Stabbypossum_Log.Field
+                                       ("uid",
+                                        Stabbypossum_Spool_Envelope.V2.UID
+                                          (Envelope))
                                    --  Ours going out: the inbox it was for.
                                    & Stabbypossum_Log.Field
                                        ("inbox",

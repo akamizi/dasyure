@@ -3727,12 +3727,11 @@ package body Stabbypossum_Queue is
      (Config : Stabbypossum_Server_Config.Server_Config;
       User   : Stabbypossum_Storage.User;
       Actor  : String;
-      Reason : String := "Client Block";
       Origin : String := "client") return Boolean is
    begin
       --  The row is written first: whatever the severing manages to
       --  do, the account is blocked from here on.
-      if not Stabbypossum_Storage.Block_Actor (User, Actor, Reason, Origin)
+      if not Stabbypossum_Storage.Block_Actor (User, Actor, Origin)
       then
          return False;
       end if;
@@ -6409,6 +6408,118 @@ package body Stabbypossum_Queue is
          return Result;
    end Erase_Post;
 
+   procedure Trim_Federated
+     (Config : Stabbypossum_Server_Config.Server_Config)
+   is
+      use Stabbypossum_JSON;
+      package Key_Vectors is new Ada.Containers.Indefinite_Vectors
+        (Positive, String);
+      package Key_Sorting is new Key_Vectors.Generic_Sorting ("<");
+
+      Target : constant Stabbypossum_Local_Delivery.Delivery_Target :=
+        Stabbypossum_Local_Delivery.Federated_Target (Config);
+      Found    : Value;
+      Complete : Boolean;
+      Keys     : Key_Vectors.Vector;
+      Removed  : Natural := 0;
+      Failed   : Natural := 0;
+
+      function Every (Projection : Value) return Boolean is
+        (Kind (Projection) = Object_Value);
+   begin
+      Stabbypossum_Local_Delivery.Copies_Where
+        (Target, Every'Access, Found, Complete);
+      if Length (Found) <= Federated_Keep then
+         --  Unreadable copies may hide entries past the 256th: said, not
+         --  passed over.
+         if not Complete then
+            Stabbypossum_Log.Error_XULF
+              (Context => "federated.trim",
+               Event   => "incomplete",
+               Reason  => "listing-incomplete",
+               File    => "src/activitypub/stabbypossum_queue.adb",
+               Line    => 4,
+               Extra   =>
+                 Stabbypossum_Log.Field ("listed", Length (Found))
+                 & Stabbypossum_Log.Field ("retry", "true"),
+               Required_Fields => "listed,retry");
+         end if;
+         return;
+      end if;
+      --  Entry keys are the arrival in microseconds, of one width: the
+      --  order of the text is the order of arrival.
+      for Index in 1 .. Length (Found) loop
+         Keys.Append
+           (String_Field (Get (Found, Index), "entry_key") & ASCII.NUL
+            & Integer'Image (Index));
+      end loop;
+      Key_Sorting.Sort (Keys);
+      for Position in 1 .. Natural (Keys.Length) - Federated_Keep loop
+         declare
+            Tagged_Key : constant String := Keys.Element (Position);
+            Index : constant Positive := Positive'Value
+              (Tagged_Key (Ada.Strings.Fixed.Index (Tagged_Key, "" & ASCII.NUL) + 1
+                           .. Tagged_Key'Last));
+            One : constant Value := Get (Found, Index);
+         begin
+            if Stabbypossum_Queue_Publisher.Publish_Local_Delivery
+              (Base            => To_String (Config.Basedir),
+               UID             => "",
+               Parent_Job_ID   =>
+                 "federated-trim-" & GNAT.MD5.Digest (String_Field (One, "entry_id")),
+               Timeline        => Stabbypossum_Local_Delivery.Federated_Timeline,
+               Operation       => Stabbypossum_Local_Delivery.Delete_Operation,
+               Entry_Key       => String_Field (One, "entry_key"),
+               Mutation_Key    => Purge_Key,
+               Entry_ID        => String_Field (One, "entry_id"),
+               Object_ID       => String_Field (One, "object_id"),
+               Revision        => "",
+               Projection_Type => Stabbypossum_Local_Delivery.Status_Projection,
+               Projection      => Create_Object)
+            then
+               Removed := Removed + 1;
+            else
+               Failed := Failed + 1;
+            end if;
+         end;
+      end loop;
+      if Failed > 0 or else not Complete then
+         Stabbypossum_Log.Error_XULF
+           (Context => "federated.trim",
+            Event   => "incomplete",
+            Reason  => (if Failed > 0 then "delete-not-queued" else "listing-incomplete"),
+            File    => "src/activitypub/stabbypossum_queue.adb",
+            Line    => 1,
+            Extra   =>
+              Stabbypossum_Log.Field ("removed", Removed)
+              & Stabbypossum_Log.Field ("failed", Failed)
+              & Stabbypossum_Log.Field ("retry", "true"),
+            Required_Fields => "removed,failed,retry");
+      else
+         Stabbypossum_Log.Info_XULF
+           (Context => "federated.trim",
+            Event   => "trimmed",
+            Reason  => "kept-newest",
+            File    => "src/activitypub/stabbypossum_queue.adb",
+            Line    => 2,
+            Site    => "xulf-324fc891-df65-4cac-8785-fa9ffc11c137",
+            Extra   =>
+              Stabbypossum_Log.Field ("removed", Removed)
+              & Stabbypossum_Log.Field ("kept", Federated_Keep),
+            Required_Fields => "removed,kept");
+      end if;
+   exception
+      when Error : others =>
+         Stabbypossum_Log.Error_XULF
+           (Context => "federated.trim",
+            Event   => "failed",
+            Reason  => Ada.Exceptions.Exception_Name (Error),
+            File    => "src/activitypub/stabbypossum_queue.adb",
+            Line    => 3,
+            Extra   => Stabbypossum_Log.Field ("retry", "true"),
+            Required_Fields => "retry");
+   end Trim_Federated;
+
    procedure Run_Purges
      (Config  : Stabbypossum_Server_Config.Server_Config;
       Users   : Boolean;
@@ -7294,7 +7405,9 @@ package body Stabbypossum_Queue is
               when H.V2_Local_Authored_Partition => H.V2_Local_Authored,
               when others => H.V2_Local_Federated);
       begin
-         if UID /= "" then
+         --  The system user federated is no account: its jobs run with no
+         --  user, and Process_Queue_Item knows them by the UID.
+         if UID /= "" and then UID /= Stabbypossum_Storage.Federated_UID then
             Has_User := Stabbypossum_Storage.Open_User (Config, UID, User);
             if not Has_User then
                --  The account is gone: nothing can be done for it, and it

@@ -135,16 +135,31 @@ package body Stabbypossum_Remote_Policy_Gate is
             Host    : constant String :=
               Stabbypossum_Dead_Instances.Host_Of (Sender);
          begin
-            if Source = Helpers.ActivityPub_HTTP_Source then
-               Result.Instance := Find
-                 (Base, Rows.Instance_Table (Base), Host, True,
-                  "instance " & Host);
-               Result.Extra := Bayesian_Hold (Config, Base, Host);
-            end if;
+            --  Every partition of a user -- the system user federated
+            --  included -- holds by the instance's rows and by the user's
+            --  own row on the sender; the shared-inbox job only routes, and
+            --  keeps of the instance's rows only a block, which nobody's
+            --  partition would let through (doc/federated-user.md).
+            --  Each partition counts the instance's maximum on its own:
+            --  "10 a day" from an instance is ten for every user, as each
+            --  user has a rate of its own.
+            Result.Instance := Find
+              (Base, Rows.Instance_Table (Base), Host, True,
+               "instance " & Host & (if UID = "" then "" else " " & UID));
             if UID /= "" then
-               Result.Account := Find
-                 (Base, Rows.User_Table (Base, UID), Sender, False,
-                  "user " & UID & " " & Sender);
+               Result.Extra := Bayesian_Hold (Config, Base, Host);
+               --  The federated user has no rows of its own; a purged
+               --  author is refused in every partition by the validator
+               --  (Stabbypossum_Purge.Covers).
+               if UID /= Stabbypossum_Storage.Federated_UID then
+                  Result.Account := Find
+                    (Base, Rows.User_Table (Base, UID), Sender, False,
+                     "user " & UID & " " & Sender);
+               end if;
+            elsif Result.Instance.Present
+              and then not Is_Block (Result.Instance.Rule)
+            then
+               Result.Instance := (others => <>);
             end if;
          end;
       elsif Kind = Helpers.Output_Job then

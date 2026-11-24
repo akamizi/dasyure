@@ -1,9 +1,6 @@
---  What a user can hold a remote account guilty of, and what each guilt
---  costs.  The only place the weights live: change them here.
---
---  The weights follow one question, whether the harassment lives on
---  speed or on volume.  Speed gets a longer latency, volume a lower
---  maximum; where one message is enough to do harm, the maximum is 0.
+--  The reasons a row carried before the five flags
+--  (doc/flags-five-levels.md), and their numbers: read only to put a row
+--  of before on the nearest of the five.
 with Stabbypossum_Remote_Policy; use Stabbypossum_Remote_Policy;
 
 package Stabbypossum_Policy_Reasons

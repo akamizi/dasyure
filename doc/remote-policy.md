@@ -52,7 +52,7 @@ The user page is a table with two columns:
 
 | User | Flag |
 |---|---|
-| @someone@example.org | Trolling |
+| @someone@example.org | Slow |
 
 The instance page is the same table, for instances: when too many
 users of one instance misbehave, the whole instance is flagged with the
@@ -60,7 +60,7 @@ same flags as a user.
 
 | Instance | Flag |
 |---|---|
-| example.org | Spam |
+| example.org | Chill |
 
 A user row holds only between that remote account and the local user
 who set it.
@@ -71,101 +71,56 @@ instance host, and any row can be removed or changed. Adding by hand
 does not need the remote profile to be open.
 
 A user adds a flag, removes it, or changes it. The flag is a
-drop-down menu with every reason and every flag the admin added, the
-same on both pages, and nobody sees or sets latency and maximum there:
-a flag takes its numbers from its reason, or from the Flags page.
-
-A row written with numbers of its own, by the code or by an older page,
-keeps them, and shows its reason, until somebody picks a flag for it.
+drop-down menu with the five flags, the same on both pages, and nobody
+sees or sets latency and maximum there. A row added without choosing
+is Direct.
 
 On an instance, a maximum of 0 and a latency of 30 days go together.
 
 The profile of a remote user, where the Block and Mute buttons were,
 has one link instead: **Flag**. It opens the user page from the
-settings with the remote user already filled in, and the reason menu
-next to it. The user picks what they hold the account guilty of and
-adds the row. The other rows are listed below, and can be removed.
+settings with the remote user already filled in, and the menu next to
+it. The other rows are listed below, and can be removed.
 
 For the admin, the red Nuke button on the profile becomes a red
 **Limit** button. It opens the instance page, admin only, with the
-instance already filled in, and the admin picks the flag. Instance
-rows made by the code carry a built-in flag the admin can change:
-"Unresponsive" for a failed probe, "Antisocial" for a converted block.
+instance already filled in, and the admin picks the flag.
 
-## Reasons
+## The five flags
 
-Each reason gives its row a latency and a maximum. The table lives in
-the code, in one file, so it is easy to change.
+A row carries one of five flags, the same for everybody and never
+changed (doc/flags-five-levels.md). The numbers live in the code, in
+one SPARK file.
 
-The weights follow one question: does the harassment live on speed or
-on volume? Speed gets a longer latency, volume a lower maximum. Where
-one message is enough to do harm, the maximum is 0.
+| Flag | Latency | Maximum | Expiry in rate |
+|---|---|---|---|
+| Direct | none | no limit | — |
+| Fast | 1 hour | 2 / hour | 1 hour |
+| Chill | 1 day | 3 / day | 1 day |
+| Slow | 3 days | 10 / week | 3 days |
+| None | 30 days | 0 / month | — |
 
-| Reason | Latency | Maximum |
+The Flags page, admin only, shows this table, to read.
+
+The rows the code writes get one of the five, and the code knows them
+by their origin:
+
+| Written for | Flag | Origin |
 |---|---|---|
-| Spam | 10 days | 10 / week |
-| Trolling | 96 hours | 3 / day |
-| Advertisement | 3 days | 3 / week |
-| Propaganda | 7 days | 1 / day |
-| Harassment | 14 days | 1 / week |
-| Phishing | 30 days | 0 |
-| Illegal Content | 30 days | 0 |
-| Antisocial | 30 days | 0 |
-| Boost Spam | 15 days | 3 / day |
-| Client Block | 30 days | 0 |
-| Client Mute | 30 days | 0 |
-| Unresponsive | 7 days | 10 / day |
-| Not ActivityPub | 30 days | 0 |
-| Malformed ActivityPub | 20 days | 1 / week |
-| Missing Host | none | no limit |
+| a block from a client app | None | `client` |
+| a mute from a client app | Slow | `client` |
+| an automatic block | None | `automatic` |
+| Missing Host | None | `missing-host` |
+| Not ActivityPub | None | `protocol-check` |
+| Malformed ActivityPub | Slow | `protocol-check` |
+| the unanswered follow, a failed probe | Chill | `unanswered-follow`, `probe` |
 
-Every reason is in the menu. "Antisocial" marks the rows converted from
-the old block lists and the ones the code writes when a remote account
-turns us away. "Boost Spam" marks the rows converted from the old
-hiding of boosts. "Client Block" and "Client Mute" are the rows a block
-or a mute from a client app creates. "Unresponsive" is the unanswered
-follow, below, and what a failed probe writes on an instance: both are
-a side that does not answer.
-
-Until 2026-10-22 the rows were stored with other names: "block",
-"limited", "client block", "client mute", "unanswered follow", "probe
-failed", "Probe Failed" and the lower-case forms of the others. Those files are still read, with the
-new name.
-
-## Flags added by the admin
-
-The twelve reasons above are built in and stay. The admin can add
-more from Settings, Flags, a page only the admin opens: each added
-flag has a name, a latency and a maximum, and the admin can change
-its numbers or remove it. The page lists only the added flags, not the
-built-in ones.
-
-- A flag is a UUID and its numbers; the name is only what a person
-  reads. The built-in flags have fixed UUIDs, the same on every
-  Stabbypossum, and their names and numbers cannot be changed. An added
-  flag gets a random UUID when it is made.
-- A name is printable text, in any alphabet, with signs such as § or
-  parentheses, at most 40 characters, with single spaces between words.
-  The comma and the double quote are refused: they would split the
-  CSV line of the export. A name already shown by a built-in flag or
-  by another added one gets "-2", "-3" and so on; ASCII letters are
-  compared in any case. The name of an added flag can be changed on
-  the page, and every row that carries the flag shows the new one.
-- Each flag is one file, `flags/<uuid>.json`, holding its UUID, name,
-  numbers and creation date.
-- The added flags come after the built-in ones in the menu of both
-  pages. A row stores only the flag's UUID, so a change to the numbers
-  or to the name reaches every row that carries it. A flag that
-  becomes a block ends the follows at the nightly pass. A row written
-  before the UUIDs named its flag: it is still read, and the start
-  writes it again with the UUID, after giving each added flag its own.
-- The page exports the added flags as `flags.csv`, a line each: id,
-  name, latency, maximum, period, expiry. Importing such a file adds
-  the flags whose id is not here; one whose id is here stays as it is
-  here, and a name already taken gets a suffix.
-- A flag that any row carries, on the instance page or on any user's,
-  cannot be removed: the page says how many rows carry it, and they
-  have to be changed first.
+Before the five flags a row named a reason (Spam, Trolling, Client
+Block and the others), a flag the admin had added (`flags/<uuid>.json`)
+or numbers of its own. Such a row is still read, as the nearest of the
+five: the latency first, then the maximum per day; on a tie, the
+harsher; a maximum of 0 is None. At the first start every row is
+written again with its flag, and the admin's flags of before go.
 
 ## When two rules meet
 
@@ -224,7 +179,7 @@ sends the flagged account one direct message, from the user's own
 account. With a maximum above 0:
 
 > @someone@example.org This is an automatic notice from
-> @uriel@x.keinpfusch.net. I have flagged your account as "Trolling".
+> @uriel@x.keinpfusch.net. I have flagged your account as "Slow".
 > On x.keinpfusch.net this means: what you send me waits 4 days before
 > it reaches me, and what I send you waits as long; at most 3 of your
 > messages a day reach me, the others wait their turn; a message that
@@ -284,9 +239,9 @@ answer was a real one, and none named an account, counts as nobody.
 side does not take it, it is not retried, and the log says so.
 
 **When.** Only for a flag set by hand: added, or changed to another
-flag, once per change. Rows the code writes (Antisocial from a refused
-delivery, Unresponsive, conversions, Client Block and Client Mute from
-a client app) never send anything. Removing a flag sends nothing.
+flag, once per change. Rows the code writes (an automatic block, the
+unanswered follow, the protocol check, conversions, a block or a mute
+from a client app) never send anything. Removing a flag sends nothing.
 
 **A maximum of 0.** These messages go even when the flag is a block:
 they are sent once, at the moment of flagging, and are the only
@@ -294,9 +249,19 @@ exception to "nothing reaches a blocked side".
 
 ## Clients
 
-Mastodon clients still send block and mute through the API. A block
-creates a "Client Block" row and a mute a "Client Mute" row, both with
-30 days and 0, which can be changed later from the web UI.
+Mastodon clients still send block and mute through the API, and they
+are flags like any other:
+
+| The app sends | The row becomes |
+|---|---|
+| block | None |
+| unblock | Direct, if it was None; anything else is left as it is |
+| mute | Slow, unless it is None (a mute never softens a block) |
+| unmute | Direct, if it was Fast, Chill or Slow; None is left |
+
+What the apps read back: the blocked list and `blocking` are the
+accounts on None; the muted list and `muting` are the accounts on Fast,
+Chill or Slow. Hiding an account's boosts went with the five flags.
 
 The Block and Mute buttons leave the web UI.
 
@@ -318,8 +283,7 @@ The code and the pages for all of these go away:
 
 ## Conversion
 
-Every old file that blocks, mutes or nukes becomes an "Antisocial" row with
-30 days and 0. This covers users and instances alike, and the automatic
+Every old file that blocks, mutes or nukes becomes a None row. This covers users and instances alike, and the automatic
 blocks too.
 
 The conversion happens when the code finds such a file. It writes the
@@ -381,8 +345,7 @@ The three-day hold on an account that leaves our Follow unanswered
 becomes a row in the table, and `tarpit-accounts/` goes away. The table
 handles everything.
 
-The row goes on the page of the local user whose Follow waits, with the
-reason "Unresponsive", 7 days and 10 / day. It stays there; the user or
+The row goes on the page of the local user whose Follow waits: Chill. It stays there; the user or
 the admin removes it by hand.
 
 ## Follows
@@ -398,11 +361,10 @@ removed follows are not put back by us; either side can follow again.
 ## Automatic rows
 
 - **Probe:** the instance probe stays, but its only output is a row in
-  the table: when it fails, the instance gets "Unresponsive", 7 days
-  and 10 / day.
+  the table: when it fails, the instance gets Chill.
 - **Rejected by them:** a remote user who blocks one of our users, a
-  follow that fails, or three refused deliveries give an "Antisocial" row,
-  30 days and 0, on that local user's page.
+  follow that fails, or three refused deliveries give a None row, origin
+  `automatic`, on that local user's page.
 - **Unanswered follow:** see above.
 
 ## Protocol check
@@ -429,13 +391,13 @@ Each domain keeps its outcomes by day for a week, in its own file
 (`protocol-health/<md5 of the host>.json`). Once it has at least 30 of
 them on at least 3 days:
 
-- none good: a "Not ActivityPub" row, a block;
-- more than one in ten bad: a "Malformed ActivityPub" row, 20 days and
-  1 / week, in both directions;
+- none good (Not ActivityPub): None;
+- more than one in ten bad (Malformed ActivityPub): Slow, in both
+  directions;
 - otherwise nothing.
 
-The row goes on the instance's table as the admin would write it, with
-origin `protocol-check`. It is not an automatic row: it stays until
+The row goes on the instance's table with origin `protocol-check`. It
+is not an automatic row: it stays until
 somebody removes it, so an instance that grows up can be let back in. A
 domain that already has a row is never touched, and nothing is sent to
 it.
@@ -449,12 +411,12 @@ per host in `dead-instance/suspect/`; any other answer, a 404 or a 403
 included, ends it. A suspicion that lasts the threshold (3 days by
 default) becomes the row.
 
-The row is written as the admin would write it, with origin
-`protocol-check`, and stays until somebody removes it. While it stands
-nothing is sent to the host and nothing is asked of it: deliveries are
-not queued, and their receipts say `failed`. It is no penalty: what the
-host sends comes in as before, and no follow is ended, so removing the
-row gives everything back.
+The row is None, with origin `missing-host`, which is how the code
+knows it; it stays until somebody removes it. While it stands nothing
+is sent to the host and nothing is asked of it: deliveries are not
+queued, and their receipts say `failed`. As every None, what the host
+sends is stopped and the nightly pass ends the follows; removing the
+row lets it back, and either side can follow again.
 
 A host that already has a row of any kind keeps it. The register of dead
 instances this replaced, with its weekly probe and its page, is gone;
@@ -464,11 +426,11 @@ at the first start its dead hosts became Missing Host rows.
 
 | Old store | New row |
 |---|---|
-| `<user>/blocked/`, `<user>/muted/`, `<user>/auto-muted/` | "Antisocial", 30 days, 0, on that user's page |
-| `<user>/limited/` (hide boosts) | "Boost Spam", 15 days, 3 / day |
-| `block/`, `auto-block/` | "Antisocial", 30 days, 0, instance page |
-| `opaque-instance/` | "Unresponsive", 7 days, 10 / day, instance page |
-| `tarpit-accounts/` | "Unresponsive" |
+| `<user>/blocked/`, `<user>/muted/`, `<user>/auto-muted/` | None, on that user's page |
+| `<user>/limited/` (hide boosts) | Slow |
+| `block/`, `auto-block/` | None, instance page |
+| `opaque-instance/` | Chill, instance page |
+| `tarpit-accounts/` | Chill |
 
 `instance-policy/`, `instance-policy-trigger/`, `instance-policy-pass/`
 and `<user>/account-health/` are deleted: they are evidence and
@@ -476,8 +438,8 @@ counters of the old system, not decisions.
 
 ## Import and export
 
-Export writes the table as it is. Import converts the Mastodon block
-and mute lists into "Antisocial" rows.
+Export writes the table as it is. Import turns the Mastodon block list
+into None rows and the mute list into Slow rows.
 
 ## Rows are kept
 

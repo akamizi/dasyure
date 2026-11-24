@@ -4,16 +4,13 @@ with Ada.Directories;
 with Stabbypossum_FS;
 with Stabbypossum_JSON; use Stabbypossum_JSON;
 with Stabbypossum_Log;
-with Stabbypossum_Policy_Reasons;
 with Stabbypossum_Remote_Policy_Rows;
-with Stabbypossum_Unpredictable_Token;
 with Native_JSON_Values;
 use type Native_JSON_Values.Value_Kind;
 
 package body Stabbypossum_Policy_Flags is
 
    use type Stabbypossum_FS.Bounded_Read_Status;
-   package Reasons renames Stabbypossum_Policy_Reasons;
    package Rows renames Stabbypossum_Remote_Policy_Rows;
 
    --  2: the UUID is the flag; 1 was filed under its name's md5.
@@ -61,24 +58,6 @@ package body Stabbypossum_Policy_Flags is
 
    --  32 lower-case hex digits shaped as a version 4 UUID, variant 10,
    --  as RFC 9562 has it.
-   function Id_From_Hex (Raw : String) return String is
-      Hex : String := Raw;
-      Variant : constant String := "89ab";
-   begin
-      Hex (Hex'First + 12) := '4';
-      Hex (Hex'First + 16) :=
-        Variant (Variant'First
-                 + Character'Pos (Hex (Hex'First + 16)) mod 4);
-      return Hex (Hex'First .. Hex'First + 7) & "-"
-        & Hex (Hex'First + 8 .. Hex'First + 11) & "-"
-        & Hex (Hex'First + 12 .. Hex'First + 15) & "-"
-        & Hex (Hex'First + 16 .. Hex'First + 19) & "-"
-        & Hex (Hex'First + 20 .. Hex'First + 31);
-   end Id_From_Hex;
-
-   function New_Id return String is
-     (Id_From_Hex (Stabbypossum_Unpredictable_Token.Random_Hex (32)));
-
    function Valid_Name (Name : String) return Boolean is
       Count : Natural := 0;
       I     : Positive := Name'First;
@@ -130,19 +109,6 @@ package body Stabbypossum_Policy_Flags is
       end loop;
       return Count <= Max_Name_Length;
    end Valid_Name;
-
-   function Is_Builtin (Name : String) return Boolean is
-   begin
-      for R in Reasons.Reason loop
-         if Lower (Name) = Lower (Reasons.Name (R))
-           or else Reasons.Is_Old_Name (R, Lower (Name))
-           or else Reasons.Is_Old_Name (R, Name)
-         then
-            return True;
-         end if;
-      end loop;
-      return False;
-   end Is_Builtin;
 
    procedure Log_Unreadable (File : String) is
    begin
@@ -255,91 +221,6 @@ package body Stabbypossum_Policy_Flags is
          return False;
    end Find;
 
-   function Unique_Name (Base, Wanted, Except : String) return String is
-      function Taken (Name : String) return Boolean is
-         Other : Flag;
-      begin
-         return Is_Builtin (Name)
-           or else (Find (Base, Name, Other)
-                    and then To_String (Other.Id) /= Except);
-      end Taken;
-
-      --  Wanted cut to Room characters, never inside one.
-      function Cut (Room : Natural) return String is
-         Count : Natural := 0;
-         I     : Natural := Wanted'First;
-      begin
-         while I <= Wanted'Last and then Count < Room loop
-            I := I + 1;
-            while I <= Wanted'Last
-              and then Character'Pos (Wanted (I)) in 16#80# .. 16#BF#
-            loop
-               I := I + 1;
-            end loop;
-            Count := Count + 1;
-         end loop;
-         return Wanted (Wanted'First .. I - 1);
-      end Cut;
-   begin
-      if not Taken (Wanted) then
-         return Wanted;
-      end if;
-      for N in 2 .. 999 loop
-         declare
-            Image  : constant String := Natural'Image (N);
-            Suffix : constant String := "-" & Image (Image'First + 1 .. Image'Last);
-            Stem   : constant String :=
-              Cut (Natural'Max (1, Max_Name_Length - Suffix'Length));
-         begin
-            if not Taken (Stem & Suffix) then
-               return Stem & Suffix;
-            end if;
-         end;
-      end loop;
-      --  A thousand flags of one name: eight hex digits of a UUID instead.
-      declare
-         Fresh : constant String := New_Id;
-      begin
-         return Cut (Max_Name_Length - 9) & "-"
-           & Fresh (Fresh'First .. Fresh'First + 7);
-      end;
-   end Unique_Name;
-
-   function Save (Base : String; Item : Flag) return Boolean is
-      Data : Value := Create_Object;
-      Id   : constant String := To_String (Item.Id);
-      Name : constant String := To_String (Item.Name);
-   begin
-      if not Is_Id (Id) or else not Valid_Name (Name) then
-         return False;
-      end if;
-      Set_Field (Data, "schema", Integer'(Schema));
-      Set_Field (Data, "id", Id);
-      Set_Field (Data, "name", Name);
-      Set_Field (Data, "latency", Item.Values.Latency);
-      Set_Field (Data, "maximum", Item.Values.Maximum);
-      Set_Field (Data, "period", Rows.Period_Name (Item.Values.Per));
-      Set_Field (Data, "expiry", Item.Values.Expiry);
-      Set_Field (Data, "created", Item.Created);
-      return Stabbypossum_FS.Create_Path_Under (Base, Table (Base))
-        and then Stabbypossum_FS.Write_Text_File_Under
-          (Base, Path (Base, Id), Write (Data));
-   exception
-      when others =>
-         return False;
-   end Save;
-
-   function Remove (Base, Id : String) return Boolean is
-   begin
-      return Is_Id (Id)
-        and then (not Stabbypossum_FS.Exists_Under (Base, Path (Base, Id))
-                  or else Stabbypossum_FS.Delete_File_Under
-                    (Base, Path (Base, Id)));
-   exception
-      when others =>
-         return False;
-   end Remove;
-
    function Scan
      (Base    : String;
       Process : not null access procedure (Item : Flag)) return Boolean
@@ -369,92 +250,5 @@ package body Stabbypossum_Policy_Flags is
       when others =>
          return False;
    end Scan;
-
-   function Migrate (Base : String) return Boolean is
-      All_OK : Boolean := True;
-
-      procedure Failed (File, Why : String) is
-      begin
-         All_OK := False;
-         Stabbypossum_Log.Error_XULF
-           (Context => "remote.policy",
-            Event   => "flag-not-migrated",
-            Reason  => Why,
-            File    => "src/storage/stabbypossum_policy_flags.adb",
-            Line    => 2,
-            Extra   =>
-              Stabbypossum_Log.Field ("path", File)
-              & Stabbypossum_Log.Field ("retry", "true"),
-            Required_Fields => "path,retry");
-      end Failed;
-
-      function Is_Hex (Text : String) return Boolean is
-        (for all C of Text => C in '0' .. '9' | 'a' .. 'f');
-
-      procedure Visit (File : String) is
-         Simple : constant String := Ada.Directories.Simple_Name (File);
-         Item   : Flag;
-         Moved  : Flag;
-      begin
-         if Simple'Length = 41
-           and then Is_Id (Simple (Simple'First .. Simple'First + 35))
-         then
-            return;
-         elsif Simple'Length /= 37
-           or else Simple (Simple'First + 32 .. Simple'Last) /= ".json"
-           or else not Is_Hex (Simple (Simple'First .. Simple'First + 31))
-         then
-            --  Neither a flag nor one filed under its name's md5: said,
-            --  and left where it is; it holds no migration up.
-            Log_Unreadable (File);
-            return;
-         elsif not Load (Base, File, Item) then
-            Failed (File, "unreadable");
-            return;
-         end if;
-         --  The UUID comes from the md5 the flag was filed under, so a
-         --  move cut short and done again gives the same flag, name and
-         --  all, not a second one.
-         Item.Id := To_Unbounded_String
-           (Id_From_Hex (Simple (Simple'First .. Simple'First + 31)));
-         if Find_Id (Base, To_String (Item.Id), Moved) then
-            Item := Moved;
-         else
-            Item.Name := To_Unbounded_String
-              (Unique_Name (Base, To_String (Item.Name), To_String (Item.Id)));
-         end if;
-         if not Find_Id (Base, To_String (Item.Id), Moved)
-           and then not Save (Base, Item)
-         then
-            Failed (File, "not-written");
-         elsif not Stabbypossum_FS.Delete_File_Under (Base, File) then
-            Failed (File, "old-file-kept");
-         else
-            Stabbypossum_Log.Info_XULF
-              (Context => "remote.policy",
-               Event   => "flag-migrated",
-               Reason  => "uuid",
-               File    => "src/storage/stabbypossum_policy_flags.adb",
-               Line    => 3,
-               Extra   =>
-                 Stabbypossum_Log.Field ("flag", To_String (Item.Id))
-                 & Stabbypossum_Log.Field ("name", To_String (Item.Name)),
-               Required_Fields => "flag,name");
-         end if;
-      exception
-         when others =>
-            Failed (File, "exception");
-      end Visit;
-   begin
-      if not Stabbypossum_FS.Exists_Under (Base, Table (Base)) then
-         return True;
-      end if;
-      if not Stabbypossum_FS.Scan_Immediate_Files_Under
-        (Table (Base), Visit'Access)
-      then
-         Failed (Table (Base), "folder-unreadable");
-      end if;
-      return All_OK;
-   end Migrate;
 
 end Stabbypossum_Policy_Flags;

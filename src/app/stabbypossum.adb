@@ -35,7 +35,6 @@ with Stabbypossum_Log;
 with Stabbypossum_Misc_Format_Helpers;
 with Stabbypossum_Number_Format_Helpers;
 with Stabbypossum_Instance_Auto_Block;
-with Stabbypossum_Policy_Flags;
 with Stabbypossum_Remote_Policy_Convert;
 with Stabbypossum_Remote_Policy_Rows;
 with Stabbypossum_Remote_Policy_Follows;
@@ -449,6 +448,8 @@ procedure Stabbypossum is
       --  instance's table and the admin's, every user's at midnight.
       Next_Row_Purge : Ada.Calendar.Time := Ada.Calendar.Clock;
       Next_User_Purge : Ada.Calendar.Time := Next_Midnight;
+      --  The federated timeline back to its newest 256, once an hour.
+      Next_Federated_Trim : Ada.Calendar.Time := Ada.Calendar.Clock + 300.0;
       --  When a row whose purge ended incomplete is run again: this
       --  loop's alone, and empty after a restart.
       Purge_Backoff : Stabbypossum_Purge_Backoff.State;
@@ -1011,6 +1012,11 @@ procedure Stabbypossum is
                   end if;
                   Stabbypossum_Host_Resources.Return_Free_Memory;
                   Stabbypossum_Protocol_Health.Run (Config);
+               end if;
+
+               if Ada.Calendar.Clock >= Next_Federated_Trim then
+                  Next_Federated_Trim := Ada.Calendar.Clock + 3600.0;
+                  Stabbypossum_Queue.Trim_Federated (Config);
                end if;
 
                if Ada.Calendar.Clock >= Next_Lane_Sweep then
@@ -3113,11 +3119,12 @@ begin
          if not Stabbypossum_Storage.Is_Following (User, Actor) then
             Ada.Text_IO.Put_Line ("actor " & Actor & " is not being followed");
          elsif Ada.Command_Line.Argument (1) = "limit" then
-            if not Stabbypossum_Storage.Limit_Actor (User, Actor) then
+            --  Hiding boosts went with the five flags: limit is a mute.
+            if not Stabbypossum_Storage.Mute_Actor (User, Actor, "hand") then
                Ada.Text_IO.Put_Line ("stabbypossum: cannot limit actor");
                Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
             end if;
-         elsif not Stabbypossum_Storage.Unlimit_Actor (User, Actor) then
+         elsif not Stabbypossum_Storage.Unmute_Actor (User, Actor) then
             Ada.Text_IO.Put_Line ("stabbypossum: cannot unlimit actor");
             Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
          end if;
@@ -4550,11 +4557,11 @@ begin
                             (User,
                              Ada.Strings.Unbounded.To_String (Actor))
                         then
-                           --  An "Antisocial" row, as every imported list.
+                           --  An imported block list: None.
                            if not Stabbypossum_Queue.Block_Account
                              (Config, User,
                               Ada.Strings.Unbounded.To_String (Actor),
-                              Reason => "Antisocial", Origin => "import")
+                              Origin => "import")
                            then
                               Ada.Command_Line.Set_Exit_Status
                                 (Ada.Command_Line.Failure);
@@ -4999,18 +5006,24 @@ begin
          --  The old block, mute and probe stores become rows before
          --  anything is taken in: nothing reads them any more.
          Stabbypossum_Remote_Policy_Convert.Run (Config);
-         --  Flags become UUIDs, then the rows carry them; what cannot be
+         --  The federated timeline becomes the Home of the system user
+         --  federated (doc/federated-user.md); a failure is said at ERR
+         --  and the old folder stays, read by nothing, until it moves.
+         declare
+            Moved : constant Boolean :=
+              Stabbypossum_Local_Delivery.Move_Federated_Home (Config);
+            pragma Unreferenced (Moved);
+         begin
+            null;
+         end;
+         --  Every row onto the nearest of the five flags; what cannot be
          --  moved is logged at ERR and tried again at the next start.
          declare
-            --  Both run: a flag that could not be moved leaves its rows
-            --  as they are, and every other row is moved all the same.
-            Flags_Moved : constant Boolean := Stabbypossum_Policy_Flags.Migrate
-              (Ada.Strings.Unbounded.To_String (Config.Basedir));
             Rows_Moved  : constant Boolean :=
               Stabbypossum_Remote_Policy_Rows.Migrate
                 (Ada.Strings.Unbounded.To_String (Config.Basedir));
          begin
-         if not (Flags_Moved and Rows_Moved) then
+         if not Rows_Moved then
             Stabbypossum_Log.Error_XULF
               (Context => "remote.policy",
                Event   => "migration-incomplete",

@@ -242,10 +242,13 @@ package body Stabbypossum_Local_Delivery is
    function Storage_Root (Target : Delivery_Target) return String is
      (To_String (Target.Storage_Root));
 
+   --  The federated timeline is the Home of the system user federated
+   --  (doc/federated-user.md): its Storage_Root is user/federated.
    function Maildir_Root (Target : Delivery_Target) return String is
      (Ada.Directories.Compose
         (Ada.Directories.Compose (Storage_Root (Target), "maildir-v1"),
-         Timeline_Name (Target.Timeline)));
+         (if Target.Timeline = Federated_Timeline then "home"
+          else Timeline_Name (Target.Timeline))));
 
    --  Present while the timeline migrates from the earlier store.
    function Migrating_Marker (Target : Delivery_Target) return String is
@@ -302,11 +305,107 @@ package body Stabbypossum_Local_Delivery is
       Root : constant String := To_String (Config.Basedir);
    begin
       return
-        (Storage_Root => To_Unbounded_String (Root),
+        (Storage_Root => To_Unbounded_String
+           (if Root = "" then ""
+            else Ada.Directories.Compose
+                   (Ada.Directories.Compose (Root, "user"), "federated")),
          Owner        => Null_Unbounded_String,
          Timeline     => Federated_Timeline,
          Valid        => Root /= "");
    end Federated_Target;
+
+   function Move_Federated_Home
+     (Config : Stabbypossum_Server_Config.Server_Config) return Boolean
+   is
+      Root : constant String := To_String (Config.Basedir);
+      Old  : constant String :=
+        Ada.Directories.Compose
+          (Ada.Directories.Compose (Root, "maildir-v1"), "federated");
+      Home : constant String := Maildir_Root (Federated_Target (Config));
+   begin
+      if not Stabbypossum_FS.Exists (Old) then
+         return True;
+      elsif Stabbypossum_FS.Exists (Home) then
+         --  Both, as after a rollback that wrote the old folder again:
+         --  every copy moves to its own place in Home, one name each, and
+         --  one already there is kept; then the old folder goes.
+         declare
+            Left : Natural := 0;
+
+            procedure Walk (From, To : String) is
+               use Ada.Directories;
+               Search : Search_Type;
+               Item   : Directory_Entry_Type;
+            begin
+               Start_Search (Search, From, "");
+               while More_Entries (Search) loop
+                  Get_Next_Entry (Search, Item);
+                  declare
+                     Name : constant String := Simple_Name (Item);
+                     Src  : constant String := Compose (From, Name);
+                     Dst  : constant String := Compose (To, Name);
+                  begin
+                     if Name = "." or else Name = ".." then
+                        null;
+                     elsif Kind (Item) = Directory then
+                        Create_Path (Dst);
+                        Walk (Src, Dst);
+                     elsif Exists (Dst) then
+                        --  The same name is the same copy: key, state
+                        --  and dates are in it.
+                        Delete_File (Src);
+                        Left := Left + 1;
+                     else
+                        Rename (Src, Dst);
+                     end if;
+                  end;
+               end loop;
+               End_Search (Search);
+            end Walk;
+         begin
+            Walk (Old, Home);
+            Ada.Directories.Delete_Tree (Old);
+            Stabbypossum_Log.Info_XULF
+              (Context => "local-delivery.migrate",
+               Event   => "federated-merged",
+               Reason  => "both-present",
+               File    => "src/storage/stabbypossum_local_delivery.adb",
+               Line    => 4,
+               Extra   =>
+                 Stabbypossum_Log.Field ("old", Old)
+                 & Stabbypossum_Log.Field ("home", Home)
+                 & Stabbypossum_Log.Field ("already-in-home", Left),
+               Required_Fields => "old,home,already-in-home");
+            return True;
+         end;
+      end if;
+      Ada.Directories.Create_Path (Ada.Directories.Containing_Directory (Home));
+      Ada.Directories.Rename (Old, Home);
+      Stabbypossum_Log.Info_XULF
+        (Context => "local-delivery.migrate",
+         Event   => "federated-moved",
+         Reason  => "federated-user-home",
+         File    => "src/storage/stabbypossum_local_delivery.adb",
+         Line    => 2,
+         Extra   =>
+           Stabbypossum_Log.Field ("old", Old)
+           & Stabbypossum_Log.Field ("home", Home),
+         Required_Fields => "old,home");
+      return True;
+   exception
+      when Error : others =>
+         Stabbypossum_Log.Error_XULF
+           (Context => "local-delivery.migrate",
+            Event   => "federated-not-moved",
+            Reason  => Ada.Exceptions.Exception_Name (Error),
+            File    => "src/storage/stabbypossum_local_delivery.adb",
+            Line    => 3,
+            Extra   =>
+              Stabbypossum_Log.Field ("old", Old)
+              & Stabbypossum_Log.Field ("retry", "true"),
+            Required_Fields => "old,retry");
+         return False;
+   end Move_Federated_Home;
 
    function User_Target
      (User     : Stabbypossum_Storage.User;

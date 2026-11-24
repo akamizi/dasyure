@@ -2316,6 +2316,13 @@ separate (Stabbypossum_Queue)
             Search_Open : Boolean := False;
             Propagated_Count : Natural := 0;
             Federated_Result : Federated_Store_Result := Federated_Rejected;
+            --  What the federated timeline would take: a public post, or
+            --  the Delete of content it may hold.
+            Federable : constant Boolean :=
+              Plan.Federated
+              or else
+                (Activity = Stabbypossum_Inbound_Disposition_Helpers.Delete_Content
+                 and then Plan.Protocol_State);
             Archived_No_Destination : Boolean := False;
          begin
             if Auto_Nuked then
@@ -2368,16 +2375,20 @@ separate (Stabbypossum_Queue)
                  "action,activity-id,activity-type,actor,request-host,"
                  & "alias-authority,audience,fan-out,federated,outcome,retry");
 
-            if Plan.Federated
-              or else
-                (Activity = Stabbypossum_Inbound_Disposition_Helpers.Delete_Content
-                 and then Plan.Protocol_State)
-            then
-               Federated_Result := Store_Public_Federated
-                 (Publish_Delete_View => Plan.Federated);
-               if Federated_Result = Federated_Retry then
-                  Outcome := Stabbypossum_Spool_Helpers.Transient_Error;
+            --  A message reaches either the timelines of the users it is
+            --  for or the federated timeline, never both
+            --  (doc/federated-user.md).  The federated user's own copy only
+            --  stores and publishes; the shared-inbox job only routes.
+            if Principal_UID = Stabbypossum_Storage.Federated_UID then
+               if Federable then
+                  Federated_Result := Store_Public_Federated
+                    (Publish_Delete_View => Plan.Federated);
+                  if Federated_Result = Federated_Retry then
+                     Outcome := Stabbypossum_Spool_Helpers.Transient_Error;
+                  end if;
                end if;
+               Count := Count + 1;
+               return;
             end if;
 
             if Plan.Fan_Out and then Stabbypossum_FS.Exists (User_Root) then
@@ -2438,6 +2449,43 @@ separate (Stabbypossum_Queue)
                Search_Open := False;
             end if;
 
+
+            --  For nobody here: the federated user takes it.  A Delete
+            --  goes there as well, to reach what it published.
+            if Outcome /= Stabbypossum_Spool_Helpers.Transient_Error
+              and then Federable
+              and then
+                (Propagated_Count = 0
+                 or else Activity =
+                   Stabbypossum_Inbound_Disposition_Helpers.Delete_Content)
+            then
+               if Stabbypossum_Queue_Publisher.Publish_Input_Child
+                 (To_String (Config.Basedir),
+                  Stabbypossum_Storage.Federated_UID,
+                  Parent_Job_ID,
+                  Message,
+                  Request,
+                  Verified_Key_ID)
+               then
+                  Federated_Result := Federated_Applied;
+               else
+                  Outcome := Stabbypossum_Spool_Helpers.Transient_Error;
+                  Stabbypossum_Log.Error_XULF
+                    (Context => "queue.input",
+                     Event   => "propagate-failed",
+                     Reason  => "federated-enqueue-failed",
+                     File    => "src/activitypub/stabbypossum_queue_worker.adb",
+                     Line    => 8346,
+                     Site    => "xulf-302a7667-e8ca-41e9-a0c2-41d2d5bf3147",
+                     Extra   =>
+                       Stabbypossum_Log.Field ("action", "route-to-federated")
+                       & Stabbypossum_Log.Field
+                           ("activity-id", String_Field (Message, "id", "(missing)"))
+                       & Stabbypossum_Log.Field ("retry", "true"),
+                     Required_Fields => "action,activity-id,retry");
+               end if;
+            end if;
+
             if Outcome /= Stabbypossum_Spool_Helpers.Transient_Error
               and then Propagated_Count = 0
               and then Federated_Result /= Federated_Applied
@@ -2449,6 +2497,29 @@ separate (Stabbypossum_Queue)
                end if;
             end if;
 
+            --  Where it went: its users, the federated user, or nowhere
+            --  (ignored/); with the accepted line, an id is followed to
+            --  its end.
+            Stabbypossum_Log.Info_XULF
+              (Context => "queue.input",
+               Event   => "routed",
+               Reason  =>
+                 (if Propagated_Count > 0 and then Federated_Result = Federated_Applied
+                  then "users-and-federated"
+                  elsif Propagated_Count > 0 then "users"
+                  elsif Federated_Result = Federated_Applied then "federated"
+                  elsif Archived_No_Destination then "ignored"
+                  else "nowhere"),
+               File    => "src/activitypub/stabbypossum_queue_worker.adb",
+               Line    => 2,
+               Site    => "xulf-37cf1690-35fe-4adc-b364-db1cfb6f8935",
+               Extra   =>
+                 Stabbypossum_Log.Field ("activity-id", String_Field (Message, "id", "(missing)"))
+                 & Stabbypossum_Log.Field ("users", Propagated_Count)
+                 & Stabbypossum_Log.Field
+                     ("retry", (if Outcome = Stabbypossum_Spool_Helpers.Transient_Error
+                                then "true" else "false")),
+               Required_Fields => "activity-id,users,retry");
             Stabbypossum_Log.Debug_XULF
               (Context => "queue.disposition",
                Event   => "completed",

@@ -102,6 +102,12 @@ package Stabbypossum_Storage is
      (User    : Stabbypossum_Storage.User;
       Message : Stabbypossum_JSON.Value) return Boolean;
 
+   --  The system user whose Home is the federated timeline: what comes
+   --  in for no account here.  Not an account: no user.json, no login,
+   --  no actor; its folder is user/federated.  No account can take the
+   --  name (doc/federated-user.md).
+   Federated_UID : constant String := "federated";
+
    function Create_User
      (Config   : Stabbypossum_Server_Config.Server_Config;
       UID      : String;
@@ -160,33 +166,20 @@ package Stabbypossum_Storage is
      (User : Stabbypossum_Storage.User;
       Actor : String) return Boolean;
 
-   function Is_Limited (User : Stabbypossum_Storage.User; Actor : String)
-     return Boolean;
-
-   function Limit_Actor
-     (User  : Stabbypossum_Storage.User;
-      Actor : String) return Boolean;
-
-   function Unlimit_Actor
-     (User  : Stabbypossum_Storage.User;
-      Actor : String) return Boolean;
-
-   --  A row on the reader's table, "Client Mute" when a client app
-   --  asked; an imported list passes its own reason and origin.
+   --  A client app's mute: the row becomes Slow, unless it is None, which
+   --  a mute never softens (doc/flags-five-levels.md).
    function Mute_Actor
      (User   : Stabbypossum_Storage.User;
       Actor  : String;
-      Reason : String := "Client Mute";
       Origin : String := "client") return Boolean;
 
    function Unmute_Actor
      (User  : Stabbypossum_Storage.User;
       Actor : String) return Boolean;
 
-   --  All of these are rows of the reader's remote policy table.  A
-   --  row with a maximum of 0 is blocked; with the reason "Client Mute"
-   --  it is what a client calls muted.  "limited" is the old hiding of
-   --  boosts, which became a row of its own.
+   --  All of these are rows of the reader's remote policy table: an
+   --  account on None is blocked; on Fast, Chill or Slow it is what a
+   --  client calls muted.
    function Is_Blocked
      (User  : Stabbypossum_Storage.User;
       Actor : String) return Boolean;
@@ -194,7 +187,6 @@ package Stabbypossum_Storage is
    function Block_Actor
      (User   : Stabbypossum_Storage.User;
       Actor  : String;
-      Reason : String := "Client Block";
       Origin : String := "client") return Boolean;
 
    function Unblock_Actor

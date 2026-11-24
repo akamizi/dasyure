@@ -1,6 +1,4 @@
 with Ada.Calendar.Conversions;
-with Ada.Containers.Indefinite_Vectors;
-with Ada.Containers.Vectors;
 with Interfaces.C;
 with Ada.Calendar.Formatting;
 with Ada.Characters.Handling;
@@ -49,8 +47,7 @@ with Stabbypossum_Queue;
 with Stabbypossum_Account_Import_Helpers;
 with Stabbypossum_Instance_Policy_Helpers;
 with Stabbypossum_Flag_Notice;
-with Stabbypossum_Policy_Flags;
-with Stabbypossum_Policy_Reasons;
+with Stabbypossum_Policy_Levels;
 with Stabbypossum_Remote_Policy;
 with Stabbypossum_Remote_Policy_Follows;
 with Stabbypossum_Remote_Policy_Rows;
@@ -76,6 +73,7 @@ package body Stabbypossum_UI is
    use Stabbypossum_String_Helpers;
    use type Ada.Directories.File_Size;
    use type Stabbypossum_ActivityPub_Helpers.Interaction_Action;
+   use type Stabbypossum_Policy_Levels.Level;
    use type Stabbypossum_Local_Delivery.Cursor_Status;
    use type Stabbypossum_Local_Delivery.Live_Count_Status;
    use type Stabbypossum_Local_Delivery.Window_Status;
@@ -2604,245 +2602,29 @@ package body Stabbypossum_UI is
             Duration (Seconds)))
       & " UTC");
 
-   --  Blank, the field asks for a number; otherwise it shows Values.
-   --  Form ties the field to a form elsewhere in the row.
-   --  A span of time in hours or days, under Name and Name_unit.
-   function Policy_Seconds_Field
-     (Name    : String;
-      Seconds : Natural;
-      Blank   : Boolean;
-      Form    : String) return String
-   is
-      Day  : constant := Stabbypossum_Policy_Reasons.Day;
-      Hour : constant := Stabbypossum_Policy_Reasons.Hour;
-      In_Days : constant Boolean := Blank or else Seconds mod Day = 0;
-      Amount : constant String :=
-        (if Blank then ""
-         elsif In_Days then Policy_Number (Seconds / Day)
-         else Policy_Number (Seconds / Hour));
-   begin
-      return
-        "<input type=""number"" name=""" & Name & """ min=""0"" size=""4"""
-        & " value=""" & Amount & """" & Form & ">"
-        & "<select name=""" & Name & "_unit""" & Form & ">"
-        & "<option value=""hours""" & (if In_Days then "" else " selected")
-        & ">hours</option>"
-        & "<option value=""days""" & (if In_Days then " selected" else "")
-        & ">days</option></select>";
-   end Policy_Seconds_Field;
-
-   function Policy_Latency_Field
-     (Values : Stabbypossum_Remote_Policy.Limit;
-      Blank  : Boolean;
-      Form   : String) return String
-   is (Policy_Seconds_Field ("latency", Values.Latency, Blank, Form));
-
-   function Policy_Expiry_Field
-     (Values : Stabbypossum_Remote_Policy.Limit;
-      Blank  : Boolean;
-      Form   : String) return String
-   is (Policy_Seconds_Field ("expiry", Values.Expiry, Blank, Form));
-
-   function Policy_Maximum_Field
-     (Values : Stabbypossum_Remote_Policy.Limit;
-      Blank  : Boolean;
-      Form   : String) return String
-   is
-      use type Stabbypossum_Remote_Policy.Period;
-      Options : Unbounded_String;
-   begin
-      for Per in Stabbypossum_Remote_Policy.Period loop
-         Append
-           (Options,
-            "<option value="""
-            & Stabbypossum_Remote_Policy_Rows.Period_Name (Per) & """"
-            & (if (Blank and then Per = Stabbypossum_Remote_Policy.Per_Day)
-                 or else (not Blank and then Per = Values.Per)
-               then " selected" else "")
-            & ">" & Stabbypossum_Remote_Policy_Rows.Period_Name (Per)
-            & "</option>");
-      end loop;
-      return
-        "<input type=""number"" name=""maximum"" min=""0"""
-        & " max=""" & Policy_Number (Stabbypossum_Remote_Policy.Max_Count)
-        & """ size=""5"" value="""
-        & (if Blank then "" else Policy_Number (Values.Maximum)) & """"
-        & Form & "> / "
-        & "<select name=""period""" & Form & ">" & To_String (Options)
-        & "</select>";
-   end Policy_Maximum_Field;
-
-   --  The flags the administrator added, for the menu.
-   package Flag_Names is new Ada.Containers.Vectors
-     (Positive, Stabbypossum_Policy_Flags.Flag,
-      Stabbypossum_Policy_Flags."=");
-
-   function Added_Flags
-     (Config : Stabbypossum_Server_Config.Server_Config)
-      return Flag_Names.Vector
-   is
-      Result : Flag_Names.Vector;
-
-      procedure Collect (Item : Stabbypossum_Policy_Flags.Flag) is
-      begin
-         if Stabbypossum_Policy_Flags.Is_Id (To_String (Item.Id)) then
-            Result.Append (Item);
-         end if;
-      end Collect;
-   begin
-      declare
-         --  The flags that could be read are listed; Load said why the
-         --  others could not, at ERR.
-         Complete : constant Boolean := Stabbypossum_Policy_Flags.Scan
-           (To_String (Config.Basedir), Collect'Access);
-         pragma Unreferenced (Complete);
-      begin
-         return Result;
-      end;
-   end Added_Flags;
-
-   --  Every built-in reason is in the menu, by its UUID.
-   function Is_Menu_Reason (Id : String) return Boolean is
-   begin
-      for R in Stabbypossum_Policy_Reasons.Reason loop
-         if Stabbypossum_Policy_Reasons.Id (R) = Id then
-            return True;
-         end if;
-      end loop;
-      return False;
-   end Is_Menu_Reason;
-
-   function Is_Added (Id : String; Added : Flag_Names.Vector) return Boolean is
-   begin
-      for Item of Added loop
-         if To_String (Item.Id) = Id then
-            return True;
-         end if;
-      end loop;
-      return False;
-   end Is_Added;
-
-   --  The menu: each flag's UUID is the value, its name what is read.
-   --  Current comes first when it is no flag at all, as in a damaged
-   --  file: keeping it is a choice, and the page must not change it
-   --  unasked.
-   function Policy_Reason_Menu
-     (Current : String; Form : String; Added : Flag_Names.Vector)
+   --  The menu of the five flags (doc/flags-five-levels.md), by name;
+   --  Direct is the first, the one a new row gets.
+   function Policy_Level_Menu
+     (Current : Stabbypossum_Policy_Levels.Level; Form : String)
       return String
    is
       Out_HTML : Unbounded_String;
    begin
-      Append (Out_HTML, "<select name=""reason""" & Form & ">");
-      if Current /= "" and then not Is_Menu_Reason (Current)
-        and then not Is_Added (Current, Added)
-      then
+      Append (Out_HTML, "<select name=""flag""" & Form & ">");
+      for L in Stabbypossum_Policy_Levels.Level loop
          Append
            (Out_HTML,
-            "<option value=""" & HTML_String (Current) & """ selected>"
-            & HTML_String (Current) & "</option>");
-      end if;
-      for R in Stabbypossum_Policy_Reasons.Reason loop
-         declare
-            Id : constant String := Stabbypossum_Policy_Reasons.Id (R);
-         begin
-            Append
-              (Out_HTML,
-               "<option value=""" & Id & """"
-               & (if Id = Current then " selected" else "") & ">"
-               & Stabbypossum_Policy_Reasons.Name (R) & "</option>");
-         end;
-      end loop;
-      for Item of Added loop
-         Append
-           (Out_HTML,
-            "<option value=""" & To_String (Item.Id) & """"
-            & (if To_String (Item.Id) = Current then " selected" else "")
-            & ">" & HTML_String (To_String (Item.Name)) & "</option>");
+            "<option value=""" & Stabbypossum_Policy_Levels.Name (L) & """"
+            & (if L = Current then " selected" else "") & ">"
+            & Stabbypossum_Policy_Levels.Name (L) & "</option>");
       end loop;
       Append (Out_HTML, "</select>");
       return To_String (Out_HTML);
-   end Policy_Reason_Menu;
+   end Policy_Level_Menu;
 
    function Policy_Table (Base : String; Instance : Boolean) return String is
      (if Instance then Stabbypossum_Remote_Policy_Rows.Instance_Table (Base)
       else Ada.Directories.Compose (Base, "policy"));
-
-   --  Latency, its unit, maximum, period and expiry, as the form sends
-   --  them.  An empty latency is none, an empty maximum is no limit and
-   --  an empty expiry is the default.  Why says
-   --  what was wrong when it answers False.
-   function Policy_Limit
-     (P      : Stabbypossum_HTTP_Parameters.List;
-      Values : out Stabbypossum_Remote_Policy.Limit;
-      Why    : out Unbounded_String) return Boolean
-   is
-      Day  : constant := Stabbypossum_Policy_Reasons.Day;
-      Hour : constant := Stabbypossum_Policy_Reasons.Hour;
-      Latency_Text : constant String :=
-        Ada.Strings.Fixed.Trim
-          (Stabbypossum_HTTP_Parameters.Get (P, "latency"), Ada.Strings.Both);
-      Maximum_Text : constant String :=
-        Ada.Strings.Fixed.Trim
-          (Stabbypossum_HTTP_Parameters.Get (P, "maximum"), Ada.Strings.Both);
-      In_Days : constant Boolean :=
-        Stabbypossum_HTTP_Parameters.Get (P, "latency_unit") /= "hours";
-      Expiry_Text : constant String :=
-        Ada.Strings.Fixed.Trim
-          (Stabbypossum_HTTP_Parameters.Get (P, "expiry"), Ada.Strings.Both);
-      Expiry_In_Days : constant Boolean :=
-        Stabbypossum_HTTP_Parameters.Get (P, "expiry_unit") /= "hours";
-      Amount, Maximum, Expiry : Natural := 0;
-      Per : Stabbypossum_Remote_Policy.Period;
-
-      function Parse (Text : String; Value : out Natural) return Boolean is
-      begin
-         Value := 0;
-         if Text = "" or else Text'Length > 9 then
-            return False;
-         end if;
-         for Ch of Text loop
-            if Ch not in '0' .. '9' then
-               return False;
-            end if;
-         end loop;
-         Value := Natural'Value (Text);
-         return True;
-      end Parse;
-   begin
-      Values := Stabbypossum_Remote_Policy.No_Penalty;
-      Why := Null_Unbounded_String;
-      if (Latency_Text /= "" and then not Parse (Latency_Text, Amount))
-        or else (Maximum_Text /= "" and then not Parse (Maximum_Text, Maximum))
-        or else (Expiry_Text /= "" and then not Parse (Expiry_Text, Expiry))
-        or else Amount > (if In_Days then 30 else 30 * 24)
-        or else Expiry > (if Expiry_In_Days then 30 else 30 * 24)
-        or else Maximum > Stabbypossum_Remote_Policy.Max_Count
-      then
-         Why := To_Unbounded_String
-           ("Latency, maximum and expiry are whole numbers: the latency "
-            & "and the expiry at most 30 days, the maximum at most 65535.");
-         return False;
-      end if;
-      if Maximum_Text = "" then
-         Maximum := Stabbypossum_Remote_Policy.Max_Count;
-      end if;
-      if not Stabbypossum_Remote_Policy_Rows.Parse_Period
-          (Stabbypossum_HTTP_Parameters.Get (P, "period"), Per)
-      then
-         Why := To_Unbounded_String ("Pick the period of the maximum.");
-         return False;
-      end if;
-      Values :=
-        (Latency => Amount * (if In_Days then Day else Hour),
-         Maximum => Maximum,
-         Per     => Per,
-         --  Left empty: a day, or nothing when nothing passes.
-         Expiry  =>
-           (if Expiry_Text = ""
-            then Stabbypossum_Remote_Policy.Default_Expiry (Maximum)
-            else Expiry * (if Expiry_In_Days then Day else Hour)));
-      return True;
-   end Policy_Limit;
 
    --  Authorized fetch, Mastodon's Secure Mode: one box, saved on its
    --  own, for the whole instance.
@@ -2897,7 +2679,6 @@ package body Stabbypossum_UI is
          else To_String (User.Basedir));
       Lines : Unbounded_String;
       Count : Natural := 0;
-      Added : constant Flag_Names.Vector := Added_Flags (Config);
 
       --  Whether the flag is told to whoever it falls on, chosen each
       --  time a flag is set; ticked unless taken off.
@@ -2940,6 +2721,13 @@ package body Stabbypossum_UI is
             & (if Item.Resurrected
                then " <span class=""ui tiny basic label"">resurrected</span>"
                else "")
+            --  The rows the code wrote and keeps until somebody removes
+            --  them say so.
+            & (if To_String (Item.Origin) = Rows.Origin_Missing_Host
+               then " <span class=""ui tiny basic label"">missing host</span>"
+               elsif To_String (Item.Origin) = Rows.Origin_Protocol_Check
+               then " <span class=""ui tiny basic label"">protocol check</span>"
+               else "")
             & (if not Item.Purge then ""
                elsif Item.Purged = 0
                then " <span class=""ui tiny orange basic label"">"
@@ -2947,7 +2735,7 @@ package body Stabbypossum_UI is
                else " <span class=""ui tiny red basic label"">purged "
                  & Policy_Purged_Date (Item.Purged) & "</span>")
             & "</td><td>"
-            & Policy_Reason_Menu (To_String (Item.Reason), Form, Added)
+            & Policy_Level_Menu (Item.Level, Form)
             & " " & Notify_Box (Form) & " " & Purge_Box (Form, Item.Purge)
             & "</td><td class=""collapsing"">"
             & "<form id=""" & Id & """ method=""post"" action=""" & Action
@@ -3013,7 +2801,7 @@ package body Stabbypossum_UI is
                  else "@name@instance.example") & """ value="""
               & HTML_String (Prefill) & """></div>"
               & "<div class=""field""><label>Flag</label>"
-              & Policy_Reason_Menu ("", "", Added)
+              & Policy_Level_Menu (Stabbypossum_Policy_Levels.Direct, "")
               & "</div>"
               & "<div class=""field""><label>&nbsp;</label>"
               & Notify_Box ("") & "</div>"
@@ -3066,9 +2854,9 @@ package body Stabbypossum_UI is
       Typed  : constant String :=
         Ada.Strings.Fixed.Trim
           (Stabbypossum_HTTP_Parameters.Get (P, "target"), Ada.Strings.Both);
-      Reason : constant String :=
+      Flag_Text : constant String :=
         Ada.Strings.Fixed.Trim
-          (Stabbypossum_HTTP_Parameters.Get (P, "reason"), Ada.Strings.Both);
+          (Stabbypossum_HTTP_Parameters.Get (P, "flag"), Ada.Strings.Both);
       Base : constant String :=
         (if Instance then To_String (Config.Basedir)
          else To_String (User.Basedir));
@@ -3241,13 +3029,19 @@ package body Stabbypossum_UI is
          Old    : Rows.Row;
          Found  : Boolean;
          Item   : Rows.Row;
-         --  The menu sends a flag's UUID; a name, built-in or added,
-         --  is taken too, as a script may send it.
-         Picked : constant String :=
-           Rows.Resolve (To_String (Config.Basedir), Reason);
-         Chosen : Unbounded_String := To_Unbounded_String (Picked);
+         Level  : Stabbypossum_Policy_Levels.Level;
+         Known  : Boolean;
          Now : constant Natural := Rows.Now_Seconds;
       begin
+         --  One of the five, by name; none chosen is Direct.
+         if Flag_Text = "" then
+            Level := Stabbypossum_Policy_Levels.Direct;
+         else
+            Stabbypossum_Policy_Levels.Parse (Flag_Text, Level, Known);
+            if not Known then
+               return Back ("Pick the flag from the menu.");
+            end if;
+         end if;
          if Action = "change" then
             Target := To_Unbounded_String (Typed);
             if Typed = "" or else not Rows.Find (Base, Table, Typed, Old) then
@@ -3262,27 +3056,18 @@ package body Stabbypossum_UI is
             Found := Rows.Find (Base, Table, To_String (Target), Old);
          end if;
 
-         --  A flag from the menu, or the reason the row already has: a
-         --  row written with numbers of its own, or by an older page,
-         --  keeps them until somebody picks a flag.
-         if Picked = "" then
-            if Found and then Reason = To_String (Old.Reason) then
-               Chosen := Old.Reason;
-            else
-               return Back ("Pick the flag from the menu.");
-            end if;
-         end if;
          Item :=
            (Target      => Target,
-            Reason      => Chosen,
-            Origin      => To_Unbounded_String (Rows.Origin_Hand),
-            Has_Values  => False,
-            Values      => Stabbypossum_Remote_Policy.No_Penalty,
+            Level       => Level,
+            --  The same flag saved again, a Purge ticked for instance,
+            --  keeps where the row came from: a Missing Host row is
+            --  known by its origin.  Another flag is the person's.
+            Origin      =>
+              (if Found and then Old.Level = Level then Old.Origin
+               else To_Unbounded_String (Rows.Origin_Hand)),
             Resurrected => False,
             Created     => (if Found then Old.Created else Now),
             Changed     => Now,
-            Has_Flag    => False,
-            Flag_Values => Stabbypossum_Remote_Policy.No_Penalty,
             --  A purge done stays done while the box stays ticked; ticked
             --  again after it was cleared, it is done again.
             Purge       => Stabbypossum_HTTP_Parameters.Get (P, "purge") = "1",
@@ -3290,15 +3075,7 @@ package body Stabbypossum_UI is
          if Item.Purge and then Found and then Old.Purge then
             Item.Purged := Old.Purged;
          end if;
-         if Found and then not Is_Menu_Reason (To_String (Chosen))
-           and then Chosen = Old.Reason
-         then
-            Item.Has_Values := Old.Has_Values;
-            Item.Values := Old.Values;
-         end if;
 
-         --  The numbers of an added flag, for the block test below.
-         Rows.Attach_Flag (To_String (Config.Basedir), Item);
          if not Rows.Save (Base, Table, Item) then
             Log_Failure ("row-not-written", To_String (Target));
             return Back
@@ -3314,14 +3091,13 @@ package body Stabbypossum_UI is
          --  Told to whoever it falls on, when asked: a new flag, or another
          --  flag than before; a flag the code set is never told.
          if Stabbypossum_HTTP_Parameters.Get (P, "notify") = "1"
-           and then (not Found or else Old.Reason /= Item.Reason)
+           and then (not Found or else Old.Level /= Item.Level)
          then
             declare
                Rule : constant Stabbypossum_Remote_Policy.Limit :=
                  Rows.Effective (Item, Instance);
                Flag : constant String :=
-                 Rows.Flag_Name
-                   (To_String (Config.Basedir), To_String (Item.Reason));
+                 Stabbypossum_Policy_Levels.Name (Item.Level);
             begin
                --  Sent from a task of its own: a remote slow to answer
                --  never holds the page.  The log says how it went.
@@ -3373,11 +3149,12 @@ package body Stabbypossum_UI is
    function Policy_Limit_Text
      (Values : Stabbypossum_Remote_Policy.Limit) return String
    is
-      Day  : constant := Stabbypossum_Policy_Reasons.Day;
-      Hour : constant := Stabbypossum_Policy_Reasons.Hour;
+      Day  : constant := Stabbypossum_Policy_Levels.Day;
+      Hour : constant := Stabbypossum_Policy_Levels.Hour;
 
       function Span (Seconds : Natural) return String is
-        (if Seconds mod Day = 0
+        (if Seconds = 0 then "none"
+         elsif Seconds mod Day = 0
          then Policy_Number (Seconds / Day)
            & (if Seconds = Day then " day" else " days")
          else Policy_Number (Seconds / Hour)
@@ -3386,92 +3163,29 @@ package body Stabbypossum_UI is
       return
         "<td>" & Span (Values.Latency)
         & "</td><td>"
-        & (if Values.Maximum = 0 then "0"
+        & (if Values.Maximum = 0 then "0 / "
+             & Stabbypossum_Remote_Policy_Rows.Period_Name (Values.Per)
+           elsif Values.Maximum = Stabbypossum_Remote_Policy.Max_Count
+           then "no limit"
            else Policy_Number (Values.Maximum) & " / "
              & Stabbypossum_Remote_Policy_Rows.Period_Name (Values.Per))
         & "</td><td>"
-        & (if Values.Maximum = 0 then "&mdash;" else Span (Values.Expiry))
+        & (if Values.Maximum = 0
+             or else Values.Maximum = Stabbypossum_Remote_Policy.Max_Count
+           then "&mdash;" else Span (Values.Expiry))
         & "</td>";
    end Policy_Limit_Text;
 
-   --  The built-in flags, to read: their numbers live in the code.
-   function Builtin_Flags_Table return String is
-      Lines : Unbounded_String;
-   begin
-      for R in Stabbypossum_Policy_Reasons.Reason loop
-         Append
-           (Lines,
-            "<tr class=""xeno-builtin-flag"" data-flag="""
-            & Stabbypossum_Policy_Reasons.Name (R) & """><td>"
-            & Stabbypossum_Policy_Reasons.Name (R) & "</td>"
-            & Policy_Limit_Text (Stabbypossum_Policy_Reasons.Weights (R))
-            & "</tr>");
-      end loop;
-      return
-        "<table class=""ui compact celled table xeno-builtin-flags"">"
-        & "<thead><tr><th>Name</th><th>Latency</th><th>Maximum</th>"
-        & "<th>Expires after</th></tr>"
-        & "</thead><tbody>" & To_String (Lines) & "</tbody></table>";
-   end Builtin_Flags_Table;
-
    function Flags_Page
      (User   : Stabbypossum_Storage.User;
-      Config : Stabbypossum_Server_Config.Server_Config;
-      Notice : String := "") return Stabbypossum_HTTP_Response.Data
+      Config : Stabbypossum_Server_Config.Server_Config)
+      return Stabbypossum_HTTP_Response.Data
    is
       UID   : constant String := HTML_String (To_String (User.UID));
       Host  : constant String := HTML_String (To_String (Config.Host));
       Which : constant Stabbypossum_UI_Panels.Panel :=
         Stabbypossum_UI_Panels.Flags;
-      Action : constant String :=
-        HTML_String (To_String (User.Actor)) & "/admin/settings/"
-        & Stabbypossum_UI_Panels.Layout (Which).Slug.all;
       Lines : Unbounded_String;
-      Count : Natural := 0;
-      --  Flags the start could not give a UUID yet: shown by count, the
-      --  log names them.
-      Unmoved : Natural := 0;
-
-      procedure Visit (Item : Stabbypossum_Policy_Flags.Flag) is
-         Name : constant String := HTML_String (To_String (Item.Name));
-         Flag : constant String := To_String (Item.Id);
-         Id   : constant String := "xeno-flag-row-" & Policy_Number (Count);
-         Form : constant String := " form=""" & Id & """";
-      begin
-         if not Stabbypossum_Policy_Flags.Is_Id (Flag) then
-            Unmoved := Unmoved + 1;
-            return;
-         end if;
-         Count := Count + 1;
-         --  The name is only what is read: it can be changed here, and
-         --  every row carrying the flag shows the new one.
-         Append
-           (Lines,
-            "<tr class=""xeno-flag-row"" data-flag=""" & Name & """"
-            & " data-id=""" & Flag & """>"
-            & "<td><input type=""text"" name=""name"" value=""" & Name
-            & """ required autocomplete=""off"" size=""20"" maxlength="""
-            & Policy_Number (Stabbypossum_Policy_Flags.Max_Name_Length)
-            & """" & Form & "></td>"
-            & "<td>" & Policy_Latency_Field (Item.Values, False, Form)
-            & "</td><td>" & Policy_Maximum_Field (Item.Values, False, Form)
-            & "</td><td>" & Policy_Expiry_Field (Item.Values, False, Form)
-            & "</td><td class=""collapsing"">"
-            & "<form id=""" & Id & """ method=""post"" action=""" & Action
-            & """>"
-            & "<input type=""hidden"" name=""action"" value=""change"">"
-            & "<input type=""hidden"" name=""id"" value=""" & Flag
-            & """><button class=""ui tiny basic button"" type=""submit"">"
-            & "Save</button></form>"
-            & "<form method=""post"" action=""" & Action & """>"
-            & "<input type=""hidden"" name=""action"" value=""remove"">"
-            & "<input type=""hidden"" name=""id"" value=""" & Flag
-            & """><button class=""ui tiny red basic button"" type=""submit"">"
-            & "Remove</button></form>"
-            & "</td></tr>");
-      end Visit;
-
-      Scan_OK : Boolean;
    begin
       if not Stabbypossum_Instance_Health_Helpers.Is_Instance_Admin
           (To_String (User.UID), To_String (Config.Admin_Account))
@@ -3480,10 +3194,15 @@ package body Stabbypossum_UI is
            (Stabbypossum_HTTP_Messages.S403, "forbidden" & ASCII.LF,
             "text/plain");
       end if;
-
-      Scan_OK := Stabbypossum_Policy_Flags.Scan
-        (To_String (Config.Basedir), Visit'Access);
-
+      for L in Stabbypossum_Policy_Levels.Level loop
+         Append
+           (Lines,
+            "<tr class=""xeno-flag"" data-flag="""
+            & Stabbypossum_Policy_Levels.Name (L) & """><td>"
+            & Stabbypossum_Policy_Levels.Name (L) & "</td>"
+            & Policy_Limit_Text (Stabbypossum_Policy_Levels.Weights (L))
+            & "</tr>");
+      end loop;
       declare
          Result : Stabbypossum_HTTP_Response.Data :=
            Stabbypossum_HTTP_Response.Build
@@ -3500,86 +3219,13 @@ package body Stabbypossum_UI is
               & " icon""></i><span class=""content"">Flags"
               & "<div class=""sub header"">" & Host
               & "</div></span></h2></div>"
-              & (if Notice = "" then ""
-                 else "<div class=""ui message xeno-flag-notice"">"
-                   & HTML_String (Notice) & "</div>")
               & "<div class=""xeno-settings-panel"">"
-              & "<h3 class=""ui dividing header"">"
-              & "<i class=""plus icon""></i>"
-              & "<span class=""content"">Add a flag</span></h3>"
-              & "<form method=""post"" class=""ui form xeno-flag-add"""
-              & " action=""" & Action & """>"
-              & "<input type=""hidden"" name=""action"" value=""add"">"
-              & "<div class=""fields"">"
-              & "<div class=""field""><label>Name</label>"
-              & "<input type=""text"" name=""name"" required"
-              & " autocomplete=""off"" size=""20"" maxlength="""
-              & Policy_Number (Stabbypossum_Policy_Flags.Max_Name_Length)
-              & """></div>"
-              & "<div class=""field""><label>Latency</label>"
-              & Policy_Latency_Field
-                  (Stabbypossum_Remote_Policy.No_Penalty, True, "")
-              & "</div><div class=""field""><label>Maximum</label>"
-              & Policy_Maximum_Field
-                  (Stabbypossum_Remote_Policy.No_Penalty, True, "")
-              & "</div><div class=""field""><label>Expires after</label>"
-              & Policy_Expiry_Field
-                  (Stabbypossum_Remote_Policy.No_Penalty, True, "")
-              & "</div>"
-              & "<div class=""field""><label>&nbsp;</label>"
-              & "<button class=""ui primary button"" type=""submit"">"
-              & "Add</button></div></div></form></div>"
-              & "<div class=""xeno-settings-panel"">"
-              & "<h3 class=""ui dividing header"">"
-              & "<i class=""table icon""></i>"
-              & "<span class=""content"">Added flags</span></h3>"
-              & (if not Scan_OK
-                 then "<div class=""ui small warning message"">The flags "
-                   & "could not be read completely.</div>"
-                 else "")
-              & (if Unmoved = 0 then ""
-                 else "<div class=""ui small warning message"">"
-                   & Policy_Number (Unmoved)
-                   & (if Unmoved = 1 then " flag has" else " flags have")
-                   & " no UUID yet: the rows that carry them keep their"
-                   & " numbers, and the next start tries again. The log says"
-                   & " why (flag-not-migrated).</div>")
-              & (if Count = 0
-                 then "<div class=""ui small message"">No flags added.</div>"
-                 else "<table class=""ui compact celled table "
-                   & "xeno-flag-table""><thead><tr><th>Name</th>"
-                   & "<th>Latency</th><th>Maximum</th><th>Expires after</th>"
-                   & "<th></th></tr>"
-                   & "</thead><tbody>" & To_String (Lines)
-                   & "</tbody></table>")
-              & "</div>"
-              & "<div class=""xeno-settings-panel"">"
-              & "<h3 class=""ui dividing header"">"
-              & "<i class=""exchange icon""></i>"
-              & "<span class=""content"">Export and import</span></h3>"
-              & "<p>A line per added flag: id, name, latency, maximum,"
-              & " period, expiry. On import a flag whose id is already"
-              & " here is kept as it is here; a name already taken gets"
-              & " -2, -3 and so on.</p>"
-              & "<form method=""post"" class=""xeno-flag-export"" action="""
-              & Action & """>"
-              & "<input type=""hidden"" name=""action"" value=""export"">"
-              & "<button class=""ui basic button"" type=""submit"">"
-              & "<i class=""download icon""></i>flags.csv</button></form>"
-              & "<form method=""post"" class=""ui form xeno-flag-import"""
-              & " enctype=""multipart/form-data"" action=""" & Action & """>"
-              & "<input type=""hidden"" name=""action"" value=""import"">"
-              & "<div class=""fields""><div class=""field"">"
-              & "<input type=""file"" name=""flags_csv"" required"
-              & " accept="".csv,text/csv""></div>"
-              & "<div class=""field""><button class=""ui button"""
-              & " type=""submit"">Import</button></div></div></form>"
-              & "</div>"
-              & "<div class=""xeno-settings-panel"">"
-              & "<h3 class=""ui dividing header"">"
-              & "<i class=""lock icon""></i>"
-              & "<span class=""content"">Built-in flags</span></h3>"
-              & Builtin_Flags_Table
+              & "<p>A row on an account or an instance carries one of these"
+              & " five; the numbers are the same for everybody.</p>"
+              & "<table class=""ui compact celled table xeno-flags"">"
+              & "<thead><tr><th>Flag</th><th>Latency</th><th>Maximum</th>"
+              & "<th>Expires after</th></tr></thead><tbody>"
+              & To_String (Lines) & "</tbody></table>"
               & "</div>"
               & "</section></main></div></body></html>");
       begin
@@ -3587,324 +3233,6 @@ package body Stabbypossum_UI is
          return Result;
       end;
    end Flags_Page;
-
-   function Save_Flags
-     (Request : Stabbypossum_HTTP_Request.Data;
-      User    : Stabbypossum_Storage.User;
-      Config  : Stabbypossum_Server_Config.Server_Config)
-      return Stabbypossum_HTTP_Response.Data
-   is
-      package Flags renames Stabbypossum_Policy_Flags;
-      P : constant Stabbypossum_HTTP_Parameters.List :=
-        Stabbypossum_HTTP_Request.Parameters (Request);
-      Action : constant String := Stabbypossum_HTTP_Parameters.Get (P, "action");
-      Name   : constant String :=
-        Ada.Strings.Fixed.Trim
-          (Stabbypossum_HTTP_Parameters.Get (P, "name"), Ada.Strings.Both);
-      Id     : constant String :=
-        Ada.Strings.Fixed.Trim
-          (Stabbypossum_HTTP_Parameters.Get (P, "id"), Ada.Strings.Both);
-      Base   : constant String := To_String (Config.Basedir);
-      Old    : Flags.Flag;
-      Values : Stabbypossum_Remote_Policy.Limit;
-      Why    : Unbounded_String;
-
-      function Back (Notice : String) return Stabbypossum_HTTP_Response.Data is
-        (Flags_Page (User, Config, Notice));
-
-      procedure Log (Event, Reason : String; Error : Boolean := False;
-                     Flag : String := "") is
-         Extra : constant String :=
-           Stabbypossum_Log.Field ("uid", To_String (User.UID))
-           & Stabbypossum_Log.Field
-             ("flag", (if Flag /= "" then Flag
-                       elsif Id /= "" then Id else Name))
-           & Stabbypossum_Log.Field ("path", Flags.Table (Base))
-           & Stabbypossum_Log.Field ("retry", "false");
-      begin
-         if Error then
-            Stabbypossum_Log.Error_XULF
-              (Context => "ui.flags",
-               Event   => Event,
-               Reason  => Reason,
-               File    => "src/ui/stabbypossum_ui.adb",
-               Line    => 4,
-               Extra   => Extra,
-               Required_Fields => "uid,flag,path,retry");
-         else
-            Stabbypossum_Log.Info_XULF
-              (Context => "ui.flags",
-               Event   => Event,
-               Reason  => Reason,
-               File    => "src/ui/stabbypossum_ui.adb",
-               Line    => 5,
-               Extra   => Extra,
-               Required_Fields => "uid,flag,path,retry");
-         end if;
-      end Log;
-
-      --  id,name,latency,maximum,period,expiry: one added flag a line.
-      function Export return Stabbypossum_HTTP_Response.Data is
-         Lines : Unbounded_String :=
-           To_Unbounded_String ("id,name,latency,maximum,period,expiry" & ASCII.LF);
-
-         procedure Visit (Item : Flags.Flag) is
-         begin
-            if Flags.Is_Id (To_String (Item.Id)) then
-               Append
-                 (Lines,
-                  To_String (Item.Id) & "," & To_String (Item.Name) & ","
-                  & Policy_Number (Item.Values.Latency) & ","
-                  & Policy_Number (Item.Values.Maximum) & ","
-                  & Stabbypossum_Remote_Policy_Rows.Period_Name
-                      (Item.Values.Per) & ","
-                  & Policy_Number (Item.Values.Expiry) & ASCII.LF);
-            end if;
-         end Visit;
-
-         Result : Stabbypossum_HTTP_Response.Data;
-      begin
-         if not Flags.Scan (Base, Visit'Access) then
-            Log ("flags-not-exported", "table-unreadable", Error => True);
-            return Back ("Could not read every flag; the log says why.");
-         end if;
-         Result := Stabbypossum_HTTP_Response.Build
-           ("text/csv; charset=utf-8", To_String (Lines));
-         Stabbypossum_HTTP_Response.Add_Header
-           (Result, "Content-Disposition", "attachment; filename=""flags.csv""");
-         return Result;
-      end Export;
-
-      --  Each line a flag: one whose id is here already stays as it is
-      --  here; a new one is added with its name, made unique.
-      function Import return Stabbypossum_HTTP_Response.Data is
-         Attachments : constant Stabbypossum_HTTP_Attachments.List :=
-           Stabbypossum_HTTP_Request.Attachments (Request);
-         Path    : Unbounded_String;
-         Added   : Natural := 0;
-         Kept    : Natural := 0;
-         Refused : Natural := 0;
-
-         function Field (Line : String; Index : Positive) return String is
-            First : Positive := Line'First;
-            Number : Positive := 1;
-         begin
-            for I in Line'Range loop
-               if Line (I) = ',' then
-                  if Number = Index then
-                     return Line (First .. I - 1);
-                  end if;
-                  Number := Number + 1;
-                  First := I + 1;
-               end if;
-            end loop;
-            return (if Number = Index then Line (First .. Line'Last) else "");
-         end Field;
-
-         procedure Take (Raw : String) is
-            Line : constant String :=
-              (if Raw'Length > 0 and then Raw (Raw'Last) = ASCII.CR
-               then Raw (Raw'First .. Raw'Last - 1) else Raw);
-            One  : Flags.Flag;
-            Here : Flags.Flag;
-            Per  : Stabbypossum_Remote_Policy.Period;
-         begin
-            if Line = "" or else Field (Line, 1) = "id" then
-               return;
-            elsif not Flags.Is_Id (Field (Line, 1))
-              or else not Flags.Valid_Name (Field (Line, 2))
-              or else not Stabbypossum_Remote_Policy_Rows.Parse_Period
-                (Field (Line, 5), Per)
-              or else Field (Line, 7) /= ""
-            then
-               Refused := Refused + 1;
-               return;
-            elsif Flags.Find_Id (Base, Field (Line, 1), Here)
-              or else Stabbypossum_Remote_Policy_Rows.Resolve
-                (Base, Field (Line, 1)) /= ""
-            then
-               Kept := Kept + 1;
-               return;
-            end if;
-            One.Id := To_Unbounded_String (Field (Line, 1));
-            One.Name := To_Unbounded_String
-              (Flags.Unique_Name (Base, Field (Line, 2), Field (Line, 1)));
-            One.Values :=
-              (Latency => Natural'Min
-                 (Natural'Value (Field (Line, 3)),
-                  Stabbypossum_Remote_Policy.Max_Latency_Seconds),
-               Maximum => Natural'Min
-                 (Natural'Value (Field (Line, 4)),
-                  Stabbypossum_Remote_Policy.Max_Count),
-               Per     => Per,
-               Expiry  => Natural'Min
-                 (Natural'Value (Field (Line, 6)),
-                  Stabbypossum_Remote_Policy.Max_Latency_Seconds));
-            One.Created := Stabbypossum_Remote_Policy_Rows.Now_Seconds;
-            if Flags.Save (Base, One) then
-               Added := Added + 1;
-               Log ("flag-imported", "changed-by-hand",
-                    Flag => To_String (One.Id));
-            else
-               Refused := Refused + 1;
-               Log ("flag-not-imported", "file-not-written", Error => True,
-                    Flag => To_String (One.Id));
-            end if;
-         exception
-            when Constraint_Error =>
-               Refused := Refused + 1;
-         end Take;
-      begin
-         for Index in 1 .. Stabbypossum_HTTP_Attachments.Count (Attachments) loop
-            declare
-               Item : constant Stabbypossum_HTTP_Attachments.Element :=
-                 Stabbypossum_HTTP_Attachments.Get (Attachments, Index);
-            begin
-               if Stabbypossum_HTTP_Attachments.Content_Id (Item) = "flags_csv"
-               then
-                  Path := To_Unbounded_String
-                    (Stabbypossum_HTTP_Attachments.Local_Filename (Item));
-               end if;
-            end;
-         end loop;
-         if Path = Null_Unbounded_String
-           or else not Stabbypossum_FS.Exists (To_String (Path))
-         then
-            return Back ("No file was uploaded.");
-         elsif Stabbypossum_FS.Size (To_String (Path)) > 1_048_576 then
-            return Back ("The file is larger than 1 MiB.");
-         end if;
-         declare
-            Text : constant String :=
-              Stabbypossum_FS.Read_Text_File_Under
-                (Ada.Directories.Containing_Directory (To_String (Path)),
-                 To_String (Path));
-            First : Positive := Text'First;
-         begin
-            for I in Text'Range loop
-               if Text (I) = ASCII.LF then
-                  Take (Text (First .. I - 1));
-                  First := I + 1;
-               end if;
-            end loop;
-            if First <= Text'Last then
-               Take (Text (First .. Text'Last));
-            end if;
-         end;
-         return Back
-           ("Imported " & Policy_Number (Added)
-            & (if Added = 1 then " flag" else " flags")
-            & "; " & Policy_Number (Kept) & " already here, kept as they are"
-            & (if Refused = 0 then ""
-               else "; " & Policy_Number (Refused)
-                 & (if Refused = 1 then " line" else " lines")
-                 & " not understood")
-            & ".");
-      end Import;
-   begin
-      if not Stabbypossum_Instance_Health_Helpers.Is_Instance_Admin
-          (To_String (User.UID), To_String (Config.Admin_Account))
-      then
-         return Stabbypossum_HTTP_Response.Acknowledge
-           (Stabbypossum_HTTP_Messages.S403, "forbidden" & ASCII.LF,
-            "text/plain");
-      end if;
-
-      if Action = "export" then
-         return Export;
-      elsif Action = "import" then
-         return Import;
-      elsif Action = "remove" then
-         declare
-            Count : Natural;
-         begin
-            if not Flags.Find_Id (Base, Id, Old) then
-               return Back ("There is no such flag.");
-            elsif not Stabbypossum_Remote_Policy_Rows.Uses (Base, Id, Count)
-            then
-               Log ("flag-not-removed", "tables-unreadable", Error => True);
-               return Back
-                 ("Could not read every table to see who carries "
-                  & To_String (Old.Name) & "; the log says why.");
-            elsif Count > 0 then
-               return Back
-                 (To_String (Old.Name) & " is carried by "
-                  & Policy_Number (Count)
-                  & (if Count = 1 then " row" else " rows")
-                  & "; change them first.");
-            elsif not Flags.Remove (Base, Id) then
-               Log ("flag-not-removed", "file-not-deleted", Error => True);
-               return Back
-                 ("Could not remove " & To_String (Old.Name)
-                  & "; the log says why.");
-            end if;
-            Log ("flag-removed", "changed-by-hand");
-            return Back ("The flag " & To_String (Old.Name) & " is gone.");
-         end;
-      elsif Action not in "add" | "change" then
-         return Back ("Unknown action.");
-      end if;
-
-      if Name /= "" and then not Flags.Valid_Name (Name) then
-         return Back
-           ("A name is letters, digits and single spaces, at most "
-            & Policy_Number (Flags.Max_Name_Length) & " characters.");
-      end if;
-      if Action = "add" then
-         if Name = "" then
-            return Back ("Give the flag a name.");
-         end if;
-         Old := (Id      => To_Unbounded_String (Flags.New_Id),
-                 Name    => Null_Unbounded_String,
-                 Values  => Stabbypossum_Remote_Policy.No_Penalty,
-                 Created => Stabbypossum_Remote_Policy_Rows.Now_Seconds);
-      elsif not Flags.Find_Id (Base, Id, Old) then
-         return Back ("There is no such flag.");
-      end if;
-      --  The name is only what is read: one already shown by another
-      --  flag gets -2, -3 and so on.
-      if Name /= "" then
-         Old.Name := To_Unbounded_String
-           (Flags.Unique_Name (Base, Name, To_String (Old.Id)));
-      end if;
-
-      if Ada.Strings.Fixed.Trim
-          (Stabbypossum_HTTP_Parameters.Get (P, "latency"), Ada.Strings.Both)
-          = ""
-        or else Ada.Strings.Fixed.Trim
-          (Stabbypossum_HTTP_Parameters.Get (P, "maximum"), Ada.Strings.Both)
-          = ""
-      then
-         return Back ("Give the latency and the maximum.");
-      elsif not Policy_Limit (P, Values, Why) then
-         return Back (To_String (Why));
-      end if;
-      Old.Values := Values;
-      if not Flags.Save (Base, Old) then
-         Log ("flag-not-written", "file-not-written", Error => True,
-              Flag => To_String (Old.Id));
-         return Back
-           ("Could not save " & To_String (Old.Name) & "; the log says why.");
-      end if;
-      Log ((if Action = "add" then "flag-added" else "flag-changed"),
-           "changed-by-hand", Flag => To_String (Old.Id));
-      return Back ("Saved the flag " & To_String (Old.Name) & ".");
-   exception
-      when Error : others =>
-         Stabbypossum_Log.Error_XULF
-           (Context => "ui.flags",
-            Event   => "save-failed",
-            Reason  => "exception",
-            File    => "src/ui/stabbypossum_ui.adb",
-            Line    => 6,
-            Extra   =>
-              Stabbypossum_Log.Field ("uid", To_String (User.UID))
-              & Stabbypossum_Log.Field
-                ("exception", Ada.Exceptions.Exception_Name (Error))
-              & Stabbypossum_Log.Field ("retry", "false"),
-            Required_Fields => "uid,exception,retry");
-         return Back ("That did not work; the log says why.");
-   end Save_Flags;
 
 
    function Account_Lists_Page

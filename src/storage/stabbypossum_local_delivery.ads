@@ -140,6 +140,13 @@ package Stabbypossum_Local_Delivery is
      (Config : Stabbypossum_Server_Config.Server_Config)
       return Delivery_Target;
 
+   --  Once, at start, before the spool: the federated timeline of before
+   --  (maildir-v1/federated) becomes the Home of the system user
+   --  federated, as it is, by one rename.  True when there was nothing to
+   --  move or it moved; False (logged at ERR) otherwise.
+   function Move_Federated_Home
+     (Config : Stabbypossum_Server_Config.Server_Config) return Boolean;
+
    function User_Target
      (User     : Stabbypossum_Storage.User;
       Timeline : Timeline_Kind) return Delivery_Target;

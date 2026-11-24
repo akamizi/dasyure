@@ -15,6 +15,7 @@ with Stabbypossum_JSON;
 with Stabbypossum_Log;
 with Stabbypossum_Queue_Common;
 with Stabbypossum_Queue;
+with Stabbypossum_Policy_Levels;
 with Stabbypossum_Remote_Policy;
 with Stabbypossum_Remote_Policy_Rows;
 with Stabbypossum_S2S_HTTP;
@@ -121,9 +122,7 @@ package body Stabbypossum_Account_Lists is
                           (case Kind is
                              when Following =>
                                Address & ","
-                               & (if Stabbypossum_Storage.Is_Limited (User, Actor)
-                                  then "false" else "true")
-                               & ",false,",
+                               & "true,false,",
                              when Muted => Address & ",true",
                              when Followers | Blocked | Policy => Address);
                      end if;
@@ -148,7 +147,7 @@ package body Stabbypossum_Account_Lists is
          when Blocked =>
             Add (Stabbypossum_Storage.Blocked_List (User));
          when Policy =>
-            Append (Text, "Account,Reason,Latency,Maximum,Period,Resurrected,Flag"
+            Append (Text, "Account,Flag,Latency,Maximum,Period,Resurrected"
                     & ASCII.LF);
             declare
                Home : constant String := To_String (User.Basedir);
@@ -169,15 +168,12 @@ package body Stabbypossum_Account_Lists is
                   Lines.Include
                     ((if Address /= "" then Address
                       else To_String (Item.Target))
-                     & "," & Stabbypossum_Remote_Policy_Rows.Flag_Name
-                               (To_String (Config.Basedir),
-                                To_String (Item.Reason))
+                     & "," & Stabbypossum_Policy_Levels.Name (Item.Level)
                      & "," & Image (Rule.Latency)
                      & "," & Image (Rule.Maximum)
                      & "," & Stabbypossum_Remote_Policy_Rows.Period_Name
                                (Rule.Per)
-                     & "," & (if Item.Resurrected then "true" else "false")
-                     & "," & To_String (Item.Reason));
+                     & "," & (if Item.Resurrected then "true" else "false"));
                end Row_Line;
             begin
                if not Stabbypossum_Remote_Policy_Rows.Scan
@@ -640,12 +636,14 @@ package body Stabbypossum_Account_Lists is
          Real : constant String := To_String (Actor);
          Done : Boolean;
       begin
-         if Operation in "block" | "mute" then
-            --  Both Mastodon lists come in as "Antisocial" rows.
+         if Operation = "block" then
             Done := Stabbypossum_Queue.Block_Account
               (Config, User, Real,
-               Reason => "Antisocial",
                Origin => Stabbypossum_Remote_Policy_Rows.Origin_Import);
+         elsif Operation = "mute" then
+            --  A mute is Slow, as from a client app; None stays None.
+            Done := Stabbypossum_Storage.Mute_Actor
+              (User, Real, Stabbypossum_Remote_Policy_Rows.Origin_Import);
          elsif Stabbypossum_Storage.Is_Blocked (User, Real) then
             return Refuse ("blocked");
          else

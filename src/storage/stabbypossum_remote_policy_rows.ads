@@ -4,16 +4,16 @@
 --    user/<uid>/policy/<md5 actor>.json      a user's rows on remote users
 --
 --  A row names its target (a host, or an actor URL, as the caller
---  normalized it), the flag by its UUID, and where it came from; a
---  row written before the UUIDs named the flag, and is read as well.  A user row
---  holds only between that remote account and that local user.  The
---  numbers are stored only when somebody set them by hand or the row
---  was made with numbers of its own; otherwise they come from the
---  reason, so a change to the weights reaches every row that carries
---  it.  Rows are never deleted by the code: an event that used to lift
---  a decision marks the row resurrected instead.
+--  normalized it), one of the five flags (doc/flags-five-levels.md), and
+--  where it came from.  A user row holds only between that remote account
+--  and that local user.  The numbers are the flag's, the same for
+--  everybody.  A row written before the five flags named a reason, a
+--  flag of the administrator's or numbers of its own: it is read as the
+--  nearest of the five.  Rows are never deleted by the code: an event
+--  that used to lift a decision marks the row resurrected instead.
 with Ada.Strings.Unbounded;
 
+with Stabbypossum_Policy_Levels;
 with Stabbypossum_Remote_Policy;
 
 package Stabbypossum_Remote_Policy_Rows is
@@ -22,13 +22,10 @@ package Stabbypossum_Remote_Policy_Rows is
 
    type Row is record
       Target      : Unbounded_String;
-      --  The flag's UUID (Stabbypossum_Policy_Reasons.Id for a built-in
-      --  one); only a damaged row holds a name nothing knows.
-      Reason      : Unbounded_String;
+      Level       : Stabbypossum_Policy_Levels.Level :=
+        Stabbypossum_Policy_Levels.Direct;
       --  "hand", or the event that made the row.
       Origin      : Unbounded_String;
-      Has_Values  : Boolean := False;
-      Values      : Stabbypossum_Remote_Policy.Limit;
       Resurrected : Boolean := False;
       Created     : Natural := 0;
       Changed     : Natural := 0;
@@ -37,37 +34,15 @@ package Stabbypossum_Remote_Policy_Rows is
       --  deletion was done, 0 while it is still to do.
       Purge       : Boolean := False;
       Purged      : Natural := 0;
-      --  Never stored: the numbers of a flag the administrator added,
-      --  read with the row, so a change to the flag reaches the row.
-      Has_Flag    : Boolean := False;
-      Flag_Values : Stabbypossum_Remote_Policy.Limit;
    end record;
 
    function Instance_Table (Base : String) return String;
    function User_Table (Base, Uid : String) return String;
 
-   --  Fills Has_Flag and Flag_Values when the reason is a flag the
-   --  administrator added, and gives the row its UUID.  Base is the
-   --  instance's folder.
-   procedure Attach_Flag (Base : String; Item : in out Row);
-
-   --  The UUID of the flag Text names: a UUID, a built-in name (new or
-   --  old) or an added flag's name.  "" when nothing is known by it.
-   --  Base is the instance's folder.
-   function Resolve (Base, Text : String) return String;
-
-   --  What a person reads for the flag Id: its name, or Id itself when
-   --  no flag has it.  Base is the instance's folder.
-   function Flag_Name (Base, Id : String) return String;
-
-   --  How many rows, on the instance table and on every user's, carry
-   --  the flag Id.  False when a table could not be read completely.
-   --  Base is the instance's folder.
-   function Uses (Base, Id : String; Count : out Natural) return Boolean;
-
-   --  Once, at start: every row still naming its flag is written with
-   --  the UUID.  A row whose name nothing knows stays as it is (logged
-   --  at ERR when read).  Base is the instance's folder.
+   --  Once, at start: every row written before the five flags is written
+   --  again with the nearest of them, and the administrator's flags of
+   --  before (flags/) go once every row is moved.  Base is the instance's
+   --  folder.
    function Migrate (Base : String) return Boolean;
 
    --  The numbers the row stands for.  On an instance a maximum of 0
@@ -99,8 +74,9 @@ package Stabbypossum_Remote_Policy_Rows is
    function Now_Seconds return Natural;
 
    --  Where the rows the code writes come from.  The automatic ones are
-   --  the rows an event can resurrect; a row made by a person, or the
-   --  unanswered follow, stays as it was made.
+   --  the rows an event can resurrect; a row made by a person, the
+   --  unanswered follow, or one the protocol check or a missing host
+   --  wrote, stays as it was made.
    Origin_Hand       : constant String := "hand";
    Origin_Client     : constant String := "client";
    Origin_Import     : constant String := "import";
@@ -111,6 +87,9 @@ package Stabbypossum_Remote_Policy_Rows is
    --  Written by the protocol check as the administrator would write it:
    --  not automatic, so it stays until somebody removes it.
    Origin_Protocol_Check : constant String := "protocol-check";
+   --  A host that has not answered for days (Missing Host): None, and
+   --  nothing is sent to it or asked of it; known by this origin.
+   Origin_Missing_Host : constant String := "missing-host";
    --  The events that write a block on a user's table, named as they
    --  happened: a refused delivery, a Block from them, a follow that
    --  failed.  These are the automatic ones, with Origin_Automatic and
@@ -128,16 +107,12 @@ package Stabbypossum_Remote_Policy_Rows is
    --  Writes a row for Target, unless one already stands that is as
    --  harsh: a row that is not resurrected is replaced only when the
    --  new one is a block and the old one is not.  True when the table
-   --  holds a standing row for Target afterwards.  With Has_Values the
-   --  numbers are the row's own, otherwise they come from Reason.
+   --  holds a standing row for Target afterwards.
    function Put
      (Base, Table, Target : String;
-      Reason     : String;
+      Level      : Stabbypossum_Policy_Levels.Level;
       Origin     : String;
-      Instance   : Boolean;
-      Has_Values : Boolean := False;
-      Values     : Stabbypossum_Remote_Policy.Limit :=
-        Stabbypossum_Remote_Policy.No_Penalty) return Boolean;
+      Instance   : Boolean) return Boolean;
 
    --  The event that used to lift a decision: a standing automatic row
    --  for Target is marked resurrected.  True when nothing was left to

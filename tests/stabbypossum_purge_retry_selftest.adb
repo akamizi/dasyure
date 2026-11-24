@@ -19,6 +19,7 @@ with Stabbypossum_JSON; use Stabbypossum_JSON;
 with Stabbypossum_Purge_Backoff;
 with Stabbypossum_Queue;
 with Stabbypossum_Remote_Policy_Rows;
+with Stabbypossum_Policy_Levels;
 with Stabbypossum_Server_Config;
 with Stabbypossum_Storage;
 
@@ -132,7 +133,7 @@ begin
          Item : Rows.Row;
       begin
          Item.Target := To_Unbounded_String (Target);
-         Item.Reason := To_Unbounded_String ("spam");
+         Item.Level := Stabbypossum_Policy_Levels.Slow;
          Item.Origin := To_Unbounded_String (Rows.Origin_Hand);
          Item.Purge := True;
          Check (Rows.Save (Base, Table, Item), "row " & Target);

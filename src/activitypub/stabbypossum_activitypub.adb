@@ -2390,10 +2390,6 @@ package body Stabbypossum_ActivityPub is
                        Stabbypossum_UI_Panels."="
                          (Which, Stabbypossum_UI_Panels.Remote_Instances));
                end if;
-               if Found and then Which in Stabbypossum_UI_Panels.Flags then
-                  --  Refuses for itself whoever is not the administrator.
-                  return Stabbypossum_UI.Save_Flags (Request, User, Config);
-               end if;
                if Found and then Which in Stabbypossum_UI_Panels.Users then
                   --  Its own form, and its own refusal inside: adding
                   --  and removing accounts is not a settings field.

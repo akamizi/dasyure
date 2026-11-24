@@ -1,11 +1,13 @@
 with Ada.Command_Line;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with Ada.Directories;
 with Ada.Text_IO;
 
 with GNAT.SHA256;
 with Stabbypossum_JSON; use Stabbypossum_JSON;
 
 with Stabbypossum_Durable_Spool.V2;
+with Stabbypossum_Local_Delivery;
 with Stabbypossum_Local_Delivery_Helpers;
 with Stabbypossum_Queue_Publisher;
 with Stabbypossum_Sanitizer_Session;
@@ -164,6 +166,51 @@ begin
             end if;
          end;
       end if;
+   end;
+
+   --  The federated timeline becomes the Home of the system user
+   --  federated: moved whole, and merged when a rollback wrote the old
+   --  folder again (doc/federated-user.md).
+   declare
+      use Ada.Directories;
+      Base : constant String :=
+        Compose (Compose (Current_Directory, "obj"), "federated-move-selftest");
+      Old  : constant String := Compose (Compose (Base, "maildir-v1"), "federated");
+      Home : constant String :=
+        Compose (Compose (Compose (Compose (Base, "user"), "federated"),
+                          "maildir-v1"), "home");
+      Config : Stabbypossum_Server_Config.Server_Config;
+
+      procedure Put (Folder, Name, Text : String) is
+         F : Ada.Text_IO.File_Type;
+      begin
+         Create_Path (Folder);
+         Ada.Text_IO.Create (F, Ada.Text_IO.Out_File, Compose (Folder, Name));
+         Ada.Text_IO.Put (F, Text);
+         Ada.Text_IO.Close (F);
+      end Put;
+
+      Copy  : constant String := "1795000000000001-000_x_a_a_status_1795000000000001-000_i.json";
+      Later : constant String := "1795000000000002-000_x_b_b_status_1795000000000002-000_i.json";
+   begin
+      if Exists (Base) then
+         Delete_Tree (Base);
+      end if;
+      Config.Basedir := To_Unbounded_String (Base);
+      Check (Stabbypossum_Local_Delivery.Move_Federated_Home (Config),
+             "nothing to move is fine");
+      Put (Compose (Compose (Old, "new"), "0001"), Copy, "{}");
+      Check (Stabbypossum_Local_Delivery.Move_Federated_Home (Config)
+               and then not Exists (Old)
+               and then Exists (Compose (Compose (Compose (Home, "new"), "0001"), Copy)),
+             "the federated timeline moves whole into the federated user's Home");
+      Put (Compose (Compose (Old, "new"), "0001"), Copy, "{}");
+      Put (Compose (Compose (Old, "cur"), "0001"), Later, "{}");
+      Check (Stabbypossum_Local_Delivery.Move_Federated_Home (Config)
+               and then not Exists (Old)
+               and then Exists (Compose (Compose (Compose (Home, "new"), "0001"), Copy))
+               and then Exists (Compose (Compose (Compose (Home, "cur"), "0001"), Later)),
+             "an old folder written again is merged into Home, a copy kept once");
    end;
 
    if Failures /= 0 then

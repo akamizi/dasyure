@@ -6,7 +6,7 @@ with Ada.Strings.Unbounded;
 with Stabbypossum_FS;
 with Stabbypossum_JSON;
 with Stabbypossum_Log;
-with Stabbypossum_Policy_Reasons;
+with Stabbypossum_Policy_Levels;
 with Stabbypossum_Remote_Policy_Rows;
 with Stabbypossum_Storage;
 
@@ -16,7 +16,7 @@ package body Stabbypossum_Remote_Policy_Convert is
    use type Stabbypossum_JSON.Value_Kind;
 
    package Rows renames Stabbypossum_Remote_Policy_Rows;
-   package Reasons renames Stabbypossum_Policy_Reasons;
+   package Levels renames Stabbypossum_Policy_Levels;
 
    package Path_Vectors is new Ada.Containers.Indefinite_Vectors
      (Index_Type => Positive, Element_Type => String);
@@ -167,25 +167,25 @@ package body Stabbypossum_Remote_Policy_Convert is
                            | Instance_Block =>
                            Written := Rows.Put
                              (Base, Table, Target,
-                              Reason   => Reasons.Name (Reasons.Antisocial),
+                              Level    => Levels.None,
                               Origin   => Rows.Origin_Conversion,
                               Instance => Is_Instance (Store));
                         when Account_Auto_Muted | Instance_Auto_Block =>
                            Written := Rows.Put
                              (Base, Table, Target,
-                              Reason   => Reasons.Name (Reasons.Antisocial),
+                              Level    => Levels.None,
                               Origin   => Rows.Origin_Automatic,
                               Instance => Is_Instance (Store));
                         when Account_Limited =>
                            Written := Rows.Put
                              (Base, Table, Target,
-                              Reason   => Reasons.Name (Reasons.Boost_Spam),
+                              Level    => Levels.Slow,
                               Origin   => Rows.Origin_Conversion,
                               Instance => False);
                         when Instance_Opaque =>
                            Written := Rows.Put
                              (Base, Table, Target,
-                              Reason   => Reasons.Name (Reasons.Unresponsive),
+                              Level    => Levels.Chill,
                               Origin   => Rows.Origin_Probe,
                               Instance => True);
                      end case;

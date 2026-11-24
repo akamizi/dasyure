@@ -8,7 +8,7 @@ with Stabbypossum_JSON;
 
 with Stabbypossum_FS;
 with Stabbypossum_Log;
-with Stabbypossum_Policy_Reasons;
+with Stabbypossum_Policy_Levels;
 with Stabbypossum_Remote_Policy_Rows;
 
 --  Every state an instance can be in is a row of the instance table now.
@@ -21,7 +21,7 @@ package body Stabbypossum_Instance_Auto_Block is
    use type Stabbypossum_Instance_Policy_Helpers.Policy_Decision;
 
    package Rows renames Stabbypossum_Remote_Policy_Rows;
-   package Reasons renames Stabbypossum_Policy_Reasons;
+   package Levels renames Stabbypossum_Policy_Levels;
 
 
    protected State_Mutex is
@@ -233,7 +233,7 @@ package body Stabbypossum_Instance_Auto_Block is
       else
          OK := Rows.Put
            (Base, Table, Remote_Host,
-            Reason   => Reasons.Name (Reasons.Unresponsive),
+            Level    => Levels.Chill,
             Origin   => Rows.Origin_Probe,
             Instance => True);
       end if;
@@ -290,7 +290,7 @@ package body Stabbypossum_Instance_Auto_Block is
       end if;
       if not Rows.Put
         (Base, Rows.Instance_Table (Base), Host,
-         Reason   => Reasons.Name (Reasons.Antisocial),
+         Level    => Levels.None,
          Origin   => Rows.Origin_Hand,
          Instance => True)
       then

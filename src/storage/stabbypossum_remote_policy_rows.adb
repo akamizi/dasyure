@@ -7,6 +7,7 @@ with Stabbypossum_FS;
 with Stabbypossum_JSON; use Stabbypossum_JSON;
 with Stabbypossum_Log;
 with Stabbypossum_Policy_Flags;
+with Stabbypossum_Policy_Levels;
 with Stabbypossum_Policy_Reasons;
 with Native_JSON_Values;
 use type Native_JSON_Values.Value_Kind;
@@ -16,6 +17,9 @@ package body Stabbypossum_Remote_Policy_Rows is
    use Stabbypossum_Remote_Policy;
    use type Stabbypossum_FS.Bounded_Read_Status;
    package Reasons renames Stabbypossum_Policy_Reasons;
+   package Levels renames Stabbypossum_Policy_Levels;
+   use type Levels.Level;
+   use type Reasons.Reason;
 
    Schema : constant := 1;
    Max_Row_Bytes : constant := 16_384;
@@ -78,79 +82,34 @@ package body Stabbypossum_Remote_Policy_Rows is
          Extra   =>
            Stabbypossum_Log.Field ("table", Table)
            & Stabbypossum_Log.Field ("target", Target)
-           & Stabbypossum_Log.Field ("applied", "Antisocial"),
+           & Stabbypossum_Log.Field ("applied", "None"),
          Required_Fields => "table,target,applied");
    end Log_Unreadable;
 
    function Effective (Item : Row; Instance : Boolean) return Limit is
-      Rule  : Limit;
-      Known : Reasons.Reason;
+      Rule : Limit;
    begin
       if Item.Resurrected then
          return No_Penalty;
-      elsif Item.Has_Values then
-         Rule := Item.Values;
-      elsif Parse_Reason (To_String (Item.Reason), Known) then
-         Rule := Reasons.Weights (Known);
-      elsif Item.Has_Flag then
-         Rule := Item.Flag_Values;
-      else
-         --  Only a damaged file gets here; Load already said so at ERR.
-         --  It was most likely a block, and freeing it would let the
-         --  account through unnoticed.
-         Rule := Reasons.Weights (Reasons.Antisocial);
       end if;
-      --  Purge keeps the target out whatever the reason says.
+      Rule := Levels.Weights (Item.Level);
+      --  Purge keeps the target out whatever the flag says.
       if Item.Purge then
          Rule.Maximum := 0;
       end if;
       return (if Instance then For_Instance (Rule) else Rule);
    end Effective;
 
-   function To_Row (Table : String; Item : Value) return Row is
-      Result : Row;
-      Per    : Period;
-      Known  : Reasons.Reason;
-   begin
-      Result.Target := To_Unbounded_String (String_Field (Item, "target"));
-      Result.Reason := To_Unbounded_String
-        (if String_Field (Item, "flag") /= ""
-         then String_Field (Item, "flag")
-         else String_Field (Item, "reason"));
-      Result.Origin := To_Unbounded_String (String_Field (Item, "origin"));
-      Result.Resurrected := Boolean_Field (Item, "resurrected");
-      Result.Created := Natural_Field (Item, "created");
-      Result.Changed := Natural_Field (Item, "changed");
-      Result.Purge := Boolean_Field (Item, "purge");
-      Result.Purged := Natural_Field (Item, "purged");
-      if Has_Field (Item, "maximum") then
-         if Parse_Period (String_Field (Item, "period"), Per) then
-            Result.Has_Values := True;
-            Result.Values :=
-              (Latency => Natural'Min
-                 (Natural_Field (Item, "latency"), Max_Latency_Seconds),
-               Maximum => Natural'Min
-                 (Natural_Field (Item, "maximum"), Max_Count),
-               Per     => Per,
-               --  A row written before the expiry takes the default.
-               Expiry  =>
-                 (if Has_Field (Item, "expiry")
-                  then Natural'Min
-                         (Natural_Field (Item, "expiry"), Max_Latency_Seconds)
-                  else Default_Expiry
-                         (Natural'Min
-                            (Natural_Field (Item, "maximum"), Max_Count))));
-         else
-            Log_Unreadable (Table, To_String (Result.Target), "bad-period");
-         end if;
-      end if;
-      --  A row stored with a built-in's name, new or old, is read with
-      --  its UUID.
-      if Parse_Reason (To_String (Result.Reason), Known) then
-         Result.Reason := To_Unbounded_String (Reasons.Id (Known));
-      end if;
-      return Result;
-   end To_Row;
+   --  What a built-in reason of before became (doc/flags-five-levels.md).
+   function Builtin_Level (Known : Reasons.Reason) return Levels.Level is
+     (case Known is
+        when Reasons.Client_Block | Reasons.Antisocial
+           | Reasons.Not_ActivityPub => Levels.None,
+        when Reasons.Client_Mute | Reasons.Malformed_ActivityPub
+           | Reasons.Boost_Spam => Levels.Slow,
+        when Reasons.Unresponsive => Levels.Chill,
+        when Reasons.Missing_Host => Levels.None,
+        when others => Levels.Nearest (Reasons.Weights (Known)));
 
    --  A user's table is read with the user's folder as Base, which holds
    --  user.json; the instance's folder is two up from it.
@@ -161,72 +120,74 @@ package body Stabbypossum_Remote_Policy_Rows is
              (Ada.Directories.Containing_Directory (Base))
       else Base);
 
-   --  An added flag by its UUID, or by the name a row written before the
-   --  UUIDs carries; that one may have no UUID yet, when the start could
-   --  not move it, and its numbers still hold.
-   function Find_Flag
-     (Base, Text : String; Found : out Stabbypossum_Policy_Flags.Flag)
-      return Boolean is
-     (if Stabbypossum_Policy_Flags.Is_Id (Text)
-      then Stabbypossum_Policy_Flags.Find_Id (Base, Text, Found)
-      else Stabbypossum_Policy_Flags.Find
-             (Base, Text, Found, Unmoved => True));
-
-   procedure Attach_Flag (Base : String; Item : in out Row) is
-      Known : Reasons.Reason;
-      Found : Stabbypossum_Policy_Flags.Flag;
+   --  A row as stored.  Written with the five flags, it names one; written
+   --  before, it named a reason, an administrator's flag (by UUID or name)
+   --  or numbers of its own, and is read as the nearest of the five.
+   --  Anything else is None, as a damaged row was a block before, and
+   --  Resolved is False: the migration leaves such a row as it is, and
+   --  the administrator's flags with it, since a flag file that could not
+   --  be read now may be read at the next start.  Legacy is True when the
+   --  row is of before.  Base is the instance's folder.
+   function To_Row
+     (Base, Table : String;
+      Item        : Value;
+      Legacy      : out Boolean;
+      Resolved    : out Boolean) return Row
+   is
+      Result : Row;
+      Per    : Period;
+      Known  : Reasons.Reason;
+      Level  : Levels.Level;
+      Found  : Boolean;
+      Flag   : Stabbypossum_Policy_Flags.Flag;
+      Text   : constant String :=
+        (if String_Field (Item, "flag") /= ""
+         then String_Field (Item, "flag")
+         else String_Field (Item, "reason"));
    begin
-      Item.Has_Flag := False;
-      if not Parse_Reason (To_String (Item.Reason), Known)
-        and then Find_Flag (Base, To_String (Item.Reason), Found)
+      Result.Target := To_Unbounded_String (String_Field (Item, "target"));
+      Result.Origin := To_Unbounded_String (String_Field (Item, "origin"));
+      Result.Resurrected := Boolean_Field (Item, "resurrected");
+      Result.Created := Natural_Field (Item, "created");
+      Result.Changed := Natural_Field (Item, "changed");
+      Result.Purge := Boolean_Field (Item, "purge");
+      Result.Purged := Natural_Field (Item, "purged");
+      Levels.Parse (Text, Level, Found);
+      Legacy := not Found or else Has_Field (Item, "maximum");
+      Resolved := True;
+      if Has_Field (Item, "maximum")
+        and then Parse_Period (String_Field (Item, "period"), Per)
       then
-         Item.Has_Flag := not Item.Has_Values;
-         Item.Flag_Values := Found.Values;
-         if To_String (Found.Id) /= "" then
-            Item.Reason := Found.Id;
+         Result.Level := Levels.Nearest
+           ((Latency => Natural'Min
+               (Natural_Field (Item, "latency"), Max_Latency_Seconds),
+             Maximum => Natural'Min
+               (Natural_Field (Item, "maximum"), Max_Count),
+             Per     => Per,
+             Expiry  => Default_Expiry_Seconds));
+      elsif Found then
+         Result.Level := Level;
+      elsif Parse_Reason (Text, Known) then
+         Result.Level := Builtin_Level (Known);
+         if Known = Reasons.Missing_Host then
+            Result.Origin := To_Unbounded_String (Origin_Missing_Host);
          end if;
-      end if;
-   exception
-      when others =>
-         Item.Has_Flag := False;
-   end Attach_Flag;
-
-   function Resolve (Base, Text : String) return String is
-      Known : Reasons.Reason;
-      Found : Stabbypossum_Policy_Flags.Flag;
-   begin
-      if Parse_Reason (Text, Known) then
-         return Reasons.Id (Known);
-      elsif Find_Flag (Base, Text, Found) then
-         --  "" for a flag not moved yet: the row keeps its name.
-         return To_String (Found.Id);
+      elsif (if Stabbypossum_Policy_Flags.Is_Id (Text)
+             then Stabbypossum_Policy_Flags.Find_Id (Base, Text, Flag)
+             else Stabbypossum_Policy_Flags.Find
+                    (Base, Text, Flag, Unmoved => True))
+      then
+         Result.Level := Levels.Nearest (Flag.Values);
       else
-         return "";
+         Result.Level := Levels.None;
+         Resolved := False;
+         Log_Unreadable (Table, To_String (Result.Target), "unknown-reason");
       end if;
-   exception
-      when others =>
-         return "";
-   end Resolve;
-
-   function Flag_Name (Base, Id : String) return String is
-      Known : Reasons.Reason;
-      Found : Stabbypossum_Policy_Flags.Flag;
-   begin
-      if Parse_Reason (Id, Known) then
-         return Reasons.Name (Known);
-      elsif Find_Flag (Base, Id, Found) then
-         return To_String (Found.Name);
-      else
-         return Id;
-      end if;
-   exception
-      when others =>
-         return Id;
-   end Flag_Name;
+      return Result;
+   end To_Row;
 
    function Load (Base, Table, File : String; Item : out Row) return Boolean
    is
-      Known  : Reasons.Reason;
       Raw    : Unbounded_String;
       Status : Stabbypossum_FS.Bounded_Read_Status;
    begin
@@ -245,14 +206,12 @@ package body Stabbypossum_Remote_Policy_Rows is
             Log_Unreadable (Table, File, "not-a-row");
             return False;
          end if;
-         Item := To_Row (Table, Data);
-         if not Parse_Reason (To_String (Item.Reason), Known) then
-            Attach_Flag (Instance_Base (Base), Item);
-            if not Item.Has_Values and then not Item.Has_Flag then
-               Log_Unreadable
-                 (Table, To_String (Item.Target), "unknown-reason");
-            end if;
-         end if;
+         declare
+            Legacy, Resolved : Boolean;
+            pragma Unreferenced (Legacy, Resolved);
+         begin
+            Item := To_Row (Instance_Base (Base), Table, Data, Legacy, Resolved);
+         end;
          return True;
       end;
    exception
@@ -277,21 +236,13 @@ package body Stabbypossum_Remote_Policy_Rows is
    function Save (Base, Table : String; Item : Row) return Boolean is
       Data   : Value := Create_Object;
       Target : constant String := To_String (Item.Target);
-      --  Whatever the caller named the flag with, the row stores its
-      --  UUID; a name nothing knows is kept as it came.
-      Id     : constant String :=
-        Resolve (Instance_Base (Base), To_String (Item.Reason));
    begin
       if Target = "" then
          return False;
       end if;
       Set_Field (Data, "schema", Integer'(Schema));
       Set_Field (Data, "target", Target);
-      if Id /= "" then
-         Set_Field (Data, "flag", Id);
-      else
-         Set_Field (Data, "reason", To_String (Item.Reason));
-      end if;
+      Set_Field (Data, "flag", Levels.Name (Item.Level));
       Set_Field (Data, "origin", To_String (Item.Origin));
       Set_Field (Data, "resurrected", Item.Resurrected);
       Set_Field (Data, "created", Item.Created);
@@ -299,12 +250,6 @@ package body Stabbypossum_Remote_Policy_Rows is
       if Item.Purge then
          Set_Field (Data, "purge", True);
          Set_Field (Data, "purged", Item.Purged);
-      end if;
-      if Item.Has_Values then
-         Set_Field (Data, "latency", Item.Values.Latency);
-         Set_Field (Data, "maximum", Item.Values.Maximum);
-         Set_Field (Data, "period", Period_Name (Item.Values.Per));
-         Set_Field (Data, "expiry", Item.Values.Expiry);
       end if;
       return Stabbypossum_FS.Create_Path_Under (Base, Table)
         and then Stabbypossum_FS.Write_Text_File_Under
@@ -353,43 +298,6 @@ package body Stabbypossum_Remote_Policy_Rows is
          return False;
    end Scan;
 
-   function Uses (Base, Id : String; Count : out Natural) return Boolean is
-      Read_OK : Boolean := True;
-
-      procedure Visit (Item : Row) is
-      begin
-         if To_String (Item.Reason) = Id then
-            Count := Count + 1;
-         end if;
-      end Visit;
-
-      procedure Visit_User (Folder : String) is
-      begin
-         if not Scan (Base, Ada.Directories.Compose (Folder, "policy"),
-                      Visit'Access)
-         then
-            Read_OK := False;
-         end if;
-      end Visit_User;
-
-      Users : constant String := Ada.Directories.Compose (Base, "user");
-   begin
-      Count := 0;
-      if not Scan (Base, Instance_Table (Base), Visit'Access) then
-         Read_OK := False;
-      end if;
-      if Stabbypossum_FS.Exists_Under (Base, Users)
-        and then not Stabbypossum_FS.Scan_Immediate_Subdirectories_Under
-                       (Users, Visit_User'Access)
-      then
-         Read_OK := False;
-      end if;
-      return Read_OK;
-   exception
-      when others =>
-         return False;
-   end Uses;
-
    function Now_Seconds return Natural is
       use type Ada.Calendar.Time;
       Raw : constant Duration :=
@@ -406,7 +314,8 @@ package body Stabbypossum_Remote_Policy_Rows is
    function Is_Automatic (Item : Row) return Boolean is
      (To_String (Item.Origin) not in
         Origin_Hand | Origin_Client | Origin_Import | Origin_Conversion
-        | Origin_Unanswered_Follow);
+        | Origin_Unanswered_Follow | Origin_Protocol_Check
+        | Origin_Missing_Host);
 
    function Is_Block (Item : Row; Instance : Boolean) return Boolean is
      (not Item.Resurrected
@@ -421,11 +330,9 @@ package body Stabbypossum_Remote_Policy_Rows is
 
    function Put
      (Base, Table, Target : String;
-      Reason     : String;
+      Level      : Levels.Level;
       Origin     : String;
-      Instance   : Boolean;
-      Has_Values : Boolean := False;
-      Values     : Limit := No_Penalty) return Boolean
+      Instance   : Boolean) return Boolean
    is
       Old  : Row;
       Item : Row;
@@ -436,19 +343,13 @@ package body Stabbypossum_Remote_Policy_Rows is
       end if;
       Item :=
         (Target      => To_Unbounded_String (Target),
-         Reason      => To_Unbounded_String (Reason),
+         Level       => Level,
          Origin      => To_Unbounded_String (Origin),
-         Has_Values  => Has_Values,
-         Values      => Values,
          Resurrected => False,
          Created     => Now,
          Changed     => Now,
-         Has_Flag    => False,
-         Flag_Values => No_Penalty,
          Purge       => False,
          Purged      => 0);
-      --  An added flag's numbers, so a block it stands for is one here.
-      Attach_Flag (Instance_Base (Base), Item);
       if Find (Base, Table, Target, Old) then
          if not Old.Resurrected
            and then (Is_Block (Old, Instance)
@@ -492,20 +393,21 @@ package body Stabbypossum_Remote_Policy_Rows is
                Log_Unreadable (Table, File, "unreadable");
             else
                declare
-                  Data : constant Value := Read (To_String (Raw));
+                  Data     : constant Value := Read (To_String (Raw));
+                  Legacy   : Boolean;
+                  Resolved : Boolean;
                begin
-                  --  Already moved; or numbers the row could not read,
-                  --  which writing it again would lose: left as it is.
-                  if String_Field (Data, "flag") /= ""
-                    or else not Load (Root, Table, File, Item)
-                    or else (Has_Field (Data, "maximum")
-                             and then not Item.Has_Values)
-                    or else Resolve (Base, To_String (Item.Reason)) = ""
+                  if Kind (Data) = Object_Value
+                    and then String_Field (Data, "target") /= ""
                   then
-                     null;
-                  elsif not Save (Root, Table, Item) then
-                     All_OK := False;
-                     Log_Unreadable (Table, File, "not-migrated");
+                     Item := To_Row (Base, Table, Data, Legacy, Resolved);
+                     if not Resolved then
+                        --  Left as it is, read as None; To_Row said so.
+                        All_OK := False;
+                     elsif Legacy and then not Save (Root, Table, Item) then
+                        All_OK := False;
+                        Log_Unreadable (Table, File, "not-migrated");
+                     end if;
                   end if;
                end;
             end if;
@@ -536,6 +438,14 @@ package body Stabbypossum_Remote_Policy_Rows is
                        (Users, Visit_User'Access)
       then
          All_OK := False;
+      end if;
+      --  Every row moved: the administrator's flags of before are read by
+      --  nothing any more.
+      if All_OK
+        and then Stabbypossum_FS.Exists_Under
+          (Base, Stabbypossum_Policy_Flags.Table (Base))
+      then
+         Ada.Directories.Delete_Tree (Stabbypossum_Policy_Flags.Table (Base));
       end if;
       return All_OK;
    exception
