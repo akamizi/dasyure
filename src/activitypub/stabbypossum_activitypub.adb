@@ -1998,6 +1998,99 @@ package body Stabbypossum_ActivityPub is
       Key_Error       : Unbounded_String;
    end record;
 
+   --  keyId="..." out of a Signature header; "" without one (an RFC
+   --  9421 signature names it in Signature-Input).
+   function Key_Of (Header : String) return String is
+      Mark  : constant String := "keyId=""";
+      First : constant Natural := Ada.Strings.Fixed.Index (Header, Mark);
+   begin
+      if First = 0 then
+         return "";
+      end if;
+      declare
+         From : constant Positive := First + Mark'Length;
+         Last : constant Natural :=
+           Ada.Strings.Fixed.Index (Header (From .. Header'Last), """");
+      begin
+         return (if Last = 0 then "" else Header (From .. Last - 1));
+      end;
+   end Key_Of;
+
+   --  The kind of refusal, as the statistics count it: the error text
+   --  Verify_Signature gave, without the actor or the date it names.
+   function Refusal_Kind (Error : String) return String is
+      function Starts (Prefix : String) return Boolean is
+        (Error'Length >= Prefix'Length
+         and then Error (Error'First .. Error'First + Prefix'Length - 1)
+                  = Prefix);
+   begin
+      if Starts ("actor request error ") then
+         --  The status the key's server answered with ends the text.
+         declare
+            Space : constant Natural :=
+              Ada.Strings.Fixed.Index
+                (Error, " ", Going => Ada.Strings.Backward);
+         begin
+            return "actor-fetch-"
+              & Ada.Strings.Fixed.Trim
+                  (Error (Space + 1 .. Error'Last), Ada.Strings.Both);
+         end;
+      elsif Starts ("RSA verify error") then
+         return "rsa-verify-failed";
+      elsif Starts ("signature date") then
+         return "stale-or-bad-date";
+      elsif Starts ("signature does not cover") then
+         return "missing-signed-headers";
+      elsif Starts ("missing 'signature'") then
+         return "missing-signature";
+      elsif Starts ("bad signature header") then
+         return "bad-signature-header";
+      elsif Starts ("malformed legacy signature") then
+         return "malformed-signature";
+      elsif Starts ("malformed Authorization") then
+         return "malformed-authorization";
+      elsif Starts ("ambiguous") then
+         return "ambiguous-signature";
+      elsif Starts ("unsupported legacy signature algorithm") then
+         return "unsupported-algorithm";
+      elsif Starts ("invalid created/expires") then
+         return "bad-created-expires";
+      elsif Starts ("signed content-length") then
+         return "content-length-mismatch";
+      elsif Starts ("actor key ownership mismatch") then
+         return "key-ownership-mismatch";
+      elsif Starts ("signature verification exception") then
+         return "verification-exception";
+      elsif Error = "" then
+         return "no-reason";
+      else
+         return "other";
+      end if;
+   end Refusal_Kind;
+
+   --  Every refused signature, by kind: most inbox deliveries are refused,
+   --  and why was not said anywhere.  INFO, since a refusal is the peer's
+   --  doing and scanners send hundreds an hour.
+   procedure Log_Refused_Signature
+     (Path, Header, Error : String; Transient : Boolean) is
+   begin
+      Stabbypossum_Log.Info_XULF
+        (Context => "activitypub.inbound",
+         Event   => "signature-refused",
+         Reason  => Refusal_Kind (Error),
+         File    => "src/activitypub/stabbypossum_activitypub.adb",
+         Line    => 1,
+         Site    => "xulf-9c6e91f2-71a4-4330-87c6-5a984a2db0f8",
+         Extra   =>
+           Stabbypossum_Log.Field ("request-path", Path)
+           & Stabbypossum_Log.Field ("key-id", Key_Of (Header))
+           & Stabbypossum_Log.Field ("error", Error)
+           & Stabbypossum_Log.Field
+             ("response", (if Transient then "503" else "401"))
+           & Stabbypossum_Log.Field ("retry", (if Transient then "true" else "false")),
+         Required_Fields => "request-path,response,retry");
+   end Log_Refused_Signature;
+
    function Handle_Post_Timed
      (Request : Stabbypossum_HTTP_Request.Data;
       Config  : Stabbypossum_Server_Config.Server_Config;
@@ -2487,6 +2580,14 @@ package body Stabbypossum_ActivityPub is
             Times.Key_ID := To_Unbounded_String
               (Stabbypossum_HTTP_Request.Header (Request, "Signature"));
             Times.Key_Error := To_Unbounded_String (To_String (Error));
+            if Verification /= Stabbypossum_S2S_HTTP.Signature_Verified then
+               Log_Refused_Signature
+                 (Path      => Path,
+                  Header    => To_String (Times.Key_ID),
+                  Error     => To_String (Error),
+                  Transient =>
+                    Verification = Stabbypossum_S2S_HTTP.Signature_Transient);
+            end if;
             if Verification = Stabbypossum_S2S_HTTP.Signature_Transient then
                return Problem (Stabbypossum_HTTP_Messages.S503, "signature verification temporarily unavailable");
             elsif Verification /= Stabbypossum_S2S_HTTP.Signature_Verified then
@@ -2979,23 +3080,6 @@ package body Stabbypossum_ActivityPub is
       function Seconds (Value : Duration) return String is
         (Ada.Strings.Fixed.Trim (Duration'Image (Value), Ada.Strings.Both));
 
-      --  keyId="..." out of a Signature header; "" without one (an RFC
-      --  9421 signature names it in Signature-Input).
-      function Key_Of (Header : String) return String is
-         Mark  : constant String := "keyId=""";
-         First : constant Natural := Ada.Strings.Fixed.Index (Header, Mark);
-      begin
-         if First = 0 then
-            return "";
-         end if;
-         declare
-            From : constant Positive := First + Mark'Length;
-            Last : constant Natural :=
-              Ada.Strings.Fixed.Index (Header (From .. Header'Last), """");
-         begin
-            return (if Last = 0 then "" else Header (From .. Last - 1));
-         end;
-      end Key_Of;
    begin
       if Took > Slow_Inbox then
          Stabbypossum_Log.Warn_XULF

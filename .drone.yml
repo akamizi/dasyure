@@ -12,13 +12,16 @@ platform:
 node:
   builder: amd64-native
 
-# A release is a tag (<number>-<knife>, e.g. 1.4.31-kaiken) on the master
-# commit pushed with it: only the tag builds and deploys, so a release is
-# built once.  A push to master alone deploys nothing.
+# A push to master builds and deploys, and so does a release tag
+# (<number>-<knife>, e.g. 1.4.31-kaiken): a change that is only a log line
+# goes out with the push, without a release.  A release pushed with its
+# tag builds twice, the same commit both times.
 trigger:
   event:
+    - push
     - tag
   ref:
+    - refs/heads/master
     - refs/tags/**
 
 steps:
