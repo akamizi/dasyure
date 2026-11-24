@@ -256,13 +256,15 @@ package body Stabbypossum_Remote_Policy_Gate is
         At_Validation (Rule, Is_Social (Data), Waited, Rate_Counted (Data));
    begin
       return (Action   => Action,
-              Until_Us => Created_Us + Long_Long_Integer (Rule.Latency) * Micro);
+              Until_Us => Created_Us + Long_Long_Integer (Rule.Latency) * Micro,
+              others   => <>);
    exception
       when others =>
          --  Held and asked again in a minute, rather than let through
          --  unasked.
          Log_Gate_Failure ("validation", "hold");
-         return (Action => Hold, Until_Us => Now_Us + 60 * Micro);
+         return (Action => Hold, Until_Us => Now_Us + 60 * Micro,
+                 others => <>);
    end At_Validation;
 
    function Outbound_Rule
@@ -464,17 +466,22 @@ package body Stabbypossum_Remote_Policy_Gate is
       begin
          if Action = Pass then
             --  Counted: what is left of its latency is waited in tarpit.
-            return (Action => Pass, Until_Us => Latency_Over_Us);
+            return (Action => Pass, Until_Us => Latency_Over_Us,
+                    others => <>);
          end if;
          return (Action   => Action,
                  Until_Us => Long_Long_Integer ((Wake + 59) / 60 * 60)
-                               * Micro);
+                               * Micro,
+                 Expired  => Action = Stop and then not Is_Block (Rule),
+                 Waited_S => In_Rate,
+                 Expiry_S => Rule.Expiry);
       end;
    exception
       when others =>
          --  Asked again in a minute rather than let through unasked.
          Log_Gate_Failure ("rate", "hold");
-         return (Action => Hold, Until_Us => Now_Us + 60 * Micro);
+         return (Action => Hold, Until_Us => Now_Us + 60 * Micro,
+                 others => <>);
    end At_Rate;
 
 end Stabbypossum_Remote_Policy_Gate;

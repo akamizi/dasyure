@@ -33,6 +33,12 @@ package Stabbypossum_Remote_Policy_Gate is
         Stabbypossum_Remote_Policy.Pass;
       --  For Hold: the hour to ask again, in microseconds.
       Until_Us : Long_Long_Integer := 0;
+      --  For a Stop in rate: it waited past its rule's expiry (where
+      --  False, the rule is a block), how long it waited there and the
+      --  expiry, in seconds.
+      Expired  : Boolean := False;
+      Waited_S : Natural := 0;
+      Expiry_S : Natural := 0;
    end record;
 
    --  What rate leaves in a payload, under "rate": since_us, when it

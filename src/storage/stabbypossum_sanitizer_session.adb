@@ -755,10 +755,15 @@ package body Stabbypossum_Sanitizer_Session is
                            when Stabbypossum_Remote_Policy.Stop =>
                               Reason :=
                                 Stabbypossum_Spool_Helpers.V2_Rate_Refused;
+                              --  Which of the two: a block, or a wait in
+                              --  rate for room longer than its rule's
+                              --  expiry.
                               Stabbypossum_Log.Info_XULF
                                 (Context => "spool.rate",
                                  Event   => "stopped",
-                                 Reason  => "blocked-or-expired",
+                                 Reason  =>
+                                   (if Verdict.Expired then "expired"
+                                    else "blocked"),
                                  File    =>
                                    "src/storage/stabbypossum_sanitizer_session.adb",
                                  Line    => 1,
@@ -771,6 +776,18 @@ package body Stabbypossum_Sanitizer_Session is
                                      ("key-id",
                                       Stabbypossum_Spool_Envelope.V2
                                         .Verified_Key_ID (Envelope))
+                                   & Stabbypossum_Log.Field
+                                       ("activity-id",
+                                        Stabbypossum_JSON.String_Field
+                                          (Stabbypossum_JSON.Object_Field
+                                             (Stabbypossum_Spool_Envelope.V2
+                                                .Data (Envelope),
+                                              "message"),
+                                           "id"))
+                                   & Stabbypossum_Log.Field
+                                       ("waited-seconds", Verdict.Waited_S)
+                                   & Stabbypossum_Log.Field
+                                       ("expiry-seconds", Verdict.Expiry_S)
                                    & Stabbypossum_Log.Field ("retry", "false"),
                                  Required_Fields => "queue-id,key-id,retry");
                         end case;

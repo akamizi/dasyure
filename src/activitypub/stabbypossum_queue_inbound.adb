@@ -998,7 +998,8 @@ separate (Stabbypossum_Queue)
             Line    => 5333,
             Site    => "xulf-97165c00-ac5d-4100-9eb1-1ec9d5905ace",
             Extra   =>
-              Stabbypossum_Log.Field ("type", Type_Name)
+              Stabbypossum_Log.Field ("activity-id", Activity_ID)
+              & Stabbypossum_Log.Field ("type", Type_Name)
               & Stabbypossum_Log.Field ("retry", "false"),
             Required_Fields => "type,retry");
          if not Stabbypossum_Storage.Archive_Ignored (Config, Message) then
@@ -1027,7 +1028,8 @@ separate (Stabbypossum_Queue)
             Line    => 5356,
             Site    => "xulf-6b0d2873-b4b5-4856-a775-24b0e1c2864d",
             Extra   =>
-              Stabbypossum_Log.Field ("actor", Actor)
+              Stabbypossum_Log.Field ("activity-id", Activity_ID)
+              & Stabbypossum_Log.Field ("actor", Actor)
               & Stabbypossum_Log.Field ("type", Type_Name)
               & Stabbypossum_Log.Field ("retry", "false"),
             Required_Fields => "actor,type,retry");
@@ -1050,7 +1052,8 @@ separate (Stabbypossum_Queue)
                   Line    => 5378,
                   Site    => "xulf-2a9f561c-8ba0-4fae-8a4a-b9a4050c9e90",
                   Extra   =>
-                    Stabbypossum_Log.Field ("actor", Actor)
+                    Stabbypossum_Log.Field ("activity-id", Activity_ID)
+                    & Stabbypossum_Log.Field ("actor", Actor)
                     & Stabbypossum_Log.Field ("object", Target)
                     & Stabbypossum_Log.Field
                       ("actor-known",
@@ -1094,7 +1097,8 @@ separate (Stabbypossum_Queue)
                   Line    => 5419,
                   Site    => "xulf-5943fbeb-affc-46b8-a40c-3643915fc9c3",
                   Extra   =>
-                    Stabbypossum_Log.Field ("scope", "shared")
+                    Stabbypossum_Log.Field ("activity-id", Activity_ID)
+                    & Stabbypossum_Log.Field ("scope", "shared")
                     & Stabbypossum_Log.Field ("actor", Actor)
                     & Stabbypossum_Log.Field ("status", Status_Image (Status))
                     & Stabbypossum_Log.Field ("retry", "false"),
@@ -1132,7 +1136,8 @@ separate (Stabbypossum_Queue)
                   Line    => 5455,
                   Site    => "xulf-c876bada-1ba9-4b65-a0bb-8e501bd10912",
                   Extra   =>
-                    Stabbypossum_Log.Field ("scope", "user")
+                    Stabbypossum_Log.Field ("activity-id", Activity_ID)
+                    & Stabbypossum_Log.Field ("scope", "user")
                     & Stabbypossum_Log.Field ("actor", Actor)
                     & Stabbypossum_Log.Field ("status", Status_Image (Status))
                     & Stabbypossum_Log.Field ("retry", "false"),
@@ -3017,7 +3022,8 @@ separate (Stabbypossum_Queue)
                               Line    => 1,
                               Site    => "xulf-3f126c56-25db-4c7d-91ac-438effae83ba",
                               Extra   =>
-                                Stabbypossum_Log.Field ("scope", "user")
+                                Stabbypossum_Log.Field ("activity-id", Activity_ID)
+                                & Stabbypossum_Log.Field ("scope", "user")
                                 & Stabbypossum_Log.Field
                                   ("uid", To_String (User.UID))
                                 & Stabbypossum_Log.Field ("actor", Actor)

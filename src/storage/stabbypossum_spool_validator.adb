@@ -386,7 +386,12 @@ package body Stabbypossum_Spool_Validator is
                Created_Us => Long_Long_Integer (Envelope.Created_Us (Decoded)),
                Now_Us     => Long_Long_Integer (Now_Us));
             if Policy.Action = Stabbypossum_Remote_Policy.Stop then
-               Reason := To_Unbounded_String ("remote-policy-block");
+               --  One rate counted had waited its latency in tarpit when
+               --  the block came.
+               Reason := To_Unbounded_String
+                 (if Stabbypossum_Remote_Policy_Gate.Rate_Counted (Data)
+                  then "remote-policy-block-after-tarpit"
+                  else "remote-policy-block");
                Rejected := True;
             end if;
          end if;

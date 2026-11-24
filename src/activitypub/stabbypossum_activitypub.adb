@@ -2068,6 +2068,75 @@ package body Stabbypossum_ActivityPub is
       end if;
    end Refusal_Kind;
 
+   --  The actor of a Delete of itself whose key's server answered 410
+   --  Gone; "" for anything else.
+   function Gone_Self_Delete (Payload, Error : String) return String is
+      use Stabbypossum_JSON;
+   begin
+      if Refusal_Kind (Error) /= "actor-fetch-410" then
+         return "";
+      end if;
+      declare
+         Message : constant Value := Read (Payload);
+         Actor   : constant String := String_Field (Message, "actor");
+         Object  : constant String :=
+           (if String_Field (Message, "object") /= ""
+            then String_Field (Message, "object")
+            else String_Field (Object_Field (Message, "object"), "id"));
+      begin
+         if String_Field (Message, "type") = "Delete"
+           and then Actor /= ""
+           and then Object = Actor
+           and then Stabbypossum_Inbound_Signature_Helpers.Is_Gone_Key_Error
+             (Error, Actor)
+         then
+            return Actor;
+         end if;
+         return "";
+      end;
+   exception
+      when others =>
+         return "";
+   end Gone_Self_Delete;
+
+   --  The stored copy of an account its origin says is gone.
+   procedure Forget_Gone_Actor
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      Actor, Path : String)
+   is
+      Had : constant Boolean :=
+        Stabbypossum_Storage.Object_Exists (Config, Actor);
+      Removed : constant Boolean :=
+        not Had or else Stabbypossum_Storage.Delete_Object (Config, Actor);
+   begin
+      if Removed then
+         Stabbypossum_Log.Info_XULF
+           (Context => "activitypub.inbound",
+            Event   => "accepted",
+            Reason  => "gone-actor-self-delete",
+            File    => "src/activitypub/stabbypossum_activitypub.adb",
+            Line    => 2,
+            Site    => "xulf-0ecba0a8-d2fb-4890-b5e4-399a812a22ce",
+            Extra   =>
+              Stabbypossum_Log.Field ("request-path", Path)
+              & Stabbypossum_Log.Field ("actor", Actor)
+              & Stabbypossum_Log.Field ("stored", (if Had then "removed" else "none"))
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "request-path,actor,stored,retry");
+      else
+         Stabbypossum_Log.Error_XULF
+           (Context => "activitypub.inbound",
+            Event   => "gone-actor-not-removed",
+            Reason  => "delete-object-failed",
+            File    => "src/activitypub/stabbypossum_activitypub.adb",
+            Line    => 3,
+            Extra   =>
+              Stabbypossum_Log.Field ("actor", Actor)
+              & Stabbypossum_Log.Field ("retry", "true"),
+            Required_Fields => "actor,retry");
+      end if;
+   end Forget_Gone_Actor;
+
    --  Every refused signature, by kind: most inbox deliveries are refused,
    --  and why was not said anywhere.  INFO, since a refusal is the peer's
    --  doing and scanners send hundreds an hour.
@@ -2580,6 +2649,23 @@ package body Stabbypossum_ActivityPub is
             Times.Key_ID := To_Unbounded_String
               (Stabbypossum_HTTP_Request.Header (Request, "Signature"));
             Times.Key_Error := To_Unbounded_String (To_String (Error));
+            --  An account deleted at its origin says so with a Delete of
+            --  itself, signed with the key its server no longer gives
+            --  (410 Gone).  It cannot be verified, and refused it came back
+            --  for days, twice each time (both signature schemes): taken
+            --  as what its origin already says, the account is gone here
+            --  too, and the sender stops.
+            if Verification = Stabbypossum_S2S_HTTP.Signature_Invalid then
+               declare
+                  Gone : constant String :=
+                    Gone_Self_Delete (Payload, To_String (Error));
+               begin
+                  if Gone /= "" then
+                     Forget_Gone_Actor (Config, Gone, Path);
+                     return Accepted ("application/activity+json");
+                  end if;
+               end;
+            end if;
             if Verification /= Stabbypossum_S2S_HTTP.Signature_Verified then
                Log_Refused_Signature
                  (Path      => Path,

@@ -1892,6 +1892,49 @@ def erase_from_server(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"a boost of the erased post made an entry: {boosted_again}")
 
 
+def gone_self_delete(xeno: Stabbypossum, stub: PeerStub) -> None:
+    """An account deleted at its origin sends a Delete of itself signed with
+    a key its server no longer gives (410 Gone).  It is taken, 202, and the
+    sender stops; refused, it came back for days.  A Delete of anything else
+    by such an account is still refused."""
+    stamp = time.time_ns()
+    name = f"goner{stamp % 100000}"
+    stub.add_actor(name)
+    stub.gone.add(name)
+    actor = stub.actor_id(name)
+    code, _ = stub.deliver(name, xeno.inbox, stub.activity(name, "Delete", actor, ident=f"{name}-delete-self"))
+    if code != 202:
+        raise AssertionError(f"a gone account's Delete of itself answered {code}")
+    code, _ = stub.deliver(name, xeno.inbox, stub.activity(name, "Delete", f"{stub.base}/objects/{name}-post",
+                                                          ident=f"{name}-delete-post"))
+    if code != 401:
+        raise AssertionError(f"a gone account's Delete of a post answered {code}")
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and '"reason":"gone-actor-self-delete"' not in xeno.log():
+        time.sleep(0.5)
+    log = xeno.log()
+    if '"reason":"gone-actor-self-delete"' not in log or actor not in log:
+        raise AssertionError("the gone account's Delete left no line")
+
+    # Forgeries: a gone key whose query names a stored actor, and a gone
+    # key whose path is the stored actor's and longer.  Neither is that
+    # actor's own key: both refused, and the stored actor stays.
+    victim = stub.actor_id("alice")
+    stored = xeno.data / "object" / (hashlib.md5(victim.encode()).hexdigest() + ".json")
+    if not stored.exists():
+        raise AssertionError("alice is not stored, the forgery check has nothing to guard")
+    stub.gone.add("alice-old")
+    for key_id in (f"{actor}?{victim}#main-key", f"{victim}-old#main-key"):
+        forged = {"@context": "https://www.w3.org/ns/activitystreams", "id": f"{key_id}-forged-delete",
+                  "type": "Delete", "actor": victim, "object": victim}
+        body = json.dumps(forged).encode()
+        parts = urllib.parse.urlsplit(xeno.inbox)
+        headers = sign_headers(stub.private_key, key_id, "POST", parts.path, parts.netloc, body)
+        status, _, _ = http_json("POST", xeno.inbox, headers, body)
+        if status != 401 or not stored.exists():
+            raise AssertionError(f"a forged gone key {key_id} answered {status}, stored actor kept: {stored.exists()}")
+
+
 def delete_answered(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """A post that was answered, from elsewhere and from here, or liked, is
     deleted like any other: 200, then 404 to whoever asks for it."""
@@ -2904,6 +2947,10 @@ def remote_policy(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         time.sleep(1)
     if not spool_files_with(xeno, "terminal", stag) or spool_files_with(xeno, "rate", stag):
         raise AssertionError("a message past its expiry was not stopped from rate")
+    # Said as an expiry, with how long it waited, not as a block.
+    if not re.search(r'"context":"spool.rate","info":"stopped","reason":"expired".*"expiry-seconds": ?60\b',
+                     xeno.log()):
+        raise AssertionError("a message past its expiry left no expired line")
     loops = xeno.log().count('"context":"spool.rate","info":"move-failed"')
     if loops:
         raise AssertionError(f"rate moved a message onto its own minute: {loops} failed moves")
@@ -6232,6 +6279,9 @@ def main() -> int:
 
             delete_answered(xeno, stub, cookie)
             phase("a post that was answered is deleted like any other")
+
+            gone_self_delete(xeno, stub)
+            phase("a gone account's Delete of itself is taken, anything else it signs is refused")
 
             blocked_left_out(xeno, stub, cookie)
             phase("whom the user blocked is left out of the federated timeline and of a thread, for the user only")
