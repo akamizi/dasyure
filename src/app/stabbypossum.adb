@@ -5016,6 +5016,8 @@ begin
          begin
             null;
          end;
+         --  No private key in clear left on disk by an older release.
+         Stabbypossum_Storage.Remove_Left_Key_Files (Config);
          --  Every row onto the nearest of the five flags; what cannot be
          --  moved is logged at ERR and tried again at the next start.
          declare

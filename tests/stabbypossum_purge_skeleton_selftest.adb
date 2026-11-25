@@ -80,6 +80,19 @@ begin
              "a refused creation leaves no folder");
    end;
 
+   --  The key files an older release left when killed while making a
+   --  key pair go at start; what else is in the folder stays.
+   Put (Root & "/user/real/key.secret.tmp", "-----BEGIN PRIVATE KEY-----");
+   Put (Root & "/user/real/key.public.tmp", "-----BEGIN PUBLIC KEY-----");
+   Put (Root & "/user/ghost/key.secret.tmp", "-----BEGIN PRIVATE KEY-----");
+   Stabbypossum_Storage.Remove_Left_Key_Files (Config);
+   Check (not Ada.Directories.Exists (Root & "/user/real/key.secret.tmp")
+          and then not Ada.Directories.Exists (Root & "/user/real/key.public.tmp")
+          and then not Ada.Directories.Exists (Root & "/user/ghost/key.secret.tmp"),
+          "left key files are removed");
+   Check (Ada.Directories.Exists (Root & "/user/real/user.json"),
+          "the rest of the folder stays");
+
    if Failures = 0 then
       Ada.Text_IO.Put_Line ("purge skeleton selftest OK");
    else

@@ -325,6 +325,9 @@ package body Stabbypossum_Memory_Samples is
          return;
       end if;
       declare
+         --  Made before the file is opened: if it raises, no descriptor
+         --  is left open.
+         Line : constant String := Image (Item);
          FD : constant GNAT.OS_Lib.File_Descriptor :=
            GNAT.OS_Lib.Open_Append (File, GNAT.OS_Lib.Binary);
          Done : Boolean;
@@ -335,7 +338,7 @@ package body Stabbypossum_Memory_Samples is
                        "xulf-f86b7469-ce7f-4f31-8bcf-afa98641ee8c", File);
             return;
          end if;
-         Done := Put_Synced (FD, Image (Item));
+         Done := Put_Synced (FD, Line);
          GNAT.OS_Lib.Close (FD);
          if Done then
             Into.Lines := Into.Lines + 1;

@@ -43,6 +43,7 @@ project Application_Tests extends "stabbypossum.gpr" is
       "stabbypossum_instance_sweep_selftest.adb",
       "stabbypossum_dead_instances_selftest.adb",
       "stabbypossum_purge_skeleton_selftest.adb",
+      "stabbypossum_feed_entities_selftest.adb",
       "stabbypossum_keystore_contention_selftest.adb",
       "stabbypossum_purge_helpers_selftest.adb",
       "stabbypossum_account_import_helpers_selftest.adb",

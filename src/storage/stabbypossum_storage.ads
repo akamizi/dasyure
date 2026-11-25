@@ -63,6 +63,14 @@ package Stabbypossum_Storage is
       UID    : String;
       Result : out User) return Boolean;
 
+   --  Once, at start: the key files an older release wrote while making
+   --  a key pair (key.secret.tmp, key.public.tmp) are removed wherever a
+   --  kill left them under user/.  The secret half was a private key in
+   --  clear.  A file that cannot go is said at ERR and tried again at the
+   --  next start.
+   procedure Remove_Left_Key_Files
+     (Config : Stabbypossum_Server_Config.Server_Config);
+
    --  Every account on this instance, in directory order.  One walk
    --  exported rather than repeated: the landing page has its own
    --  because it renders the entries, and a third copy is how the

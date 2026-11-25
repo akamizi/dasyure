@@ -220,7 +220,9 @@ package body Stabbypossum_Feed_Parser is
    procedure Finish_Field (Handler : in out Feed_Reader) is
       Raw   : constant String := Trimmed (To_String (Handler.Buffer));
       Clean : constant String :=
-        Trimmed (Stabbypossum_Escaping_Helpers.Strip_HTML (Raw));
+        Trimmed
+          (Stabbypossum_Escaping_Helpers.Decode_HTML_Entities
+             (Stabbypossum_Escaping_Helpers.Strip_HTML (Raw)));
    begin
       case Handler.Field is
          when Feed_Title_Field =>
@@ -360,11 +362,8 @@ package body Stabbypossum_Feed_Parser is
                Success := True;
             end if;
       end case;
-
-      Native_XML_SAX.Destroy (Reader);
    exception
       when others =>
-         Native_XML_SAX.Destroy (Reader);
          Error := To_Unbounded_String ("feed-xml-invalid");
    end Parse_Chunks;
 

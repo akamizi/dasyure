@@ -33,6 +33,7 @@ with Stabbypossum_HTTP_Signature_Helpers;
 with Stabbypossum_IP_Safety_Helpers;
 with Stabbypossum_Log;
 with Stabbypossum_Name_Resolver;
+with Stabbypossum_OpenSSL_Handles;
 with Stabbypossum_Outbound_Timing;
 with Stabbypossum_Peer_Capabilities;
 with Stabbypossum_Protocol_Health;
@@ -66,30 +67,6 @@ package body Stabbypossum_S2S_HTTP is
    Delivery_Accept_Header : constant String :=
      "application/activity+json, application/ld+json, application/json, "
      & "text/html, text/plain";
-   function BIO_New_Mem_Buf
-     (Buf : System.Address;
-      Len : C.int) return System.Address
-   with Import, Convention => C, External_Name => "BIO_new_mem_buf";
-
-   function BIO_Free (Bio : System.Address) return C.int
-   with Import, Convention => C, External_Name => "BIO_free";
-
-   function PEM_Read_Bio_Private_Key
-     (Bio : System.Address;
-      PKey : System.Address;
-      Cb : System.Address;
-      U : System.Address) return System.Address
-   with Import, Convention => C, External_Name => "PEM_read_bio_PrivateKey";
-
-   function EVP_MD_CTX_New return System.Address
-   with Import, Convention => C, External_Name => "EVP_MD_CTX_new";
-
-   procedure EVP_MD_CTX_Free (Ctx : System.Address)
-   with Import, Convention => C, External_Name => "EVP_MD_CTX_free";
-
-   function EVP_SHA256 return System.Address
-   with Import, Convention => C, External_Name => "EVP_sha256";
-
    function EVP_DigestSignInit
      (Ctx : System.Address;
       PCtx : System.Address;
@@ -110,9 +87,6 @@ package body Stabbypossum_S2S_HTTP is
       Siglen : access C.size_t) return C.int
    with Import, Convention => C, External_Name => "EVP_DigestSignFinal";
 
-   procedure EVP_PKEY_Free (PKey : System.Address)
-   with Import, Convention => C, External_Name => "EVP_PKEY_free";
-
    procedure URL_Parts
      (URL    : String;
       Host   : out Unbounded_String;
@@ -129,34 +103,36 @@ package body Stabbypossum_S2S_HTTP is
    end Method_Lower;
 
    function Sign_RSA_SHA256 (Private_Key, Data : String) return String is
+      package SSL renames Stabbypossum_OpenSSL_Handles;
       Key_Buffer : aliased String := Private_Key & ASCII.NUL;
       Data_Buffer : aliased String := Data;
-      Bio : System.Address := System.Null_Address;
-      PKey : System.Address := System.Null_Address;
-      Ctx : System.Address := System.Null_Address;
+      Bio : SSL.BIO;
+      Key : SSL.PKey;
+      Ctx : SSL.MD_Ctx;
       Siglen : aliased C.size_t := 0;
    begin
-      Bio := BIO_New_Mem_Buf
+      Bio.Handle := SSL.BIO_New_Mem_Buf
         (Key_Buffer'Address, C.int (Private_Key'Length));
-      if Bio = System.Null_Address then
+      if Bio.Handle = System.Null_Address then
          raise Constraint_Error with "BIO_new_mem_buf failed";
       end if;
 
-      PKey := PEM_Read_Bio_Private_Key
-        (Bio, System.Null_Address, System.Null_Address, System.Null_Address);
-      if PKey = System.Null_Address then
+      Key.Handle := SSL.PEM_Read_Bio_Private_Key
+        (Bio.Handle, System.Null_Address, System.Null_Address,
+         System.Null_Address);
+      if Key.Handle = System.Null_Address then
          raise Constraint_Error with "PEM_read_bio_PrivateKey failed";
       end if;
 
-      Ctx := EVP_MD_CTX_New;
-      if Ctx = System.Null_Address
+      Ctx.Handle := SSL.EVP_MD_CTX_New;
+      if Ctx.Handle = System.Null_Address
         or else EVP_DigestSignInit
-          (Ctx, System.Null_Address, EVP_SHA256, System.Null_Address, PKey)
-          <= 0
+          (Ctx.Handle, System.Null_Address, SSL.EVP_SHA256,
+           System.Null_Address, Key.Handle) <= 0
         or else EVP_DigestSignUpdate
-          (Ctx, Data_Buffer'Address, C.size_t (Data'Length)) <= 0
+          (Ctx.Handle, Data_Buffer'Address, C.size_t (Data'Length)) <= 0
         or else EVP_DigestSignFinal
-          (Ctx, System.Null_Address, Siglen'Access) <= 0
+          (Ctx.Handle, System.Null_Address, Siglen'Access) <= 0
       then
          raise Constraint_Error with "EVP_DigestSign init failed";
       end if;
@@ -165,42 +141,14 @@ package body Stabbypossum_S2S_HTTP is
          Sig : aliased String (1 .. Natural (Siglen));
       begin
          if EVP_DigestSignFinal
-           (Ctx, Sig'Address, Siglen'Access) <= 0
+           (Ctx.Handle, Sig'Address, Siglen'Access) <= 0
          then
             raise Constraint_Error with "EVP_DigestSign final failed";
          end if;
 
-         --  Each pointer is nulled once freed: the handler below frees
-         --  what is still set, and Encode can raise.
-         EVP_MD_CTX_Free (Ctx);
-         Ctx := System.Null_Address;
-         EVP_PKEY_Free (PKey);
-         PKey := System.Null_Address;
-         declare
-            Ignored : constant C.int := BIO_Free (Bio);
-         begin
-            Bio := System.Null_Address;
-         end;
-
          return Stabbypossum_Base64.Encode
            (Sig (Sig'First .. Sig'First + Natural (Siglen) - 1));
       end;
-   exception
-      when others =>
-         if Ctx /= System.Null_Address then
-            EVP_MD_CTX_Free (Ctx);
-         end if;
-         if PKey /= System.Null_Address then
-            EVP_PKEY_Free (PKey);
-         end if;
-         if Bio /= System.Null_Address then
-            declare
-               Ignored : constant C.int := BIO_Free (Bio);
-            begin
-               null;
-            end;
-         end if;
-         raise;
    end Sign_RSA_SHA256;
 
    function Verify_RSA_SHA256

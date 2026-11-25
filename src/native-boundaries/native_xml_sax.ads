@@ -1,3 +1,4 @@
+with Ada.Finalization;
 with System;
 
 --  Minimal reusable SAX1 push-parser binding over libxml2 (xml_bridge.c).
@@ -87,14 +88,15 @@ package Native_XML_SAX is
    --  Last_Chunk call to Feed.
    function Well_Formed (Handler : SAX_Handler'Class) return Boolean;
 
-   --  Releases the underlying libxml2 context. Mandatory after Create
-   --  succeeded, exactly once, whether or not Feed/Stop were ever called.
-   procedure Destroy (Handler : in out SAX_Handler'Class);
-
 private
-   type SAX_Handler is abstract tagged limited record
+   --  The libxml2 context is released when the handler goes out of scope,
+   --  however its scope is left.
+   type SAX_Handler is abstract new Ada.Finalization.Limited_Controlled
+   with record
       Ctxt        : System.Address := System.Null_Address;
       Stopped     : Boolean := False;
       Had_Problem : Boolean := False;
    end record;
+
+   overriding procedure Finalize (Handler : in out SAX_Handler);
 end Native_XML_SAX;

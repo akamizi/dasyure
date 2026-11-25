@@ -34,6 +34,7 @@ with Stabbypossum_Log;
 with Stabbypossum_Maildir_Names;
 with Stabbypossum_Mail_From_Helpers;
 with Stabbypossum_Number_Format_Helpers;
+with Stabbypossum_OpenSSL_Handles;
 with Stabbypossum_Notification_Ref_Helpers;
 with Stabbypossum_Payload_Limits_Helpers;
 with Stabbypossum_Policy_Levels;
@@ -48,7 +49,6 @@ with Stabbypossum_HTTP_Out_Helpers;
 
 with Interfaces;
 with Interfaces.C;
-with Interfaces.C.Strings;
 with System;
 
 package body Stabbypossum_Storage is
@@ -122,7 +122,6 @@ package body Stabbypossum_Storage is
       MD5    : String) return String;
 
    package C renames Interfaces.C;
-   package C_Strings renames Interfaces.C.Strings;
 
    EVP_PKEY_RSA : constant C.int := 6;
    EVP_PKEY_OP_KEYGEN : constant C.int := 2 ** 2;
@@ -149,20 +148,6 @@ package body Stabbypossum_Storage is
      (Ctx  : System.Address;
       PKey : access System.Address) return C.int
    with Import, Convention => C, External_Name => "EVP_PKEY_keygen";
-
-   procedure EVP_PKEY_CTX_Free (Ctx : System.Address)
-   with Import, Convention => C, External_Name => "EVP_PKEY_CTX_free";
-
-   procedure EVP_PKEY_Free (PKey : System.Address)
-   with Import, Convention => C, External_Name => "EVP_PKEY_free";
-
-   function BIO_New_File
-     (Filename : C_Strings.chars_ptr;
-      Mode     : C_Strings.chars_ptr) return System.Address
-   with Import, Convention => C, External_Name => "BIO_new_file";
-
-   function BIO_Free (Bio : System.Address) return C.int
-   with Import, Convention => C, External_Name => "BIO_free";
 
    function PEM_Write_Bio_Private_Key
      (Bio    : System.Address;
@@ -278,126 +263,57 @@ package body Stabbypossum_Storage is
         & "Z";
    end ISO_UTC_Now;
 
+   --  The key pair is written to memory, never to disk: the secret half
+   --  leaves here only in Secret.
    procedure Generate_RSA_Keypair
-     (UDir   : String;
-      Secret : out Unbounded_String;
+     (Secret : out Unbounded_String;
       Public : out Unbounded_String)
    is
-      Secret_Path : constant String :=
-        Ada.Directories.Compose (UDir, "key.secret.tmp");
-      Public_Path : constant String :=
-        Ada.Directories.Compose (UDir, "key.public.tmp");
-      Ctx : System.Address := System.Null_Address;
-      PKey : aliased System.Address := System.Null_Address;
-      Secret_Bio : System.Address := System.Null_Address;
-      Public_Bio : System.Address := System.Null_Address;
-      Secret_Name : C_Strings.chars_ptr := C_Strings.New_String (Secret_Path);
-      Public_Name : C_Strings.chars_ptr := C_Strings.New_String (Public_Path);
-      Write_Mode : C_Strings.chars_ptr := C_Strings.New_String ("w");
-
-      procedure Remove (Path : String) is
-      begin
-         if Ada.Directories.Exists (Path) then
-            Stabbypossum_FS.Delete_File (Path);
-         end if;
-      exception
-         when others =>
-            null;
-      end Remove;
+      package SSL renames Stabbypossum_OpenSSL_Handles;
+      Ctx        : SSL.PKey_Ctx;
+      Key        : SSL.PKey;
+      Secret_Bio : SSL.BIO;
+      Public_Bio : SSL.BIO;
    begin
-      Ctx := EVP_PKEY_CTX_New_Id (EVP_PKEY_RSA, System.Null_Address);
+      Ctx.Handle := EVP_PKEY_CTX_New_Id (EVP_PKEY_RSA, System.Null_Address);
 
-      if Ctx = System.Null_Address
-        or else EVP_PKEY_Keygen_Init (Ctx) <= 0
+      if Ctx.Handle = System.Null_Address
+        or else EVP_PKEY_Keygen_Init (Ctx.Handle) <= 0
         or else EVP_PKEY_CTX_Ctrl
-          (Ctx,
+          (Ctx.Handle,
            EVP_PKEY_RSA,
            EVP_PKEY_OP_KEYGEN,
            EVP_PKEY_CTRL_RSA_KEYGEN_BITS,
            2048,
            System.Null_Address) <= 0
-        or else EVP_PKEY_Keygen (Ctx, PKey'Access) <= 0
+        or else EVP_PKEY_Keygen (Ctx.Handle, Key.Handle'Access) <= 0
       then
          raise Constraint_Error with "cannot create RSA key";
       end if;
 
-      Secret_Bio := BIO_New_File (Secret_Name, Write_Mode);
-      Public_Bio := BIO_New_File (Public_Name, Write_Mode);
+      Secret_Bio.Handle := SSL.New_Memory_BIO;
+      Public_Bio.Handle := SSL.New_Memory_BIO;
 
-      if Secret_Bio = System.Null_Address
-        or else Public_Bio = System.Null_Address
+      if Secret_Bio.Handle = System.Null_Address
+        or else Public_Bio.Handle = System.Null_Address
         or else PEM_Write_Bio_Private_Key
-          (Secret_Bio,
-           PKey,
+          (Secret_Bio.Handle,
+           Key.Handle,
            System.Null_Address,
            System.Null_Address,
            0,
            System.Null_Address,
            System.Null_Address) <= 0
-        or else PEM_Write_Bio_Pubkey (Public_Bio, PKey) <= 0
+        or else PEM_Write_Bio_Pubkey (Public_Bio.Handle, Key.Handle) <= 0
       then
          raise Constraint_Error with "cannot write RSA key";
       end if;
 
-      if Secret_Bio /= System.Null_Address then
-         declare
-            Ignored : constant C.int := BIO_Free (Secret_Bio);
-         begin
-            Secret_Bio := System.Null_Address;
-         end;
+      Secret := To_Unbounded_String (SSL.Memory_Text (Secret_Bio));
+      Public := To_Unbounded_String (SSL.Memory_Text (Public_Bio));
+      if Length (Secret) = 0 or else Length (Public) = 0 then
+         raise Constraint_Error with "cannot read RSA key";
       end if;
-
-      if Public_Bio /= System.Null_Address then
-         declare
-            Ignored : constant C.int := BIO_Free (Public_Bio);
-         begin
-            Public_Bio := System.Null_Address;
-         end;
-      end if;
-
-      Secret := To_Unbounded_String (Read_File (Secret_Path));
-      Public := To_Unbounded_String (Read_File (Public_Path));
-      Stabbypossum_FS.Delete_File (Secret_Path);
-      Stabbypossum_FS.Delete_File (Public_Path);
-
-      EVP_PKEY_Free (PKey);
-      EVP_PKEY_CTX_Free (Ctx);
-      C_Strings.Free (Secret_Name);
-      C_Strings.Free (Public_Name);
-      C_Strings.Free (Write_Mode);
-   exception
-      when others =>
-         if Secret_Bio /= System.Null_Address then
-            declare
-               Ignored : constant C.int := BIO_Free (Secret_Bio);
-            begin
-               null;
-            end;
-         end if;
-
-         if Public_Bio /= System.Null_Address then
-            declare
-               Ignored : constant C.int := BIO_Free (Public_Bio);
-            begin
-               null;
-            end;
-         end if;
-
-         if PKey /= System.Null_Address then
-            EVP_PKEY_Free (PKey);
-         end if;
-
-         if Ctx /= System.Null_Address then
-            EVP_PKEY_CTX_Free (Ctx);
-         end if;
-
-         C_Strings.Free (Secret_Name);
-         C_Strings.Free (Public_Name);
-         C_Strings.Free (Write_Mode);
-         --  The secret half must not stay behind on disk.
-         Remove (Secret_Path);
-         Remove (Public_Path);
-         raise;
    end Generate_RSA_Keypair;
 
    function Instance_Key_Folder
@@ -441,7 +357,7 @@ package body Stabbypossum_Storage is
 
       --  A half without the other is a new pair: the public half is
       --  written last, so a pair is whole once it is there.
-      Generate_RSA_Keypair (Folder, Secret, Public);
+      Generate_RSA_Keypair (Secret, Public);
       return Length (Secret) > 0 and then Length (Public) > 0
         and then
           (if Had_Wallet
@@ -886,6 +802,74 @@ package body Stabbypossum_Storage is
       return True;
    end Open_User;
 
+   procedure Remove_Left_Key_Files
+     (Config : Stabbypossum_Server_Config.Server_Config)
+   is
+      Base      : constant String :=
+        Ada.Strings.Unbounded.To_String (Config.Basedir);
+      User_Root : constant String := Ada.Directories.Compose (Base, "user");
+      Search    : Stabbypossum_FS.Search_Type;
+      Ent       : Ada.Directories.Directory_Entry_Type;
+
+      procedure Remove (Folder, Name : String) is
+         Path : constant String := Ada.Directories.Compose (Folder, Name);
+      begin
+         if not Stabbypossum_FS.Exists_Under (Base, Path) then
+            return;
+         elsif Stabbypossum_FS.Delete_File_Under (Base, Path) then
+            Stabbypossum_Log.Info_XULF
+              (Context => "storage.keys",
+               Event   => "left-key-file-removed",
+               Reason  => "written-by-an-older-release",
+               File    => "src/storage/stabbypossum_storage.adb",
+               Line    => 1,
+               Site    => "xulf-5cde8bc8-c9c9-4be7-9684-badc83a51db7",
+               Extra   => Stabbypossum_Log.Field ("path", Path));
+         else
+            Stabbypossum_Log.Error_XULF
+              (Context => "storage.keys",
+               Event   => "left-key-file-not-removed",
+               Reason  => "delete-failed",
+               File    => "src/storage/stabbypossum_storage.adb",
+               Line    => 1,
+               Site    => "xulf-a27e9c46-1992-4f27-ac01-c5f183ebf65e",
+               Extra   =>
+                 Stabbypossum_Log.Field ("path", Path)
+                 & Stabbypossum_Log.Field ("retry", "next-start"));
+         end if;
+      end Remove;
+   begin
+      if not Stabbypossum_FS.Exists (User_Root) then
+         return;
+      end if;
+      Stabbypossum_FS.Start_Search
+        (Search, User_Root, "*",
+         [Ada.Directories.Directory => True, others => False]);
+      while Stabbypossum_FS.More_Entries (Search) loop
+         Stabbypossum_FS.Get_Next_Entry (Search, Ent);
+         declare
+            Name   : constant String := Ada.Directories.Simple_Name (Ent);
+            Folder : constant String :=
+              Ada.Directories.Compose (User_Root, Name);
+         begin
+            if Name /= "." and then Name /= ".." then
+               Remove (Folder, "key.secret.tmp");
+               Remove (Folder, "key.public.tmp");
+            end if;
+         end;
+      end loop;
+   exception
+      when Error : others =>
+         Stabbypossum_Log.Error_XULF
+           (Context => "storage.keys",
+            Event   => "left-key-files-not-checked",
+            Reason  => Ada.Exceptions.Exception_Name (Error),
+            File    => "src/storage/stabbypossum_storage.adb",
+            Line    => 1,
+            Site    => "xulf-4ebc270e-de4b-433a-9bdf-679159b505ae",
+            Extra   => Stabbypossum_Log.Field ("retry", "next-start"));
+   end Remove_Left_Key_Files;
+
    procedure For_Each_Local_User
      (Config  : Stabbypossum_Server_Config.Server_Config;
       Process : not null access procedure (UID : String))
@@ -1161,7 +1145,7 @@ package body Stabbypossum_Storage is
       declare
          Secret, Public : Unbounded_String;
       begin
-         Generate_RSA_Keypair (UDir, Secret, Public);
+         Generate_RSA_Keypair (Secret, Public);
 
          if not Stabbypossum_Signing_Keystore.Create_Wallet
            (Config, UID, To_String (Secret))

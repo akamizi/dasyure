@@ -498,7 +498,9 @@ package body Stabbypossum_Spool_Journal is
       Dir : constant String := Directory (Base);
       Path : constant String :=
         Ada.Directories.Compose (Dir, Segment_Name (Last_Segment + 1));
-      FD : C.int;
+      --  Open while it is not -1: the handler closes it and removes the
+      --  partial checkpoint.
+      FD : C.int := -1;
       Text : Unbounded_String;
       Ticket : Seq := First_Seq;
       Written : Boolean;
@@ -517,6 +519,7 @@ package body Stabbypossum_Spool_Journal is
       end if;
       Written := Write_All (FD, To_String (Text)) and then C_Fsync (FD) = 0;
       Written := (C_Close (FD) = 0) and then Written;
+      FD := -1;
       if not Written or else not Sync_Directory (Dir) then
          Log_Error ("checkpoint-failed", "write-or-sync", Path, "next-attempt");
          if not Unlink (Path) then
@@ -550,6 +553,17 @@ package body Stabbypossum_Spool_Journal is
          Success := False;
          Log_Error ("checkpoint-failed", Ada.Exceptions.Exception_Name (Error),
                     Path, "next-attempt");
+         if FD >= 0 then
+            declare
+               Ignored : constant C.int := C_Close (FD);
+            begin
+               null;
+            end;
+            if not Unlink (Path) then
+               Log_Error ("checkpoint-failed", "unlink-partial", Path,
+                          "next-start");
+            end if;
+         end if;
    end Write_Checkpoint;
 
    ---------------------------------------------------------------------
@@ -598,7 +612,16 @@ package body Stabbypossum_Spool_Journal is
             return False;
          end if;
          Size := C_Lseek (FD, 0, SEEK_END);
-         return Size >= 0;
+         if Size < 0 then
+            Log_Error ("open-failed", "lseek", Path_Of (Current), "true");
+            declare
+               Ignored : constant C.int := C_Close (FD);
+            begin
+               FD := -1;
+            end;
+            return False;
+         end if;
+         return True;
       end Open_Current;
 
       --  The segment a line numbered Ticket was written in.

@@ -183,9 +183,11 @@ package body Stabbypossum_FS is
       Target : String) return Boolean
    is
       Native_Source : C_Strings.chars_ptr := C_Strings.New_String (Source);
-      Native_Target : C_Strings.chars_ptr := C_Strings.New_String (Target);
+      --  Made in the body, so the handler frees the first if this fails.
+      Native_Target : C_Strings.chars_ptr := C_Strings.Null_Ptr;
       Result : C.int;
    begin
+      Native_Target := C_Strings.New_String (Target);
       Result := C_Rename (Native_Source, Native_Target);
       C_Strings.Free (Native_Source);
       C_Strings.Free (Native_Target);
@@ -3247,9 +3249,11 @@ package body Stabbypossum_FS is
       Quiet_If_Missing : Boolean := False) return Boolean
    is
       Native_Source : C_Strings.chars_ptr := C_Strings.New_String (Source);
-      Native_Target : C_Strings.chars_ptr := C_Strings.New_String (Target);
+      --  Made in the body, so the handler frees the first if this fails.
+      Native_Target : C_Strings.chars_ptr := C_Strings.Null_Ptr;
       Result : C.int;
    begin
+      Native_Target := C_Strings.New_String (Target);
       Result := C_Renameat2
         (At_Current_Working_Directory,
          Native_Source,

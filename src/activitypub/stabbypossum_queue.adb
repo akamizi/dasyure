@@ -2772,10 +2772,13 @@ package body Stabbypossum_Queue is
          Stabbypossum_FS.Get_Next_Entry (Search, Ent);
          declare
             Path : constant String := Ada.Directories.Full_Name (Ent);
-            Follow : constant Stabbypossum_JSON.Value := Read (Read_File (Path));
-            Actor : constant String := String_Field (Follow, "object");
+            --  Empty when the file went after the listing: an unfollow
+            --  that came meanwhile, nothing to read.
+            Text : constant String := Read_File (Path);
          begin
-            Add_Unique (Result, Actor);
+            if Text /= "" then
+               Add_Unique (Result, String_Field (Read (Text), "object"));
+            end if;
          exception
             when Error : others =>
                Stabbypossum_Log.Error_XULF
@@ -3498,17 +3501,26 @@ package body Stabbypossum_Queue is
          Stabbypossum_FS.Get_Next_Entry (Search, Ent);
          declare
             Path : constant String := Ada.Directories.Full_Name (Ent);
-            Item : constant Stabbypossum_JSON.Value := Read (Read_File (Path));
-            Actor : Unbounded_String := Null_Unbounded_String;
+            --  Empty when the file went after the listing: an unfollow
+            --  that came meanwhile, nothing to read.
+            Text : constant String := Read_File (Path);
          begin
-            if String_Field (Item, "type") = "Accept" then
-               Actor := To_Unbounded_String (String_Field (Item, "actor"));
-            elsif String_Field (Item, "type") = "Follow" then
-               Actor := To_Unbounded_String (Object_ID (Object_Field (Item, "object")));
-            end if;
+            if Text /= "" then
+               declare
+                  Item : constant Stabbypossum_JSON.Value := Read (Text);
+                  Actor : Unbounded_String := Null_Unbounded_String;
+               begin
+                  if String_Field (Item, "type") = "Accept" then
+                     Actor := To_Unbounded_String (String_Field (Item, "actor"));
+                  elsif String_Field (Item, "type") = "Follow" then
+                     Actor := To_Unbounded_String
+                       (Object_ID (Object_Field (Item, "object")));
+                  end if;
 
-            if To_String (Actor) /= "" then
-               Add_Unique (Result, To_String (Actor));
+                  if To_String (Actor) /= "" then
+                     Add_Unique (Result, To_String (Actor));
+                  end if;
+               end;
             end if;
          exception
             when Error : others =>

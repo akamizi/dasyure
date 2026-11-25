@@ -123,13 +123,13 @@ package body Native_XML_SAX is
         and then Xeno_Well_Formed (Handler.Ctxt) /= 0;
    end Well_Formed;
 
-   procedure Destroy (Handler : in out SAX_Handler'Class) is
+   overriding procedure Finalize (Handler : in out SAX_Handler) is
    begin
       if Handler.Ctxt /= System.Null_Address then
          Xeno_Free (Handler.Ctxt);
          Handler.Ctxt := System.Null_Address;
       end if;
-   end Destroy;
+   end Finalize;
 
    procedure On_Start_Element
      (Ctx  : System.Address;

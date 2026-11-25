@@ -62,6 +62,17 @@ is
        Pre  => Value'Length <= Max_Escape_Input_Length,
        Post => Strip_HTML'Result'Length <= Value'Length;
 
+   --  Text taken out of HTML, as a feed's entries are: its character
+   --  references (&#34; &#x27;) and the five named ones of XML plus
+   --  &nbsp; become the characters they stand for, in UTF-8.  Anything
+   --  else after an '&' is kept as it is.  The result is plain text, to
+   --  be escaped again wherever it is put into HTML.
+   function Decode_HTML_Entities (Value : String) return String
+     with
+       Global => null,
+       Pre  => Value'Length <= Max_Escape_Input_Length,
+       Post => Decode_HTML_Entities'Result'Length <= Value'Length;
+
    -- For a local custom-emoji's plain-text replacement value (an
    -- emojis.json entry that isn't an image URL, e.g. ":thinking:" ->
    -- "&#127866;" or a literal Unicode emoji character): escapes only

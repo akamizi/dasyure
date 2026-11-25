@@ -336,4 +336,150 @@ is
       return Result (1 .. Last);
    end Strip_HTML;
 
+   Max_Code_Point : constant := 16#10FFFF#;
+
+   type Entity is record
+      --  Characters from the '&' to the ';', both included; 0 when there
+      --  is no entity at that place.
+      Used : Natural := 0;
+      Code : Natural := 0;
+   end record;
+
+   function Entity_At (Value : String; K : Natural) return Entity
+     with
+       Global => null,
+       Pre  => Value'Length <= Max_Escape_Input_Length
+         and then K < Value'Length,
+       Post => Entity_At'Result.Used = 0
+         or else (Entity_At'Result.Used in 3 .. 12
+                  and then K + Entity_At'Result.Used <= Value'Length
+                  and then Entity_At'Result.Code in 1 .. Max_Code_Point);
+
+   function Entity_At (Value : String; K : Natural) return Entity is
+      Start : constant Positive := Value'First + K;
+      Semi  : Natural := 0;
+      Code  : Natural := 0;
+   begin
+      for J in 1 .. 11 loop
+         exit when K + J >= Value'Length;
+         if Value (Start + J) = ';' then
+            Semi := J;
+            exit;
+         end if;
+      end loop;
+      if Semi < 2 then
+         return (Used => 0, Code => 0);
+      end if;
+
+      declare
+         Name : constant String := Value (Start + 1 .. Start + Semi - 1);
+      begin
+         if Name = "amp" then
+            Code := 38;
+         elsif Name = "lt" then
+            Code := 60;
+         elsif Name = "gt" then
+            Code := 62;
+         elsif Name = "quot" then
+            Code := 34;
+         elsif Name = "apos" then
+            Code := 39;
+         elsif Name = "nbsp" then
+            Code := 32;
+         elsif Name'Length >= 2 and then Name (Name'First) = '#' then
+            declare
+               Hex   : constant Boolean :=
+                 Name (Name'First + 1) = 'x' or else Name (Name'First + 1) = 'X';
+               First : constant Positive :=
+                 (if Hex then Name'First + 2 else Name'First + 1);
+               Digit : Natural;
+            begin
+               if First > Name'Last then
+                  return (Used => 0, Code => 0);
+               end if;
+               for I in First .. Name'Last loop
+                  pragma Loop_Invariant (Code <= Max_Code_Point);
+                  case Name (I) is
+                     when '0' .. '9' =>
+                        Digit := Character'Pos (Name (I)) - Character'Pos ('0');
+                     when 'a' .. 'f' =>
+                        if not Hex then
+                           return (Used => 0, Code => 0);
+                        end if;
+                        Digit := Character'Pos (Name (I)) - Character'Pos ('a') + 10;
+                     when 'A' .. 'F' =>
+                        if not Hex then
+                           return (Used => 0, Code => 0);
+                        end if;
+                        Digit := Character'Pos (Name (I)) - Character'Pos ('A') + 10;
+                     when others =>
+                        return (Used => 0, Code => 0);
+                  end case;
+                  Code := Code * (if Hex then 16 else 10) + Digit;
+                  if Code > Max_Code_Point then
+                     return (Used => 0, Code => 0);
+                  end if;
+               end loop;
+            end;
+            if Code = 0 or else Code in 16#D800# .. 16#DFFF# then
+               return (Used => 0, Code => 0);
+            end if;
+         else
+            return (Used => 0, Code => 0);
+         end if;
+      end;
+      return (Used => Semi + 1, Code => Code);
+   end Entity_At;
+
+   function Decode_HTML_Entities (Value : String) return String is
+      Result : String (1 .. Value'Length) := (others => ' ');
+      Last   : Natural := 0;
+      K      : Natural := 0;
+   begin
+      while K < Value'Length loop
+         pragma Loop_Invariant (Last <= K);
+         pragma Loop_Variant (Increases => K);
+         declare
+            Found : constant Entity :=
+              (if Value (Value'First + K) = '&' then Entity_At (Value, K)
+               else (Used => 0, Code => 0));
+            Code  : constant Natural := Found.Code;
+            Size  : constant Positive :=
+              (if Code < 16#80# then 1
+               elsif Code < 16#800# then 2
+               elsif Code < 16#10000# then 3
+               else 4);
+         begin
+            if Found.Used > 0 and then Size <= Found.Used then
+               case Size is
+                  when 1 =>
+                     Result (Last + 1) := Character'Val (Code);
+                  when 2 =>
+                     Result (Last + 1) := Character'Val (16#C0# + Code / 16#40#);
+                     Result (Last + 2) := Character'Val (16#80# + Code mod 16#40#);
+                  when 3 =>
+                     Result (Last + 1) := Character'Val (16#E0# + Code / 16#1000#);
+                     Result (Last + 2) :=
+                       Character'Val (16#80# + (Code / 16#40#) mod 16#40#);
+                     Result (Last + 3) := Character'Val (16#80# + Code mod 16#40#);
+                  when others =>
+                     Result (Last + 1) := Character'Val (16#F0# + Code / 16#40000#);
+                     Result (Last + 2) :=
+                       Character'Val (16#80# + (Code / 16#1000#) mod 16#40#);
+                     Result (Last + 3) :=
+                       Character'Val (16#80# + (Code / 16#40#) mod 16#40#);
+                     Result (Last + 4) := Character'Val (16#80# + Code mod 16#40#);
+               end case;
+               Last := Last + Size;
+               K := K + Found.Used;
+            else
+               Last := Last + 1;
+               Result (Last) := Value (Value'First + K);
+               K := K + 1;
+            end if;
+         end;
+      end loop;
+      return Result (1 .. Last);
+   end Decode_HTML_Entities;
+
 end Stabbypossum_Escaping_Helpers;
