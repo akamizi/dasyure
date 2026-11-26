@@ -87,18 +87,27 @@ package body Stabbypossum_Remote_Policy_Gate is
          return 0;
    end Bayesian_Hold;
 
-   --  What we send: the row on the target's instance and the author's
-   --  row on the target, counted apart from what comes in, since each
-   --  maximum holds in its own direction.
+   --  What we send: the flags hold only what comes in, and what we send
+   --  goes at once.  Only None stops it: on the target's instance it is
+   --  defederation, on the target by the author a block that severs both
+   --  ways.  Any other row is not asked.
    function Going_Out (Base, UID, Target, Host : String) return Party is
       Result : Party;
    begin
       Result.Instance := Find
         (Base, Rows.Instance_Table (Base), Host, True, "to instance " & Host);
+      if Result.Instance.Present and then not Is_Block (Result.Instance.Rule)
+      then
+         Result.Instance := (others => <>);
+      end if;
       if UID /= "" then
          Result.Account := Find
            (Base, Rows.User_Table (Base, UID), Target, False,
             "to user " & UID & " " & Target);
+         if Result.Account.Present and then not Is_Block (Result.Account.Rule)
+         then
+            Result.Account := (others => <>);
+         end if;
       end if;
       return Result;
    end Going_Out;
@@ -461,6 +470,11 @@ package body Stabbypossum_Remote_Policy_Gate is
 
       Action : Gate_Action;
    begin
+      --  What we send is held by nothing but a block: no count, no wait
+      --  and no expiry, however long an older release kept it here.
+      if Kind = Helpers.Output_Job and then Rule = No_Penalty then
+         return (Action => Pass, Until_Us => Created_Us, others => <>);
+      end if;
       Ask (Item.Instance, Instance_Kept);
       Ask (Item.Account, Account_Kept);
       Action := At_Rate (Rule, In_Rate, Over);

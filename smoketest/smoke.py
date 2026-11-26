@@ -2818,10 +2818,10 @@ def remote_policy(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """Fast, two an hour and an hour's latency (doc/flags-five-levels.md):
     the first two messages are counted and wait out the hour in tarpit,
     marked; the third waits in rate.  None stops what comes in terminal,
-    without refusing it at the door.  The same holds for what we send: to
-    an account on None nothing goes, the social graph included, and to
-    one on Fast whose hour is full a post waits in rate.  The expiry in
-    rate is an hour on Fast; At_Rate's unit test covers it."""
+    without refusing it at the door.  What we send is held only by None:
+    to an account on None nothing goes, the social graph included, and
+    to one on Fast, even with its hour full, a post goes at once.  The
+    expiry in rate is an hour on Fast; At_Rate's unit test covers it."""
     stub.add_actor("flooder")
     stub.add_actor("blocked")
     flooder = stub.actor_id("flooder")
@@ -2937,8 +2937,8 @@ def remote_policy(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     if answers_to_severed("Reject"):
         raise AssertionError("a Reject reached a follower under a row with maximum 0")
 
-    # Ours, going out: None stops it; on Fast, with the hour already full,
-    # a post waits in rate.
+    # Ours, going out: None stops it; the other flags hold only what comes
+    # in, so on Fast, with the hour already full, a post goes at once.
     stub.add_actor("deaf")
     stub.add_actor("listener")
     deaf = stub.actor_id("deaf")
@@ -2973,11 +2973,12 @@ def remote_policy(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     deaf_post = to("deaf", f"never {otag}-deaf")
     second_post = to("listener", f"second {otag}-2")
     deadline = time.monotonic() + 30
-    while time.monotonic() < deadline and not spool_files_with(xeno, "rate", f"{otag}-2"):
+    while time.monotonic() < deadline and not got(f"{otag}-2"):
         time.sleep(0.5)
-    if not spool_files_with(xeno, "rate", f"{otag}-2") or got(f"{otag}-2"):
-        raise AssertionError("a post to a Fast account whose hour is full did not wait in rate")
-    mark_turns(second_post, "purple")
+    if not got(f"{otag}-2") or spool_files_with(xeno, "rate", f"{otag}-2") \
+            or spool_files_with(xeno, "tarpit", f"{otag}-2"):
+        raise AssertionError("a post to a Fast account whose hour is full did not go at once")
+    mark_turns(second_post, "green")
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline and not stopped_going_out(xeno, deaf, "Create"):
         time.sleep(0.5)

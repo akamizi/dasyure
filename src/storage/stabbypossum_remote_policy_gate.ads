@@ -73,9 +73,9 @@ package Stabbypossum_Remote_Policy_Gate is
       Created_Us : Long_Long_Integer;
       Now_Us     : Long_Long_Integer) return Verdict;
 
-   --  The rule on what UID sends to Actor: the row on the actor's
-   --  instance, unless With_Instance is False, and UID's row on the
-   --  actor.
+   --  The rule on what UID sends to Actor: a block when the actor's
+   --  instance (unless With_Instance is False) or UID's row on the actor
+   --  is None, else no rule at all -- the flags hold only what comes in.
    function Outbound_Rule
      (Config        : Stabbypossum_Server_Config.Server_Config;
       UID           : String;

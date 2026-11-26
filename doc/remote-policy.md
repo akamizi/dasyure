@@ -18,20 +18,18 @@ The aim is to take the fun out of harassment, not to cut people off.
 
 ## The two numbers
 
-**Latency** works both ways: what they send us and what we send them
-both wait.
+The flags hold only what comes in. What we send goes at once, whatever
+the flag on the other side; only None stops it, since None on an
+instance is defederation and on an account a block that severs both
+ways.
+
+**Latency**: what they send us waits.
 
 The social graph is exempt from it. Follow, Undo Follow, Accept and
-Reject pass at once, in both directions.
+Reject pass at once.
 
-**Maximum** works both ways too, counted apart in each direction: at
-most so many messages from them to us, and at most so many from us to
-them. A message over the maximum waits in a queue for its turn; see
-below.
-
-The rules are symmetric: whatever happens to what comes in happens to
-what goes out. In a quarrel, every answer waits the latency on the way
-there and on the way back.
+**Maximum**: at most so many messages from them to us. A message over
+the maximum waits in a queue for its turn; see below.
 
 The maximum is one number and one period: hour, day, week or month.
 
@@ -206,8 +204,7 @@ With a maximum above 0:
 > the whole instance example.org as "Flood". From now on, what your
 > users send to ours waits 4 days, at most 7 messages a day get
 > through, and a message that cannot get through within 1 day is
-> dropped. The same holds for what we send to you. This is a notice,
-> not a request for action.
+> dropped. This is a notice, not a request for action.
 
 With a maximum of 0:
 
@@ -328,16 +325,14 @@ and to it nothing goes. Not even the Reject and the Undo Follow that
 end the follows when the row is written: the follows end on our side
 only.
 
-Going out, a recipient with a row on the user's page gets a copy of
-its own, at its own inbox, so the row holds for that account alone; a
-recipient under a block gets nothing. The rules decide only what we
-send and when. What another instance shows its own users, once a copy
-for someone else on it has arrived, is up to its own policy.
+Going out, a recipient under a block gets nothing, and everybody else
+gets the copy at once, at the shared inbox of their instance. What
+another instance shows its own users, once a copy has arrived, is up to
+its own policy.
 
 Some messages, a Follow, an Undo or an Accept, are sent at once rather
-than through the spool. The same rules hold there: under a block they
-are not sent, and anything that is not social graph with a row on it
-goes by the spool.
+than through the spool. The same rule holds there: under a block they
+are not sent.
 
 ## The unanswered follow
 
@@ -392,8 +387,7 @@ Each domain keeps its outcomes by day for a week, in its own file
 them on at least 3 days:
 
 - none good (Not ActivityPub): None;
-- more than one in ten bad (Malformed ActivityPub): Slow, in both
-  directions;
+- more than one in ten bad (Malformed ActivityPub): Slow;
 - otherwise nothing.
 
 The row goes on the instance's table with origin `protocol-check`. It

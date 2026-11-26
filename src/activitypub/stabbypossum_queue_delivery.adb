@@ -9,9 +9,10 @@ separate (Stabbypossum_Queue)
       Msg    : Stabbypossum_JSON.Value) return Boolean
    is
       use type Stabbypossum_Remote_Policy.Limit;
-      --  The same rules as through the spool: a block stops everything,
-      --  and anything else with a rule on it that is not social graph
-      --  goes by the spool, which holds and counts it.
+      --  The same rule as through the spool: what we send goes at once,
+      --  and only None stops it.  A rule that is neither means the rows
+      --  could not be read: what is not social graph then goes by the
+      --  spool, which asks again.
       Rule : constant Stabbypossum_Remote_Policy.Limit :=
         Stabbypossum_Remote_Policy_Gate.Outbound_Rule
           (Config, To_String (User.UID), Actor);

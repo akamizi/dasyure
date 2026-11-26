@@ -4,10 +4,15 @@
 --  and goes back to the same lane's door when its hour comes.  Controls
 --  an earlier release left in the one egress folder and the one
 --  deferred folder are moved into their lanes at start, and a move that
---  fails leaves the control where it was until the next sweep.
+--  fails leaves the control where it was until the next sweep.  A
+--  delivery of ours that an older release held in rate for a later
+--  minute is filed in the running one at start: the flags hold only
+--  what comes in.
 --
 --  Runs against an empty directory given as the only argument.
 
+with Ada.Calendar;
+with Ada.Calendar.Formatting;
 with Ada.Command_Line;
 with Ada.Directories;
 with Ada.Strings.Fixed;
@@ -285,6 +290,51 @@ begin
          Check (Completion = Durable.Completion_Succeeded,
                 "the moved control is sent");
       end if;
+   end;
+
+   --  Held in rate for two hours from now by an older release: at start
+   --  it is filed in the running minute.
+   declare
+      use Ada.Directories;
+      Held_ID : Unbounded_String;
+
+      function Bucket (Us : Q.V2_Timestamp) return String is
+         use type Ada.Calendar.Time;
+         Image : constant String := Ada.Calendar.Formatting.Image
+           (Ada.Calendar.Formatting.Time_Of (1970, 1, 1, 0.0, Time_Zone => 0)
+              + Duration (Us / 1_000_000), Time_Zone => 0);
+      begin
+         return Image (1 .. 4) & Image (6 .. 7) & Image (9 .. 10) & "T"
+           & Image (12 .. 13) & Image (15 .. 16) & "Z";
+      end Bucket;
+   begin
+      Publish ("https://" & Second_Host & "/inbox", "lanes-held", Held_ID);
+      for Pass in 1 .. 4 loop
+         Stabbypossum_Sanitizer_Session.Route_One (Session, Config, Now_Us, Cycle);
+         Stabbypossum_Sanitizer_Session.Validate_One
+           (Session, Config, Now_Us, Cycle, Validated);
+      end loop;
+      declare
+         Name  : constant String := To_String (Held_ID) & ".json";
+         Ready : constant String := Find (Lane_Folder (Q.V2_Ready), Name);
+         Later : constant String :=
+           Compose (Compose (Compose (Partition_Root,
+                                      Lane_Folder (Q.V2_Rate)),
+                             Bucket (Now_Us + 7_200_000_000)),
+                    Simple_Name (Containing_Directory (Ready)));
+      begin
+         Check (Ready /= "", "the held delivery is ready");
+         if Ready /= "" then
+            Create_Path (Later);
+            Rename (Ready, Compose (Later, Name));
+            Stabbypossum_Spool_IO.V2.Normalize_Layout (Base, Generation, Now_Us);
+            Check (Find (Lane_Folder (Q.V2_Rate), Name) /= ""
+                     and then Ada.Strings.Fixed.Index
+                       (Find (Lane_Folder (Q.V2_Rate), Name),
+                        "/" & Bucket (Now_Us) & "/") > 0,
+                   "a delivery held for a later minute is filed in the running one");
+         end if;
+      end;
    end;
 
    if Failures = 0 then

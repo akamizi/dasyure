@@ -19,7 +19,9 @@ with Stabbypossum_Server_Config;
 with Stabbypossum_Remote_Policy; use Stabbypossum_Remote_Policy;
 with Stabbypossum_Remote_Policy_Rows; use Stabbypossum_Remote_Policy_Rows;
 
+with Stabbypossum_JSON;
 with Stabbypossum_Remote_Policy_Gate;
+with Stabbypossum_Spool_Envelope_Helpers;
 procedure Stabbypossum_Remote_Policy_Selftest is
 
 
@@ -380,6 +382,58 @@ begin
                and then Find (Base, Table, "https://example.org/users/odd", Found)
                and then not Found.Resurrected,
              "a row of the protocol check is not resurrected by an event");
+   end;
+
+   --  The flags hold only what comes in: what we send is stopped by None
+   --  alone, on the instance or by the author on the account, and any
+   --  other row leaves it to go at once.
+   declare
+      Config  : Stabbypossum_Server_Config.Server_Config;
+      Slowed  : constant String := "https://slow.example/users/a";
+      Gone    : constant String := "https://gone.example/users/a";
+      Muted   : constant String := "https://other.example/users/muted";
+      Blocked : constant String := "https://other.example/users/blocked";
+      Table   : constant String := User_Table (Base, "dave");
+      function Rule (Actor : String) return Limit is
+        (Stabbypossum_Remote_Policy_Gate.Outbound_Rule (Config, "dave", Actor));
+   begin
+      Config.Basedir := To_Unbounded_String (Base);
+      Check (Put (Base, Instance_Table (Base), "slow.example", Slow,
+                  Origin_Hand, Instance => True)
+               and then Put (Base, Instance_Table (Base), "gone.example", None,
+                             Origin_Hand, Instance => True)
+               and then Put (Base, Table, Muted, Slow, Origin_Client,
+                             Instance => False)
+               and then Put (Base, Table, Blocked, None, Origin_Client,
+                             Instance => False),
+             "outbound: rows written");
+      Check (Rule (Slowed) = No_Penalty, "outbound: Slow on the instance holds nothing");
+      Check (Rule (Muted) = No_Penalty, "outbound: Slow on the account holds nothing");
+      Check (Is_Block (Rule (Gone)), "outbound: None on the instance stops");
+      Check (Is_Block (Rule (Blocked)), "outbound: None on the account stops");
+      --  Kept five days in rate by an older release: it goes, it does
+      --  not expire.
+      declare
+         Data   : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Object;
+         Now_Us : constant Long_Long_Integer := 1_800_000_000_000_000;
+         Old_Us : constant Long_Long_Integer :=
+           Now_Us - 5 * 86_400 * 1_000_000;
+      begin
+         Stabbypossum_JSON.Set_Field (Data, "target_actor", Slowed);
+         Stabbypossum_JSON.Set_Field (Data, "inbox", "https://slow.example/inbox");
+         Check (Stabbypossum_Remote_Policy_Gate.At_Rate
+                  (Config, Stabbypossum_Spool_Envelope_Helpers.Output_Job,
+                   Stabbypossum_Spool_Envelope_Helpers.Internal_Source,
+                   "dave", "", Data, Old_Us, Now_Us).Action = Pass,
+                "outbound: an old message of ours in rate goes, it does not expire");
+         Stabbypossum_JSON.Set_Field (Data, "target_actor", Gone);
+         Stabbypossum_JSON.Set_Field (Data, "inbox", "https://gone.example/inbox");
+         Check (Stabbypossum_Remote_Policy_Gate.At_Rate
+                  (Config, Stabbypossum_Spool_Envelope_Helpers.Output_Job,
+                   Stabbypossum_Spool_Envelope_Helpers.Internal_Source,
+                   "dave", "", Data, Old_Us, Now_Us).Action = Stop,
+                "outbound: an old message of ours to a None instance stops");
+      end;
    end;
 
    if Failures > 0 then

@@ -4470,6 +4470,174 @@ package body Stabbypossum_Spool_IO.V2 is
          Fail (Ada.Exceptions.Exception_Name (Error), Root, "");
    end Sweep_Into_Lanes;
 
+   --  The flags hold only what comes in (doc/remote-policy.md): a message
+   --  of ours that an older release filed in tarpit or rate for a later
+   --  minute is filed in the running one, and its worker asks again at
+   --  once, by the rule of now.  One move inside its state, as rate
+   --  makes when it sets a new hour; the envelope is left as it is.
+   procedure Bring_Outbound_Due
+     (Partition : in out Partition_Handle;
+      Now_Us    : V2_Timestamp)
+   is
+      Base   : constant String := To_String (Partition.Base);
+      Now    : constant String := Minute_Bucket (Now_Us);
+      Root   : Unbounded_String;
+      State  : V2_State := Stabbypossum_Spool_Helpers.V2_Tarpit;
+      Shard  : Unbounded_String;
+      Moved  : Natural := 0;
+      Failed : Natural := 0;
+
+      procedure Fail (Reason, Path : String) is
+      begin
+         Failed := Failed + 1;
+         Stabbypossum_Log.Error_XULF
+           (Context => "spool-v2.recovery", Event => "outbound-due-failed",
+            Reason => Reason,
+            File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+            Site => "xulf-2cdbded3-7a45-44c4-8de0-cca1ee669c97",
+            Extra => Stabbypossum_Log.Field ("path", Path)
+              & Stabbypossum_Log.Field ("retry", "next-startup"),
+            Required_Fields => "path,retry");
+      end Fail;
+
+      procedure Bring_File
+        (Path : String;
+         Name : String;
+         Kind : Stabbypossum_FS.Filesystem_Entry_Kind)
+      is
+         Value       : Unbounded_String;
+         Read_Status : Stabbypossum_FS.Bounded_Read_Status;
+         Envelope    : Stabbypossum_Spool_Envelope.V2.Decoded_Envelope;
+         Decoded     : Stabbypossum_Spool_Envelope.V2.Envelope_Status;
+         Mutation    : Stabbypossum_FS.Mutation_Status;
+      begin
+         if Kind /= Stabbypossum_FS_Helpers.Entry_Ordinary_File
+           or else not Stabbypossum_Spool_Helpers.Valid_V2_Control_File_Name
+             (Name)
+         then
+            return;
+         end if;
+         Stabbypossum_FS.Read_Exact_File_Under
+           (Base, Path,
+            Stabbypossum_Sanitization_Helpers.Max_Durable_Control_Bytes,
+            Value, Read_Status);
+         if Read_Status /= Stabbypossum_FS.Read_Succeeded then
+            Fail (Stabbypossum_FS.Bounded_Read_Status'Image (Read_Status), Path);
+            return;
+         end if;
+         Stabbypossum_Spool_Envelope.V2.Decode
+           (To_String (Value), State,
+            Stabbypossum_Spool_Helpers.V2_Queue_ID_From_File_Name (Name),
+            Envelope, Decoded);
+         --  What cannot be read is left where it is, for the worker and
+         --  the repair to judge as always.
+         if Decoded /= Stabbypossum_Spool_Envelope.V2.Envelope_OK
+           or else Stabbypossum_Spool_Envelope.V2.Kind (Envelope)
+             /= Stabbypossum_Spool_Envelope_Helpers.Output_Job
+         then
+            return;
+         end if;
+         declare
+            Container  : constant String := Join (To_String (Root), Now);
+            Target_Dir : constant String := Join (Container, To_String (Shard));
+         begin
+            if not Create_Directory (Base, Container)
+              or else not Create_Directory (Base, Target_Dir)
+            then
+               Fail ("target-unavailable", Target_Dir);
+               return;
+            end if;
+            Stabbypossum_FS.Durable_Rename_No_Replace_Under
+              (Base, Path, Join (Target_Dir, Name), Mutation);
+            if Mutation = Stabbypossum_FS.Mutation_Succeeded then
+               Moved := Moved + 1;
+            else
+               Fail (Stabbypossum_FS.Mutation_Status'Image (Mutation), Path);
+            end if;
+         end;
+      exception
+         when Error : others =>
+            Fail (Ada.Exceptions.Exception_Name (Error), Path);
+      end Bring_File;
+
+      procedure Bring_Shard
+        (Path : String;
+         Name : String;
+         Kind : Stabbypossum_FS.Filesystem_Entry_Kind)
+      is
+         Mutation : Stabbypossum_FS.Mutation_Status;
+      begin
+         if Kind /= Stabbypossum_FS_Helpers.Entry_Directory
+           or else not Stabbypossum_Spool_Helpers.Valid_V2_Shard_Name (Name)
+         then
+            return;
+         end if;
+         Shard := To_Unbounded_String (Name);
+         if Stabbypossum_FS.Scan_Immediate_Entries_Under
+           (Path, Bring_File'Access)
+         then
+            Stabbypossum_FS.Durable_Delete_Empty_Spool_Path_Under
+              (Base, Path, Mutation);
+         else
+            Fail ("shard-not-fully-listed", Path);
+         end if;
+      end Bring_Shard;
+
+      --  Only a minute still to come: one already begun is due anyway.
+      procedure Bring_Bucket
+        (Path : String;
+         Name : String;
+         Kind : Stabbypossum_FS.Filesystem_Entry_Kind)
+      is
+         Mutation : Stabbypossum_FS.Mutation_Status;
+      begin
+         if Kind /= Stabbypossum_FS_Helpers.Entry_Directory
+           or else not Stabbypossum_Spool_Helpers.Valid_V2_Minute_Bucket (Name)
+           or else Minute_Bucket_Start (Name) <= Minute_Bucket_Start (Now)
+         then
+            return;
+         end if;
+         if Stabbypossum_FS.Scan_Immediate_Entries_Under
+           (Path, Bring_Shard'Access)
+         then
+            Stabbypossum_FS.Durable_Delete_Empty_Spool_Path_Under
+              (Base, Path, Mutation);
+         else
+            Fail ("bucket-not-fully-listed", Path);
+         end if;
+      end Bring_Bucket;
+      procedure Bring_State (Held : V2_State) is
+      begin
+         State := Held;
+         Root := To_Unbounded_String (State_Root (Partition, Held));
+         if Ada.Directories.Exists (To_String (Root))
+           and then not Stabbypossum_FS.Scan_Immediate_Entries_Under
+             (To_String (Root), Bring_Bucket'Access)
+         then
+            Fail ("state-not-fully-listed", To_String (Root));
+         end if;
+      end Bring_State;
+   begin
+      Bring_State (Stabbypossum_Spool_Helpers.V2_Tarpit);
+      Bring_State (Stabbypossum_Spool_Helpers.V2_Rate);
+      if Moved > 0 or else Failed > 0 then
+         Stabbypossum_Log.Info_XULF
+           (Context => "spool-v2.recovery", Event => "outbound-due",
+            Reason => (if Failed = 0 then "moved" else "moved-with-failures"),
+            File => "src/storage/stabbypossum_spool_io-v2.adb", Line => 1,
+            Site => "xulf-ec10f71a-2a3d-4712-ac9c-a2360ade0075",
+            Extra => Stabbypossum_Log.Field ("partition", To_String (Partition.Name))
+              & Stabbypossum_Log.Field ("moved", Moved)
+              & Stabbypossum_Log.Field ("failed", Failed)
+              & Stabbypossum_Log.Field
+                ("retry", (if Failed = 0 then "false" else "next-startup")),
+            Required_Fields => "partition,moved,failed,retry");
+      end if;
+   exception
+      when Error : others =>
+         Fail (Ada.Exceptions.Exception_Name (Error), To_String (Partition.Root));
+   end Bring_Outbound_Due;
+
    --  At startup, before any folder has a thread, put back what a process
    --  that stopped half way through a write left behind.  While threads
    --  run a staging file is a write in progress; before they start it can
@@ -4892,6 +5060,7 @@ package body Stabbypossum_Spool_IO.V2 is
          --  lane's worker as legacy.
          Sweep_Into_Lanes (Handle, "egress", Waiting => False);
          Sweep_Into_Lanes (Handle, "deferred", Waiting => True);
+         Bring_Outbound_Due (Handle, Now_Us);
          --  Last, once every old folder has been drained into its new one.
          Repair_Partition (Handle, Now_Us);
       exception

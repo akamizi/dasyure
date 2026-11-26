@@ -18,9 +18,8 @@ separate (Stabbypossum_Queue)
       use Stabbypossum_JSON;
       use type Stabbypossum_Local_Delivery_Emission_Helpers.Boost_Mutation_Action;
       Inboxes : String_Vectors.Vector;
-      --  The recipients with a row of the user's on them, each sent its
-      --  own copy at its own inbox, so the spool holds and counts it for
-      --  that account alone.
+      --  The recipients whose rows could not be read, each sent its own
+      --  copy at its own inbox, so the spool asks again for that account.
       Own_Actors, Own_Inboxes : String_Vectors.Vector;
       Type_Name : constant String := String_Field (Message, "type");
       Single_Attempt : constant Boolean :=
@@ -778,8 +777,10 @@ separate (Stabbypossum_Queue)
       declare
          --  The inbox of every remote recipient, asked for together: each
          --  may be a fetch of its actor.  The rule comes first, one at a
-         --  time: a blocked recipient is not asked, and one with a rule of
-         --  its own is asked for its own inbox, not the shared one.
+         --  time: a blocked recipient is not asked.  What we send goes at
+         --  once, so a rule other than a block means the rows could not
+         --  be read: that recipient gets a copy of its own, at its own
+         --  inbox, for the spool to ask again for that account.
          type Recipient_Slot is record
             Remote  : Boolean := False;
             Blocked : Boolean := False;

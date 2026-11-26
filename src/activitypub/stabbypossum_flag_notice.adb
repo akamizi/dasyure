@@ -139,8 +139,7 @@ package body Stabbypossum_Flag_Notice is
              Wait  => "what your users send to ours waits",
              Count => "messages",
              Reach => "get through")
-        & ". The same holds for what we send to you. This is a notice, not a"
-        & " request for action.";
+        & ". This is a notice, not a request for action.";
    end Instance_Text;
 
    --  A fresh path segment, the microseconds since 1970.
