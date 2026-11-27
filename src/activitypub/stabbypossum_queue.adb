@@ -41,7 +41,6 @@ with Stabbypossum_Local_Delivery_Emission_Helpers;
 with Stabbypossum_Local_Delivery_Helpers;
 with Stabbypossum_Actor;
 with Stabbypossum_Emoji_Content;
-with Stabbypossum_Email_Delivery;
 with Stabbypossum_Remote_Emoji_Content;
 with Stabbypossum_Note_Audience_Helpers;
 with Stabbypossum_Queue_Worker_Helpers;
@@ -683,15 +682,9 @@ package body Stabbypossum_Queue is
                return False;
             end if;
 
-         -- Also surface it in the admin's notifications timeline, the
-         -- same way a normal incoming mention does (Notify_Add_With_Webhook
-         -- is what Process_Input_Message's own Mark_Notify tail calls for
-         -- a Create/Note that mentions the recipient).
-            return Stabbypossum_Storage.Notify_Add_With_Webhook
-              (Config, Admin, "Create", "Note", To_String (Sender.Actor), ID,
-               Msg_Create (Sender, Note), Persist => False,
-               Event_ID => Effective_Parent_ID,
-               Event_Date => String_Field (Note, "published"));
+         -- The notification projection above is the admin's whole
+         -- notice: no external channel is left to forward it to.
+            return True;
          end;
       end;
    end Report_To_Admin;

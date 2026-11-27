@@ -71,6 +71,15 @@ package Stabbypossum_Storage is
    procedure Remove_Left_Key_Files
      (Config : Stabbypossum_Server_Config.Server_Config);
 
+   --  Once, at start: the external notification channels (mail, webhook,
+   --  ntfy, Telegram) are gone, and what they kept goes with them -- the
+   --  account settings in each user.json, the SMTP account and switches
+   --  in server.json, the mail sender in instance-profile.json.  A file
+   --  that cannot be cleaned is said at ERR and tried again at the next
+   --  start.
+   procedure Remove_Notification_Channels
+     (Config : Stabbypossum_Server_Config.Server_Config);
+
    --  Every account on this instance, in directory order.  One walk
    --  exported rather than repeated: the landing page has its own
    --  because it renders the entries, and a third copy is how the
@@ -658,33 +667,6 @@ package Stabbypossum_Storage is
      (Config  : Stabbypossum_Server_Config.Server_Config;
       Message : Stabbypossum_JSON.Value) return Boolean;
 
-   function Notify_Add
-     (User      : Stabbypossum_Storage.User;
-      Type_Name : String;
-      Utype     : String;
-      Actor     : String;
-      Objid     : String;
-      Message   : Stabbypossum_JSON.Value) return Boolean;
-
-   function Notify_Add_With_Webhook
-     (Config    : Stabbypossum_Server_Config.Server_Config;
-      User      : Stabbypossum_Storage.User;
-      Type_Name : String;
-      Utype     : String;
-      Actor     : String;
-      Objid     : String;
-      Message   : Stabbypossum_JSON.Value;
-      Persist   : Boolean := True;
-      Event_ID  : String := "";
-      Event_Date : String := "") return Boolean;
-
-   function Enqueue_Notify_Webhook
-     (User    : Stabbypossum_Storage.User;
-      Message : Stabbypossum_JSON.Value;
-      Retries : Natural := 0;
-      Retry_Minutes : Natural := 0;
-      Event_ID : String := "") return Boolean;
-
    function Instance_Policy_Delivery_Record
      (Config     : Stabbypossum_Server_Config.Server_Config;
       URL        : String;
@@ -792,20 +774,6 @@ package Stabbypossum_Storage is
 
    function Enqueue_RSS_Hashtag_Poll
      (Config : Stabbypossum_Server_Config.Server_Config) return Boolean;
-
-   function Enqueue_Ntfy
-     (Config      : Stabbypossum_Server_Config.Server_Config;
-      User        : Stabbypossum_Storage.User;
-      Message     : String;
-      Ntfy_Server : String;
-      Ntfy_Token  : String;
-      Event_ID    : String := "") return Boolean;
-
-   function Enqueue_Email
-     (Config  : Stabbypossum_Server_Config.Server_Config;
-      Message : Stabbypossum_JSON.Value;
-      Retries : Natural := 0;
-      Event_ID : String := "") return Boolean;
 
    function Enqueue_Message
      (User    : Stabbypossum_Storage.User;

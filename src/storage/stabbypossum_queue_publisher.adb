@@ -27,18 +27,6 @@ package body Stabbypossum_Queue_Publisher is
    subtype V2_Publication_Status is
      Stabbypossum_Durable_Spool.V2.Publication_Status;
 
-   function Stable_Logical_ID
-     (Channel  : String;
-      UID      : String;
-      Event_ID : String) return String
-   is
-      Digest : constant GNAT.SHA256.Message_Digest :=
-        GNAT.SHA256.Digest
-          (Channel & ASCII.NUL & UID & ASCII.NUL & Event_ID);
-   begin
-      return (if Event_ID = "" then "" else String (Digest));
-   end Stable_Logical_ID;
-
    --  Every publication opens its queue from the disk.  The handles used
    --  to be kept, one per partition, in a protected object that every
    --  publisher of the process went through in turn: a copy of what the
@@ -832,24 +820,6 @@ package body Stabbypossum_Queue_Publisher is
       return Published_OK (Status);
    end Publish_User_Request;
 
-   function Publish_User_Object
-     (Base            : String;
-      UID             : String;
-      Kind            : Stabbypossum_Spool_Envelope_Helpers.Job_Kind;
-      Message         : Stabbypossum_JSON.Value;
-      Forward_Seconds : Natural := 0;
-      Logical_ID      : String := "") return Boolean
-   is
-      Data : Stabbypossum_JSON.Value := Create_Object;
-      Status : V2_Publication_Status;
-   begin
-      Stabbypossum_JSON.Set_Field (Data, "message", Message);
-      V2_Runtime.Publish
-        (Base, Stabbypossum_Spool_Envelope_Helpers.User_Scope, UID, Kind, UID,
-         Data, Logical_ID, V2_Due_After (Forward_Seconds), Status);
-      return Published_OK (Status);
-   end Publish_User_Object;
-
    function Publish_Global_Object
      (Base      : String;
       Kind      : Stabbypossum_Spool_Envelope_Helpers.Job_Kind;
@@ -914,16 +884,6 @@ package body Stabbypossum_Queue_Publisher is
       UID  : String) return Boolean is
      (Publish_User_Request
         (Base, UID, Stabbypossum_Spool_Envelope_Helpers.Verify_Links_Job, ""));
-
-   function Publish_Notify_Webhook
-     (Base    : String;
-      UID     : String;
-      Message : Stabbypossum_JSON.Value;
-      Event_ID : String := "") return Boolean is
-     (Publish_User_Object
-        (Base, UID, Stabbypossum_Spool_Envelope_Helpers.Notify_Webhook_Job,
-         Message, Logical_ID =>
-           Stable_Logical_ID ("notify-webhook", UID, Event_ID)));
 
    function Publish_Collect_Outbox
      (Base  : String;
@@ -996,15 +956,6 @@ package body Stabbypossum_Queue_Publisher is
         (Base, Stabbypossum_Spool_Envelope_Helpers.Fsck_Job);
    end Publish_Fsck;
 
-   function Publish_Email
-     (Base    : String;
-      Message : Stabbypossum_JSON.Value;
-      Event_ID : String := "") return Boolean is
-     (Publish_Global_Object
-        (Base, Stabbypossum_Spool_Envelope_Helpers.Email_Job, Message,
-         Logical_ID =>
-           Stable_Logical_ID ("notify-email", "", Event_ID)));
-
    function Publish_Instance_Policy_Probe
      (Base        : String;
       Remote_Host : String) return Boolean
@@ -1036,23 +987,4 @@ package body Stabbypossum_Queue_Publisher is
       when others =>
          return False;
    end Publish_Instance_Policy_Probe;
-
-   function Publish_Ntfy
-     (Base    : String;
-      UID     : String;
-      Message : String;
-      Event_ID : String := "") return Boolean
-   is
-      Data : Stabbypossum_JSON.Value := Create_Object;
-      Status : V2_Publication_Status;
-   begin
-      Stabbypossum_JSON.Set_Field (Data, "message", Message);
-      Data := Stabbypossum_JSON.With_Field (Data, "config_ref", Stabbypossum_JSON.Create ("user.json#ntfy"));
-      V2_Runtime.Publish
-        (Base, Stabbypossum_Spool_Envelope_Helpers.Global_Scope, "",
-         Stabbypossum_Spool_Envelope_Helpers.Ntfy_Job, UID, Data,
-         Stable_Logical_ID ("notify-ntfy", UID, Event_ID),
-         V2_Due_After (0), Status);
-      return Published_OK (Status);
-   end Publish_Ntfy;
 end Stabbypossum_Queue_Publisher;

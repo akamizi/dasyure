@@ -136,12 +136,6 @@ package Stabbypossum_Queue_Publisher is
      (Base : String;
       UID  : String) return Boolean;
 
-   function Publish_Notify_Webhook
-     (Base    : String;
-      UID     : String;
-      Message : Stabbypossum_JSON.Value;
-      Event_ID : String := "") return Boolean;
-
    function Publish_Collect_Outbox
      (Base  : String;
       UID   : String;
@@ -166,21 +160,10 @@ package Stabbypossum_Queue_Publisher is
    function Publish_Purge (Base : String) return Boolean;
    function Publish_Fsck (Base : String) return Boolean;
 
-   function Publish_Email
-     (Base    : String;
-      Message : Stabbypossum_JSON.Value;
-      Event_ID : String := "") return Boolean;
-
    --  A stable host-specific ID coalesces repeated threshold signals while a
    --  durable probe job is already queued.
    function Publish_Instance_Policy_Probe
      (Base        : String;
       Remote_Host : String) return Boolean;
-
-   function Publish_Ntfy
-     (Base    : String;
-      UID     : String;
-      Message : String;
-      Event_ID : String := "") return Boolean;
 
 end Stabbypossum_Queue_Publisher;

@@ -141,13 +141,6 @@ package body Stabbypossum_Server_Config is
         Boolean_Field (JSON, "disable_emojireact", False);
       Disable_Block_Notifications : constant Boolean :=
         Boolean_Field (JSON, "disable_block_notifications", False);
-      Disable_Notify_Webhook : constant Boolean :=
-        Boolean_Field (JSON, "disable_notify_webhook", False);
-      Disable_Email_Notifications : constant Boolean :=
-        Boolean_Field (JSON, "disable_email_notifications", False);
-      SMTP_URL : constant String := String_Field (JSON, "smtp_url");
-      SMTP_Username : constant String := String_Field (JSON, "smtp_username");
-      SMTP_Password : constant String := String_Field (JSON, "smtp_password");
       HTTP_Headers : constant Stabbypossum_JSON.Value :=
         Object_Field (JSON, "http_headers");
    begin
@@ -192,11 +185,6 @@ package body Stabbypossum_Server_Config is
          Purge_Static => Purge_Static,
          Disable_EmojiReact => Disable_EmojiReact,
          Disable_Block_Notifications => Disable_Block_Notifications,
-         Disable_Notify_Webhook => Disable_Notify_Webhook,
-         Disable_Email_Notifications => Disable_Email_Notifications,
-         SMTP_URL => To_Unbounded_String (SMTP_URL),
-         SMTP_Username => To_Unbounded_String (SMTP_Username),
-         SMTP_Password => To_Unbounded_String (SMTP_Password),
          HTTP_Headers => HTTP_Headers);
    end Load;
 
@@ -214,24 +202,11 @@ package body Stabbypossum_Server_Config is
       Default_Email : constant String :=
         String_Field
           (Config_JSON, "admin_email", To_String (Config.Admin_Email));
-      --  What the deployment says, and what it has always said when it
-      --  said nothing: the instance's own name, at its own host.
-      Default_From_Name : constant String :=
-        String_Field
-          (Config_JSON, "mail_from_name", "Stabbypossum");
-      Default_From_Address : constant String :=
-        String_Field (Config_JSON, "mail_from_address", "noreply");
-      Default_From_Domain : constant String :=
-        String_Field
-          (Config_JSON, "mail_from_domain", To_String (Config.Host));
    begin
       if not Stabbypossum_FS.Exists_Under (Basedir, Profile_Path) then
          return
-           (About             => To_Unbounded_String (Default_About),
-            Admin_Email       => To_Unbounded_String (Default_Email),
-            Mail_From_Name    => To_Unbounded_String (Default_From_Name),
-            Mail_From_Address => To_Unbounded_String (Default_From_Address),
-            Mail_From_Domain  => To_Unbounded_String (Default_From_Domain));
+           (About       => To_Unbounded_String (Default_About),
+            Admin_Email => To_Unbounded_String (Default_Email));
       end if;
 
       declare
@@ -245,20 +220,7 @@ package body Stabbypossum_Server_Config is
             Admin_Email =>
               To_Unbounded_String
                 (String_Field
-                   (Profile_JSON, "admin_email", Default_Email)),
-            Mail_From_Name =>
-              To_Unbounded_String
-                (String_Field
-                   (Profile_JSON, "mail_from_name", Default_From_Name)),
-            Mail_From_Address =>
-              To_Unbounded_String
-                (String_Field
-                   (Profile_JSON, "mail_from_address",
-                    Default_From_Address)),
-            Mail_From_Domain =>
-              To_Unbounded_String
-                (String_Field
-                   (Profile_JSON, "mail_from_domain", Default_From_Domain)));
+                   (Profile_JSON, "admin_email", Default_Email)));
       end;
    exception
       when Error : others =>
@@ -275,19 +237,13 @@ package body Stabbypossum_Server_Config is
                   ("exception", Ada.Exceptions.Exception_Name (Error))
               & Stabbypossum_Log.Field ("action", "load-public-profile")
               & Stabbypossum_Log.Field ("retry", "false"));
-         --  A profile we could not read is no profile.  Falling back to
-         --  the deployment's own values keeps mail working on whatever
-         --  server.json said rather than sending from nowhere.
+         --  A profile we could not read is no profile: the deployment's
+         --  own contact address stands.
          return
-           (About             => Null_Unbounded_String,
-            Admin_Email       => Config.Admin_Email,
-            Mail_From_Name    => To_Unbounded_String ("Stabbypossum"),
-            Mail_From_Address => To_Unbounded_String ("noreply"),
-            Mail_From_Domain   => Config.Host);
+           (About       => Null_Unbounded_String,
+            Admin_Email => Config.Admin_Email);
    end Load_Public_Profile;
 
-   --  The mirror of Save_Public_Profile: writes the sender and keeps
-   --  the about text and contact address the other writer owns.
    function Authorized_Fetch_Path (Config : Server_Config) return String is
      (Ada.Directories.Compose (To_String (Config.Basedir), "authorized-fetch"));
 
@@ -319,58 +275,6 @@ package body Stabbypossum_Server_Config is
          return False;
    end Save_Authorized_Fetch;
 
-   function Save_Mail_Sender
-     (Config  : Server_Config;
-      Name    : String;
-      Mailbox : String;
-      Domain  : String) return Boolean
-   is
-      Held : constant Public_Profile := Load_Public_Profile (Config);
-      Basedir : constant String := To_String (Config.Basedir);
-      Path    : constant String := Public_Profile_Path (Basedir);
-      Saved   : Boolean := False;
-      Locked  : Boolean := False;
-   begin
-      Locked := Stabbypossum_FS.Try_Acquire (Path, "save-mail-sender");
-      if not Locked then
-         return False;
-      end if;
-
-      declare
-         JSON : constant Stabbypossum_JSON.Value :=
-           With_Field
-             (With_Field
-                (With_Field
-                   (With_Field
-                      (With_Field
-                         (Create_Object, "about",
-                          Create (To_String (Held.About))),
-                       "admin_email",
-                       Create (To_String (Held.Admin_Email))),
-                    "mail_from_name", Create (Name)),
-                 "mail_from_address", Create (Mailbox)),
-              "mail_from_domain", Create (Domain));
-         Payload : Unbounded_String;
-         Check : constant Stabbypossum_JSON_Helpers.JSON_Check_Result :=
-           Stabbypossum_JSON_Boundary.Marshal_Object (JSON, Payload);
-      begin
-         Saved :=
-           Stabbypossum_JSON_Helpers.JSON_Accepted (Check)
-             and then Stabbypossum_FS.Write_Exact_Text_File_Under
-               (Basedir, Path, To_String (Payload));
-      end;
-
-      Stabbypossum_FS.Release (Path);
-      Locked := False;
-      return Saved;
-   exception
-      when others =>
-         if Locked then
-            Stabbypossum_FS.Release (Path);
-         end if;
-         return False;
-   end Save_Mail_Sender;
-
    function Save_Public_Profile
      (Config      : Server_Config;
       About       : String;
@@ -398,20 +302,10 @@ package body Stabbypossum_Server_Config is
       end if;
 
       declare
-         Held : constant Public_Profile := Load_Public_Profile (Config);
          JSON : constant Stabbypossum_JSON.Value :=
            With_Field
-             (With_Field
-                (With_Field
-                   (With_Field
-                      (With_Field (Create_Object, "about", Create (About)),
-                       "admin_email", Create (Admin_Email)),
-                    "mail_from_name",
-                    Create (To_String (Held.Mail_From_Name))),
-                 "mail_from_address",
-                 Create (To_String (Held.Mail_From_Address))),
-              "mail_from_domain",
-              Create (To_String (Held.Mail_From_Domain)));
+             (With_Field (Create_Object, "about", Create (About)),
+              "admin_email", Create (Admin_Email));
          Payload : Unbounded_String;
          Check : constant Stabbypossum_JSON_Helpers.JSON_Check_Result :=
            Stabbypossum_JSON_Boundary.Marshal_Object (JSON, Payload);

@@ -49,44 +49,29 @@ package Stabbypossum_Server_Config is
       Purge_Static : Boolean := False;
       Disable_EmojiReact : Boolean := False;
       Disable_Block_Notifications : Boolean := False;
-      Disable_Notify_Webhook : Boolean := False;
-      Disable_Email_Notifications : Boolean := False;
-      SMTP_URL      : Text;
-      SMTP_Username : Text;
-      SMTP_Password : Text;
       HTTP_Headers  : Stabbypossum_JSON.Value;
    end record;
 
    --  The part of the instance's face an administrator may change while
    --  it runs.  server.json is the deployment's business and needs a
    --  restart; this is read on every use.
-   --
-   --  Mail_From_Name and Mail_From_Address are here because the sender
-   --  was neither configurable nor ours: every notification went out as
-   --  "snac-daemon <snac-daemon@<host>>", the name of the project this
-   --  one grew out of, at an address nobody had chosen.  A relay
-   --  authorised for another domain refuses that -- which is the exact
-   --  rejection the blog hit, "From: header does not match the sender's
-   --  domain".
    type Public_Profile is record
-      About             : Text;
-      Admin_Email       : Text;
-      Mail_From_Name    : Text;
-      Mail_From_Address : Text;
-      Mail_From_Domain  : Text;
+      About       : Text;
+      Admin_Email : Text;
    end record;
 
    function Load (Basedir : String) return Server_Config;
+
+   --  Where server.json and the writable public-profile overlay are.
+   function Active_Config_Path (Basedir : String) return String;
+   function Public_Profile_Path (Basedir : String) return String;
 
    --  Re-read the writable public-profile overlay so an administrative
    --  change becomes visible without restarting the server.  server.json
    --  remains the read-only deployment default.
    function Load_Public_Profile (Config : Server_Config) return Public_Profile;
 
-   --  Both writers keep what the other owns.  The overlay is one file
-   --  holding two unrelated things, and a save that rebuilt it from
-   --  the fields it happened to know would quietly erase the rest --
-   --  which is what the first version of this did.
+   --  The overlay holds these two fields only; a save writes both.
    function Save_Public_Profile
      (Config      : Server_Config;
       About       : String;
@@ -102,10 +87,4 @@ package Stabbypossum_Server_Config is
    function Save_Authorized_Fetch
      (Config : Server_Config;
       On     : Boolean) return Boolean;
-
-   function Save_Mail_Sender
-     (Config  : Server_Config;
-      Name    : String;
-      Mailbox : String;
-      Domain  : String) return Boolean;
 end Stabbypossum_Server_Config;

@@ -2201,125 +2201,6 @@ package body Stabbypossum_UI is
          & "</main></body></html>");
    end Public_Page;
 
-   function SMTP_Page
-     (User   : Stabbypossum_Storage.User;
-      Config : Stabbypossum_Server_Config.Server_Config;
-      Notice : String := "") return Stabbypossum_HTTP_Response.Data
-   is
-      UID   : constant String := HTML_String (To_String (User.UID));
-      Host  : constant String := HTML_String (To_String (Config.Host));
-      Actor : constant String := HTML_String (To_String (User.Actor));
-      Is_Admin : constant Boolean :=
-        Stabbypossum_Instance_Health_Helpers.Is_Instance_Admin
-          (To_String (User.UID), To_String (Config.Admin_Account));
-      Profile : constant Stabbypossum_Server_Config.Public_Profile :=
-        Stabbypossum_Server_Config.Load_Public_Profile (Config);
-      --  Shown, not offered: this is what the deployment handed us, and
-      --  it changes where server.json changes.
-      URL : constant String :=
-        HTML_String (To_String (Config.SMTP_URL));
-      Who : constant String :=
-        HTML_String (To_String (Config.SMTP_Username));
-      Secret_Set : constant Boolean := To_String (Config.SMTP_Password) /= "";
-      Mailbox : constant String :=
-        HTML_String (To_String (Profile.Mail_From_Address));
-      Domain : constant String :=
-        HTML_String (To_String (Profile.Mail_From_Domain));
-      Display : constant String :=
-        HTML_String (To_String (Profile.Mail_From_Name));
-   begin
-      if not Is_Admin then
-         return Stabbypossum_HTTP_Response.Acknowledge
-           (Stabbypossum_HTTP_Messages.S403, "forbidden" & ASCII.LF,
-            "text/plain");
-      end if;
-
-      declare
-         Result : Stabbypossum_HTTP_Response.Data :=
-           Stabbypossum_HTTP_Response.Build
-             ("text/html; charset=utf-8",
-              Admin_Head ("Mail - @" & UID & "@" & Host)
-              & "</head><body>"
-              & Top_Nav (User, Config, "settings")
-              & "<div class=""xeno-admin-layout"">"
-              & Settings_Sidebar (User, Config, Stabbypossum_UI_Panels.SMTP)
-              & "<main class=""xeno-shell xeno-main"">"
-              & "<section class=""ui basic segment xeno-settings"">"
-              & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
-              & "<i class=""envelope outline icon""></i>"
-              & "<span class=""content"">Mail<div class=""sub header"">"
-              & Host & "</div></span></h2></div>"
-              & (if Notice = "" then ""
-                 else "<div class=""ui message"">" & HTML_String (Notice)
-                   & "</div>")
-
-              --  What the deployment decided.  No form and no button:
-              --  it lives in server.json, it is read at startup, and a
-              --  page that offered to change it would be lying.
-              & "<div class=""xeno-settings-panel"">"
-              & "<h3 class=""ui dividing header"">"
-              & "<i class=""lock icon""></i>"
-              & "<span class=""content"">Connection</span></h3>"
-              & "<p class=""hint"">From <code>server.json</code>, read "
-              & "when the server starts. Change it there and restart; "
-              & "it is not editable here.</p>"
-              & "<div class=""ui relaxed divided list"">"
-              & "<div class=""item""><div class=""content"">"
-              & "<div class=""header"">Server</div>"
-              & "<div class=""description""><code>"
-              & (if URL = "" then "not set" else URL)
-              & "</code></div></div></div>"
-              & "<div class=""item""><div class=""content"">"
-              & "<div class=""header"">Username</div>"
-              & "<div class=""description""><code>"
-              & (if Who = "" then "not set" else Who)
-              & "</code></div></div></div>"
-              & "<div class=""item""><div class=""content"">"
-              & "<div class=""header"">Password</div>"
-              --  Never shown, not even to the administrator: it would
-              --  be in the source of every page load and in the
-              --  browser's cache, and reading it back proves nothing
-              --  that "set" does not.
-              & "<div class=""description"">"
-              & (if Secret_Set then "set" else "not set")
-              & "</div></div></div>"
-              & "</div></div>"
-
-              --  What you decide.  Where the mail says it is from is
-              --  not the deployment's business, and a relay authorised
-              --  for one domain refuses a message claiming another.
-              & "<form method=""post"" class=""ui form"" action=""" & Actor
-              & "/admin/settings/smtp"">"
-              & "<div class=""xeno-settings-panel"">"
-              & "<h3 class=""ui dividing header"">"
-              & "<i class=""user edit icon""></i>"
-              & "<span class=""content"">Sender</span></h3>"
-              & "<div class=""field""><label>Name</label>"
-              & "<input type=""text"" name=""mail_from_name"" value="""
-              & Display & """ placeholder=""Stabbypossum""></div>"
-              & "<div class=""two fields"">"
-              & "<div class=""field""><label>Mailbox</label>"
-              & "<input type=""text"" name=""mail_from_address"" value="""
-              & Mailbox & """ placeholder=""noreply""></div>"
-              & "<div class=""field""><label>Domain</label>"
-              & "<input type=""text"" name=""mail_from_domain"" value="""
-              & Domain & """ placeholder=""" & Host & """></div></div>"
-              & "<p class=""hint"">Mail goes out as "
-              & "<code>Name &lt;mailbox@domain&gt;</code>. A mailbox "
-              & "written in full is used as it stands. The name is "
-              & "quoted when it needs to be -- a comma in it would "
-              & "otherwise read as a second address, and the message "
-              & "would be refused after the body had already gone.</p>"
-              & "<button class=""ui primary button"" type=""submit"">"
-              & "Save</button>"
-              & "</div></form>"
-              & "</section></main></div></body></html>");
-      begin
-         Stabbypossum_Auth.Set_UI_Session (Result, User, Config);
-         return Result;
-      end;
-   end SMTP_Page;
-
    function Stats_Page
      (User   : Stabbypossum_Storage.User;
       Config : Stabbypossum_Server_Config.Server_Config)
@@ -2360,38 +2241,6 @@ package body Stabbypossum_UI is
          return Result;
       end;
    end Stats_Page;
-
-   function Save_SMTP
-     (Request : Stabbypossum_HTTP_Request.Data;
-      User    : Stabbypossum_Storage.User;
-      Config  : Stabbypossum_Server_Config.Server_Config)
-      return Stabbypossum_HTTP_Response.Data
-   is
-      P : constant Stabbypossum_HTTP_Parameters.List :=
-        Stabbypossum_HTTP_Request.Parameters (Request);
-      Is_Admin : constant Boolean :=
-        Stabbypossum_Instance_Health_Helpers.Is_Instance_Admin
-          (To_String (User.UID), To_String (Config.Admin_Account));
-   begin
-      if not Is_Admin then
-         return Stabbypossum_HTTP_Response.Acknowledge
-           (Stabbypossum_HTTP_Messages.S403, "forbidden" & ASCII.LF,
-            "text/plain");
-      end if;
-
-      if Stabbypossum_Server_Config.Save_Mail_Sender
-        (Config,
-         Name    => Stabbypossum_HTTP_Parameters.Get (P, "mail_from_name"),
-         Mailbox => Stabbypossum_HTTP_Parameters.Get (P, "mail_from_address"),
-         Domain  => Stabbypossum_HTTP_Parameters.Get (P, "mail_from_domain"))
-      then
-         return SMTP_Page (User, Config, "Saved.");
-      end if;
-      return SMTP_Page (User, Config, "Could not save the sender.");
-   exception
-      when others =>
-         return SMTP_Page (User, Config, "That did not work.");
-   end Save_SMTP;
 
    function Users_Page
      (User   : Stabbypossum_Storage.User;
@@ -3901,18 +3750,6 @@ package body Stabbypossum_UI is
         HTML_String (String_Field (JSON, "header"));
       Bio       : constant String := HTML_String (String_Field (JSON, "bio"));
       CW        : constant String := String_Field (JSON, "cw");
-      Email     : constant String :=
-        HTML_String (String_Field (JSON, "email"));
-      T_Bot     : constant String :=
-        HTML_String (String_Field (JSON, "telegram_bot"));
-      T_Chat    : constant String :=
-        HTML_String (String_Field (JSON, "telegram_chat_id"));
-      Ntfy_Srv  : constant String :=
-        HTML_String (String_Field (JSON, "ntfy_server"));
-      Ntfy_Tok  : constant String :=
-        HTML_String (String_Field (JSON, "ntfy_token"));
-      Webhook   : constant String :=
-        HTML_String (String_Field (JSON, "notify_webhook"));
       Purge     : constant String :=
         HTML_String (Number_Field (JSON, "purge_days"));
       Latitude  : constant String :=
@@ -4079,29 +3916,6 @@ package body Stabbypossum_UI is
            & "<h4 class=""ui header"">" & Name & "<div class=""sub header"">@"
            & UID & "@" & Host & "</div></h4>";
 
-      Group_Notifications : constant String :=
-        "<h3 class=""ui dividing header"">"
-           & "<i class=""bell outline icon""></i>"
-           & "<span class=""content"">Notifications</span></h3>"
-           & "<div class=""field""><label>Email address</label>"
-           & "<input type=""email"" name=""email"" value=""" & Email
-           & """ placeholder=""bob@example.com""></div>"
-           & "<div class=""field""><label>Telegram bot API key</label>"
-           & "<input type=""text"" name=""telegram_bot"" value=""" & T_Bot
-           & """></div>"
-           & "<div class=""field""><label>Telegram chat id</label>"
-           & "<input type=""text"" name=""telegram_chat_id"" value="""
-           & T_Chat & """></div>"
-           & "<div class=""field""><label>ntfy server</label>"
-           & "<input type=""url"" name=""ntfy_server"" value=""" & Ntfy_Srv
-           & """></div>"
-           & "<div class=""field""><label>ntfy token</label>"
-           & "<input type=""text"" name=""ntfy_token"" value=""" & Ntfy_Tok
-           & """></div>"
-           & "<div class=""field""><label>Notify webhook</label>"
-           & "<input type=""url"" name=""notify_webhook"" value=""" & Webhook
-           & """ placeholder=""http://example.com/webhook""></div>";
-
       Group_Alias : constant String :=
         "<h3 class=""ui dividing header""><i class=""at icon""></i>"
            & "<span class=""content"">Alias</span></h3>"
@@ -4168,7 +3982,6 @@ package body Stabbypossum_UI is
            when Stabbypossum_UI_Panels.Account       => Group_Account,
            when Stabbypossum_UI_Panels.Followers_Policy => Group_Followers_Policy,
            when Stabbypossum_UI_Panels.Location      => Group_Location,
-           when Stabbypossum_UI_Panels.Notifications => Group_Notifications,
            when Stabbypossum_UI_Panels.Retention     => Group_Retention,
            when Stabbypossum_UI_Panels.Display       => Group_Display,
            when Stabbypossum_UI_Panels.Languages     => Group_Languages,
@@ -4480,20 +4293,7 @@ package body Stabbypossum_UI is
             return Stabbypossum_Form_Helpers.Is_Metadata_Block_Safe (Value);
          elsif Param = "avatar" or else Param = "header" then
             return Stabbypossum_Form_Helpers.Is_Profile_URL_Safe (Value);
-         elsif Param = "email" then
-            return Stabbypossum_Form_Helpers.Is_Email_Safe (Value);
-         elsif Param = "telegram_bot"
-           or else Param = "ntfy_token"
-           or else Param = "notify_webhook"
-         then
-            return Stabbypossum_Form_Helpers.Is_Token_Safe (Value)
-              and then
-                (Param /= "notify_webhook"
-                 or else Stabbypossum_Form_Helpers.Is_Profile_URL_Safe (Value));
-         elsif Param = "ntfy_server" then
-            return Stabbypossum_Form_Helpers.Is_Profile_URL_Safe (Value);
-         elsif Param = "telegram_chat_id"
-           or else Param = "post_langs"
+         elsif Param = "post_langs"
            or else Param = "excluded_langs"
          then
             return Stabbypossum_Form_Helpers.Is_Language_List_Safe (Value);
@@ -4540,12 +4340,6 @@ package body Stabbypossum_UI is
            and then Check ("metadata")
            and then Check ("avatar")
            and then Check ("header")
-           and then Check ("email")
-           and then Check ("telegram_bot")
-           and then Check ("telegram_chat_id")
-           and then Check ("ntfy_server")
-           and then Check ("ntfy_token")
-           and then Check ("notify_webhook")
            and then Check ("post_langs")
            and then Check ("excluded_langs")
            and then Check ("web_ui_lang")
@@ -4577,15 +4371,6 @@ package body Stabbypossum_UI is
       if Owns (Stabbypossum_UI_Panels.Profile) then
          Set_String ("avatar", "avatar");
          Set_String ("header", "header");
-      end if;
-
-      if Owns (Stabbypossum_UI_Panels.Notifications) then
-         Set_String ("email", "email");
-         Set_String ("telegram_bot", "telegram_bot");
-         Set_String ("telegram_chat_id", "telegram_chat_id");
-         Set_String ("ntfy_server", "ntfy_server");
-         Set_String ("ntfy_token", "ntfy_token");
-         Set_String ("notify_webhook", "notify_webhook");
       end if;
 
       if Owns (Stabbypossum_UI_Panels.Languages) then

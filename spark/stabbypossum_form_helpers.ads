@@ -10,7 +10,6 @@ is
    Max_Metadata_Value      : constant Natural := 2048;
    Max_URL_Length          : constant Natural := 2048;
    Max_Email_Length        : constant Natural := 320;
-   Max_Token_Length        : constant Natural := 4096;
    Max_Language_List       : constant Natural := 512;
    Max_Short_Setting       : constant Natural := 128;
    Max_Password_Length     : constant Natural := 1024;
@@ -58,9 +57,6 @@ is
      with Global => null;
 
    function Is_Email_Safe (Value : String) return Boolean
-     with Global => null;
-
-   function Is_Token_Safe (Value : String) return Boolean
      with Global => null;
 
    function Is_Language_List_Safe (Value : String) return Boolean

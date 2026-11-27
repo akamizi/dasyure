@@ -153,11 +153,6 @@ is
       return Value = "" or else Is_Text_Safe (Value, Max_Email_Length);
    end Is_Email_Safe;
 
-   function Is_Token_Safe (Value : String) return Boolean is
-   begin
-      return Value = "" or else Is_Text_Safe (Value, Max_Token_Length);
-   end Is_Token_Safe;
-
    function Is_Language_List_Safe (Value : String) return Boolean is
    begin
       return Is_Text_Safe (Value, Max_Language_List);

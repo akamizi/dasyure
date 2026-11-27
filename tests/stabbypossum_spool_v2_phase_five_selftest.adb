@@ -230,7 +230,6 @@ begin
         Ada.Directories.Compose (Base, "typed-publishers");
       Message : Stabbypossum_JSON.Value := Create_Object;
       Webmention : Stabbypossum_JSON.Value := Create_Object;
-      Email : Stabbypossum_JSON.Value := Create_Object;
       Request : Stabbypossum_JSON.Value := Create_Object;
       Input_Status : Stabbypossum_Queue_Publisher.Verified_Input_Status;
       Raw_Input : constant String :=
@@ -243,9 +242,6 @@ begin
       Stabbypossum_JSON.Set_Field (Message, "actor", "https://remote.example/users/alice");
       Stabbypossum_JSON.Set_Field (Webmention, "id", "https://remote.example/post/1");
       Stabbypossum_JSON.Set_Field (Webmention, "content", "mention");
-      Stabbypossum_JSON.Set_Field (Email, "from", "sender@example.test");
-      Stabbypossum_JSON.Set_Field (Email, "to", "receiver@example.test");
-      Stabbypossum_JSON.Set_Field (Email, "body", "notification");
       Stabbypossum_JSON.Set_Field (Request, "method", "POST");
       Stabbypossum_JSON.Set_Field (Request, "uri", "/inbox");
       Stabbypossum_JSON.Set_Field (Request, "path", "/inbox");
@@ -300,9 +296,6 @@ begin
         (Stabbypossum_Queue_Publisher.Publish_Verify_Links
            (Publisher_Base, "alice"));
       pragma Assert
-        (Stabbypossum_Queue_Publisher.Publish_Notify_Webhook
-           (Publisher_Base, "alice", Message));
-      pragma Assert
         (Stabbypossum_Queue_Publisher.Publish_Collect_Outbox
            (Publisher_Base, "alice", "https://remote.example/users/alice"));
       pragma Assert
@@ -328,11 +321,6 @@ begin
         (Stabbypossum_Queue_Publisher.Publish_Purge (Publisher_Base));
       pragma Assert
         (Stabbypossum_Queue_Publisher.Publish_Fsck (Publisher_Base));
-      pragma Assert
-        (Stabbypossum_Queue_Publisher.Publish_Email (Publisher_Base, Email));
-      pragma Assert
-        (Stabbypossum_Queue_Publisher.Publish_Ntfy
-           (Publisher_Base, "alice", "notification"));
    end;
 
    Ada.Text_IO.Put_Line ("spool v2 phase-five facade self-test ok");

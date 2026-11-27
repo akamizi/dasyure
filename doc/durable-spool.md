@@ -46,8 +46,8 @@ There are three independent directory-spool mechanisms:
 
 | Purpose | Current path | Contents |
 | --- | --- | --- |
-| Global work | `<basedir>/queue/*.json` | outbound federation, shared input, webmention, purge, fsck, RSS poll, email, ntfy |
-| Per-user work | `<basedir>/user/<uid>/queue/*.json` | inbox input, local fanout messages, actor/object refresh, link verification, collection/reply work, question close, webhook |
+| Global work | `<basedir>/queue/*.json` | outbound federation, shared input, webmention, purge, fsck, RSS poll |
+| Per-user work | `<basedir>/user/<uid>/queue/*.json` | inbox input, local fanout messages, actor/object refresh, link verification, collection/reply work, question close |
 | Scheduled posts | `<basedir>/user/<uid>/sched/*.json` | references to objects whose `published` time is checked separately |
 
 Queue filenames are `<ntid>.json`. `ntid` is wall-clock Unix seconds padded to
@@ -132,6 +132,13 @@ Known `type` branches are `input`, `output`, `message`, `actor_refresh`,
 `purge`, `fsck`, `email`, and `ntfy`. Phase 0b records each branch's exact
 completion/retry/drop behavior before worker migration.
 
+The external notification channels (mail, webhook, ntfy, Telegram) have since
+been removed. `notify_webhook`, `email` and `ntfy` stay in the envelope codec
+so a file written by an older release still decodes, but the worker sends
+nothing: each such job is logged at INFO (`notification-channel-removed`) and
+goes to terminal unsent. At start the settings those channels kept are erased
+from every `user.json`, from `server.json` and from `instance-profile.json`.
+
 ### Pre-refactor job outcome matrix (historical audit)
 
 This table records what the legacy worker did after its initial
@@ -195,8 +202,8 @@ encoding. The signature is verified before publication and represented only by
 the envelope's canonical `verified_key_id`; `Signature`, `Authorization`,
 cookies, and unknown future headers cannot be decoded as valid durable work.
 Outbound jobs carry the local UID and signer actor but never the private key.
-Ntfy jobs carry the local UID plus `user.json#ntfy`; the active worker will
-resolve server and token from current user configuration.
+Ntfy jobs carried the local UID plus `user.json#ntfy`; the worker no longer
+sends them (see above).
 
 ## Target spool protocol
 

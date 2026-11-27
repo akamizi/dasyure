@@ -1594,8 +1594,6 @@ package body Stabbypossum_ActivityPub is
                      return Stabbypossum_UI.Groups_Page (User, Config);
                   when Stabbypossum_UI_Panels.Users =>
                      return Stabbypossum_UI.Users_Page (User, Config);
-                  when Stabbypossum_UI_Panels.SMTP =>
-                     return Stabbypossum_UI.SMTP_Page (User, Config);
                   when Stabbypossum_UI_Panels.Stats =>
                      return Stabbypossum_UI.Stats_Page (User, Config);
                   when Stabbypossum_UI_Panels.Client_Panel =>
@@ -2376,9 +2374,6 @@ package body Stabbypossum_ActivityPub is
             begin
                Stabbypossum_UI_Panels.Resolve
                  (Full (Full'First + 15 .. Full'Last), Found, Which);
-               if Found and then Which in Stabbypossum_UI_Panels.SMTP then
-                  return Stabbypossum_UI.Save_SMTP (Request, User, Config);
-               end if;
                if Found
                  and then Which in Stabbypossum_UI_Panels.Remote_Users
                                  | Stabbypossum_UI_Panels.Remote_Instances

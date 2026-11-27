@@ -13,13 +13,12 @@ with Ada.Strings.Fixed;
 with Ada.Strings.Hash;
 
 with GNAT.MD5;
-with GNAT.SHA256;
+with GNAT.OS_Lib;
 
 with Stabbypossum_Password_Hash;
 with Stabbypossum_Queue_Publisher;
 with Stabbypossum_Escaping_Helpers;
 with Stabbypossum_Fetch_Pool;
-with Stabbypossum_Email_Delivery;
 with Stabbypossum_Dead_Instances;
 with Stabbypossum_Delivery_Receipts;
 with Stabbypossum_FS;
@@ -32,11 +31,9 @@ with Stabbypossum_Local_Delivery_Helpers;
 with Stabbypossum_Local_Timeline_Query;
 with Stabbypossum_Log;
 with Stabbypossum_Maildir_Names;
-with Stabbypossum_Mail_From_Helpers;
 with Stabbypossum_Number_Format_Helpers;
 with Stabbypossum_OpenSSL_Handles;
 with Stabbypossum_Notification_Ref_Helpers;
-with Stabbypossum_Payload_Limits_Helpers;
 with Stabbypossum_Policy_Levels;
 with Stabbypossum_Purge_Helpers;
 with Stabbypossum_Queue_Worker_Helpers;
@@ -870,6 +867,171 @@ package body Stabbypossum_Storage is
             Extra   => Stabbypossum_Log.Field ("retry", "next-start"));
    end Remove_Left_Key_Files;
 
+   procedure Remove_Notification_Channels
+     (Config : Stabbypossum_Server_Config.Server_Config)
+   is
+      Base      : constant String := To_String (Config.Basedir);
+      User_Root : constant String := Ada.Directories.Compose (Base, "user");
+      Search    : Stabbypossum_FS.Search_Type;
+      Ent       : Ada.Directories.Directory_Entry_Type;
+
+      --  Keys is a comma-separated list of field names.
+      procedure Clean (Path : String; Keys : String) is
+         JSON    : Stabbypossum_JSON.Value;
+         Removed : Unbounded_String;
+         First   : Positive := Keys'First;
+
+         procedure Not_Cleaned (Reason : String) is
+         begin
+            Stabbypossum_Log.Error_XULF
+              (Context => "storage.notification-channels",
+               Event   => "not-cleaned",
+               Reason  => Reason,
+               File    => "src/storage/stabbypossum_storage.adb",
+               Line    => 1,
+               Site    => "xulf-2a7c58d0-ca6d-4479-8bec-35cbe59c4cdd",
+               Extra   =>
+                 Stabbypossum_Log.Field ("path", Path)
+                 & Stabbypossum_Log.Field ("retry", "next-start"),
+               Required_Fields => "path,retry");
+         end Not_Cleaned;
+      begin
+         if not Stabbypossum_FS.Exists (Path) then
+            return;
+         end if;
+         begin
+            JSON := Stabbypossum_JSON.Read (Read_File (Path));
+         exception
+            when Error : others =>
+               Not_Cleaned (Ada.Exceptions.Exception_Name (Error));
+               return;
+         end;
+         if Stabbypossum_JSON.Kind (JSON) /= Stabbypossum_JSON.Object_Value then
+            Not_Cleaned ("not-a-json-object");
+            return;
+         end if;
+
+         for I in Keys'First .. Keys'Last + 1 loop
+            if I > Keys'Last or else Keys (I) = ',' then
+               declare
+                  Key : constant String := Keys (First .. I - 1);
+               begin
+                  if Stabbypossum_JSON.Has_Field (JSON, Key) then
+                     Stabbypossum_JSON.Unset_Field (JSON, Key);
+                     if Stabbypossum_JSON.Has_Field (JSON, Key) then
+                        Not_Cleaned ("field-not-removed");
+                        return;
+                     end if;
+                     Append (Removed, (if Length (Removed) > 0 then "," else "") & Key);
+                  end if;
+               end;
+               First := I + 1;
+            end if;
+         end loop;
+
+         if Length (Removed) = 0 then
+            return;
+         elsif not Write_JSON_File (Path, JSON, Overwrite => True) then
+            Not_Cleaned ("write-failed");
+         else
+            Stabbypossum_Log.Info_XULF
+              (Context => "storage.notification-channels",
+               Event   => "cleaned",
+               Reason  => "notification-channel-removed",
+               File    => "src/storage/stabbypossum_storage.adb",
+               Line    => 1,
+               Site    => "xulf-9f39d7eb-fcaf-4b1e-8300-e277d6261698",
+               Extra   =>
+                 Stabbypossum_Log.Field ("path", Path)
+                 & Stabbypossum_Log.Field ("keys", To_String (Removed)),
+               Required_Fields => "path,keys");
+         end if;
+      end Clean;
+   begin
+      Clean
+        (Stabbypossum_Server_Config.Active_Config_Path (Base),
+         "smtp_url,smtp_username,smtp_password,disable_notify_webhook,"
+         & "disable_email_notifications,mail_from_name,mail_from_address,"
+         & "mail_from_domain");
+      Clean
+        (Stabbypossum_Server_Config.Public_Profile_Path (Base),
+         "mail_from_name,mail_from_address,mail_from_domain");
+
+      if not Stabbypossum_FS.Exists (User_Root) then
+         return;
+      end if;
+      Stabbypossum_FS.Start_Search
+        (Search, User_Root, "*",
+         [Ada.Directories.Directory => True, others => False]);
+      while Stabbypossum_FS.More_Entries (Search) loop
+         Stabbypossum_FS.Get_Next_Entry (Search, Ent);
+         declare
+            Name : constant String := Ada.Directories.Simple_Name (Ent);
+         begin
+            if Name /= "." and then Name /= ".." then
+               Clean
+                 (Ada.Directories.Compose
+                    (Ada.Directories.Compose (User_Root, Name), "user.json"),
+                  "email,notify_webhook,ntfy_server,ntfy_token,"
+                  & "telegram_bot,telegram_chat_id");
+               --  The records and seen markers the channels kept, with
+               --  the ids of who did what: nothing reads them any more.
+               declare
+                  Notify : constant String :=
+                    Ada.Directories.Compose
+                      (Ada.Directories.Compose (User_Root, Name), "notify");
+               begin
+                  if GNAT.OS_Lib.Is_Symbolic_Link (Notify) then
+                     --  Followed, it would empty a folder elsewhere.
+                     Stabbypossum_Log.Error_XULF
+                       (Context => "storage.notification-channels",
+                        Event   => "not-removed",
+                        Reason  => "symlink",
+                        File    => "src/storage/stabbypossum_storage.adb",
+                        Line    => 1,
+                        Site    => "xulf-9c6e7ea9-7a22-470f-80dc-c533118a85af",
+                        Extra   =>
+                          Stabbypossum_Log.Field ("path", Notify)
+                          & Stabbypossum_Log.Field ("retry", "false"));
+                  elsif GNAT.OS_Lib.Is_Directory (Notify) then
+                     Stabbypossum_FS.Delete_Tree (Notify);
+                     Stabbypossum_Log.Info_XULF
+                       (Context => "storage.notification-channels",
+                        Event   => "removed",
+                        Reason  => "notification-records",
+                        File    => "src/storage/stabbypossum_storage.adb",
+                        Line    => 1,
+                        Site    => "xulf-32b498c9-044a-4d8f-960e-208deb2053d3",
+                        Extra   => Stabbypossum_Log.Field ("path", Notify));
+                  end if;
+               exception
+                  when Error : others =>
+                     Stabbypossum_Log.Error_XULF
+                       (Context => "storage.notification-channels",
+                        Event   => "not-removed",
+                        Reason  => Ada.Exceptions.Exception_Name (Error),
+                        File    => "src/storage/stabbypossum_storage.adb",
+                        Line    => 1,
+                        Site    => "xulf-4aeb5721-6927-4a1d-bba7-56d569228833",
+                        Extra   =>
+                          Stabbypossum_Log.Field ("path", Notify)
+                          & Stabbypossum_Log.Field ("retry", "next-start"));
+               end;
+            end if;
+         end;
+      end loop;
+   exception
+      when Error : others =>
+         Stabbypossum_Log.Error_XULF
+           (Context => "storage.notification-channels",
+            Event   => "not-checked",
+            Reason  => Ada.Exceptions.Exception_Name (Error),
+            File    => "src/storage/stabbypossum_storage.adb",
+            Line    => 1,
+            Site    => "xulf-ce25560d-a0d1-4fca-b82d-6e208f3c4d6a",
+            Extra   => Stabbypossum_Log.Field ("retry", "next-start"));
+   end Remove_Notification_Channels;
+
    procedure For_Each_Local_User
      (Config  : Stabbypossum_Server_Config.Server_Config;
       Process : not null access procedure (UID : String))
@@ -1267,11 +1429,6 @@ package body Stabbypossum_Storage is
         & """shared_inboxes"":false,"
         & """disable_emojireact"":false,"
         & """disable_block_notifications"":false,"
-        & """disable_notify_webhook"":false,"
-        & """disable_email_notifications"":false,"
-        & """smtp_url"":"""","
-        & """smtp_username"":"""","
-        & """smtp_password"":"""","
         & """vkey"":"""","
         & """http_headers"":{}"
         & "}";
@@ -2672,10 +2829,26 @@ package body Stabbypossum_Storage is
       Locked := False;
       return Result;
    exception
-      when others =>
+      when Error : others =>
          if Locked then
             Account_Block_Mutex.Release;
          end if;
+         Stabbypossum_Log.Error_XULF
+           (Context => "storage.account_block",
+            Event   => "record-failed",
+            Reason  => Ada.Exceptions.Exception_Name (Error),
+            File    => "src/storage/stabbypossum_storage.adb",
+            Line    => 1,
+            Site    => "xulf-0547de79-7cda-4043-87e7-209356b4eec9",
+            Extra   =>
+              Stabbypossum_Log.Field ("uid", To_String (User.UID))
+              & Stabbypossum_Log.Field ("actor", Actor)
+              & Stabbypossum_Log.Field ("event", Event_Name)
+              & Stabbypossum_Log.Field ("action", Action_Name)
+              & Stabbypossum_Log.Field
+                ("message", Ada.Exceptions.Exception_Message (Error))
+              & Stabbypossum_Log.Field ("retry", "true"),
+            Required_Fields => "uid,actor,event,action,message,retry");
          return -1;
    end Account_Block_Record;
 
@@ -5627,493 +5800,12 @@ package body Stabbypossum_Storage is
       return Write_JSON_File (Path, Message);
    end Archive_Ignored;
 
-   function Notification_Dedup_Path
-     (User      : Stabbypossum_Storage.User;
-      Type_Name : String;
-      Objid     : String) return String
-   is
-      Digest : constant GNAT.SHA256.Message_Digest :=
-        GNAT.SHA256.Digest (Type_Name & ASCII.NUL & Objid);
-   begin
-      return Ada.Directories.Compose
-        (Ada.Directories.Compose (To_String (User.Basedir), "notify"),
-         ".seen-" & String (Digest));
-   end Notification_Dedup_Path;
-
-   function Notification_Message_Projection
-     (Message : Stabbypossum_JSON.Value)
-      return Stabbypossum_JSON.Value
-   is
-      use Stabbypossum_JSON;
-      Result : Stabbypossum_JSON.Value := Create_Object;
-      Type_Name : constant String := String_Field (Message, "type");
-      Message_ID : constant String := String_Field (Message, "id");
-      Object : constant Stabbypossum_JSON.Value := Object_Field (Message, "object");
-      In_Reply_To : constant String := String_Field (Object, "inReplyTo");
-   begin
-      if Type_Name /= "" then
-         Stabbypossum_JSON.Set_Field (Result, "type", Type_Name);
-      end if;
-      if Message_ID /= "" then
-         Stabbypossum_JSON.Set_Field (Result, "id", Message_ID);
-      end if;
-
-      if In_Reply_To /= "" then
-         declare
-            Object_Result : Stabbypossum_JSON.Value := Create_Object;
-         begin
-            Stabbypossum_JSON.Set_Field (Object_Result, "inReplyTo", In_Reply_To);
-            Stabbypossum_JSON.Set_Field (Result, "object", Object_Result);
-         end;
-      end if;
-
-      if Stabbypossum_JSON.Kind (Message) = Stabbypossum_JSON.Object_Value
-        and then Stabbypossum_JSON.Has_Field
-        (Message, "tag")
-      then
-         declare
-            Tags : constant Stabbypossum_JSON.Value := Stabbypossum_JSON.Field (Message, "tag");
-         begin
-            if Stabbypossum_JSON.Kind (Tags) = Stabbypossum_JSON.Array_Value then
-               declare
-                  Source : constant Stabbypossum_JSON.Value := Stabbypossum_JSON.Get (Tags);
-               begin
-                  if Length (Source) > 0 then
-                     declare
-                        Tag : constant Stabbypossum_JSON.Value := Get (Source, 1);
-                        Tag_Result : Stabbypossum_JSON.Value := Create_Object;
-                        Icon : constant Stabbypossum_JSON.Value := Object_Field (Tag, "icon");
-                        Icon_Result : Stabbypossum_JSON.Value := Create_Object;
-                        Result_Tags : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Array;
-                        Tag_Type : constant String := String_Field (Tag, "type");
-                        Tag_Name : constant String := String_Field (Tag, "name");
-                        Icon_URL : constant String := String_Field (Icon, "url");
-                     begin
-                        if Tag_Type /= "" then
-                           Stabbypossum_JSON.Set_Field (Tag_Result, "type", Tag_Type);
-                        end if;
-                        if Tag_Name /= "" then
-                           Stabbypossum_JSON.Set_Field (Tag_Result, "name", Tag_Name);
-                        end if;
-                        if Icon_URL /= "" then
-                           Stabbypossum_JSON.Set_Field (Icon_Result, "url", Icon_URL);
-                           Stabbypossum_JSON.Set_Field (Tag_Result, "icon", Icon_Result);
-                        end if;
-                        Append (Result_Tags, Tag_Result);
-                        Stabbypossum_JSON.Set_Field (Result, "tag", Result_Tags);
-                     end;
-                  end if;
-               end;
-            end if;
-         end;
-      end if;
-
-      return Result;
-   end Notification_Message_Projection;
-
-   type Notification_Write_Status is
-     (Notification_Written, Notification_Too_Large, Notification_Write_Failed);
-
-   function Write_Notification
-     (Path  : String;
-      Value : Stabbypossum_JSON.Value) return Notification_Write_Status
-   is
-      Text : constant String :=
-        Stabbypossum_JSON.Write (Value) & ASCII.LF;
-      Root : constant String := Ada.Directories.Containing_Directory (Path);
-   begin
-      if not Stabbypossum_Payload_Limits_Helpers.Within_Limit
-        (Stabbypossum_Payload_Limits_Helpers.Notification_Record, Text'Length)
-      then
-         return Notification_Too_Large;
-      end if;
-
-      if Stabbypossum_FS.Write_Text_File_Under
-        (Root, Path, Text, Overwrite => False)
-      then
-         return Notification_Written;
-      end if;
-
-      return Notification_Write_Failed;
-   end Write_Notification;
-
-   function Mark_Notification_Seen
-     (User      : Stabbypossum_Storage.User;
-      Type_Name : String;
-      Objid     : String;
-      Ntid      : String) return Boolean
-   is
-      Marker : constant String :=
-        Notification_Dedup_Path (User, Type_Name, Objid);
-      Root : constant String := Ada.Directories.Containing_Directory (Marker);
-   begin
-      if Objid = "" or else Stabbypossum_FS.Exists_Under (Root, Marker) then
-         return True;
-      end if;
-
-      return Stabbypossum_FS.Write_Exact_Text_File_Under
-        (Root, Marker, Ntid & ASCII.LF, Overwrite => False)
-        or else Stabbypossum_FS.Exists_Under (Root, Marker);
-   end Mark_Notification_Seen;
-
-   function Notify_Exists
-     (User      : Stabbypossum_Storage.User;
-      Type_Name : String;
-      Objid     : String) return Boolean
-   is
-      Dir : constant String :=
-        Ada.Directories.Compose (To_String (User.Basedir), "notify");
-      Marker : constant String :=
-        Notification_Dedup_Path (User, Type_Name, Objid);
-   begin
-      if Objid = "" or else not Stabbypossum_FS.Exists (Dir) then
-         return False;
-      end if;
-
-      return Stabbypossum_FS.Exists_Under (Dir, Marker);
-   exception
-      when others =>
-         return False;
-   end Notify_Exists;
-
-   function Notify_Add
-     (User      : Stabbypossum_Storage.User;
-      Type_Name : String;
-      Utype     : String;
-      Actor     : String;
-      Objid     : String;
-      Message   : Stabbypossum_JSON.Value) return Boolean
-   is
-      use Stabbypossum_JSON;
-      Ntid : constant String := Queue_Id_For_Retry (0);
-      Dir  : constant String :=
-        Ada.Directories.Compose (To_String (User.Basedir), "notify");
-      Path : constant String := Ada.Directories.Compose (Dir, Ntid & ".json");
-      Noti : Stabbypossum_JSON.Value := Create_Object;
-      Write_Status : Notification_Write_Status;
-   begin
-      -- Federated delivery is not guaranteed exactly-once: a remote
-      -- server retrying a Create/Like/Announce/etc. (or delivering to
-      -- both a direct and shared inbox) would otherwise produce a fresh
-      -- notify file per attempt, since nothing else here is keyed by the
-      -- underlying activity/object. That showed up live as replies
-      -- appearing tripled on notification-driven clients (Tusky,
-      -- Pinafore) while the thread view (deduplicated by status id)
-      -- looked normal.
-      if Notify_Exists (User, Type_Name, Objid) then
-         return True;
-      end if;
-
-      Stabbypossum_JSON.Set_Field (Noti, "id", Ntid);
-      Stabbypossum_JSON.Set_Field (Noti, "type", Type_Name);
-      Stabbypossum_JSON.Set_Field (Noti, "utype", Utype);
-      Stabbypossum_JSON.Set_Field (Noti, "actor", Actor);
-      Stabbypossum_JSON.Set_Field (Noti, "date", ISO_UTC_Now);
-      Stabbypossum_JSON.Set_Field (Noti, "msg", Notification_Message_Projection (Message));
-
-      if Objid /= "" then
-         Stabbypossum_JSON.Set_Field (Noti, "objid", Objid);
-      end if;
-
-      Write_Status := Write_Notification (Path, Noti);
-      if Write_Status = Notification_Write_Failed then
-         return False;
-      elsif Write_Status = Notification_Too_Large then
-         Stabbypossum_Log.Error_XULF
-           (Context => "storage.notification",
-            Event   => "record-rejected",
-            Reason  => "oversized-notification-record",
-            File    => "src/storage/stabbypossum_storage.adb",
-            Line    => 4910,
-            Site    => "xulf-dd63874f-cc02-4e45-88ce-a22d10be397f",
-            Extra   =>
-              Stabbypossum_Log.Field ("action", "notify-add")
-              & Stabbypossum_Log.Field ("uid", To_String (User.UID))
-              & Stabbypossum_Log.Field ("notification-type", Type_Name)
-              & Stabbypossum_Log.Field ("object-id", Objid)
-              & Stabbypossum_Log.Field
-                ("maximum-bytes",
-                 Stabbypossum_Payload_Limits_Helpers
-                   .Max_Notification_Record_Bytes)
-              & Stabbypossum_Log.Field ("retry", "false"),
-            Required_Fields =>
-              "action,uid,notification-type,object-id,maximum-bytes,retry");
-         declare
-            Marker_Written : constant Boolean :=
-              Mark_Notification_Seen (User, Type_Name, Objid, Ntid);
-            pragma Unreferenced (Marker_Written);
-         begin
-            --  An abusive notification must not keep its parent spool job
-            --  alive forever merely because even the compact projection is
-            --  too large.  The underlying accepted object remains stored.
-            return True;
-         end;
-      end if;
-
-      return Mark_Notification_Seen (User, Type_Name, Objid, Ntid);
-   end Notify_Add;
-
    function Spool_Base (User : Stabbypossum_Storage.User) return String is
       User_Root : constant String :=
         Ada.Directories.Containing_Directory (To_String (User.Basedir));
    begin
       return Ada.Directories.Containing_Directory (User_Root);
    end Spool_Base;
-
-   function Stable_Notification_ID
-     (Domain   : String;
-      UID      : String;
-      Type_Name : String;
-      Actor    : String;
-      Objid    : String) return String
-   is
-      Digest : constant GNAT.SHA256.Message_Digest :=
-        GNAT.SHA256.Digest
-          (Domain & ASCII.NUL & UID & ASCII.NUL & Type_Name & ASCII.NUL
-           & Actor & ASCII.NUL & Objid);
-   begin
-      return String (Digest);
-   end Stable_Notification_ID;
-
-   function Stable_Notification_Record_ID (Event_ID : String) return String is
-      Digest : constant GNAT.SHA256.Message_Digest :=
-        GNAT.SHA256.Digest
-          ("notification-record" & ASCII.NUL & Event_ID);
-   begin
-      return String (Digest);
-   end Stable_Notification_Record_ID;
-
-   function Enqueue_Notify_Webhook
-     (User    : Stabbypossum_Storage.User;
-      Message : Stabbypossum_JSON.Value;
-      Retries : Natural := 0;
-      Retry_Minutes : Natural := 0;
-      Event_ID : String := "") return Boolean
-   is
-      pragma Unreferenced (Retries, Retry_Minutes);
-   begin
-      return Stabbypossum_Queue_Publisher.Publish_Notify_Webhook
-        (Spool_Base (User), To_String (User.UID), Message, Event_ID);
-   end Enqueue_Notify_Webhook;
-
-   function Notify_Add_With_Webhook
-     (Config    : Stabbypossum_Server_Config.Server_Config;
-      User      : Stabbypossum_Storage.User;
-      Type_Name : String;
-      Utype     : String;
-      Actor     : String;
-      Objid     : String;
-      Message   : Stabbypossum_JSON.Value;
-      Persist   : Boolean := True;
-      Event_ID  : String := "";
-      Event_Date : String := "") return Boolean
-   is
-      use Stabbypossum_JSON;
-      Stable_Event_ID : constant String :=
-        (if Event_ID /= "" then Event_ID
-         elsif not Persist and then Objid /= "" then
-           Stable_Notification_ID
-             ("notification", To_String (User.UID), Type_Name, Actor, Objid)
-         else "");
-      Ntid : constant String :=
-        (if Stable_Event_ID = "" then Queue_Id_For_Retry (0)
-         else Stable_Notification_Record_ID (Stable_Event_ID));
-      Dir  : constant String :=
-        Ada.Directories.Compose (To_String (User.Basedir), "notify");
-      Path : constant String := Ada.Directories.Compose (Dir, Ntid & ".json");
-      Noti : Stabbypossum_JSON.Value := Create_Object;
-      Write_Status : Notification_Write_Status;
-      Webhook : constant String :=
-        String_Field (User_Config (User), "notify_webhook");
-      Email : constant String :=
-        String_Field (User_Config (User), "email");
-      Ntfy_Server : constant String :=
-        String_Field (User_Config (User), "ntfy_server");
-      Ntfy_Token : constant String :=
-        String_Field (User_Config (User), "ntfy_token");
-      Notify_Body : constant String :=
-        "User  : @"
-        & To_String (User.UID)
-        & "@"
-        & To_String (Config.Host)
-        & ASCII.LF
-        & (if Utype /= "(null)"
-           then "Type  : " & Type_Name & " + " & Utype & ASCII.LF
-           else "Type  : " & Type_Name & ASCII.LF)
-        & "Actor : "
-        & Actor
-        & ASCII.LF
-        & (if Objid /= ""
-           then "Object: " & Objid & ASCII.LF
-           else "");
-   begin
-      --  The legacy record path retains its historical seen marker.  After
-      --  ACTIVE, callers pass the durable parent Event_ID instead: each
-      --  external side-effect publisher derives a channel-separated logical
-      --  ID from it, without writing notify.idx or the legacy seen marker.
-      if Persist and then Notify_Exists (User, Type_Name, Objid) then
-         return True;
-      end if;
-
-      Stabbypossum_JSON.Set_Field (Noti, "id", Ntid);
-      Stabbypossum_JSON.Set_Field (Noti, "type", Type_Name);
-      Stabbypossum_JSON.Set_Field (Noti, "utype", Utype);
-      Stabbypossum_JSON.Set_Field (Noti, "actor", Actor);
-      Stabbypossum_JSON.Set_Field (Noti, "date", (if Event_Date /= "" then Event_Date else ISO_UTC_Now));
-      Stabbypossum_JSON.Set_Field (Noti, "msg", Notification_Message_Projection (Message));
-
-      if Objid /= "" then
-         Stabbypossum_JSON.Set_Field (Noti, "objid", Objid);
-      end if;
-
-      if Persist then
-         Write_Status := Write_Notification (Path, Noti);
-         if Write_Status = Notification_Write_Failed then
-            return False;
-         elsif Write_Status = Notification_Too_Large then
-            Stabbypossum_Log.Error_XULF
-              (Context => "storage.notification",
-               Event   => "record-rejected",
-               Reason  => "oversized-notification-record",
-               File    => "src/storage/stabbypossum_storage.adb",
-               Line    => 5037,
-               Site    => "xulf-b0bf2d82-f5fe-4380-94e7-9e04ca02e6f1",
-               Extra   =>
-                 Stabbypossum_Log.Field ("action", "notify-add-with-webhook")
-                 & Stabbypossum_Log.Field ("uid", To_String (User.UID))
-                 & Stabbypossum_Log.Field ("notification-type", Type_Name)
-                 & Stabbypossum_Log.Field ("object-id", Objid)
-                 & Stabbypossum_Log.Field
-                   ("maximum-bytes",
-                    Stabbypossum_Payload_Limits_Helpers
-                      .Max_Notification_Record_Bytes)
-                 & Stabbypossum_Log.Field ("retry", "false"),
-               Required_Fields =>
-                 "action,uid,notification-type,object-id,maximum-bytes,retry");
-            declare
-               Marker_Written : constant Boolean :=
-                 Mark_Notification_Seen (User, Type_Name, Objid, Ntid);
-               pragma Unreferenced (Marker_Written);
-            begin
-               return True;
-            end;
-         end if;
-
-         if not Mark_Notification_Seen (User, Type_Name, Objid, Ntid) then
-            return False;
-         end if;
-      end if;
-
-      if not Config.Disable_Notify_Webhook
-        and then (Webhook'Length >= 7)
-        and then
-          (Webhook (Webhook'First .. Webhook'First + 6) = "http://"
-           or else
-             (Webhook'Length >= 8
-              and then Webhook (Webhook'First .. Webhook'First + 7)
-                = "https://"))
-      then
-         declare
-            Msg : Stabbypossum_JSON.Value := Noti;
-            Actor_Object : Stabbypossum_JSON.Value;
-            Reply_Object : Stabbypossum_JSON.Value;
-            In_Reply_To : constant String :=
-              String_Field (Object_Field (Message, "object"), "inReplyTo");
-         begin
-            --  Keep the historical webhook payload rich.  Only the durable
-            --  notification record is projected; this in-memory copy is
-            --  handed directly to the bounded durable spool.
-            Stabbypossum_JSON.Set_Field (Msg, "msg", Message);
-            Stabbypossum_JSON.Set_Field (Msg, "target", To_String (User.Actor));
-            Stabbypossum_JSON.Set_Field (Msg, "uid", To_String (User.UID));
-            Stabbypossum_JSON.Set_Field (Msg, "basedir", To_String (Config.Basedir));
-            Stabbypossum_JSON.Set_Field (Msg, "baseurl", To_String (Config.Baseurl));
-
-            if Get_Object (Config, Actor, Actor_Object) then
-               Stabbypossum_JSON.Set_Field (Msg, "account", Actor_Object);
-            end if;
-
-            if In_Reply_To /= ""
-              and then Get_Object (Config, In_Reply_To, Reply_Object)
-            then
-               Stabbypossum_JSON.Set_Field (Msg, "reply", Reply_Object);
-            end if;
-
-            if not Enqueue_Notify_Webhook
-              (User, Msg, Event_ID => Stable_Event_ID)
-            then
-               return False;
-            end if;
-         end;
-      end if;
-
-      if Stabbypossum_Email_Delivery.Enabled (Config)
-        and then Email /= ""
-        and then Email (Email'First) /= '['
-      then
-         declare
-            Profile : constant Stabbypossum_Server_Config.Public_Profile :=
-              Stabbypossum_Server_Config.Load_Public_Profile (Config);
-            Mailbox : constant String :=
-              To_String (Profile.Mail_From_Address);
-            Domain  : constant String :=
-              To_String (Profile.Mail_From_Domain);
-            --  A mailbox written in full is taken whole; otherwise the
-            --  domain is added.  Whoever fills the form should not have
-            --  to know which half we wanted.
-            Address : constant String :=
-              (if (for some C of Mailbox => C = '@') then Mailbox
-               elsif Domain = "" then Mailbox
-               else Mailbox & "@" & Domain);
-            Display : constant String := To_String (Profile.Mail_From_Name);
-            From : constant String := "<" & Address & ">";
-            Subject : constant String :=
-              "Notification for @"
-              & To_String (User.UID)
-              & "@"
-              & To_String (Config.Host);
-            Header : constant String :=
-              "From: "
-              --  Quoted unless plainly safe.  A comma in a display name
-              --  reads as a second address, and the message is refused
-              --  after the body has already been sent.
-              & (if Display = "" then ""
-                 else Stabbypossum_Mail_From_Helpers.Quoted_Display (Display)
-                   & " ")
-              & From
-              & ASCII.LF
-              & "To: "
-              & Email
-              & ASCII.LF
-              & "Subject: "
-              & Subject
-              & ASCII.LF
-              & ASCII.LF;
-            Mailinfo : Stabbypossum_JSON.Value := Create_Object;
-         begin
-            Stabbypossum_JSON.Set_Field (Mailinfo, "from", From);
-            Stabbypossum_JSON.Set_Field (Mailinfo, "to", Email);
-            Stabbypossum_JSON.Set_Field (Mailinfo, "body", Header & Notify_Body);
-
-            if not Enqueue_Email
-              (Config, Mailinfo, Event_ID => Stable_Event_ID)
-            then
-               return False;
-            end if;
-         end;
-      end if;
-
-      if Ntfy_Server /= "" then
-         if not Enqueue_Ntfy
-           (Config, User, Notify_Body, Ntfy_Server, Ntfy_Token,
-            Event_ID => Stable_Event_ID)
-         then
-            return False;
-         end if;
-      end if;
-
-      return True;
-   end Notify_Add_With_Webhook;
 
    function Hostname_From_URL (URL : String) return String is
       Work_Start : Natural := URL'First;
@@ -6390,36 +6082,6 @@ package body Stabbypossum_Storage is
       return Stabbypossum_Queue_Publisher.Publish_RSS_Hashtag_Poll
         (To_String (Config.Basedir));
    end Enqueue_RSS_Hashtag_Poll;
-
-   function Enqueue_Ntfy
-     (Config      : Stabbypossum_Server_Config.Server_Config;
-      User        : Stabbypossum_Storage.User;
-      Message     : String;
-      Ntfy_Server : String;
-      Ntfy_Token  : String;
-      Event_ID    : String := "") return Boolean
-   is
-      pragma Unreferenced (Config);
-   begin
-      pragma Unreferenced (Ntfy_Server, Ntfy_Token);
-      return Stabbypossum_Queue_Publisher.Publish_Ntfy
-        (Spool_Base (User), To_String (User.UID), Message, Event_ID);
-   end Enqueue_Ntfy;
-
-   function Enqueue_Email
-     (Config  : Stabbypossum_Server_Config.Server_Config;
-      Message : Stabbypossum_JSON.Value;
-      Retries : Natural := 0;
-      Event_ID : String := "") return Boolean
-   is
-      pragma Unreferenced (Retries);
-   begin
-      if not Stabbypossum_Email_Delivery.Enabled (Config) then
-         return True;
-      end if;
-      return Stabbypossum_Queue_Publisher.Publish_Email
-        (To_String (Config.Basedir), Message, Event_ID);
-   end Enqueue_Email;
 
    function Enqueue_Message
      (User    : Stabbypossum_Storage.User;

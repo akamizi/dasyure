@@ -11,6 +11,8 @@ with Ada.Text_IO;
 
 with GNAT.MD5;
 
+with Stabbypossum_FS;
+with Stabbypossum_JSON;
 with Stabbypossum_Server_Config;
 with Stabbypossum_Storage;
 
@@ -92,6 +94,38 @@ begin
           "left key files are removed");
    Check (Ada.Directories.Exists (Root & "/user/real/user.json"),
           "the rest of the folder stays");
+
+   --  The settings of the notification channels that are gone are erased
+   --  at start; every other field, and the file, stays.
+   Put (Root & "/user/carol/user.json",
+        "{""uid"":""carol"",""email"":""carol@example.test"","
+        & """notify_webhook"":""https://hook.example/x"","
+        & """ntfy_server"":""https://ntfy.example/t"",""ntfy_token"":""tk"","
+        & """telegram_bot"":""bot"",""telegram_chat_id"":""42""}");
+   Put (Root & "/server.json",
+        "{""host"":""local.example"",""smtp_url"":""smtp://mail.example"","
+        & """smtp_password"":""secret"",""disable_notify_webhook"":true}");
+   Put (Root & "/user/carol/notify/.seen-abc", "x");
+   Stabbypossum_Storage.Remove_Notification_Channels (Config);
+   Check (not Ada.Directories.Exists (Root & "/user/carol/notify"),
+          "the old notification records go");
+   declare
+      User_JSON : constant Stabbypossum_JSON.Value :=
+        Stabbypossum_JSON.Read
+          (Stabbypossum_FS.Read_Text_File_Under
+             (Root, Root & "/user/carol/user.json"));
+      Server_JSON : constant Stabbypossum_JSON.Value :=
+        Stabbypossum_JSON.Read
+          (Stabbypossum_FS.Read_Text_File_Under (Root, Root & "/server.json"));
+   begin
+      Check (Stabbypossum_JSON.String_Field (User_JSON, "uid") = "carol"
+             and then Stabbypossum_JSON.Field_Count (User_JSON) = 1,
+             "only the notification settings leave user.json");
+      Check (Stabbypossum_JSON.String_Field (Server_JSON, "host")
+               = "local.example"
+             and then Stabbypossum_JSON.Field_Count (Server_JSON) = 1,
+             "only the mail settings leave server.json");
+   end;
 
    if Failures = 0 then
       Ada.Text_IO.Put_Line ("purge skeleton selftest OK");

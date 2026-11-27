@@ -87,19 +87,6 @@ package Stabbypossum_UI is
       Config : Stabbypossum_Server_Config.Server_Config)
       return Stabbypossum_HTTP_Response.Data;
 
-   --  The mail account this instance sends through.  The password is
-   --  never rendered back, so an empty field means "leave it alone".
-   function SMTP_Page
-     (User   : Stabbypossum_Storage.User;
-      Config : Stabbypossum_Server_Config.Server_Config;
-      Notice : String := "") return Stabbypossum_HTTP_Response.Data;
-
-   function Save_SMTP
-     (Request : Stabbypossum_HTTP_Request.Data;
-      User    : Stabbypossum_Storage.User;
-      Config  : Stabbypossum_Server_Config.Server_Config)
-      return Stabbypossum_HTTP_Response.Data;
-
    --  A table of rules on remote senders: the reader's own on remote
    --  accounts, or, with Instance, the administrator's on remote
    --  instances.  Prefill is what the add form starts with, the account

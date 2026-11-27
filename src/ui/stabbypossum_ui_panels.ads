@@ -30,7 +30,6 @@ package Stabbypossum_UI_Panels is
       Account,       --  what kind of account this is
       Followers_Policy, --  who is allowed to follow, and on what terms
       Location,      --  the coordinates posts may carry
-      Notifications, --  mail, telegram, ntfy, webhook
       Retention,     --  how long posts are kept
       Display,       --  language and time zone of this interface
       Languages,     --  what is written here, and what is not read
@@ -44,7 +43,6 @@ package Stabbypossum_UI_Panels is
       Remote_Instances, --  the instance's rules on remote instances
       Flags,         --  the five flags and their numbers, to read
       Users,         --  the accounts on this instance: add, and remove
-      SMTP,          --  the mail account this instance sends through
       Following,     --  who this account follows, and how to follow more
       Followers,     --  who follows it
       Feeds,         --  RSS and Atom sources, which are not people
@@ -67,7 +65,6 @@ package Stabbypossum_UI_Panels is
 
    S_Profile       : aliased constant String := "profile";
    S_Publishing    : aliased constant String := "publishing";
-   S_Notifications : aliased constant String := "notifications";
    S_Account       : aliased constant String := "account";
    S_Followers_P   : aliased constant String := "who-may-follow";
    S_Location      : aliased constant String := "location";
@@ -83,7 +80,6 @@ package Stabbypossum_UI_Panels is
    S_Remote_Inst   : aliased constant String := "remote-instances";
    S_Flags         : aliased constant String := "flags";
    S_Users         : aliased constant String := "users";
-   S_SMTP          : aliased constant String := "smtp";
    S_Following     : aliased constant String := "following";
    S_Followers     : aliased constant String := "followers";
    S_Feeds         : aliased constant String := "feeds";
@@ -91,7 +87,6 @@ package Stabbypossum_UI_Panels is
 
    L_Profile       : aliased constant String := "Profile";
    L_Publishing    : aliased constant String := "Publishing";
-   L_Notifications : aliased constant String := "Notifications";
    L_Account       : aliased constant String := "This account";
    L_Followers_P   : aliased constant String := "Who may follow";
    L_Location      : aliased constant String := "Location";
@@ -107,7 +102,6 @@ package Stabbypossum_UI_Panels is
    L_Remote_Inst   : aliased constant String := "Remote instances";
    L_Flags         : aliased constant String := "Flags";
    L_Users         : aliased constant String := "Users";
-   L_SMTP          : aliased constant String := "Smtp";
    L_Following     : aliased constant String := "Following";
    L_Followers     : aliased constant String := "Followers";
    L_Feeds         : aliased constant String := "Feeds";
@@ -115,7 +109,6 @@ package Stabbypossum_UI_Panels is
 
    I_Profile       : aliased constant String := "user outline";
    I_Publishing    : aliased constant String := "paper plane outline";
-   I_Notifications : aliased constant String := "bell outline";
    I_Account       : aliased constant String := "user secret";
    I_Followers_P   : aliased constant String := "user plus";
    I_Location      : aliased constant String := "map marker alternate";
@@ -131,7 +124,6 @@ package Stabbypossum_UI_Panels is
    I_Remote_Inst   : aliased constant String := "shield alternate";
    I_Flags         : aliased constant String := "flag";
    I_Users         : aliased constant String := "users";
-   I_SMTP          : aliased constant String := "envelope outline";
    I_Following     : aliased constant String := "users";
    I_Followers     : aliased constant String := "user friends";
    I_Feeds         : aliased constant String := "rss";
@@ -144,8 +136,6 @@ package Stabbypossum_UI_Panels is
                         I_Profile'Access, False),
       Publishing    => (S_Publishing'Access, L_Publishing'Access,
                         I_Publishing'Access, False),
-      Notifications => (S_Notifications'Access, L_Notifications'Access,
-                        I_Notifications'Access, False),
       Account       => (S_Account'Access, L_Account'Access,
                         I_Account'Access, False),
       Followers_Policy => (S_Followers_P'Access, L_Followers_P'Access,
@@ -174,8 +164,6 @@ package Stabbypossum_UI_Panels is
                         I_Flags'Access, True),
       Users         => (S_Users'Access, L_Users'Access,
                         I_Users'Access, True),
-      SMTP          => (S_SMTP'Access, L_SMTP'Access,
-                        I_SMTP'Access, True),
       Following     => (S_Following'Access, L_Following'Access,
                         I_Following'Access, False),
       Followers     => (S_Followers'Access, L_Followers'Access,

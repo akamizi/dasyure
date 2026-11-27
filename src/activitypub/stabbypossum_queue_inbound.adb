@@ -3354,6 +3354,20 @@ separate (Stabbypossum_Queue)
                         Actor,
                         Stabbypossum_Account_Block_Helpers.Remote_Block);
                      if Result /= 0 then
+                        Stabbypossum_Log.Error_XULF
+                          (Context => "queue.input",
+                           Event   => "block-not-recorded",
+                           Reason  => "account-block-record-failed",
+                           File    => "src/activitypub/stabbypossum_queue_inbound.adb",
+                           Line    => 1,
+                           Site    => "xulf-fef38d5e-14b8-4640-84a9-15cddb09ee3d",
+                           Extra   =>
+                             Stabbypossum_Log.Field ("uid", To_String (User.UID))
+                             & Stabbypossum_Log.Field ("actor", Actor)
+                             & Stabbypossum_Log.Field ("activity-id", Activity_ID)
+                             & Stabbypossum_Log.Field ("result", Result)
+                             & Stabbypossum_Log.Field ("retry", "true"),
+                           Required_Fields => "uid,actor,activity-id,result,retry");
                         return Transient_Error;
                      end if;
 
@@ -3644,19 +3658,20 @@ separate (Stabbypossum_Queue)
          end if;
 
          if not Publish_Notification then
-            return Transient_Error;
-         elsif not Stabbypossum_Storage.Notify_Add_With_Webhook
-           (Config,
-            User,
-            To_String (Notify_Type),
-            To_String (Notify_Utype),
-            To_String (Notify_Actor),
-            To_String (Notify_Objid),
-            Message,
-            Persist => False,
-            Event_ID => Parent_Job_ID,
-            Event_Date => Notification_Date)
-         then
+            Stabbypossum_Log.Error_XULF
+              (Context => "queue.input",
+               Event   => "notification-failed",
+               Reason  => "publish-failed",
+               File    => "src/activitypub/stabbypossum_queue_inbound.adb",
+               Line    => 1,
+               Site    => "xulf-8520ff0f-c15b-453b-98d1-7a0ca4bd47dd",
+               Extra   =>
+                 Stabbypossum_Log.Field ("uid", To_String (User.UID))
+                 & Stabbypossum_Log.Field ("type", To_String (Notify_Type))
+                 & Stabbypossum_Log.Field ("actor", To_String (Notify_Actor))
+                 & Stabbypossum_Log.Field ("object-id", To_String (Notify_Objid))
+                 & Stabbypossum_Log.Field ("retry", "true"),
+               Required_Fields => "uid,type,actor,object-id,retry");
             return Transient_Error;
          end if;
       end if;

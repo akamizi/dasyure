@@ -1518,28 +1518,26 @@ separate (Stabbypossum_Queue)
 
          Count := Count + 1;
          return;
-      elsif Type_Name = "notify_webhook" and then Has_User then
-         declare
-            Webhook : constant String :=
-              String_Field (User_Config (User), "notify_webhook");
-            Status : Integer := 0;
-            Result : Stabbypossum_S2S_HTTP.HTTP_Result;
-         begin
-            if Stabbypossum_String_Helpers.Is_HTTP_URL (Webhook) then
-               Result := Stabbypossum_S2S_HTTP.Plain_Post_JSON
-                 (Webhook,
-                  Stabbypossum_JSON.Write (Message),
-                  6.0);
-               Status := Result.Status;
-
-               if Status < 200 or else Status > 299 then
-                  Outcome := Stabbypossum_Spool_Helpers.Transient_Error;
-               end if;
-            end if;
-
-            Count := Count + 1;
-            return;
-         end;
+      elsif Type_Name = "notify_webhook"
+        or else Type_Name = "email"
+        or else Type_Name = "ntfy"
+      then
+         --  The external notification channels are gone; a job of theirs
+         --  still on disk goes to terminal unsent.
+         Stabbypossum_Log.Info_XULF
+           (Context => "queue.worker",
+            Event   => "dropped",
+            Reason  => "notification-channel-removed",
+            File    => "src/activitypub/stabbypossum_queue_worker.adb",
+            Line    => 1,
+            Site    => "xulf-e059471f-3502-4978-8616-38f0adb38b5a",
+            Extra   =>
+              Stabbypossum_Log.Field ("type", Type_Name)
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "type,retry");
+         Outcome := Stabbypossum_Spool_Helpers.Permanent_Error;
+         Count := Count + 1;
+         return;
       elsif Type_Name = "collect_outbox" and then Has_User then
          if not Collect_Outbox
            (Config, User, String_Field (Item, "message"),
@@ -1676,97 +1674,6 @@ separate (Stabbypossum_Queue)
                      then "true" else "false")),
                Required_Fields =>
                  "action,remote-host,outcome,retry");
-            Count := Count + 1;
-            return;
-         end;
-      elsif Type_Name = "email" then
-         declare
-            Delivery : constant Stabbypossum_Email_Delivery.Delivery_Result :=
-              Stabbypossum_Email_Delivery.Send (Config, Message);
-         begin
-            case Delivery is
-               when Stabbypossum_Email_Delivery.Sent =>
-                  declare
-                     Message_Text : constant String :=
-                       Stabbypossum_JSON.Write (Message);
-                  begin
-                     Stabbypossum_Log.Debug_XULF
-                       (Context => "queue.email",
-                        Event   => "sent",
-                        Reason  => "smtp-accepted",
-                        File    => "src/activitypub/stabbypossum_queue_worker.adb",
-                        Line    => 1,
-                        Site    => "xulf-62b3c673-1795-4cb3-a85c-1c756845d8b7",
-                        Extra   =>
-                          Stabbypossum_Log.Field ("retries", Integer (Retries))
-                          & Stabbypossum_Log.Field
-                            ("message-bytes", Integer (Message_Text'Length))
-                          & Stabbypossum_Log.Field ("retry", "false"),
-                        Required_Fields => "retries,message-bytes,retry");
-                  end;
-               when Stabbypossum_Email_Delivery.Skipped =>
-                  Stabbypossum_Log.Debug_XULF
-                    (Context => "queue.email",
-                     Event   => "skipped",
-                     Reason  => "email-delivery-disabled",
-                     File    => "src/activitypub/stabbypossum_queue_worker.adb",
-                     Line    => 1,
-                     Site    => "xulf-10aa55f4-98d4-447d-8092-664281483810",
-                     Extra   =>
-                       Stabbypossum_Log.Field ("retries", Integer (Retries))
-                       & Stabbypossum_Log.Field ("retry", "false"),
-                     Required_Fields => "retries,retry");
-               when Stabbypossum_Email_Delivery.Failed =>
-                  Outcome := Stabbypossum_Spool_Helpers.Transient_Error;
-            end case;
-         end;
-
-         Count := Count + 1;
-         return;
-      elsif Type_Name = "ntfy" then
-         declare
-            Ntfy_Message : constant String :=
-              String_Field (Item, "message");
-            Result : Stabbypossum_S2S_HTTP.HTTP_Result;
-            Ntfy_User : Stabbypossum_Storage.User;
-         begin
-            if Principal_UID = ""
-              or else not Stabbypossum_Storage.Open_User
-                (Config, Principal_UID, Ntfy_User)
-            then
-               Outcome := Stabbypossum_Spool_Helpers.Permanent_Error;
-            else
-               declare
-                  Ntfy_Server : constant String :=
-                    String_Field (User_Config (Ntfy_User), "ntfy_server");
-                  Ntfy_Token : constant String :=
-                    String_Field (User_Config (Ntfy_User), "ntfy_token");
-               begin
-               if Ntfy_Server /= "" then
-               Result := Stabbypossum_S2S_HTTP.Plain_Post_Text
-                 (Ntfy_Server, Ntfy_Message, Ntfy_Token, Timeout => 6.0);
-
-               if Result.Status < 200 or else Result.Status > 299 then
-                  Outcome := Stabbypossum_Spool_Helpers.Transient_Error;
-               end if;
-
-               Stabbypossum_Log.Debug_XULF
-                 (Context => "queue.ntfy",
-                  Event   => "post-result",
-                  Reason  => "ntfy-post-complete",
-                  File    => "src/activitypub/stabbypossum_queue_worker.adb",
-                  Line    => 8266,
-                  Site    => "xulf-f6b407ae-51ef-5317-a5bd-19bcaddb4efd",
-                  Extra   =>
-                    Stabbypossum_Log.Field ("action", "notify-ntfy")
-                    & Stabbypossum_Log.Field ("server", Ntfy_Server)
-                    & Stabbypossum_Log.Field ("status", Result.Status)
-                    & Stabbypossum_Log.Field ("retry", "false"),
-                  Required_Fields => "action,server,status,retry");
-               end if;
-               end;
-            end if;
-
             Count := Count + 1;
             return;
          end;

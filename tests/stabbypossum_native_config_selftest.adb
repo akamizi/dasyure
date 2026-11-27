@@ -5,7 +5,6 @@ with Ada.Text_IO;
 with Stabbypossum_FS;
 with Stabbypossum_JSON;
 with Stabbypossum_Server_Config;
-with Stabbypossum_Email_Delivery;
 
 procedure Stabbypossum_Native_Config_Selftest is
    Root : constant String := Ada.Command_Line.Argument (1);
@@ -30,7 +29,6 @@ begin
       pragma Assert (To_String (Config.Host) = "test.example" and Config.Port = 8001);
       pragma Assert (To_String (Config.Title) = "Büro");
       pragma Assert (Stabbypossum_JSON.String_Field (Config.HTTP_Headers, "X-Test") = "present");
-      pragma Assert (not Stabbypossum_Email_Delivery.Enabled (Config));
       pragma Assert (To_String (Profile.About) = "original");
       pragma Assert (Stabbypossum_Server_Config.Save_Public_Profile
         (Config, About, "new@example.test"));

@@ -1263,26 +1263,7 @@ procedure Stabbypossum is
               Boolean'Image (Config.Disable_EmojiReact))
            & Stabbypossum_Log.Field
              ("disable-block-notifications",
-              Boolean'Image (Config.Disable_Block_Notifications))
-           & Stabbypossum_Log.Field
-             ("disable-notify-webhook",
-              Boolean'Image (Config.Disable_Notify_Webhook))
-           & Stabbypossum_Log.Field
-             ("disable-email-notifications",
-              Boolean'Image (Config.Disable_Email_Notifications))
-           & Stabbypossum_Log.Field
-             ("smtp-url", Ada.Strings.Unbounded.To_String (Config.SMTP_URL))
-           & Stabbypossum_Log.Field
-             ("smtp-username", Ada.Strings.Unbounded.To_String
-                (Config.SMTP_Username))
-           & Stabbypossum_Log.Field
-             ("smtp-password-present",
-              Boolean'Image
-                (Ada.Strings.Unbounded.Length (Config.SMTP_Password) > 0))
-           & Stabbypossum_Log.Field
-             ("smtp-password-mask",
-              Stabbypossum_Log.Masked
-                (Ada.Strings.Unbounded.To_String (Config.SMTP_Password))),
+              Boolean'Image (Config.Disable_Block_Notifications)),
          Required_Fields =>
            "basedir,host,prefix,address,port,protocol,baseurl,title,"
            & "short-description-bytes,favicon-url,admin-email,"
@@ -1295,10 +1276,7 @@ procedure Stabbypossum is
            & "spool-terminal-retention-days,min-account-age,"
            & "propagate-local-purge,keep-replied-posts,keep-replied-me,"
            & "shared-inboxes,purge-static,disable-inbox-collection,"
-           & "disable-emojireact,disable-block-notifications,"
-           & "disable-notify-webhook,disable-email-notifications,"
-           & "smtp-url,smtp-username,smtp-password-present,"
-           & "smtp-password-mask");
+           & "disable-emojireact,disable-block-notifications");
       Bootstrap_Admin (Config);
       --  Before the spool is activated, so the retired blog partitions are
       --  gone when it scans its folders.
@@ -5018,6 +4996,9 @@ begin
          end;
          --  No private key in clear left on disk by an older release.
          Stabbypossum_Storage.Remove_Left_Key_Files (Config);
+         --  No mail address, webhook, ntfy, Telegram or SMTP setting kept
+         --  for the notification channels that are gone.
+         Stabbypossum_Storage.Remove_Notification_Channels (Config);
          --  Every row onto the nearest of the five flags; what cannot be
          --  moved is logged at ERR and tried again at the next start.
          declare

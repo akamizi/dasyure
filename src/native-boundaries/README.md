@@ -241,31 +241,29 @@ document/transaction (25 GB cumulative allocation across this stress fixture,
 not simultaneous RAM). Allocation churn and migration scalability still need
 measurement/optimization before claiming a lightweight production replacement.
 
-## Configuration and disabled-email integration
+## Configuration integration
 
 `Stabbypossum_Server_Config` (including HTTP_Headers and the writable public-profile
-overlay) and `Stabbypossum_Email_Delivery` now consume only Stabbypossum_JSON values.
-The duplicate private email field reader was removed. Saving the overlay uses
+overlay) consumes only Stabbypossum_JSON values. Saving the overlay uses
 the canonical bounded object serializer; output is compact JSON, with the same
-field values and filesystem mutation helper/lock as before.
+field values and filesystem mutation helper/lock as before. The mail delivery
+helper and its test are gone with the external notification channels.
 
-The email and native config tests build in `application_tests.gpr`, with
-no AWS, GNATCOLL, utilada or keystore project in their closure. The existing disabled-email test passes (no SMTP URL,
-whitespace URL and explicit disable all skip without filesystem creation).
-The new native config test passes on tmpfs: defaults, custom HTTP headers,
+The native config test builds in `application_tests.gpr`, with
+no AWS, GNATCOLL, utilada or keystore project in its closure.
+It passes on tmpfs: defaults, custom HTTP headers,
 UTF-8, escaped quotes/newline overlay roundtrip and duplicate-key rejection.
 The rejection case intentionally emits one config error in the fixture.
 
 ```sh
 alr -n exec -- gprbuild -P application_tests.gpr -p \
-  stabbypossum_email_delivery_selftest.adb stabbypossum_native_config_selftest.adb
-env -u LD_PRELOAD bin/stabbypossum_email_delivery_selftest
+  stabbypossum_native_config_selftest.adb
 # Create an isolated tmpfs directory first; pass its exact path as argument.
 env -u LD_PRELOAD -u STABBYPOSSUM_CONFIG \
   bin/stabbypossum_native_config_selftest /dev/shm/stabbypossum-native-config.PONfJy
 ```
 
-These are non-HTTP unit/integration tests. SMTP sending is not exercised.
+These are non-HTTP unit/integration tests.
 Callers still supplying GNATCOLL values (queue, HTTP header iteration, etc.)
 remain to be converted; this is not a claim of a complete application build.
 

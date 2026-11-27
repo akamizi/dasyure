@@ -37,11 +37,6 @@
   "shared_inboxes": false,
   "disable_emojireact": false,
   "disable_block_notifications": false,
-  "disable_notify_webhook": false,
-  "disable_email_notifications": false,
-  "smtp_url": "",
-  "smtp_username": "",
-  "smtp_password": "",
   "vkey": "",
   "http_headers": {}
 }
