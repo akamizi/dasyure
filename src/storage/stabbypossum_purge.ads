@@ -10,10 +10,14 @@ with Stabbypossum_Server_Config;
 package Stabbypossum_Purge is
 
    --  Author is an actor or object URL.  True when such a row stands on
-   --  its instance, or on it in any local user's table.
+   --  its instance or in the administrator's table, which hold for
+   --  everybody, or in UID's own table, which holds for UID alone
+   --  (doc/block-rules.md).  UID is "" where no user's view is concerned:
+   --  the shared inbox and the federated timeline.
    function Covers
      (Config : Stabbypossum_Server_Config.Server_Config;
-      Author : String) return Boolean;
+      Author : String;
+      UID    : String) return Boolean;
 
    --  One row with Purge: an account by its address, an instance by its
    --  host, and whose table it is in ("" for the instance's).
@@ -24,6 +28,12 @@ package Stabbypossum_Purge is
    end record;
 
    package Target_Vectors is new Ada.Containers.Vectors (Positive, Target);
+
+   --  The row holds for everybody: an instance's, or the
+   --  administrator's.  Another user's row holds for that user alone.
+   function For_Everybody
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      Item   : Target) return Boolean;
 
    --  The rows with Purge; Pending_Only keeps those not purged yet, and
    --  Admin_Only those of the instance's table and the admin's.  A table

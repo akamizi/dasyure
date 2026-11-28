@@ -6,6 +6,7 @@ with Stabbypossum_JSON;
 
 with Stabbypossum_Auth;
 with Stabbypossum_Authentication_Helpers;
+with Stabbypossum_Federated_View;
 with Stabbypossum_FS;
 with Stabbypossum_JSON_Boundary;
 with Stabbypossum_JSON_Helpers;
@@ -82,6 +83,15 @@ package body Stabbypossum_Request_Auth is
          return False;
    end Token_Get;
 
+   --  A user known from a request is active for the federated view.
+   function Touched (UID : String) return String is
+   begin
+      if Stabbypossum_Authentication_Helpers.Is_Authenticated (UID) then
+         Stabbypossum_Federated_View.Touch (UID);
+      end if;
+      return UID;
+   end Touched;
+
    function Bearer_Token_UID
      (Request : Stabbypossum_HTTP_Request.Data;
       Config  : Stabbypossum_Server_Config.Server_Config) return String
@@ -103,6 +113,7 @@ package body Stabbypossum_Request_Auth is
             if Stabbypossum_Authentication_Helpers.Is_Authenticated (UID)
               and then Stabbypossum_Storage.Open_User (Config, UID, User)
             then
+               Stabbypossum_Federated_View.Touch (UID);
                return UID;
             end if;
          end;
@@ -121,8 +132,8 @@ package body Stabbypossum_Request_Auth is
          return Bearer_UID;
       end if;
 
-      return Stabbypossum_Auth.UI_Session_UID
-        (Request, Config, Require_UI_Header => False);
+      return Touched (Stabbypossum_Auth.UI_Session_UID
+        (Request, Config, Require_UI_Header => False));
    end Existing_Credential_UID;
 
    function Is_Private_UI_Request
@@ -157,12 +168,13 @@ package body Stabbypossum_Request_Auth is
               and then Stabbypossum_Storage.Open_User (Config, UID, User)
               and then Stabbypossum_Auth.Login (Request, User, Config)
             then
+               Stabbypossum_Federated_View.Touch (UID);
                return UID;
             end if;
          end;
       end if;
 
-      return Stabbypossum_Auth.UI_Session_UID (Request, Config);
+      return Touched (Stabbypossum_Auth.UI_Session_UID (Request, Config));
    end Authenticated_UID;
 
    function Cross_Site_Request
@@ -180,12 +192,17 @@ package body Stabbypossum_Request_Auth is
       Config            : Stabbypossum_Server_Config.Server_Config;
       Require_UI_Header : Boolean := False) return Boolean
    is
+      Authorized : constant Boolean :=
+        Stabbypossum_Authentication_Helpers.Web_UI_Authorized
+          (Basic_OK    => Stabbypossum_Auth.Login (Request, User, Config),
+           Session_UID =>
+             Stabbypossum_Auth.UI_Session_UID
+               (Request, Config, Require_UI_Header => Require_UI_Header),
+           Target_UID  => To_String (User.UID));
    begin
-      return Stabbypossum_Authentication_Helpers.Web_UI_Authorized
-        (Basic_OK    => Stabbypossum_Auth.Login (Request, User, Config),
-         Session_UID =>
-           Stabbypossum_Auth.UI_Session_UID
-             (Request, Config, Require_UI_Header => Require_UI_Header),
-         Target_UID  => To_String (User.UID));
+      if Authorized then
+         Stabbypossum_Federated_View.Touch (To_String (User.UID));
+      end if;
+      return Authorized;
    end Web_UI_Authorized;
 end Stabbypossum_Request_Auth;

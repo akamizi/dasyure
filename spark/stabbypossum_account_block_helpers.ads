@@ -9,15 +9,13 @@ is
      (Delivery_Accepted,
       Delivery_Block_Rejected,
       Remote_Block,
-      Remote_Unblock,
       Follow_Maturity_Failed);
 
    type Account_Block_Action is
      (Keep_State,
       Reset_Rejections,
       Increment_Rejections,
-      Create_Automatic_Block,
-      Remove_Automatic_Block);
+      Create_Automatic_Block);
 
    function Is_Account_Block_Rejection
      (Status : Integer) return Boolean
@@ -49,8 +47,6 @@ is
        Select_Action'Result =
          (if not Target_Valid
           then Keep_State
-          elsif Event = Remote_Unblock and then Automatically_Blocked
-          then Remove_Automatic_Block
           elsif Event = Delivery_Accepted
           then Reset_Rejections
           elsif Instance_Blocked

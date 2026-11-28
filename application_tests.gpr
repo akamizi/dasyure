@@ -54,6 +54,7 @@ project Application_Tests extends "stabbypossum.gpr" is
        "stabbypossum_name_resolver_selftest.adb",
        "stabbypossum_spool_admission_selftest.adb",
        "stabbypossum_timeline_purge_selftest.adb",
+       "stabbypossum_federated_view_selftest.adb",
        "stabbypossum_spool_turn_selftest.adb",
        "stabbypossum_spool_memory_selftest.adb",
        "stabbypossum_spool_lanes_memory_selftest.adb",

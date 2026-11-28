@@ -3,6 +3,7 @@ with Ada.Directories;
 
 with GNAT.MD5;
 
+with Stabbypossum_Block_Rules;
 with Stabbypossum_FS;
 with Stabbypossum_JSON; use Stabbypossum_JSON;
 with Stabbypossum_Log;
@@ -351,9 +352,12 @@ package body Stabbypossum_Remote_Policy_Rows is
          Purge       => False,
          Purged      => 0);
       if Find (Base, Table, Target, Old) then
-         if not Old.Resurrected
-           and then (Is_Block (Old, Instance)
-                     or else not Is_Block (Item, Instance))
+         --  Only ever harsher (doc/block-rules.md, invariant 4).
+         if not Stabbypossum_Block_Rules.Replaces
+           (Old_Present     => True,
+            Old_Resurrected => Old.Resurrected,
+            Old_Is_Block    => Is_Block (Old, Instance),
+            New_Is_Block    => Is_Block (Item, Instance))
          then
             return True;
          end if;

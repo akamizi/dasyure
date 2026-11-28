@@ -1,5 +1,6 @@
 with Ada.Calendar;
 with Ada.Calendar.Conversions;
+with Ada.Calendar.Formatting;
 with Ada.Directories;
 with Ada.Characters.Handling;
 with Ada.Containers.Indefinite_Hashed_Sets;
@@ -22,6 +23,7 @@ with Stabbypossum_Thread_Backfill;
 with Stabbypossum_Timeline_Helpers;
 with Stabbypossum_Instance_Auto_Block;
 with Stabbypossum_Instance_Health_Helpers;
+with Stabbypossum_Federated_View;
 with Stabbypossum_FS;
 with Stabbypossum_FS_Helpers;
 with Stabbypossum_Follow_Maturity;
@@ -3847,6 +3849,8 @@ package body Stabbypossum_Queue is
          if not Stabbypossum_FS.Rename_Under (Base, Home, Aside) then
             return False;
          end if;
+         --  The federated view's worker stops for them.
+         Stabbypossum_Federated_View.Forget (UID);
          Stabbypossum_FS.Delete_Tree (Aside);
       end;
 
@@ -5925,7 +5929,8 @@ package body Stabbypossum_Queue is
         (Projection : Stabbypossum_JSON.Value) return Boolean;
       Needle  : String;
       Job     : String;
-      Removed : out Natural) return Boolean
+      Removed : out Natural;
+      Only    : String := "") return Boolean
    is
       use Stabbypossum_JSON;
       use type Stabbypossum_Local_Delivery.Timeline_Kind;
@@ -5977,7 +5982,9 @@ package body Stabbypossum_Queue is
       procedure One_User (UID : String) is
          User : Stabbypossum_Storage.User;
       begin
-         if Stabbypossum_Storage.Open_User (Config, UID, User) then
+         if (Only = "" or else UID = Only)
+           and then Stabbypossum_Storage.Open_User (Config, UID, User)
+         then
             for Timeline in Stabbypossum_Local_Delivery.Timeline_Kind loop
                if Timeline /= Stabbypossum_Local_Delivery.Federated_Timeline then
                   Sweep (Stabbypossum_Local_Delivery.User_Target (User, Timeline),
@@ -5989,8 +5996,10 @@ package body Stabbypossum_Queue is
    begin
       Removed := 0;
       Stabbypossum_Storage.For_Each_Local_User (Config, One_User'Access);
-      Sweep (Stabbypossum_Local_Delivery.Federated_Target (Config), "",
-             Stabbypossum_Local_Delivery.Federated_Timeline);
+      if Only = "" then
+         Sweep (Stabbypossum_Local_Delivery.Federated_Target (Config), "",
+                Stabbypossum_Local_Delivery.Federated_Timeline);
+      end if;
       return All_OK;
    exception
       when others =>
@@ -6017,9 +6026,14 @@ package body Stabbypossum_Queue is
       function Holds (Projection : Value) return Boolean is
         (Carries (Projection, By_Target'Access));
    begin
+      --  A user's own row clears that user's timelines alone; the
+      --  instance's and the administrator's clear all of them.
       All_OK := Sweep_Copies
         (Config, Holds'Access, Needle => "", Job => "purge",
-         Removed => Removed);
+         Removed => Removed,
+         Only    =>
+           (if Stabbypossum_Purge.For_Everybody (Config, Item) then ""
+            else To_String (Item.UID)));
       Stabbypossum_Log.Info_XULF
         (Context => "purge",
          Event   => "copies-cleared",
@@ -6594,7 +6608,10 @@ package body Stabbypossum_Queue is
                   Required_Fields => "target,instance,incomplete-runs,retry");
             else
                begin
-                  if Purge_Objects (Config, Item)
+                  --  The stored objects are everybody's: only a row that
+                  --  holds for everybody erases them.
+                  if (not Stabbypossum_Purge.For_Everybody (Config, Item)
+                      or else Purge_Objects (Config, Item))
                     and then Purge_Copies (Config, Item)
                     and then Stabbypossum_Remote_Policy_Rows.Find
                       (Base, Table, To_String (Item.Name), Row)

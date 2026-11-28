@@ -924,6 +924,13 @@ body.xeno-landing {
   margin-left: 0;
 }
 
+.xeno-filtered > summary {
+  cursor: pointer;
+  color: #666;
+  font-style: italic;
+  padding: .6rem 0;
+}
+
 .xeno-boost-label {
   margin: 0 0 .65rem 3.75rem;
   color: #666;
@@ -1153,6 +1160,12 @@ button.xeno-reaction {
 .xeno-notification {
   padding-top: 1rem;
   border-bottom: 1px solid #dedede;
+}
+
+/* A forged Block: who tried to cut us off, in red. */
+.xeno-notification-attempt .xeno-notification-label {
+  color: #c62828;
+  font-weight: 700;
 }
 
 .xeno-notification-label {

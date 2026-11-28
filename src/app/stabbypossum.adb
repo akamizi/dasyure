@@ -26,6 +26,7 @@ with Stabbypossum_Stats;
 with Stabbypossum_Stats_Report;
 with Stabbypossum_Durable_Spool.V2;
 with Stabbypossum_Emoji_Content;
+with Stabbypossum_Federated_View;
 with Stabbypossum_FS;
 with Stabbypossum_Local_Delivery;
 with Stabbypossum_HTTP;
@@ -2072,6 +2073,36 @@ procedure Stabbypossum is
                delay 86_400.0;
             end loop;
          end Group_Refresh_Worker;
+
+         --  The active users' federated views, kept up with the
+         --  federated timeline and their blocks (doc/block-rules.md).
+         task Federated_View_Worker;
+
+         task body Federated_View_Worker is
+            Known : Stabbypossum_Federated_View.Views;
+         begin
+            loop
+               begin
+                  Stabbypossum_Federated_View.Update (Config, Known);
+               exception
+                  when Error : others =>
+                     Stabbypossum_Log.Error_XULF
+                       (Context => "federated-view",
+                        Event   => "cycle-failed",
+                        Reason  => "exception",
+                        File    => "src/app/stabbypossum.adb",
+                        Line    => 1,
+                        Site    => "xulf-9d4c7a2e-1b6f-4e38-a5d0-3f8e2c6b9a14",
+                        Extra   =>
+                          Stabbypossum_Log.Field
+                            ("exception",
+                             Ada.Exceptions.Exception_Name (Error))
+                          & Stabbypossum_Log.Field ("retry", "next-pass"),
+                        Required_Fields => "exception,retry");
+               end;
+               delay Stabbypossum_Federated_View.Every;
+            end loop;
+         end Federated_View_Worker;
 
          --  The Stats page's counts go to disk every five minutes, so a
          --  restart loses at most that much.  The same task takes the

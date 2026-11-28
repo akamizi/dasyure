@@ -11,6 +11,8 @@ with Ada.Strings.Maps;
 with Ada.Strings.Unbounded;
 
 with Stabbypossum_HTTP_Fields;
+with Stabbypossum_Home_Filter_Helpers;
+with Stabbypossum_Federated_View;
 with Stabbypossum_HTTP_Messages;
 with Stabbypossum_HTTP_Parameters;
 with Stabbypossum_JSON;
@@ -4098,9 +4100,47 @@ package body Stabbypossum_MastoAPI is
       Endpoint             : String;
       Filter_Notifications : Boolean := False;
       List_ID              : String := "";
-      Viewer_UID           : String := "") return Stabbypossum_HTTP_Response.Data
+      Viewer_UID           : String := "";
+      Home_Filtering       : Boolean := False) return Stabbypossum_HTTP_Response.Data
    is
       use Stabbypossum_JSON;
+      package Home_Filter renames Stabbypossum_Home_Filter_Helpers;
+
+      function Flag (Name : String) return Boolean is
+        (Home_Filtering
+         and then Lower (Stabbypossum_HTTP_Request.Parameter (Request, Name))
+           in "true" | "1");
+
+      --  Mastodon 5's Home filters (doc/block-rules.md).
+      Filters : constant Home_Filter.Home_Filters :=
+        (Exclude_Direct  => Flag ("exclude_direct"),
+         Exclude_Reblogs => Flag ("exclude_reblogs"),
+         Exclude_Quotes  => Flag ("exclude_quotes"),
+         Exclude_Replies => Flag ("exclude_replies"));
+
+      --  A quote always has its state (With_Quote), shown or not.
+      function Quoted (Item : Stabbypossum_JSON.Value) return Boolean is
+        (String_Field (Object_Field (Item, "quote"), "state") /= "");
+
+      function Kind_Of (Item : Stabbypossum_JSON.Value) return Home_Filter.Post_Kind is
+         Reply_Account : constant String :=
+           String_Field (Item, "in_reply_to_account_id");
+      begin
+         return
+           (Direct           => String_Field (Item, "visibility") = "direct",
+            --  Object_Field gives an empty object for a field that is
+            --  missing or null: a boost or a quote has one with an id.
+            Reblog           =>
+              String_Field (Object_Field (Item, "reblog"), "id") /= "",
+            Quote            => Quoted (Item),
+            --  A parent not stored here leaves the account unknown:
+            --  taken as a reply to somebody else.
+            Reply_To_Another =>
+              String_Field (Item, "in_reply_to_id") /= ""
+              and then (Reply_Account = ""
+                        or else Reply_Account
+                          /= String_Field (Object_Field (Item, "account"), "id")));
+      end Kind_Of;
       --  Entries are viewer-neutral; favourited/reblogged come from the
       --  membership arrays and the viewer's handle at read time.
       Viewer_Handle : constant String :=
@@ -4128,19 +4168,37 @@ package body Stabbypossum_MastoAPI is
       Members       : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Array;
       Viewer        : Stabbypossum_Storage.User;
       Viewer_Ready  : Boolean := False;
-      Blocked_Out   : Boolean := False;
 
-      --  The federated timeline is one for everybody: whom the viewer
-      --  blocked, as author or booster, is left out for this viewer only.
-      function Blocked (Item : Stabbypossum_JSON.Value) return Boolean is
-        (Viewer_Ready
-         and then (Stabbypossum_Storage.Is_Blocked
-                     (Viewer, String_Field (Object_Field (Item, "account"), "uri"))
-                   or else Stabbypossum_Storage.Is_Blocked
-                     (Viewer,
-                      String_Field
-                        (Object_Field (Object_Field (Item, "reblog"), "account"),
-                         "uri"))));
+      --  The federated timeline is one for everybody and nothing is left
+      --  out of it: a post by whom the viewer blocked, as author or
+      --  booster, carries a warn filter for this viewer, read from the
+      --  view the worker keeps (doc/block-rules.md).
+      procedure Mark_Blocked (Item : in out Stabbypossum_JSON.Value) is
+         Filter  : Stabbypossum_JSON.Value := Create_Object;
+         Result  : Stabbypossum_JSON.Value := Create_Object;
+         Context : Stabbypossum_JSON.Value := Create_Array;
+         List    : Stabbypossum_JSON.Value := Create_Array;
+      begin
+         if not Viewer_Ready
+           or else not Stabbypossum_Federated_View.Marked
+             (Config, Viewer_UID, Item)
+         then
+            return;
+         end if;
+         Append (Context, Create ("public"));
+         Set_Field (Filter, "id", "blocked-account");
+         Set_Field (Filter, "title", "Blocked account");
+         Set_Field (Filter, "context", Context);
+         Set_Field (Filter, "expires_at", Create_Null);
+         Set_Field (Filter, "filter_action", "warn");
+         Set_Field (Filter, "keywords", Create_Array);
+         Set_Field (Filter, "statuses", Create_Array);
+         Set_Field (Result, "filter", Filter);
+         Set_Field (Result, "keyword_matches", Create_Null);
+         Set_Field (Result, "status_matches", Create_Null);
+         Append (List, Result);
+         Set_Field (Item, "filtered", List);
+      end Mark_Blocked;
 
       function Member (Actor : String) return Boolean is
          Digest : constant String := GNAT.MD5.Digest (Actor);
@@ -4305,6 +4363,19 @@ package body Stabbypossum_MastoAPI is
             Add_Parameters ("types%5B%5D", Include_Types);
             Add_Parameters ("exclude_types%5B%5D", Exclude_Types);
          end if;
+         --  The next page is filtered as this one.
+         if Filters.Exclude_Direct then
+            Append (Query, "&exclude_direct=true");
+         end if;
+         if Filters.Exclude_Reblogs then
+            Append (Query, "&exclude_reblogs=true");
+         end if;
+         if Filters.Exclude_Quotes then
+            Append (Query, "&exclude_quotes=true");
+         end if;
+         if Filters.Exclude_Replies then
+            Append (Query, "&exclude_replies=true");
+         end if;
          return "<" & To_String (Query) & ">; rel=""next""";
       end Next_Link;
 
@@ -4460,13 +4531,14 @@ package body Stabbypossum_MastoAPI is
          declare
             Item : Stabbypossum_JSON.Value := Get (Items, Index);
          begin
-            if Blocked (Item) then
-               Blocked_Out := True;
+            if not Home_Filter.Shown (Filters, Kind_Of (Item)) then
+               null;
             elsif (if List_ID /= "" then List_Selected (Item)
                    elsif Filter_Notifications then Notification_Selected (Item)
                    else True)
             then
                Stabbypossum_Status_Projection.Overlay_Viewer (Item, Viewer_Handle);
+               Mark_Blocked (Item);
                Append (Visible_Items, Item);
             end if;
          end;
@@ -4497,7 +4569,7 @@ package body Stabbypossum_MastoAPI is
       declare
          Entity_Tag : constant String :=
            (if List_ID /= "" or else ETag = Null_Unbounded_String
-              or else Blocked_Out
+              or else Viewer_Ready or else Home_Filter.Any (Filters)
             then ""
             else To_String (ETag));
          If_None_Match : constant String :=
@@ -9430,7 +9502,8 @@ package body Stabbypossum_MastoAPI is
             Config   => Config,
             UID      => Auth_UID,
             Timeline => Stabbypossum_Local_Delivery.Home_Timeline,
-            Endpoint => "/api/v1/timelines/home");
+            Endpoint => "/api/v1/timelines/home",
+            Home_Filtering => True);
       elsif Strip_Query (URI) = "/api/v1/stabbypossum/groups/followed" then
          if not Is_Authenticated (Auth_UID) then
             return HTML_Unauthorized;

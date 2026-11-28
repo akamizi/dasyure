@@ -961,14 +961,58 @@ package body Stabbypossum_Status_Projection is
       return Result;
    end Without_Blocked_Quote;
 
+   --  The account a reply answers, as Mastodon gives it: the id of the
+   --  parent's author, when the parent is stored here.  Unknown, it
+   --  stays null.  Worked out once, when the post is projected.
+   function With_Reply_Account
+     (Config     : Stabbypossum_Server_Config.Server_Config;
+      Projection : Stabbypossum_JSON.Value;
+      Object     : Stabbypossum_JSON.Value) return Stabbypossum_JSON.Value
+   is
+      Result : Stabbypossum_JSON.Value := Projection;
+      Parent : Stabbypossum_JSON.Value;
+      Reply  : constant String := String_Field (Object, "inReplyTo");
+   begin
+      if Reply /= ""
+        and then Stabbypossum_JSON.Kind (Result) = Stabbypossum_JSON.Object_Value
+        and then String_Field (Result, "in_reply_to_account_id") = ""
+        and then Stabbypossum_Storage.Get_Object (Config, Reply, Parent)
+        and then Actor_ID (Parent) /= ""
+      then
+         Stabbypossum_JSON.Set_Field
+           (Result, "in_reply_to_account_id",
+            GNAT.MD5.Digest (Actor_ID (Parent)));
+      end if;
+      return Result;
+   exception
+      when Error : others =>
+         Stabbypossum_Log.Error_XULF
+           (Context => "status.projection",
+            Event   => "reply-account-unknown",
+            Reason  => "exception",
+            File    => "src/storage/stabbypossum_status_projection.adb",
+            Line    => 1,
+            Site    => "xulf-7a3f1c58-9e2d-4b06-8c47-5d1e9b2a6f80",
+            Extra   =>
+              Stabbypossum_Log.Field ("in-reply-to", Reply)
+              & Stabbypossum_Log.Field
+                  ("exception", Ada.Exceptions.Exception_Name (Error))
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "in-reply-to,exception,retry");
+         return Projection;
+   end With_Reply_Account;
+
    function Build_Local
      (Config   : Stabbypossum_Server_Config.Server_Config;
       User     : Stabbypossum_Storage.User;
       Object   : Stabbypossum_JSON.Value) return Stabbypossum_JSON.Value
    is
    begin
-      return With_Quote
-        (Config, Build_Base (Object, Account_From_User (Config, User)),
+      return With_Reply_Account
+        (Config,
+         With_Quote
+           (Config, Build_Base (Object, Account_From_User (Config, User)),
+            Object),
          Object);
    end Build_Local;
 
@@ -1040,8 +1084,11 @@ package body Stabbypossum_Status_Projection is
            ("Build_Remote", "object-actor-missing",
             String_Field (Object, "id"));
       end if;
-      return With_Quote
-        (Config, Build_Base (Object, Build_Remote_Account (Config, ID)),
+      return With_Reply_Account
+        (Config,
+         With_Quote
+           (Config, Build_Base (Object, Build_Remote_Account (Config, ID)),
+            Object),
          Object);
    exception
       when Error : others =>

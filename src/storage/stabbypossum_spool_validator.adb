@@ -266,16 +266,19 @@ package body Stabbypossum_Spool_Validator is
                end;
             end if;
 
-            --  4b. a row with Purge: whatever partition it came to and
-            --  whoever wrote the row, nothing of its author is taken in,
-            --  so what was cleared does not come back.  Terminal's
+            --  4b. a row with Purge: nothing of its author is taken in,
+            --  so what was cleared does not come back -- anywhere for a
+            --  row of the instance or the administrator, in this
+            --  partition only for its user's own row.  Terminal's
             --  retention removes the refused payload at its next pass.
             if not Rejected
               and then
-                (Stabbypossum_Purge.Covers (Config, Actor)
-                 or else Stabbypossum_Purge.Covers (Config, Msg_Actor)
+                (Stabbypossum_Purge.Covers
+                   (Config, Actor, Envelope.UID (Decoded))
                  or else Stabbypossum_Purge.Covers
-                           (Config, Object_Author))
+                           (Config, Msg_Actor, Envelope.UID (Decoded))
+                 or else Stabbypossum_Purge.Covers
+                           (Config, Object_Author, Envelope.UID (Decoded)))
             then
                Reason := To_Unbounded_String ("purged-source");
                Rejected := True;
@@ -330,13 +333,13 @@ package body Stabbypossum_Spool_Validator is
                Has_Local : constant Boolean :=
                  UID /= "" and then Stabbypossum_Storage.Open_User (Config, UID, Local);
 
-               --  Purge goes into no timeline, the Federated one and the
+               --  Purge goes into no timeline of whom it holds for, the
                --  relationship notices included; the rest is one reader's.
                function Unwanted (Who : String) return String is
                begin
                   if Who = "" then
                      return "";
-                  elsif Stabbypossum_Purge.Covers (Config, Who) then
+                  elsif Stabbypossum_Purge.Covers (Config, Who, UID) then
                      return "author-purged";
                   elsif not Has_Local or else Relationship then
                      return "";

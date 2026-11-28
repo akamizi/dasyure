@@ -124,3 +124,4 @@ src/security/stabbypossum_keystore_io.adb:Wallet_Cache  # [no-io] the opened key
 src/security/stabbypossum_rate_limit.adb:Cookie_Table  # [no-io] login rate limits
 src/storage/stabbypossum_local_delivery.adb:Listings  # [no-io] an atomic count of the timeline listings read, for the tests; an increment two tasks race on is lost
 src/storage/stabbypossum_maintenance.adb:Signal  # [no-io] a purge asked and the configuration to run it with; the maintenance task purges outside it
+src/storage/stabbypossum_federated_view.adb:Registry  # [no-io] who made a request and when, touched by the HTTP tasks and read by the federated-view worker; the marks are written outside it

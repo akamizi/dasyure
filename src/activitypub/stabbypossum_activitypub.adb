@@ -23,6 +23,7 @@ with Stabbypossum_Actor;
 with Stabbypossum_ActivityPub_Helpers;
 with Stabbypossum_Auth;
 with Stabbypossum_Escaping_Helpers;
+with Stabbypossum_Federated_View;
 with Stabbypossum_FS;
 with Stabbypossum_HTTP_In_Boundary;
 with Stabbypossum_HTTP_In_Helpers;
@@ -1486,6 +1487,14 @@ package body Stabbypossum_ActivityPub is
                 (Stabbypossum_HTTP_Messages.S303, Target, "text/html; charset=utf-8");
          begin
             Stabbypossum_HTTP_Response.Set_Location (Result, Target);
+            --  Only the user's own session ends the federated view's
+            --  work for them; anybody can open this address.
+            if Stabbypossum_Auth.UI_Session_UID
+                 (Request, Config, Require_UI_Header => False)
+              = To_String (UID)
+            then
+               Stabbypossum_Federated_View.Forget (To_String (UID));
+            end if;
             Stabbypossum_Auth.Clear_UI_Session (Request, Result, Config);
             return Result;
          end;

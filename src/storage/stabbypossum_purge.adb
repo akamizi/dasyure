@@ -1,5 +1,7 @@
 with Ada.Directories;
+with Ada.Exceptions;
 
+with Stabbypossum_Block_Rules;
 with Stabbypossum_FS;
 with Stabbypossum_Instance_Health_Helpers;
 with Stabbypossum_Log;
@@ -14,50 +16,67 @@ package body Stabbypossum_Purge is
 
    function Covers
      (Config : Stabbypossum_Server_Config.Server_Config;
-      Author : String) return Boolean
+      Author : String;
+      UID    : String) return Boolean
    is
       Base  : constant String := To_String (Config.Basedir);
       Host  : constant String := Stabbypossum_Storage.Instance_Hostname (Author);
+      Admin : constant String := To_String (Config.Admin_Account);
       Item  : Rows.Row;
-      Found : Boolean := False;
 
-      procedure Visit (Path : String) is
-         Row : Rows.Row;
+      --  The row on Author in Owner's table carries Purge.
+      function In_Table (Owner : String) return Boolean is
       begin
-         if not Found
-           and then Stabbypossum_FS.Exists
-             (Ada.Directories.Compose (Path, "user.json"))
-           and then Rows.Active
-             (Path, Ada.Directories.Compose (Path, "policy"), Author, Row)
-           and then Row.Purge
-         then
-            Found := True;
+         if Owner = "" then
+            return False;
          end if;
-      end Visit;
+         declare
+            Home : constant String :=
+              Ada.Directories.Compose
+                (Ada.Directories.Compose (Base, "user"), Owner);
+            Row  : Rows.Row;
+         begin
+            return Rows.Active
+                (Home, Ada.Directories.Compose (Home, "policy"), Author, Row)
+              and then Row.Purge;
+         end;
+      end In_Table;
    begin
       if Author = "" or else Base = "" then
          return False;
-      elsif Host /= ""
-        and then Rows.Active (Base, Rows.Instance_Table (Base), Host, Item)
-        and then Item.Purge
-      then
-         return True;
       end if;
-
-      --  A table that cannot be read leaves the author as the others
-      --  do; the rows that could be read still count.
-      declare
-         Scanned : constant Boolean :=
-           Stabbypossum_FS.Scan_Immediate_Subdirectories_Under
-             (Ada.Directories.Compose (Base, "user"), Visit'Access);
-         pragma Unreferenced (Scanned);
-      begin
-         return Found;
-      end;
+      return Stabbypossum_Block_Rules.Purge_Holds
+        (Instance_Row =>
+           Host /= ""
+           and then Rows.Active (Base, Rows.Instance_Table (Base), Host, Item)
+           and then Item.Purge,
+         Admin_Row    => In_Table (Admin),
+         Own_Row      => UID /= Admin and then In_Table (UID),
+         Has_Reader   => UID /= "");
    exception
-      when others =>
-         return Found;
+      when Error : others =>
+         Stabbypossum_Log.Error_XULF
+           (Context => "purge",
+            Event   => "covers-failed",
+            Reason  => "exception",
+            File    => "src/storage/stabbypossum_purge.adb",
+            Line    => 1,
+            Site    => "xulf-2e7d5b90-6c14-4f3a-9a82-1d4f7e0b6c35",
+            Extra   =>
+              Stabbypossum_Log.Field ("author", Author)
+              & Stabbypossum_Log.Field
+                  ("exception", Ada.Exceptions.Exception_Name (Error))
+              & Stabbypossum_Log.Field ("retry", "next-message"),
+            Required_Fields => "author,exception,retry");
+         return False;
    end Covers;
+
+   function For_Everybody
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      Item   : Target) return Boolean is
+     (Item.Instance
+      or else Stabbypossum_Instance_Health_Helpers.Is_Instance_Admin
+        (To_String (Item.UID), To_String (Config.Admin_Account)));
 
    function Covers (Item : Target; Author : String) return Boolean is
      (Author /= ""

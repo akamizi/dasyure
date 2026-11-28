@@ -2684,8 +2684,6 @@ package body Stabbypossum_Storage is
                return "delivery-block-rejected";
             when Stabbypossum_Account_Block_Helpers.Remote_Block =>
                return "remote-block";
-            when Stabbypossum_Account_Block_Helpers.Remote_Unblock =>
-               return "remote-unblock";
             when Stabbypossum_Account_Block_Helpers.Follow_Maturity_Failed =>
                return "follow-maturity-failed";
          end case;
@@ -2702,8 +2700,6 @@ package body Stabbypossum_Storage is
                return "increment-rejections";
             when Stabbypossum_Account_Block_Helpers.Create_Automatic_Block =>
                return "create-automatic-block";
-            when Stabbypossum_Account_Block_Helpers.Remove_Automatic_Block =>
-               return "remove-automatic-block";
          end case;
       end Action_Name;
    begin
@@ -2780,13 +2776,6 @@ package body Stabbypossum_Storage is
          when Stabbypossum_Account_Block_Helpers.Create_Automatic_Block =>
             if not Put_Account_Row
                 (User, Actor, Stabbypossum_Policy_Levels.None, Event_Name)
-              or else not Stabbypossum_FS.Delete_File_Under (Base, Stats_Path)
-            then
-               Result := -1;
-            end if;
-         when Stabbypossum_Account_Block_Helpers.Remove_Automatic_Block =>
-            if not Stabbypossum_Remote_Policy_Rows.Resurrect
-                (Base, Account_Table (User), Actor)
               or else not Stabbypossum_FS.Delete_File_Under (Base, Stats_Path)
             then
                Result := -1;
@@ -3533,10 +3522,11 @@ package body Stabbypossum_Storage is
          else String_Field (Object, "actor"));
    begin
       --  Whatever road brings it -- a thread read again, a parent, a
-      --  search -- a post or an actor under a row with Purge is not
-      --  written, and the caller goes on as if it had been.
-      if Stabbypossum_Purge.Covers (Config, ID)
-        or else Stabbypossum_Purge.Covers (Config, Author)
+      --  search -- a post or an actor under a row with Purge for
+      --  everybody is not written, and the caller goes on as if it had
+      --  been.  The store is shared, so a user's own row does not count.
+      if Stabbypossum_Purge.Covers (Config, ID, UID => "")
+        or else Stabbypossum_Purge.Covers (Config, Author, UID => "")
       then
          Stabbypossum_Log.Info_XULF
            (Context => "storage.object",

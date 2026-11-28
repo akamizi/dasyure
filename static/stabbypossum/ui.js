@@ -1247,6 +1247,23 @@ function renderStatus(inputStatus, depth = 0) {
       });
     }
 
+    // A post the server marked with a warn filter (one by an account the
+    // reader blocked, in the federated timeline) is shown covered.
+    const warned = (inputStatus.filtered || []).find(
+      (one) => one && one.filter && one.filter.filter_action === "warn"
+    );
+    if (warned) {
+      const cover = node("details", "xeno-filtered");
+      cover.dataset.statusId = status.id;
+      const summary = node(
+        "summary",
+        "",
+        `${warned.filter.title || "Filtered"}: @${status.account.acct}`
+      );
+      cover.append(summary, article);
+      return cover;
+    }
+
     return article;
   }
 
@@ -1637,6 +1654,9 @@ function renderStatus(inputStatus, depth = 0) {
       reaction: "reacted to your post",
       move: "moved to another account",
       block: "blocked you",
+      block_attempt: notification.instance_claimed_actor
+        ? `sent a forged Block, in the name of ${notification.instance_claimed_actor}`
+        : "sent a forged Block",
       unfollow: "stopped following you",
       follow_repaired: notification.instance_reason === "silent-follow"
         ? "was sent your follow again"
@@ -1671,7 +1691,12 @@ function renderStatus(inputStatus, depth = 0) {
   }
 
   function renderNotification(notification) {
-    const wrapper = node("article", "xeno-notification");
+    const wrapper = node(
+      "article",
+      notification.type === "block_attempt"
+        ? "xeno-notification xeno-notification-attempt"
+        : "xeno-notification"
+    );
     const label = node("div", "xeno-notification-label");
     label.append(notificationLabel(notification));
     wrapper.append(label);
@@ -1725,6 +1750,7 @@ function renderStatus(inputStatus, depth = 0) {
       ["follow_repaired", "Repaired follows"],
       ["unfollow", "Unfollows"],
       ["block", "Blocks"],
+      ["block_attempt", "Forged blocks"],
       ["move", "Moves"],
       ["poll", "Polls"]
     ];

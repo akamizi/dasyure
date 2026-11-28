@@ -33,8 +33,6 @@ is
    begin
       if not Target_Valid then
          return Keep_State;
-      elsif Event = Remote_Unblock and then Automatically_Blocked then
-         return Remove_Automatic_Block;
       elsif Event = Delivery_Accepted then
          return Reset_Rejections;
       elsif Instance_Blocked

@@ -157,8 +157,9 @@ package body Stabbypossum_Remote_Policy_Gate is
                "instance " & Host & (if UID = "" then "" else " " & UID));
             if UID /= "" then
                Result.Extra := Bayesian_Hold (Config, Base, Host);
-               --  The federated user has no rows of its own; a purged
-               --  author is refused in every partition by the validator
+               --  The federated user has no rows of its own; an author
+               --  purged by the instance or the administrator is refused
+               --  in every partition by the validator
                --  (Stabbypossum_Purge.Covers).
                if UID /= Stabbypossum_Storage.Federated_UID then
                   Result.Account := Find

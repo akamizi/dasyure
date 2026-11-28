@@ -1,3 +1,4 @@
+with Stabbypossum_Block_Rules;
 with Stabbypossum_JSON;
 with Stabbypossum_Counter_Delivery;
 with Stabbypossum_HTTP_Out_Helpers;
@@ -592,6 +593,8 @@ separate (Stabbypossum_Queue)
             return "move";
          elsif To_String (Notify_Type) = "Block" then
             return "block";
+         elsif To_String (Notify_Type) = "BlockAttempt" then
+            return "block_attempt";
          elsif To_String (Notify_Type) = "Undo"
            and then To_String (Notify_Utype) = "Follow"
          then
@@ -659,6 +662,12 @@ separate (Stabbypossum_Queue)
               and then To_String (Notify_Objid) /= ""
             then Post_Identity
               (To_String (Notify_Actor), To_String (Notify_Objid), Kind)
+            --  One a day for each signer: Blocks made up with a new id
+            --  each would otherwise fill the list.
+            --  The day is ours: the sender's "published" could change it.
+            elsif Kind = "block_attempt"
+            then To_String (Notify_Actor) & "#block_attempt-"
+                 & Ada.Calendar.Formatting.Image (Ada.Calendar.Clock) (1 .. 10)
             elsif Activity_ID /= "" and then Activity_ID /= "unknown"
             then Activity_ID
             else To_String (Notify_Actor) & "#" & To_String (Notify_Objid)
@@ -684,7 +693,20 @@ separate (Stabbypossum_Queue)
          end if;
          Stabbypossum_JSON.Set_Field (Projection, "id", Parent_Order_Key);
          Stabbypossum_JSON.Set_Field (Projection, "type", Kind);
-         Stabbypossum_JSON.Set_Field (Projection, "created_at", Notification_Date);
+         --  A forged Block's date is ours: the sender would choose it.
+         if Kind = "block_attempt" then
+            declare
+               Now : constant String :=
+                 Ada.Calendar.Formatting.Image (Ada.Calendar.Clock);
+            begin
+               Stabbypossum_JSON.Set_Field
+                 (Projection, "created_at",
+                  Now (1 .. 10) & "T" & Now (12 .. 19) & ".000Z");
+            end;
+         else
+            Stabbypossum_JSON.Set_Field
+              (Projection, "created_at", Notification_Date);
+         end if;
          Stabbypossum_JSON.Set_Field (Projection, "account", Account);
          if Kind = "reaction" then
             --  Retain the bounded, sanitized reaction evidence consumed by
@@ -719,7 +741,16 @@ separate (Stabbypossum_Queue)
          --  Account events (follow, block, move) point at the actor, not at a
          --  status: building a status projection from an actor document only
          --  fails with an error line.
-         if Kind not in "follow" | "unfollow" | "block" | "move"
+         if Kind = "block_attempt"
+           and then To_String (Notify_Objid) /= ""
+           and then To_String (Notify_Objid) /= To_String (Notify_Actor)
+         then
+            --  Who it claimed to be, when not who signed it.
+            Stabbypossum_JSON.Set_Field
+              (Projection, "instance_claimed_actor", To_String (Notify_Objid));
+         end if;
+         if Kind not in "follow" | "unfollow" | "block" | "block_attempt"
+                      | "move"
            and then To_String (Notify_Objid) /= ""
            and then Stabbypossum_Storage.Get_Object
              (Config, To_String (Notify_Objid), Status_Object)
@@ -1825,23 +1856,21 @@ separate (Stabbypossum_Queue)
          end;
 
          if Utype = "Block" then
-            declare
-               Target : constant String := Object_Target (Object);
-               Result : Integer := 0;
-            begin
-               if Target = To_String (User.Actor)
-                 or else Target = To_String (User.Actor_Alt)
-               then
-                  Result := Stabbypossum_Storage.Account_Block_Record
-                    (Config,
-                     User,
-                     Actor,
-                     Stabbypossum_Account_Block_Helpers.Remote_Unblock);
-                  if Result /= 0 then
-                     return Transient_Error;
-                  end if;
-               end if;
-            end;
+            --  The None their Block wrote stays until a person removes
+            --  it (doc/block-rules.md, invariant 3).
+            Stabbypossum_Log.Debug_XULF
+              (Context => "queue.input",
+               Event   => "undo-block-kept",
+               Reason  => "none-removed-by-hand-only",
+               File    => "src/activitypub/stabbypossum_queue_inbound.adb",
+               Line    => 1,
+               Site    => "xulf-5c37c080-6779-4de5-8adf-65c743125b72",
+               Extra   =>
+                 Stabbypossum_Log.Field ("uid", To_String (User.UID))
+                 & Stabbypossum_Log.Field ("actor", Actor)
+                 & Stabbypossum_Log.Field ("activity-id", Activity_ID)
+                 & Stabbypossum_Log.Field ("retry", "false"),
+               Required_Fields => "uid,actor,activity-id,retry");
          elsif Utype = "Follow" or else Stabbypossum_JSON.Kind (Object) /= Stabbypossum_JSON.Object_Value then
             declare
                Target : constant String := Object_Target (Object);
@@ -2395,12 +2424,19 @@ separate (Stabbypossum_Queue)
             Target : constant String := Object_ID (Object);
             Announced : Stabbypossum_JSON.Value;
          begin
-            if Object_Type (Object) = "Block"
-              and then Object_ID (Object_Field (Object, "target")) = Actor
+            if Stabbypossum_Block_Rules.Is_Announced_Ban
+                 (Is_Block_Inside => Object_Type (Object) = "Block",
+                  Signer          =>
+                    (if Signature_Verified then To_String (Key_ID) else ""),
+                  Announcer       => Actor,
+                  Target          => Object_ID (Object_Field (Object, "target")))
               and then Leave_Banning_Community
                 (Actor, Object_ID (Object_Field (Object, "object")))
             then
-               null;
+               --  A delete that failed is logged at ERR and tried again.
+               if Stabbypossum_Storage.Is_Following (User, Actor) then
+                  return Transient_Error;
+               end if;
             elsif Target = "" then
                Stabbypossum_Log.Debug_XULF
                  (Context => "queue.input",
@@ -3309,8 +3345,9 @@ separate (Stabbypossum_Queue)
       then
             Stabbypossum_Log.Debug_XULF
               (Context => "queue.input",
-               Event   => "accepted-placeholder",
-               Reason  => "placeholder-type",
+               Event   => "accepted",
+               Reason  => (if Type_Name = "Block" then "block-type"
+                           else "placeholder-type"),
                File    => "src/activitypub/stabbypossum_queue_inbound.adb",
                Line    => 6365,
                Site    => "xulf-4c8e7ea5-befb-4582-aa81-c5c3f7be2a52",
@@ -3325,65 +3362,232 @@ separate (Stabbypossum_Queue)
             if Type_Name = "Block"
             then
                declare
+                  package Rules renames Stabbypossum_Block_Rules;
+                  use type Rules.Block_Form;
+                  use type Rules.Block_Step;
                   Target : constant String := Object_ID (Object);
+                  --  After the signature is checked, Key_ID is the owner
+                  --  the key's document names (Verify_Signature).
+                  --  Unsigned, there is no owner, and the form refuses it.
+                  Key_Owner : constant String :=
+                    (if Signature_Verified then To_String (Key_ID) else "");
+                  Form : Rules.Block_Form;
                   Result : Integer := 0;
+
+                  --  A refused form is the peer's doing: at WARN.
+                  procedure Said
+                    (Outcome : Rules.Record_Outcome; Reason : String)
+                  is
+                     use type Rules.Record_Outcome;
+                     Extra : constant String :=
+                       Stabbypossum_Log.Field ("uid", To_String (User.UID))
+                       & Stabbypossum_Log.Field ("actor", Actor)
+                       & Stabbypossum_Log.Field
+                           ("key-owner",
+                            (if Key_Owner = "" then "unsigned" else Key_Owner))
+                       & Stabbypossum_Log.Field
+                           ("object", (if Target = "" then "none" else Target))
+                       & Stabbypossum_Log.Field ("activity-id", Activity_ID)
+                       & Stabbypossum_Log.Field
+                           ("outcome", Rules.Record_Outcome'Image (Outcome))
+                       & Stabbypossum_Log.Field ("retry", "false");
+                     Required : constant String :=
+                       "uid,actor,key-owner,object,activity-id,outcome,retry";
+                  begin
+                     if Outcome = Rules.Refused_Form then
+                        Stabbypossum_Log.Warn_XULF
+                          (Context => "queue.input",
+                           Event   => "block",
+                           Reason  => Reason,
+                           File    => "src/activitypub/stabbypossum_queue_inbound.adb",
+                           Line    => 1,
+                           Site    => "xulf-a2a09b29-4f45-4a42-af3d-26a73c942fc1",
+                           Extra   => Extra,
+                           Required_Fields => Required);
+                     else
+                        Stabbypossum_Log.Info_XULF
+                          (Context => "queue.input",
+                           Event   => "block",
+                           Reason  => Reason,
+                           File    => "src/activitypub/stabbypossum_queue_inbound.adb",
+                           Line    => 1,
+                           Site    => "xulf-8098ae1c-33ed-45e9-85b7-9e30ebd544eb",
+                           Extra   => Extra,
+                           Required_Fields => Required);
+                     end if;
+                  end Said;
+                  Community : constant String :=
+                    Object_ID (Object_Field (Message, "target"));
+
+                  function Known_Group (ID : String) return Boolean is
+                     Stored : Stabbypossum_JSON.Value;
+                  begin
+                     return Stabbypossum_Storage.Get_Object (Config, ID, Stored)
+                       and then String_Field (Stored, "type") = "Group";
+                  end Known_Group;
+                  Step : Rules.Block_Step;
                begin
+                  --  The exact form first, before anything is written
+                  --  (doc/block-rules.md, invariant 6); then a ban from a
+                  --  community, which is not this moderator blocking the
+                  --  reader: the community is left, and the moderator is
+                  --  not recorded as having blocked anyone.
+                  Form := Rules.Check_Block_Form
+                    (Type_Name       => Type_Name,
+                     Actor           => Actor,
+                     Key_Owner       => Key_Owner,
+                     Object_Is_Local =>
+                       Target /= ""
+                       and then (Target = To_String (User.Actor)
+                                 or else Target = To_String (User.Actor_Alt)
+                                 or else Stabbypossum_Webfinger_Aliases
+                                   .Recipient_Is_User_Alias (User, Target)),
+                     Id_Host         =>
+                       Stabbypossum_Storage.Instance_Hostname (Activity_ID),
+                     Actor_Host      =>
+                       Stabbypossum_Storage.Instance_Hostname (Actor));
+                  Step := Rules.Next_Step
+                    (Form       => Form,
+                     Has_Target => Community /= "",
+                     --  A ban names its community (one followed, or a Group
+                     --  known here: a ban told again after it was left)
+                     --  and comes from the community itself; the form has
+                     --  checked the actor signed it.  A moderator's ban
+                     --  comes as the community's Announce.
+                     Is_Ban  => Rules.Is_Community_Ban
+                       (Has_Target      => Community /= "",
+                        Known_Community =>
+                          Community /= ""
+                          and then (Stabbypossum_Storage.Is_Following
+                                      (User, Community)
+                                    or else Known_Group (Community)),
+                        Actor           => Actor,
+                        Community       => Community),
+                     Already => Stabbypossum_Storage.Is_Blocked (User, Actor));
+
+                  case Step is
+                     when Rules.Refuse =>
+                        --  A moderator's own copy of a ban, which Lemmy
+                        --  always sends, is expected: INFO, not WARN.
+                        if Form /= Rules.Form_Accepted then
+                           Said (Rules.Refused_Form,
+                                 Rules.Block_Form'Image (Form));
+                        else
+                           Said (Rules.Refused_Target,
+                                 "target-not-a-community-ban");
+                        end if;
+                        --  A forged Block is told to the user, under the
+                        --  name of who signed it and of whom it claimed.
+                        if Rules.Notify_Attempt
+                             (Step   => Step,
+                              Form   => Form,
+                              Signed => Key_Owner /= "")
+                        then
+                           Mark_Notify
+                             (Event_Type  => "BlockAttempt",
+                              Objid       => Actor,
+                              Event_Actor => Key_Owner);
+                           goto Block_Done;
+                        end if;
+                        return Processed;
+                     when Rules.Keep =>
+                        --  Nothing more from an account already on None,
+                        --  a notification included: Blocks with a new id
+                        --  each would otherwise notify without end.
+                        Said (Rules.Already_Blocked, "already-blocked");
+                        return Processed;
+                     when Rules.Leave_Community | Rules.Record_Block =>
+                        null;
+                  end case;
+
+                  if Step = Rules.Leave_Community then
+                     --  The form has checked the object is this user, an
+                     --  alias included.
+                     if not Stabbypossum_Storage.Is_Following (User, Community)
+                     then
+                        Said (Rules.Left_Community, "community-not-followed");
+                     elsif Leave_Banning_Community
+                         (Community, To_String (User.Actor))
+                       and then not Stabbypossum_Storage.Is_Following
+                         (User, Community)
+                     then
+                        Said (Rules.Left_Community, "banned-from-community");
+                        if not Config.Disable_Block_Notifications then
+                           Mark_Notify;
+                        end if;
+                     else
+                        --  A failed delete is logged at ERR by
+                        --  Leave_Banning_Community; a follow gone meanwhile
+                        --  is a race, said here, and tried again.
+                        Stabbypossum_Log.Debug_XULF
+                          (Context => "queue.input",
+                           Event   => "block",
+                           Reason  => "community-leave-not-done",
+                           File    => "src/activitypub/stabbypossum_queue_inbound.adb",
+                           Line    => 1,
+                           Site    => "xulf-bb1d27a1-1ed8-499d-a27a-44bf06291f00",
+                           Extra   =>
+                             Stabbypossum_Log.Field ("uid", To_String (User.UID))
+                             & Stabbypossum_Log.Field ("community", Community)
+                             & Stabbypossum_Log.Field ("activity-id", Activity_ID)
+                             & Stabbypossum_Log.Field ("retry", "true"),
+                           Required_Fields => "uid,community,activity-id,retry");
+                        return Transient_Error;
+                     end if;
+                     goto Block_Done;
+                  end if;
+
                   --  Decided before the block is recorded: recording it
                   --  mutes the actor, and a muted actor is not notified,
                   --  so asked afterwards the reader would never learn who
-                  --  blocked them.
+                  --  blocked them.  Only here and on a ban that left a
+                  --  community: anything else would let Blocks with a new
+                  --  id each notify without end.
                   if not Config.Disable_Block_Notifications then
                      Mark_Notify;
                   end if;
 
-                  --  A ban from a community is not this moderator
-                  --  blocking the reader: the community is left, and the
-                  --  moderator is not recorded as having blocked anyone.
-                  if Leave_Banning_Community
-                    (Object_ID (Object_Field (Message, "target")), Target)
-                  then
-                     null;
-                  elsif Target = To_String (User.Actor)
-                    or else Target = To_String (User.Actor_Alt)
-                    or else Stabbypossum_Webfinger_Aliases
-                      .Recipient_Is_User_Alias (User, Target)
-                  then
-                     Result := Stabbypossum_Storage.Account_Block_Record
-                       (Config,
-                        User,
-                        Actor,
-                        Stabbypossum_Account_Block_Helpers.Remote_Block);
-                     if Result /= 0 then
-                        Stabbypossum_Log.Error_XULF
-                          (Context => "queue.input",
-                           Event   => "block-not-recorded",
-                           Reason  => "account-block-record-failed",
-                           File    => "src/activitypub/stabbypossum_queue_inbound.adb",
-                           Line    => 1,
-                           Site    => "xulf-fef38d5e-14b8-4640-84a9-15cddb09ee3d",
-                           Extra   =>
-                             Stabbypossum_Log.Field ("uid", To_String (User.UID))
-                             & Stabbypossum_Log.Field ("actor", Actor)
-                             & Stabbypossum_Log.Field ("activity-id", Activity_ID)
-                             & Stabbypossum_Log.Field ("result", Result)
-                             & Stabbypossum_Log.Field ("retry", "true"),
-                           Required_Fields => "uid,actor,activity-id,result,retry");
-                        return Transient_Error;
-                     end if;
-
-                     --  They have ended the relationship, so it is over
-                     --  here as well: leaving them in our following or
-                     --  our followers would keep them in People and
-                     --  keep delivering to someone who has said no.
-                     --
-                     --  Nothing is federated back: they already know,
-                     --  their server dropped its side when it sent the
-                     --  Block, and a delivery to someone who has just
-                     --  blocked us earns a refusal we would then count
-                     --  against them.
-                     Stabbypossum_Queue.Sever_Follows
-                       (Config, User, Actor, Tell_Remote => False);
+                  Result := Stabbypossum_Storage.Account_Block_Record
+                    (Config,
+                     User,
+                     Actor,
+                     Stabbypossum_Account_Block_Helpers.Remote_Block);
+                  if Result /= 0 then
+                     Stabbypossum_Log.Error_XULF
+                       (Context => "queue.input",
+                        Event   => "block-not-recorded",
+                        Reason  => "account-block-record-failed",
+                        File    => "src/activitypub/stabbypossum_queue_inbound.adb",
+                        Line    => 1,
+                        Site    => "xulf-fef38d5e-14b8-4640-84a9-15cddb09ee3d",
+                        Extra   =>
+                          Stabbypossum_Log.Field ("uid", To_String (User.UID))
+                          & Stabbypossum_Log.Field ("actor", Actor)
+                          & Stabbypossum_Log.Field ("activity-id", Activity_ID)
+                          & Stabbypossum_Log.Field ("result", Result)
+                          & Stabbypossum_Log.Field
+                            ("outcome",
+                             Rules.Record_Outcome'Image (Rules.Failed))
+                          & Stabbypossum_Log.Field ("retry", "true"),
+                        Required_Fields =>
+                          "uid,actor,activity-id,result,outcome,retry");
+                     return Transient_Error;
                   end if;
+                  Said (Rules.Recorded, "recorded");
+
+                  --  They have ended the relationship, so it is over
+                  --  here as well: leaving them in our following or
+                  --  our followers would keep them in People and
+                  --  keep delivering to someone who has said no.
+                  --
+                  --  Nothing is federated back: they already know,
+                  --  their server dropped its side when it sent the
+                  --  Block, and a delivery to someone who has just
+                  --  blocked us earns a refusal we would then count
+                  --  against them.
+                  Stabbypossum_Queue.Sever_Follows
+                    (Config, User, Actor, Tell_Remote => False);
+                  <<Block_Done>>
                end;
             end if;
       elsif Type_Name = "Move" then

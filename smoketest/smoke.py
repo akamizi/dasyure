@@ -1437,9 +1437,11 @@ def optional_garbage_quiet(xeno: Stabbypossum, stub: PeerStub, token: str) -> No
     if warned:
         raise AssertionError(f"an optional count's garbage was a warning: {warned[0][:200]}")
 
-def blocked_left_out(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
-    """Whom the user blocked is left out, for the user, of the federated
-    timeline and of a thread; who did not block them still sees them."""
+def blocked_marked(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """Whom the user blocked stays in the federated timeline, marked with a
+    warn filter for that user only, and is left out of a thread; who did
+    not block them sees the post unmarked (doc/block-rules.md).  The mark
+    goes with the unblock."""
     marker = f"pippo-{time.time_ns()}"
     stub.add_actor("pippo")
     status, mine = xeno.api("POST", "/api/v1/statuses", token,
@@ -1455,32 +1457,217 @@ def blocked_left_out(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         status, _, data = http_json("GET", xeno.base + path, {"Host": xeno.host, "Accept": "application/json"})
         return json.loads(data) if status == 200 else None
 
+    def warned(items) -> bool | None:
+        for item in items or []:
+            if f"{marker}-reply" in json.dumps(item):
+                return any((one.get("filter") or {}).get("filter_action") == "warn"
+                           for one in item.get("filtered") or [])
+        return None
+
     def seen() -> dict:
         _, federated = xeno.api("GET", "/api/v1/timelines/public?limit=40", token)
         _, thread = xeno.api("GET", f"/api/v1/statuses/{mine['id']}/context", token)
+        public = anonymous("/api/v1/timelines/public?limit=40")
         return {"federated": f"{marker}-reply" in json.dumps(federated),
+                "marked": warned(federated) is True,
                 "thread": f"{marker}-reply" in json.dumps(thread),
-                "others": f"{marker}-reply" in json.dumps(anonymous("/api/v1/timelines/public?limit=40"))}
+                "others": f"{marker}-reply" in json.dumps(public),
+                "others-marked": warned(public) is True}
 
     def wait(expected: dict, what: str) -> None:
-        deadline = time.monotonic() + 30
+        # The worker passes every 15 seconds.
+        deadline = time.monotonic() + 60
         while time.monotonic() < deadline and any(seen()[k] != v for k, v in expected.items()):
             time.sleep(0.5)
         if any(seen()[k] != v for k, v in expected.items()):
             raise AssertionError(f"{what}: {seen()}")
 
     # The reply names nobody here: it is for nobody, the federated
-    # timeline's (doc/federated-user.md), where the viewer's block still
-    # leaves it out for the viewer.
+    # timeline's (doc/federated-user.md), where the viewer's block only
+    # marks it for the viewer.
     others = anonymous("/api/v1/timelines/public?limit=1") is not None
-    wait({"federated": True, "thread": True} | ({"others": True} if others else {}), "before the block")
+    unmarked_others = {"others": True, "others-marked": False} if others else {}
+    wait({"federated": True, "marked": False, "thread": True} | unmarked_others, "before the block")
     status, found = xeno.api("GET", f"/api/v2/search?q=pippo@{stub.authority}&type=accounts&resolve=true", token)
     if status != 200 or not found.get("accounts"):
         raise AssertionError(f"cannot resolve pippo: {status} {found!r}")
-    status, _ = xeno.api("POST", f"/api/v1/accounts/{found['accounts'][0]['id']}/block", token)
+    pippo = found["accounts"][0]["id"]
+    status, _ = xeno.api("POST", f"/api/v1/accounts/{pippo}/block", token)
     if status != 200:
         raise AssertionError(f"block pippo: {status}")
-    wait({"federated": False, "thread": False} | ({"others": True} if others else {}), "after the block")
+    wait({"federated": True, "marked": True, "thread": False} | unmarked_others, "after the block")
+    status, _ = xeno.api("POST", f"/api/v1/accounts/{pippo}/unblock", token)
+    if status != 200:
+        raise AssertionError(f"unblock pippo: {status}")
+    wait({"federated": True, "marked": False, "thread": True} | unmarked_others, "after the unblock")
+
+
+def block_form(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """A Block is applied only in its exact form (doc/block-rules.md,
+    invariant 6): signed by its actor, about a local user, with an id on
+    the actor's host.  Every other form is refused before anything is
+    written, the outcome of each is logged, the same Block twice is
+    already there, and an Undo leaves the block standing."""
+    ts = time.time_ns()
+    for name in ("bfsigner", "bfother", "bfhost", "bfgood"):
+        stub.add_actor(name)
+    start = time.time() - 1
+
+    def send(signer: str, activity: dict, what: str) -> str:
+        code, _ = stub.deliver(signer, xeno.inbox, activity)
+        if code not in (200, 202):
+            raise AssertionError(f"{what}: {code}")
+        return activity["id"]
+
+    # Signed by one actor, claiming another.
+    forged = stub.activity("bfother", "Block", xeno.actor, ident=f"bf-forged-{ts}")
+    forged_id = send("bfsigner", forged, "forged actor")
+    # The id on another host.
+    off_host = stub.activity("bfhost", "Block", xeno.actor, ident=f"bf-host-{ts}")
+    off_host["id"] = f"https://elsewhere.invalid/activities/bf-host-{ts}"
+    off_host_id = send("bfhost", off_host, "id off host")
+    # A ban needs a community of the sender's host that the user follows:
+    # any other target is refused, and no one leaves anything.
+    bogus = stub.activity("bfhost", "Block", xeno.actor, ident=f"bf-target-{ts}")
+    bogus["target"] = f"https://elsewhere.invalid/c/forum-{ts}"
+    bogus_id = send("bfhost", bogus, "bogus target")
+    good_id = send("bfgood", stub.activity("bfgood", "Block", xeno.actor, ident=f"bf-good-{ts}"), "good")
+
+    def outcome(activity_id: str) -> tuple[str, str] | None:
+        for item in log_lines_since(start):
+            if item.get("context") == "queue.input" and item.get("activity-id") == activity_id \
+                    and item.get("info") in ("block", "drop"):
+                return item.get("info"), item.get("reason", "")
+        return None
+
+    # The second is refused before the branch, by the None the first
+    # wrote; either way it is never recorded twice.
+    expected = {off_host_id: ("block", "FORM_ID_OFF_HOST"), good_id: ("block", "recorded"),
+                bogus_id: ("block", "target-not-a-community-ban")}
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline and any(outcome(k) != v for k, v in expected.items()):
+        time.sleep(0.5)
+    wrong = {k: outcome(k) for k, v in expected.items() if outcome(k) != v}
+    if wrong:
+        raise AssertionError(f"block outcomes: {wrong}")
+    # Sent once the first is recorded: the spool keeps no order between
+    # two messages that arrive together.
+    again_id = send("bfgood", stub.activity("bfgood", "Block", xeno.actor, ident=f"bf-again-{ts}"), "again")
+    # The forged one is refused, never recorded, and told to the user
+    # under the signer's name and the name it claimed; one a day each.
+    if outcome(forged_id) == ("block", "recorded"):
+        raise AssertionError("a Block signed by somebody else was recorded")
+    signer, claimed = stub.actor_id("bfsigner"), stub.actor_id("bfother")
+    send("bfsigner", stub.activity("bfother", "Block", xeno.actor, ident=f"bf-forged2-{ts}"), "forged again")
+
+    def attempts(who: str) -> list[dict]:
+        _, items = xeno.api("GET", "/api/v1/notifications?types[]=block_attempt&limit=80", token)
+        return [n for n in items or [] if (n.get("account") or {}).get("uri") == who]
+
+    # The id off host is a forgery too; a bogus target is not.
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline and not (attempts(signer) and attempts(stub.actor_id("bfhost"))):
+        time.sleep(0.5)
+    found = attempts(signer)
+    # One a day: two only when midnight UTC fell between the two.
+    if not 1 <= len(found) <= 2 or any(n.get("instance_claimed_actor") != claimed for n in found):
+        raise AssertionError(f"forged Block notification: {found}")
+    if not attempts(stub.actor_id("bfhost")):
+        raise AssertionError("a Block with its id off host was not told")
+    if outcome(again_id) == ("block", "recorded"):
+        raise AssertionError("the same Block was recorded twice")
+
+    undo = stub.activity("bfgood", "Undo", {"type": "Block", "actor": stub.actor_id("bfgood"),
+                                            "object": xeno.actor}, ident=f"bf-undo-{ts}")
+    # Refused at the door (422, for nobody here) or taken in: either way
+    # the block stays, as the next Block shows.
+    code, _ = stub.deliver("bfgood", xeno.inbox, undo)
+    if code not in (200, 202, 422):
+        raise AssertionError(f"undo: {code}")
+    time.sleep(5)
+    if any(item.get("activity-id") == undo["id"] and item.get("reason") == "account-block-record-failed"
+           for item in log_lines_since(start)):
+        raise AssertionError("the Undo touched the block")
+    after = time.time() - 1
+    late = stub.activity("bfgood", "Block", xeno.actor, ident=f"bf-late-{ts}")
+    late_id = send("bfgood", late, "after the undo")
+    time.sleep(10)
+    # Still blocked: refused as a None account, or found already there.
+    if outcome(late_id) == ("block", "recorded"):
+        raise AssertionError(f"the Undo lifted the block: {after}")
+
+
+def home_filters(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """Mastodon 5's Home filters (doc/block-rules.md): exclude_direct,
+    exclude_reblogs, exclude_quotes and exclude_replies each leave out
+    their kind and nothing else; a reply to oneself is a thread and stays;
+    none asked for leaves everything in."""
+    stamp = time.time_ns()
+    plain = stub.note("alice", f"hf-plain {stamp}", ident=f"hf-plain-{stamp}")
+    thread = stub.note("alice", f"hf-thread {stamp}", ident=f"hf-thread-{stamp}",
+                       in_reply_to=plain["id"])
+    stub.add_actor("hfother")
+    elsewhere = stub.note("hfother", f"hf-elsewhere {stamp}", ident=f"hf-elsewhere-{stamp}")
+    answer = stub.note("alice", f"hf-answer {stamp}", ident=f"hf-answer-{stamp}",
+                       in_reply_to=elsewhere["id"])
+    quote = stub.note("alice", f"hf-quote {stamp}", ident=f"hf-quote-{stamp}")
+    quote["quoteUri"] = plain["id"]
+    quote["quote"] = plain["id"]
+    direct = stub.note("alice", f"hf-direct {stamp}", ident=f"hf-direct-{stamp}")
+    direct["to"] = [xeno.actor]
+    direct["cc"] = []
+    direct["tag"] = [{"type": "Mention", "href": xeno.actor}]
+    # The parent first: the thread's author is known only once it is stored.
+    code, _ = stub.deliver("alice", xeno.inbox,
+                           stub.activity("alice", "Create", plain, ident=f"hf-plain-{stamp}-create"))
+    if code not in (200, 202):
+        raise AssertionError(f"home filters: delivery of the parent: {code}")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        status, items = xeno.api("GET", "/api/v1/timelines/home?limit=40", token)
+        if status == 200 and f"hf-plain {stamp}" in json.dumps(items):
+            break
+        time.sleep(0.5)
+    for obj in (thread, answer, quote):
+        code, _ = stub.deliver("alice", xeno.inbox,
+                               stub.activity("alice", "Create", obj, ident=f"{obj['id'].rsplit('/', 1)[1]}-create"))
+        if code not in (200, 202):
+            raise AssertionError(f"home filters: delivery of {obj['id']}: {code}")
+    code, _ = stub.deliver("alice", xeno.inbox,
+                           stub.activity("alice", "Create", direct, ident=f"hf-direct-{stamp}-create",
+                                         to=[xeno.actor], cc=[]))
+    if code not in (200, 202):
+        raise AssertionError(f"home filters: direct delivery: {code}")
+    code, _ = stub.deliver("alice", xeno.inbox,
+                           stub.activity("alice", "Announce", elsewhere["id"], ident=f"hf-boost-{stamp}"))
+    if code not in (200, 202):
+        raise AssertionError(f"home filters: boost delivery: {code}")
+
+    marks = {"plain": f"hf-plain {stamp}", "thread": f"hf-thread {stamp}", "answer": f"hf-answer {stamp}",
+             "quote": f"hf-quote {stamp}", "direct": f"hf-direct {stamp}", "boost": f"hf-elsewhere {stamp}"}
+
+    def seen(query: str = "") -> dict:
+        status, items = xeno.api("GET", "/api/v1/timelines/home?limit=40" + query, token)
+        text = json.dumps(items) if status == 200 else ""
+        return {name: mark in text for name, mark in marks.items()}
+
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline and not all(seen().values()):
+        time.sleep(1)
+    everything = seen()
+    if not all(everything.values()):
+        raise AssertionError(f"home filters: not all in Home without a filter: {everything}")
+    expected = {"exclude_direct": "direct", "exclude_reblogs": "boost",
+                "exclude_quotes": "quote", "exclude_replies": "answer"}
+    for flag, left_out in expected.items():
+        got = seen(f"&{flag}=true")
+        want = {name: name != left_out for name in marks}
+        if got != want:
+            raise AssertionError(f"home filters: {flag}: {got}, wanted {want}")
+    got = seen("&exclude_direct=true&exclude_reblogs=true&exclude_quotes=true&exclude_replies=true")
+    want = {name: name in ("plain", "thread") for name in marks}
+    if got != want:
+        raise AssertionError(f"home filters: all four: {got}, wanted {want}")
 
 
 def federated_user_rule(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
@@ -3572,13 +3759,28 @@ def group_moderation(xeno: Stabbypossum, stub: PeerStub) -> None:
     wait(lambda: "moderators only" in page(),
          "the Groups page does not say the forum is now for moderators only")
 
+    # A moderator's ban sent straight to the user leaves nothing: anybody
+    # signed up on the forum's host could send one.  The forum announcing
+    # it does.
     ban = stub.activity("alice", "Block", xeno.actor, ident=f"forum-ban-{time.time_ns()}",
                         to=[xeno.actor], cc=[forum])
     ban["target"] = forum
+    start = time.time() - 1
     code, _ = stub.deliver("alice", xeno.inbox, ban)
     if code not in (200, 202):
         raise AssertionError(f"forum ban: {code}")
-    wait(lambda: forum not in page(), "a ban from the forum did not leave it")
+    wait(lambda: any(item.get("activity-id") == ban["id"] and item.get("info") == "block"
+                     and item.get("reason") == "target-not-a-community-ban"
+                     for item in log_lines_since(start)),
+         "a member's ban was not refused")
+    if forum not in page():
+        raise AssertionError("a ban sent by a member, not by the forum, left the forum")
+    announce = stub.activity("forum", "Announce", ban, ident=f"forum-ban-announce-{time.time_ns()}",
+                             to=[xeno.actor], cc=[f"{forum}/followers"])
+    code, _ = stub.deliver("forum", xeno.inbox, announce)
+    if code not in (200, 202):
+        raise AssertionError(f"forum's announce of the ban: {code}")
+    wait(lambda: forum not in page(), "the forum's announce of a ban did not leave it")
 
 
 def group_crosspost(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
@@ -6239,11 +6441,17 @@ def main() -> int:
             gone_self_delete(xeno, stub)
             phase("a gone account's Delete of itself is taken, anything else it signs is refused")
 
-            blocked_left_out(xeno, stub, cookie)
-            phase("whom the user blocked is left out of the federated timeline and of a thread, for the user only")
+            blocked_marked(xeno, stub, cookie)
+            phase("whom the user blocked stays in the federated timeline marked for the user only, and leaves a thread")
+
+            block_form(xeno, stub, cookie)
+            phase("a Block is applied only in its exact form, says its outcome, and an Undo leaves it standing")
 
             federated_user_rule(xeno, stub, cookie)
             phase("a message is in its users' timelines or in the federated one, never both")
+
+            home_filters(xeno, stub, cookie)
+            phase("Home filters: exclude_direct, exclude_reblogs, exclude_quotes, exclude_replies; a thread stays")
 
             purge_clears_disk(xeno, stub, cookie)
             phase("a flag with Purge clears the disk of an account and keeps it off")
