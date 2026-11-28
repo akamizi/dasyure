@@ -75,6 +75,14 @@ package body Native_HTTP_Server is
      with Import, Convention => C, External_Name => "xeno_mhd_poll";
    function Native_Listener (Handle : System.Address) return C.int
      with Import, Convention => C, External_Name => "xeno_mhd_listener";
+   procedure Native_Set_Wake (Handle : System.Address; Wake : C.int)
+     with Import, Convention => C, External_Name => "xeno_mhd_set_wake";
+   function Native_Wake_Open (Read_End, Write_End : out C.int) return C.int
+     with Import, Convention => C, External_Name => "xeno_mhd_wake_open";
+   procedure Native_Wake_Signal (Write_End : C.int)
+     with Import, Convention => C, External_Name => "xeno_mhd_wake_signal";
+   procedure Native_Wake_Close (FD : C.int)
+     with Import, Convention => C, External_Name => "xeno_mhd_wake_close";
    procedure Native_Stop (Handle : System.Address)
      with Import, Convention => C, External_Name => "xeno_mhd_stop";
    function Capture_Header
@@ -383,6 +391,27 @@ package body Native_HTTP_Server is
       Success := Item.Handle /= System.Null_Address
         and then Native_Poll (Item.Handle, C.int (Wait_MS)) /= 0;
    end Poll;
+   procedure Set_Wake (Item : in out Server; Read_End : Integer) is
+   begin
+      if Item.Handle /= System.Null_Address then
+         Native_Set_Wake (Item.Handle, C.int (Read_End));
+      end if;
+   end Set_Wake;
+   procedure Open_Wake (Read_End, Write_End : out Integer; Opened : out Boolean) is
+      R, W : C.int;
+   begin
+      Opened := Native_Wake_Open (R, W) /= 0;
+      Read_End := Integer (R);
+      Write_End := Integer (W);
+   end Open_Wake;
+   procedure Signal_Wake (Write_End : Integer) is
+   begin
+      Native_Wake_Signal (C.int (Write_End));
+   end Signal_Wake;
+   procedure Close_Wake (FD : Integer) is
+   begin
+      Native_Wake_Close (C.int (FD));
+   end Close_Wake;
    function Listener (Item : Server) return Integer is
      (if Item.Handle = System.Null_Address then -1 else Integer (Native_Listener (Item.Handle)));
    procedure Stop (Item : in out Server) is

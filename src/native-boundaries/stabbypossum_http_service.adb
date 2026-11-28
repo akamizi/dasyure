@@ -56,7 +56,8 @@ package body Stabbypossum_HTTP_Service is
            (Process : Native_HTTP_Server.Handler;
             Address, Upload_Root : Unbounded_String;
             Port : in out Natural; Socket : in out Integer;
-            Max_Body_Bytes : Positive; Watch : Health_Access; Success : out Boolean)
+            Max_Body_Bytes : Positive; Watch : Health_Access; Wake : Integer;
+            Success : out Boolean)
          do
             Monitor := Watch;
             begin
@@ -67,6 +68,7 @@ package body Stabbypossum_HTTP_Service is
                if Running then
                   Port := Native_HTTP_Server.Port (Server);
                   Socket := Native_HTTP_Server.Listener (Server);
+                  Native_HTTP_Server.Set_Wake (Server, Wake);
                end if;
                Success := Running;
             exception
@@ -117,11 +119,32 @@ package body Stabbypossum_HTTP_Service is
       if Item.State /= null or else Process = null then return; end if;
       Item.State := new Pool;
       Item.State.Port := Port;
+      declare
+         Opened : Boolean;
+      begin
+         Native_HTTP_Server.Open_Wake
+           (Item.State.Wake_Read, Item.State.Wake_Write, Opened);
+         if not Opened then
+            --  The workers still answer, turning every 50 ms as before.
+            Stabbypossum_Log.Error_XULF
+              (Context => "http.server",
+               Event   => "wake-pipe-failed",
+               Reason  => "pipe-not-opened",
+               File    => "src/native-boundaries/stabbypossum_http_service.adb",
+               Line    => 1,
+               Site    => "xulf-b256fa2e-4fe4-4b66-affc-21a0376a7d19",
+               Extra   =>
+                 Stabbypossum_Log.Field ("effect", "idle-workers-poll-every-50ms")
+                 & Stabbypossum_Log.Field ("retry", "next-start"),
+               Required_Fields => "effect,retry");
+         end if;
+      end;
       for Index in Item.State.Workers'Range loop
          Item.State.Workers (Index) := new Worker;
          Item.State.Workers (Index).Launch
            (Process, To_Unbounded_String (Address), To_Unbounded_String (Upload_Root),
-            Item.State.Port, Socket, Max_Body_Bytes, Item.State.Status'Access, OK);
+            Item.State.Port, Socket, Max_Body_Bytes, Item.State.Status'Access,
+            Item.State.Wake_Read, OK);
          if not OK then Stop (Item); return; end if;
       end loop;
       Success := True;
@@ -135,7 +158,11 @@ package body Stabbypossum_HTTP_Service is
    procedure Stop (Item : in out Service) is
    begin
       if Item.State = null then return; end if;
+      --  The idle workers wait up to a second; this wakes them all now.
+      Native_HTTP_Server.Signal_Wake (Item.State.Wake_Write);
       -- Every daemon closes only its duplicate. Stop before freeing task state.
+      --  All told first, then all waited for: a worker woken by the pipe
+      --  turns at once until it is told, so none waits for another's end.
       for Worker of Item.State.Workers loop
          if Worker /= null then
             begin
@@ -143,10 +170,16 @@ package body Stabbypossum_HTTP_Service is
             exception
                when Tasking_Error => null;
             end;
+         end if;
+      end loop;
+      for Worker of Item.State.Workers loop
+         if Worker /= null then
             while not Worker'Terminated loop delay 0.001; end loop;
             Free (Worker);
          end if;
       end loop;
+      Native_HTTP_Server.Close_Wake (Item.State.Wake_Read);
+      Native_HTTP_Server.Close_Wake (Item.State.Wake_Write);
       Free (Item.State);
    end Stop;
    overriding procedure Finalize (Item : in out Service) is

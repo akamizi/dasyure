@@ -49,6 +49,7 @@ struct watch {
     int target_too_long;
     char peer[INET6_ADDRSTRLEN];
 };
+#define IDLE_WAIT_MS 1000
 struct server {
     struct MHD_Daemon *daemon;
     dispatch_fn dispatch;
@@ -58,6 +59,9 @@ struct server {
     void *context;
     size_t max_body, max_target;
     int listener;
+    /* Read end of the service's wake pipe, or -1: with no connection the
+     * task waits on the listener and on this, not in short turns. */
+    int wake;
     unsigned int connections;
     char unix_path[sizeof(((struct sockaddr_un *)0)->sun_path)];
     dev_t unix_device;
@@ -437,6 +441,7 @@ void *xeno_mhd_start(unsigned short *port, dispatch_fn dispatch, admission_fn ad
     server->max_body = max_body;
     server->max_target = max_target;
     server->connections = connections;
+    server->wake = -1;
     struct addrinfo hints, *addresses = NULL;
     char service[6];
     memset(&hints, 0, sizeof hints);
@@ -570,8 +575,13 @@ int xeno_mhd_poll(void *handle, int wait_ms) {
         /* Do not let MHD accept a burst and close the surplus at its per-daemon
          * limit. Leave queued connections for the other owning Ada tasks. */
         if (!active && wait_ms > 0) {
-            struct pollfd descriptor = { server->listener, POLLIN, 0 };
-            if (poll(&descriptor, 1, wait_ms) < 0 && errno != EINTR) return 0;
+            /* No connection, so nothing to judge: wait for one, or for the
+             * wake that Stop writes, up to a second instead of wait_ms. */
+            struct pollfd descriptor[2] = {
+                { server->listener, POLLIN, 0 }, { server->wake, POLLIN, 0 } };
+            int count = server->wake >= 0 ? 2 : 1;
+            int wait = server->wake >= 0 ? IDLE_WAIT_MS : wait_ms;
+            if (poll(descriptor, count, wait) < 0 && errno != EINTR) return 0;
             wait_ms = 0;
         }
         struct sockaddr_storage peer;
@@ -586,6 +596,37 @@ int xeno_mhd_poll(void *handle, int wait_ms) {
     if (MHD_run_wait(server->daemon, wait_ms) != MHD_YES) return 0;
     judge_connections(server);
     return 1;
+}
+void xeno_mhd_set_wake(void *handle, int wake) {
+    struct server *server = handle;
+    if (server) server->wake = wake;
+}
+/* The service's wake pipe: its two ends, non-blocking and closed on exec.
+ * Written once by Stop; never drained, since every task that sees it is
+ * about to stop. */
+int xeno_mhd_wake_open(int *read_end, int *write_end) {
+    int fds[2];
+    *read_end = *write_end = -1;
+    if (pipe(fds) != 0) return 0;
+    for (int i = 0; i < 2; i++) {
+        int flags = fcntl(fds[i], F_GETFL);
+        if (flags < 0 || fcntl(fds[i], F_SETFL, flags | O_NONBLOCK) != 0
+            || fcntl(fds[i], F_SETFD, FD_CLOEXEC) != 0) {
+            (void)close(fds[0]);
+            (void)close(fds[1]);
+            return 0;
+        }
+    }
+    *read_end = fds[0];
+    *write_end = fds[1];
+    return 1;
+}
+void xeno_mhd_wake_signal(int write_end) {
+    char one = 1;
+    if (write_end >= 0) (void)!write(write_end, &one, 1);
+}
+void xeno_mhd_wake_close(int fd) {
+    if (fd >= 0) (void)close(fd);
 }
 /* Duplicates share this listener, but every daemon and every accepted
  * connection is polled by exactly one Ada task. No foreign thread enters Ada. */

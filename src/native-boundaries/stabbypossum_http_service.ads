@@ -24,7 +24,8 @@ private
         (Process : Native_HTTP_Server.Handler;
          Address, Upload_Root : Ada.Strings.Unbounded.Unbounded_String;
          Port : in out Natural; Socket : in out Integer;
-         Max_Body_Bytes : Positive; Watch : Health_Access; Success : out Boolean);
+         Max_Body_Bytes : Positive; Watch : Health_Access; Wake : Integer;
+         Success : out Boolean);
       entry Shutdown;
    end Worker;
    type Worker_Access is access Worker;
@@ -33,6 +34,8 @@ private
       Workers : Worker_Array := [others => null];
       Status : aliased Health;
       Port : Natural := 0;
+      --  Written by Stop so the idle workers leave their wait at once.
+      Wake_Read, Wake_Write : Integer := -1;
    end record;
    type Pool_Access is access Pool;
    type Service is new Ada.Finalization.Limited_Controlled with record

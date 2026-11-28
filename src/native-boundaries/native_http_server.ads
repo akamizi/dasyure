@@ -18,6 +18,14 @@ package Native_HTTP_Server is
       Shared_Listener : Integer := -1; Connection_Limit : Positive := 16);
    procedure Poll (Item : in out Server; Success : out Boolean; Wait_MS : Natural := 0);
    function Listener (Item : Server) return Integer;
+   --  The read end of the service's wake pipe: with no connection, Poll
+   --  waits on it and on the listener for up to a second.
+   procedure Set_Wake (Item : in out Server; Read_End : Integer);
+   --  The wake pipe of a service of servers.  Opened False when it could
+   --  not be made: Poll then turns every Wait_MS, as before.
+   procedure Open_Wake (Read_End, Write_End : out Integer; Opened : out Boolean);
+   procedure Signal_Wake (Write_End : Integer);
+   procedure Close_Wake (FD : Integer);
    procedure Stop (Item : in out Server);
    function Port (Item : Server) return Natural;
 private
