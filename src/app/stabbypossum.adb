@@ -2372,6 +2372,11 @@ procedure Stabbypossum is
                   abort Queue_Worker;
                   abort Journal_Writer;
                   abort Spool_Watchdog;
+         --  Loops of their own: unaborted, the block waits for them and
+         --  a SIGTERM ends in Docker's SIGKILL.
+         abort Group_Refresh_Worker;
+         abort Federated_View_Worker;
+         abort Stats_Flusher;
                   raise;
             end;
             Stabbypossum_Log.Info_XULF
@@ -2397,7 +2402,25 @@ procedure Stabbypossum is
          end;
 
          Stabbypossum_HTTP_Service.Wait (Server);
+         Stabbypossum_Log.Info_XULF
+           (Context => "app.server",
+            Event   => "stopping",
+            Reason  => "sigterm",
+            File    => "src/app/stabbypossum.adb",
+            Line    => 1,
+            Site    => "xulf-8e8ebb68-ecac-4bfa-9cd3-6259ffde7652",
+            Extra   => Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "retry");
          Stabbypossum_HTTP_Service.Stop (Server);
+         Stabbypossum_Log.Info_XULF
+           (Context => "app.server",
+            Event   => "http-stopped",
+            Reason  => "sigterm",
+            File    => "src/app/stabbypossum.adb",
+            Line    => 1,
+            Site    => "xulf-bae805c7-d489-48bc-aa70-a3dbc2f6e0cf",
+            Extra   => Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "retry");
          --  Every worker, or the process waits for the ones nobody
          --  named.  Validation_Worker was missing from both lists.
          abort Ingress_Worker;
@@ -2420,6 +2443,20 @@ procedure Stabbypossum is
          --  never promised to anyone.
          abort Journal_Writer;
          abort Spool_Watchdog;
+         --  Loops of their own: unaborted, the block waits for them and
+         --  a SIGTERM ends in Docker's SIGKILL.
+         abort Group_Refresh_Worker;
+         abort Federated_View_Worker;
+         abort Stats_Flusher;
+         Stabbypossum_Log.Info_XULF
+           (Context => "app.server",
+            Event   => "workers-aborted",
+            Reason  => "sigterm",
+            File    => "src/app/stabbypossum.adb",
+            Line    => 1,
+            Site    => "xulf-ea28ef53-8e59-49e9-97a2-ef84bdcbff24",
+            Extra   => Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "retry");
       exception
          when others =>
             abort Ingress_Worker;
@@ -2440,8 +2477,27 @@ procedure Stabbypossum is
                   abort Queue_Worker;
             abort Journal_Writer;
             abort Spool_Watchdog;
+         --  Loops of their own: unaborted, the block waits for them and
+         --  a SIGTERM ends in Docker's SIGKILL.
+         abort Group_Refresh_Worker;
+         abort Federated_View_Worker;
+         abort Stats_Flusher;
             raise;
       end;
+      Stabbypossum_Log.Info_XULF
+           (Context => "app.server",
+            Event   => "serve-done",
+            Reason  => "sigterm",
+            File    => "src/app/stabbypossum.adb",
+            Line    => 1,
+            Site    => "xulf-f31db7f2-c244-4e62-b3a6-921d302fa904",
+            Extra   => Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "retry");
+      --  The tasks of the library packages (fetch pools, spool workers)
+      --  loop for ever, and the environment task would wait for them
+      --  until Docker's SIGKILL: the work is stopped, so the process ends
+      --  here.
+      GNAT.OS_Lib.OS_Exit (0);
    end Serve;
 
    function JSON_String_Field
@@ -5181,4 +5237,6 @@ exception
          "stabbypossum: " & Ada.Exceptions.Exception_Name (Error) & ": "
          & Ada.Exceptions.Exception_Message (Error));
       Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+      --  Nor waits for the library tasks after a failure.
+      GNAT.OS_Lib.OS_Exit (1);
 end Stabbypossum;

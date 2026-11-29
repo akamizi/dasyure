@@ -265,9 +265,16 @@ class Stabbypossum:
 
     def shutdown(self) -> None:
         """Stopped as a deploy stops it, its log kept for the checks."""
+        began = time.monotonic()
         subprocess.run(["docker", "stop", "-t", "20", CONTAINER],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        took = time.monotonic() - began
         self.earlier_log = self.log()
+        # A SIGTERM must end the process: 137 is Docker's SIGKILL after the
+        # grace period, what every deploy did while a task was left running.
+        code = run(["docker", "inspect", "-f", "{{.State.ExitCode}}", CONTAINER]).strip()
+        if code == "137":
+            raise AssertionError(f"SIGTERM did not stop the server: killed after {took:.0f} s")
         subprocess.run(["docker", "rm", "-f", CONTAINER],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         # The host network is shared: the next start binds the same port,

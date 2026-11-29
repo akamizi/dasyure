@@ -222,10 +222,15 @@ package body Stabbypossum_Delivery_Receipts is
       return Result;
    end Names;
 
-   procedure Note
+   --  One try.  Two deliveries to one inbox (two recipients behind a
+   --  shared inbox) note the same receipt at once, and the one that lists
+   --  second can find the file it would rename already renamed: False
+   --  then, and only Last says so at ERROR.
+   function Try_Note
      (Base, UID, Post_ID, Inbox : String;
       State                     : Receipt_State;
-      Now                       : Ada.Calendar.Time := Ada.Calendar.Clock)
+      Now                       : Ada.Calendar.Time;
+      Last                      : Boolean) return Boolean
    is
       Inbox_MD5 : constant String := GNAT.MD5.Digest (Inbox);
       Root      : constant String := User_Root (Base, UID);
@@ -239,12 +244,14 @@ package body Stabbypossum_Delivery_Receipts is
       Done      : Boolean := False;
    begin
       if not Safe_UID (UID) or else Post_ID = "" or else Inbox = "" then
-         return;
+         return True;
       end if;
       Present := Names (Root, Folder, Listed);
       if not Listed then
-         Log_Failure ("list-failed", UID, Post_ID, Folder);
-         return;
+         if Last then
+            Log_Failure ("list-failed", UID, Post_ID, Folder);
+         end if;
+         return False;
       end if;
       for Name of Present loop
          if Name'Length > 33 and then Name (Name'First .. Name'First + 32) = Inbox_MD5 & "_"
@@ -264,7 +271,7 @@ package body Stabbypossum_Delivery_Receipts is
             Parse_Name (Name, Old_MD5, Old, Since, Valid);
             if Valid and then (Old = State or else (State = Sending and then Old = Retry))
             then
-               return;
+               return True;
             end if;
          end;
       end loop;
@@ -292,13 +299,45 @@ package body Stabbypossum_Delivery_Receipts is
             end if;
          end loop;
       end if;
-      if not Done then
+      if not Done and then Last then
          Log_Failure ("write-failed", UID, Post_ID, Target);
       end if;
+      return Done;
    exception
       when Error : others =>
-         Log_Failure ("note-failed", UID, Post_ID,
-                      Ada.Exceptions.Exception_Name (Error));
+         if Last then
+            Log_Failure ("note-failed", UID, Post_ID,
+                         Ada.Exceptions.Exception_Name (Error));
+         end if;
+         return False;
+   end Try_Note;
+
+   procedure Note
+     (Base, UID, Post_ID, Inbox : String;
+      State                     : Receipt_State;
+      Now                       : Ada.Calendar.Time := Ada.Calendar.Clock) is
+   begin
+      if not Try_Note (Base, UID, Post_ID, Inbox, State, Now, Last => False)
+      then
+         --  A race with the other writer: listed again, it is tried once
+         --  more, and only that failure is an error.
+         Stabbypossum_Log.Debug_XULF
+           (Context => "delivery.receipts",
+            Event   => "note-raced",
+            Reason  => "listed-again",
+            File    => "src/storage/stabbypossum_delivery_receipts.adb",
+            Line    => 1,
+            Site    => "xulf-14ad930e-4e74-40f2-b105-2ae0e1543b7a",
+            Extra   =>
+              Stabbypossum_Log.Field ("uid", UID)
+              & Stabbypossum_Log.Field ("post", Post_ID)
+              & Stabbypossum_Log.Field ("retry", "true"),
+            Required_Fields => "uid,post,retry");
+         if not Try_Note (Base, UID, Post_ID, Inbox, State, Now, Last => True)
+         then
+            null;
+         end if;
+      end if;
    end Note;
 
    procedure Follow
