@@ -124,10 +124,19 @@ begin
    Check (Scan (Base, Users, Count'Access) and then Seen = 1, "scan");
    Found.Resurrected := False;
    Found.Purge := True;
+   --  Purge goes with None only: on Chill it is read as Chill alone.
    Check (Save (Base, Users, Found)
             and then Find (Base, Users, Actor, Found)
+            and then not Found.Purge
+            and then not Is_Block (Found, Instance => False),
+          "a purge on a milder flag is read as the flag alone");
+   Found.Level := None;
+   Found.Purge := True;
+   Check (Save (Base, Users, Found)
+            and then Find (Base, Users, Actor, Found)
+            and then Found.Purge
             and then Is_Block (Found, Instance => False),
-          "purge keeps the target out whatever the flag");
+          "purge with None keeps the target out");
    Check (Remove (Base, Users, Actor)
             and then not Find (Base, Users, Actor, Found),
           "removed by hand");

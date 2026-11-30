@@ -134,8 +134,14 @@ than the latency.
 ## Purge
 
 A row can have **Purge** ticked, on an account or on an instance,
-whatever its flag. It is for what should not stay on this server at
-all, found only after it was read.
+with the flag None only: deleting somebody and keeping them out is a
+block. It is for what should not stay on this server at all, found
+only after it was read. Ticked with another flag, it is not saved; a
+Purge already on a row with another flag -- ticked with Slow before
+this rule, or carried over by a mute from a client app -- is read as
+the flag alone. An unblock from a client app does not lift a None row
+with Purge: it stays, the log says so at WARN, and it is removed on
+this page.
 
 A row of the instance's table or of the admin's is purged within a
 minute of being saved; a row of any other user's waits until midnight,

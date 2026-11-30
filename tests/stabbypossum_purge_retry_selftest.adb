@@ -133,7 +133,7 @@ begin
          Item : Rows.Row;
       begin
          Item.Target := To_Unbounded_String (Target);
-         Item.Level := Stabbypossum_Policy_Levels.Slow;
+         Item.Level := Stabbypossum_Policy_Levels.None;   --  Purge goes with None only
          Item.Origin := To_Unbounded_String (Rows.Origin_Hand);
          Item.Purge := True;
          Check (Rows.Save (Base, Table, Item), "row " & Target);

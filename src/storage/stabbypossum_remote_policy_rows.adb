@@ -184,6 +184,15 @@ package body Stabbypossum_Remote_Policy_Rows is
          Resolved := False;
          Log_Unreadable (Table, To_String (Result.Target), "unknown-reason");
       end if;
+      --  Purge goes with None only: deleting somebody and keeping them
+      --  out is a block.  A Purge left on a milder flag -- ticked with
+      --  Slow, or carried over by a mute or an unblock from a client app
+      --  -- read as a block nobody could see on the page; it is read as
+      --  the flag alone.
+      if Result.Level /= Levels.None then
+         Result.Purge := False;
+         Result.Purged := 0;
+      end if;
       return Result;
    end To_Row;
 

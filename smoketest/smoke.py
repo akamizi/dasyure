@@ -2061,7 +2061,7 @@ def purge_clears_disk(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"the boost never reached Home: {holding()}")
 
     status, _, page = http_json("POST", f"{xeno.base}/{UID}/admin/settings/remote-users", ui,
-                                urllib.parse.urlencode({"action": "add", "target": actor, "flag": "Slow",
+                                urllib.parse.urlencode({"action": "add", "target": actor, "flag": "None",
                                                         "purge": "1"}).encode())
     if status != 200 or b'name="purge" value="1" checked' not in page:
         raise AssertionError(f"a flag with Purge: {status}")
@@ -5600,7 +5600,7 @@ def purge_burst(xeno: Stabbypossum, stub: PeerStub, token: str, rounds: int) -> 
         return min(samples, key=lambda item: item["heap"])
 
     def row(actor: str, purge: bool) -> None:
-        form = {"action": "add", "target": actor, "flag": "Slow"}
+        form = {"action": "add", "target": actor, "flag": "None" if purge else "Slow"}
         if purge:
             form["purge"] = "1"
         status, _, _ = http_json("POST", f"{xeno.base}/{UID}/admin/settings/remote-users", ui,

@@ -43,6 +43,18 @@ package body Stabbypossum_Spool_Validator is
       Nothing_To_Check : Boolean := False;
       Rejected : Boolean := False;
       Reason   : Unbounded_String := To_Unbounded_String ("passed");
+      --  Who made a rejection, and as what: the signer alone in the line
+      --  read as the culprit when the author or the boosted one was.
+      Culprit      : Unbounded_String;
+      Culprit_Role : Unbounded_String;
+
+      procedure Blame (Who, Role : String) is
+      begin
+         if Length (Culprit) = 0 and then Who /= "" then
+            Culprit := To_Unbounded_String (Who);
+            Culprit_Role := To_Unbounded_String (Role);
+         end if;
+      end Blame;
 
       procedure Log (Level_Info : Boolean; Event : String; Extra : String) is
       begin
@@ -223,8 +235,33 @@ package body Stabbypossum_Spool_Validator is
             Opaque_Reject := False;
             if Manual_Nuke then
                Reason := To_Unbounded_String ("manual-instance-nuke");
+               if Stabbypossum_Storage.Is_Instance_Manually_Blocked
+                    (Config, Actor)
+               then
+                  Blame (Actor, "signer");
+               elsif Msg_Actor /= ""
+                 and then Stabbypossum_Storage.Is_Instance_Manually_Blocked
+                            (Config, Msg_Actor)
+               then
+                  Blame (Msg_Actor, "actor");
+               else
+                  Blame (Object_Author, "object-author");
+               end if;
             elsif Auto_Nuke then
                Reason := To_Unbounded_String ("automatic-instance-nuke");
+               if Stabbypossum_Storage.Is_Instance_Automatically_Blocked
+                    (Config, Actor)
+               then
+                  Blame (Actor, "signer");
+               elsif Msg_Actor /= ""
+                 and then Stabbypossum_Storage
+                            .Is_Instance_Automatically_Blocked
+                              (Config, Msg_Actor)
+               then
+                  Blame (Msg_Actor, "actor");
+               else
+                  Blame (Object_Author, "object-author");
+               end if;
             elsif Opaque_Reject then
                Reason := To_Unbounded_String ("opaque-instance-signal");
             end if;
@@ -259,6 +296,26 @@ package body Stabbypossum_Spool_Validator is
                   then
                      Reason := To_Unbounded_String ("account-blocked");
                      Rejected := True;
+                     declare
+                        Who : constant String :=
+                          (if Blocks (Actor) then Actor
+                           elsif Blocks (Msg_Actor) then Msg_Actor
+                           elsif Blocks (Object_Author) then Object_Author
+                           else Target);
+                        Role : constant String :=
+                          (if Blocks (Actor) then "signer"
+                           elsif Blocks (Msg_Actor) then "actor"
+                           elsif Blocks (Object_Author) then "object-author"
+                           else "target");
+                     begin
+                        --  Only a None row blocks; say whether it also
+                        --  holds a Purge.
+                        Blame
+                          (Who,
+                           Role
+                           & (if Stabbypossum_Purge.Covers (Config, Who, UID)
+                              then "/purge-row" else "/none-row"));
+                     end;
                   end if;
                exception
                   when others =>
@@ -282,6 +339,17 @@ package body Stabbypossum_Spool_Validator is
             then
                Reason := To_Unbounded_String ("purged-source");
                Rejected := True;
+               if Stabbypossum_Purge.Covers
+                    (Config, Actor, Envelope.UID (Decoded))
+               then
+                  Blame (Actor, "signer");
+               elsif Stabbypossum_Purge.Covers
+                       (Config, Msg_Actor, Envelope.UID (Decoded))
+               then
+                  Blame (Msg_Actor, "actor");
+               else
+                  Blame (Object_Author, "object-author");
+               end if;
             end if;
 
             Rejected := Rejected
@@ -364,6 +432,13 @@ package body Stabbypossum_Spool_Validator is
                   if Why /= "" then
                      Reason := To_Unbounded_String (Why);
                      Rejected := True;
+                     if Unwanted (Author) /= "" then
+                        Blame (Author, "author");
+                     elsif Unwanted (Reblogged) /= "" then
+                        Blame (Reblogged, "boosted-author");
+                     else
+                        Blame (Notified, "notified-author");
+                     end if;
                   end if;
                end;
             exception
@@ -517,7 +592,13 @@ package body Stabbypossum_Spool_Validator is
             return;
          end if;
          Result := (if Rejected then Validation_Rejected else Validation_Passed);
-         Log (True, (if Rejected then "rejected" else "passed"), Common);
+         Log (True, (if Rejected then "rejected" else "passed"),
+              Common
+              & (if Rejected and then Length (Culprit) > 0
+                 then Stabbypossum_Log.Field ("rejected-party", To_String (Culprit))
+                      & Stabbypossum_Log.Field
+                          ("party-role", To_String (Culprit_Role))
+                 else ""));
       end;
    exception
       when others =>

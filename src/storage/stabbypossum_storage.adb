@@ -2376,24 +2376,34 @@ package body Stabbypossum_Storage is
          return False;
    end Remove_Account_Row;
 
-   --  What an unblock or an unmute from a client app leaves: no row, or,
-   --  when the row holds a purge, the purge on Direct -- a phone must not
-   --  drop a deletion somebody asked for.
+   --  What an unblock or an unmute from a client app leaves: no row.  A
+   --  None row with Purge stays as it is: Purge holds with None only, so
+   --  lifting it would drop a deletion somebody asked for -- one still
+   --  pending would never run -- and let the author back in.  It is
+   --  removed on the flags page, where the Purge is seen.
    function Lift_Account_Row
      (User : Stabbypossum_Storage.User;
       Old  : Stabbypossum_Remote_Policy_Rows.Row) return Boolean
    is
-      Item : Stabbypossum_Remote_Policy_Rows.Row := Old;
       OK   : Boolean;
    begin
-      if not Old.Purge then
-         OK := Remove_Account_Row (User, To_String (Old.Target));
-      else
-         Item.Level := Stabbypossum_Policy_Levels.Direct;
-         Item.Changed := Stabbypossum_Remote_Policy_Rows.Now_Seconds;
-         OK := Stabbypossum_Remote_Policy_Rows.Save
-           (To_String (User.Basedir), Account_Table (User), Item);
+      if Old.Purge then
+         Stabbypossum_Log.Warn_XULF
+           (Context => "storage.account_row",
+            Event   => "row-not-lifted",
+            Reason  => "purge-row-kept",
+            File    => "src/storage/stabbypossum_storage.adb",
+            Line    => 3,
+            Site    => "xulf-19a47490-8690-49ab-9157-5dc2bafc5816",
+            Extra   =>
+              Stabbypossum_Log.Field ("uid", To_String (User.UID))
+              & Stabbypossum_Log.Field ("actor", To_String (Old.Target))
+              & Stabbypossum_Log.Field ("where", "flags-page")
+              & Stabbypossum_Log.Field ("retry", "false"),
+            Required_Fields => "uid,actor,where,retry");
+         return True;
       end if;
+      OK := Remove_Account_Row (User, To_String (Old.Target));
       if not OK then
          Stabbypossum_Log.Error_XULF
            (Context => "storage.account_row",

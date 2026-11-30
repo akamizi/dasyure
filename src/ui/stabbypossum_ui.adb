@@ -2550,7 +2550,7 @@ package body Stabbypossum_UI is
         ("<label class=""xeno-policy-purge""><input type=""checkbox"""
          & " name=""purge"" value=""1"""
          & (if Checked then " checked" else "")
-         & Form & "> Purge</label>");
+         & Form & "> Purge (with None)</label>");
 
       procedure Visit (Item : Rows.Row) is
          Target : constant String := HTML_String (To_String (Item.Target));
@@ -2942,7 +2942,9 @@ package body Stabbypossum_UI is
             Changed     => Now,
             --  A purge done stays done while the box stays ticked; ticked
             --  again after it was cleared, it is done again.
-            Purge       => Stabbypossum_HTTP_Parameters.Get (P, "purge") = "1",
+            --  Purge goes with None only (Rows.To_Row).
+            Purge       => Stabbypossum_HTTP_Parameters.Get (P, "purge") = "1"
+                             and then Level = Stabbypossum_Policy_Levels.None,
             Purged      => 0);
          if Item.Purge and then Found and then Old.Purge then
             Item.Purged := Old.Purged;
