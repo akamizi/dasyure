@@ -13,6 +13,7 @@ with Ada.Exceptions;
 with Ada.Characters.Handling;
 with Ada.Strings.Fixed;
 with Stabbypossum_Log;
+with Stabbypossum_SS_Watch;
 package body Native_HTTP_Server is
    package C renames Interfaces.C;
    package CS renames Interfaces.C.Strings;
@@ -264,6 +265,15 @@ package body Native_HTTP_Server is
             if not Parsed then return Native_Error (Connection, 400); end if;
          end if;
          Reply := Owner.Process (Input);
+         --  The path only: a query can carry a token.
+         declare
+            Path  : constant String := CS.Value (Target);
+            Query : constant Natural := Ada.Strings.Fixed.Index (Path, "?");
+         begin
+            Stabbypossum_SS_Watch.Note
+              ("http " & CS.Value (Method) & " "
+               & (if Query = 0 then Path else Path (Path'First .. Query - 1)));
+         end;
          -- The application owns response-size policy (including attachments).
          -- Do not impose the prototype's 16 MiB ceiling on valid responses.
          -- Allocation failure is contained by this boundary, below.

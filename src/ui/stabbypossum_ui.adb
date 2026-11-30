@@ -26,6 +26,7 @@ with Stabbypossum_FS;
 with Stabbypossum_Greeting_Helpers;
 with Stabbypossum_Groups.Federation;
 with Stabbypossum_Group_Port;
+with Stabbypossum_Page;
 with Stabbypossum_Stats_Report;
 with Stabbypossum_UI_Panels;
 use type Stabbypossum_UI_Panels.Panel;
@@ -2217,28 +2218,35 @@ package body Stabbypossum_UI is
             "text/plain");
       end if;
 
+      --  Built on the heap, a piece at a time (Stabbypossum_Page).
       declare
-         Result : Stabbypossum_HTTP_Response.Data :=
-           Stabbypossum_HTTP_Response.Build
-             ("text/html; charset=utf-8",
-              Admin_Head ("Stats - @" & UID & "@" & Host)
-              --  At a glance means without pressing anything.
-              & "<meta http-equiv=""refresh"" content=""60"">"
-              & "</head><body>"
-              & Top_Nav (User, Config, "settings")
-              & "<div class=""xeno-admin-layout"">"
-              & Settings_Sidebar (User, Config, Stabbypossum_UI_Panels.Stats)
-              & "<main class=""xeno-shell xeno-main"">"
-              & "<section class=""ui basic segment xeno-settings"">"
-              & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
-              & "<i class=""chart bar icon""></i>"
-              & "<span class=""content"">Stats<div class=""sub header"">"
-              & Host & "</div></span></h2></div>"
-              & Stabbypossum_Stats_Report.Body_HTML (Config)
-              & "</section></main></div></body></html>");
+         Page : Stabbypossum_Page.Page;
       begin
-         Stabbypossum_Auth.Set_UI_Session (Result, User, Config);
-         return Result;
+         Stabbypossum_Page.Add
+           (Page, Admin_Head ("Stats - @" & UID & "@" & Host)
+            --  At a glance means without pressing anything.
+            & "<meta http-equiv=""refresh"" content=""60"">"
+            & "</head><body>");
+         Stabbypossum_Page.Add (Page, Top_Nav (User, Config, "settings"));
+         Stabbypossum_Page.Add (Page, "<div class=""xeno-admin-layout"">");
+         Stabbypossum_Page.Add
+           (Page, Settings_Sidebar (User, Config, Stabbypossum_UI_Panels.Stats));
+         Stabbypossum_Page.Add
+           (Page, "<main class=""xeno-shell xeno-main"">"
+            & "<section class=""ui basic segment xeno-settings"">"
+            & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
+            & "<i class=""chart bar icon""></i>"
+            & "<span class=""content"">Stats<div class=""sub header"">"
+            & Host & "</div></span></h2></div>");
+         Stabbypossum_Stats_Report.Add_Body_HTML (Config, Page);
+         Stabbypossum_Page.Add (Page, "</section></main></div></body></html>");
+         declare
+            Result : Stabbypossum_HTTP_Response.Data :=
+              Stabbypossum_Page.Respond (Page, "text/html; charset=utf-8");
+         begin
+            Stabbypossum_Auth.Set_UI_Session (Result, User, Config);
+            return Result;
+         end;
       end;
    end Stats_Page;
 

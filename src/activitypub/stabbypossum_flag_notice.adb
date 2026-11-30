@@ -262,8 +262,10 @@ package body Stabbypossum_Flag_Notice is
                Log ("told", "account-flagged", Actor, Result.Status);
                return True;
             end if;
+            --  Their server refused it or could not be reached: the
+            --  peer's side, at WARN (an exception of ours stays ERROR).
             Log ("not-delivered", "refused-or-unreachable", Actor, Result.Status,
-                 Error => True);
+                 Warn => True);
             return False;
          end;
       end;
@@ -478,7 +480,7 @@ package body Stabbypossum_Flag_Notice is
                return Reported;
             end if;
             Log ("not-delivered", "refused-or-unreachable", Target,
-                 Result.Status, Error => True);
+                 Result.Status, Warn => True);
             return Not_Delivered;
          end;
       end;

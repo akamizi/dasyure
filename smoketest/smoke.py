@@ -5300,6 +5300,81 @@ def leak_prefill(xeno: Stabbypossum, stub: PeerStub, count: int) -> int:
         return sum(pool.map(one, range(count)))
 
 
+def big_payload_rounds(xeno: Stabbypossum, stub: PeerStub, token: str, rounds: int) -> None:
+    """Does a big message leave memory behind?  The live heap is taken
+    before anything, then after each of `rounds` posts of the same size
+    (BIG_PAYLOAD_KIB of text) reach the user's Home.  A task's secondary
+    stack grows for the first and keeps that room: the heap steps once and
+    then holds.  A leak steps every time.  Reported only."""
+    size = int(os.environ.get("BIG_PAYLOAD_KIB", "512")) * 1024
+    stub.add_actor("bigsender")
+    status, found = xeno.api("GET", f"/api/v2/search?q=bigsender@{stub.authority}&type=accounts&resolve=true", token)
+    if status != 200 or not found.get("accounts"):
+        raise AssertionError(f"cannot resolve bigsender: {status}")
+    xeno.api("POST", f"/api/v1/accounts/{found['accounts'][0]['id']}/follow", token)
+    time.sleep(10)
+    first = memory_sample(xeno)
+    phase(f"big payload before: heap {first['heap']:,} B")
+    stamp = time.time_ns()
+    for number in range(1, rounds + 1):
+        body = ("lorem ipsum dolor sit amet " * (size // 27 + 1))[:size]
+        note = stub.note("bigsender", f"big {number} {body}", ident=f"big-{stamp}-{number}")
+        code, _ = stub.deliver("bigsender", xeno.inbox,
+                               stub.activity("bigsender", "Create", note, ident=f"big-create-{stamp}-{number}"))
+        time.sleep(float(os.environ.get("BIG_PAYLOAD_PAUSE", "20")))
+        sample = memory_sample(xeno)
+        phase(f"big payload {number}/{rounds} ({size // 1024} KiB, {code}): heap {sample['heap']:,} B "
+              f"({sample['heap'] - first['heap']:+,} B)")
+
+
+def federated_leak_rounds(xeno: Stabbypossum, stub: PeerStub, token: str, rounds: int,
+                          failures: list[str]) -> None:
+    """Does the federated view hold memory?  The user is active and has an
+    account on None; each round, 60 public posts of accounts nobody here
+    follows reach the federated timeline (one in four by the blocked
+    account, so the worker writes marks), the user reads the federated
+    timeline as an app does, and after the worker's passes the live heap
+    is taken.  Reported, and failed when the least heap of the last three
+    rounds is over the least of rounds 2-4 by LEAK_HEAP_GROWTH_MAX."""
+    stamp = time.time_ns()
+    # FEDLEAK_PLAIN=1: the control, with no block and no reads of the
+    # federated timeline, so only the way in is measured.
+    plain = os.environ.get("FEDLEAK_PLAIN") == "1"
+    names = [f"fl{index}" for index in range(8)]
+    for name in names + ["flblocked"]:
+        stub.add_actor(name)
+    if not plain:
+        status, found = xeno.api("GET", f"/api/v2/search?q=flblocked@{stub.authority}&type=accounts&resolve=true", token)
+        if status != 200 or not found.get("accounts"):
+            raise AssertionError(f"cannot resolve flblocked: {status}")
+        status, _ = xeno.api("POST", f"/api/v1/accounts/{found['accounts'][0]['id']}/block", token)
+        if status != 200:
+            raise AssertionError(f"block flblocked: {status}")
+    samples = []
+    for number in range(1, rounds + 1):
+        for index in range(60):
+            who = "flblocked" if index % 4 == 0 else names[index % len(names)]
+            note = stub.note(who, f"fedleak {number} {index}", ident=f"fl-{stamp}-{number}-{index}")
+            stub.deliver(who, xeno.inbox, stub.activity(who, "Create", note,
+                                                         ident=f"fl-create-{stamp}-{number}-{index}"))
+        # The worker passes every 15 s; the user stays active meanwhile.
+        for _ in range(4):
+            if not plain:
+                for page in ("limit=40", "limit=40&max_id=0"):
+                    xeno.api("GET", f"/api/v1/timelines/public?{page}", token)
+            time.sleep(10)
+        sample = memory_sample(xeno)
+        samples.append(sample)
+        phase(f"federated leak round {number}/{rounds}: heap {sample['heap']:,} B, "
+              f"RssAnon {sample.get('RssAnon', 0) // 1024:,} KiB")
+    if len(samples) >= 7:
+        base = min(row["heap"] for row in samples[1:4])
+        last = min(row["heap"] for row in samples[-3:])
+        phase(f"federated leak: live heap {last - base:+,} B from rounds 2-4 to the last three")
+        if last - base > LEAK_HEAP_GROWTH_MAX:
+            failures.append(f"federated leak: the live heap grew {last - base:,} B")
+
+
 def leak_rounds(xeno: Stabbypossum, stub: PeerStub, token: str, rounds: int, settle: float,
                 failures: list[str], artifacts: Path, prefill: tuple[int, ...] = ()) -> None:
     """Does memory held come back after work?  `rounds` fan-outs of one
@@ -5944,6 +6019,10 @@ def main() -> int:
     parser.add_argument("--leak-prefill", default="",
                         help="inbound activities sent before the first leak round, in stages "
                              "measured apart (e.g. 6000,6000)")
+    parser.add_argument("--only-big-payload", type=int, default=0,
+                        help="only the big-payload heap rounds, this many")
+    parser.add_argument("--only-federated-leak", type=int, default=0,
+                        help="only the federated view's leak rounds, this many")
     parser.add_argument("--only-leak", action="store_true",
                         help="after the start, only the leak rounds")
     parser.add_argument("--idle-minutes", type=int, default=0,
@@ -6019,6 +6098,17 @@ def main() -> int:
             if status != 200:
                 raise AssertionError(f"verify_credentials: {status}")
             ACCOUNT["id"] = me["id"]
+            if args.only_big_payload:
+                big_payload_rounds(xeno, stub, cookie, args.only_big_payload)
+                print("DONE big-payload", flush=True)
+                return 0
+            if args.only_federated_leak:
+                only = []
+                federated_leak_rounds(xeno, stub, cookie, args.only_federated_leak, only)
+                for failure in only:
+                    print(f"FAIL: {failure}", flush=True)
+                print(("PASS" if not only else "FAIL") + " federated-leak-only", flush=True)
+                return 0 if not only else 1
             if args.only_leak:
                 only = []
                 leak_follow_alice(xeno, stub, cookie)

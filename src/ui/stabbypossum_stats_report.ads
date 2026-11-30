@@ -1,3 +1,4 @@
+with Stabbypossum_Page;
 with Ada.Calendar;
 
 with Stabbypossum_Memory_Samples;
@@ -33,9 +34,11 @@ package Stabbypossum_Stats_Report is
    --  calls it at start and every five minutes.  Never raises.
    procedure Count_Disk (Config : Stabbypossum_Server_Config.Server_Config);
 
-   function Body_HTML
+   --  The page's body, added to Into on the heap (Stabbypossum_Page).
+   procedure Add_Body_HTML
      (Config : Stabbypossum_Server_Config.Server_Config;
-      Now    : Ada.Calendar.Time := Ada.Calendar.Clock) return String;
+      Into   : in out Stabbypossum_Page.Page;
+      Now    : Ada.Calendar.Time := Ada.Calendar.Clock);
 
    --  The "heap in use" row from the newest memory sample ("unknown"
    --  when there is none), so a page load never asks glibc itself.

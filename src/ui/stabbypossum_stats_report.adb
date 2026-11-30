@@ -953,9 +953,10 @@ package body Stabbypossum_Stats_Report is
             Required_Fields => "exception,retry");
    end Count_Disk;
 
-   function Body_HTML
+   procedure Add_Body_HTML
      (Config : Stabbypossum_Server_Config.Server_Config;
-      Now    : Ada.Calendar.Time := Ada.Calendar.Clock) return String
+      Into   : in out Stabbypossum_Page.Page;
+      Now    : Ada.Calendar.Time := Ada.Calendar.Clock)
    is
       Base : constant String := To_String (Config.Basedir);
       Counts : constant Disk_Snapshot := Disk_Counts.Get;
@@ -1176,7 +1177,7 @@ package body Stabbypossum_Stats_Report is
             & "minute.</p>");
       end;
 
-      return To_String (Result);
+      Stabbypossum_Page.Add (Into, Result);
    exception
       when Error : others =>
          Stabbypossum_Log.Error_XULF
@@ -1191,8 +1192,9 @@ package body Stabbypossum_Stats_Report is
                 ("exception", Ada.Exceptions.Exception_Name (Error))
               & Stabbypossum_Log.Field ("retry", "next-reload"),
             Required_Fields => "exception,retry");
-         return "<div class=""ui warning message"">The statistics could not "
-           & "be read.</div>";
-   end Body_HTML;
+         Stabbypossum_Page.Add
+           (Into, "<div class=""ui warning message"">The statistics could not "
+            & "be read.</div>");
+   end Add_Body_HTML;
 
 end Stabbypossum_Stats_Report;
