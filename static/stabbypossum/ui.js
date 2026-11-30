@@ -825,6 +825,28 @@ const deliveryWords = [
 // remote inboxes; the counts are in its title.  Asked when the post is
 // drawn, then once a day while a copy still waits; a post with no
 // remote copies has none and shows nothing.
+// The marks of a page are asked at most two at a time: all at once, the
+// server's window for one user's requests turned part of them away and
+// those posts stayed without their mark.
+const deliveryQueue = { running: 0, waiting: [] };
+
+function deliveryAsk(task) {
+  return new Promise((resolve, reject) => {
+    deliveryQueue.waiting.push({ task, resolve, reject });
+    deliveryNext();
+  });
+}
+
+function deliveryNext() {
+  if (deliveryQueue.running >= 2 || deliveryQueue.waiting.length === 0) return;
+  const { task, resolve, reject } = deliveryQueue.waiting.shift();
+  deliveryQueue.running += 1;
+  task().then(resolve, reject).finally(() => {
+    deliveryQueue.running -= 1;
+    deliveryNext();
+  });
+}
+
 function deliveryMark(statusId) {
   const mark = node("span", "xeno-receipt", "\u2714\uFE0E");
   mark.hidden = true;
@@ -833,7 +855,8 @@ function deliveryMark(statusId) {
     mark.dataset.asked = "1";
     let counts;
     try {
-      counts = await api(`/api/v1/statuses/${encodeURIComponent(statusId)}/deliveries`);
+      counts = await deliveryAsk(() =>
+        api(`/api/v1/statuses/${encodeURIComponent(statusId)}/deliveries`));
     } catch (_) {
       return;
     }

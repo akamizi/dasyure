@@ -7,7 +7,7 @@ with Stabbypossum_Log;
 
 package body Stabbypossum_SS_Watch is
 
-   First : constant Long_Long_Integer := 2 ** 20;
+   First : constant Long_Long_Integer := Threshold;
 
    --  The next threshold of this task, its own: a task attribute.
    package Next_Threshold is new Ada.Task_Attributes
@@ -59,5 +59,45 @@ package body Stabbypossum_SS_Watch is
                null;
          end;
    end Note;
+
+   procedure Note_Response (What : String; Bytes : Natural) is
+   begin
+      if Bytes < Threshold then
+         return;
+      end if;
+      Stabbypossum_Log.Info_XULF
+        (Context => "http.response",
+         Event   => "large",
+         Reason  => "over-threshold",
+         File    => "src/helpers/stabbypossum_ss_watch.adb",
+         Line    => 1,
+         Site    => "xulf-7291c781-3cc0-45af-9ff0-14aae2e3958f",
+         Extra   =>
+           Stabbypossum_Log.Field ("doing", What)
+           & Stabbypossum_Log.Field ("bytes", Bytes)
+           & Stabbypossum_Log.Field
+               ("task-peak-bytes",
+                Long_Long_Integer'Image (GNAT.Secondary_Stack_Info.SS_Get_Max))
+           & Stabbypossum_Log.Field ("retry", "false"),
+         Required_Fields => "doing,bytes,task-peak-bytes,retry");
+   exception
+      --  A measurement never fails the request it measures; said, if the
+      --  log itself still can.
+      when others =>
+         begin
+            Stabbypossum_Log.Error_XULF
+              (Context => "http.response",
+               Event   => "not-measured",
+               Reason  => "exception",
+               File    => "src/helpers/stabbypossum_ss_watch.adb",
+               Line    => 1,
+               Site    => "xulf-29ed7066-8ecd-4cd9-b46d-3e3e489bac25",
+               Extra   => Stabbypossum_Log.Field ("retry", "next-request"),
+               Required_Fields => "retry");
+         exception
+            when others =>
+               null;
+         end;
+   end Note_Response;
 
 end Stabbypossum_SS_Watch;
