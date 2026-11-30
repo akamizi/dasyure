@@ -2620,78 +2620,93 @@ package body Stabbypossum_UI is
 
       Scan_OK := Rows.Scan (Base, Policy_Table (Base, Instance), Visit'Access);
 
+      --  Built on the heap, a piece at a time (Stabbypossum_Page): the
+      --  table of a few hundred flags is over a megabyte.
       declare
          Title : constant String :=
            (if Instance then "Flag remote instances" else "Flag remote users");
-         Result : Stabbypossum_HTTP_Response.Data :=
-           Stabbypossum_HTTP_Response.Build
-             ("text/html; charset=utf-8",
-              Admin_Head (Title & " - @" & UID & "@" & Host)
-              & "</head><body>"
-              & Top_Nav (User, Config, "settings")
-              & "<div class=""xeno-admin-layout"">"
-              & Settings_Sidebar (User, Config, Which)
-              & "<main class=""xeno-shell xeno-main"">"
-              & "<section class=""ui basic segment xeno-settings"">"
-              & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
-              & "<i class=""" & Stabbypossum_UI_Panels.Layout (Which).Icon.all
-              & " icon""></i><span class=""content"">" & Title
-              & "<div class=""sub header"">"
-              & (if Instance then Host else "@" & UID & "@" & Host)
-              & "</div></span></h2></div>"
-              & (if Notice = "" then ""
-                 else "<div class=""ui message xeno-policy-notice"">"
-                   & HTML_String (Notice) & "</div>")
-              & "<div class=""xeno-settings-panel"">"
-              & "<h3 class=""ui dividing header"">"
-              & "<i class=""plus icon""></i>"
-              & "<span class=""content"">Add a flag</span></h3>"
-              & "<form method=""post"" class=""ui form xeno-policy-add"""
-              & " action=""" & Action & """>"
-              & "<input type=""hidden"" name=""action"" value=""add"">"
-              & "<div class=""fields"">"
-              & "<div class=""field""><label>"
-              & (if Instance then "Instance" else "Account") & "</label>"
-              & "<input type=""text"" name=""target"" required"
-              & " autocomplete=""off"" size=""28"" placeholder="""
-              & (if Instance then "instance.example"
-                 else "@name@instance.example") & """ value="""
-              & HTML_String (Prefill) & """></div>"
-              & "<div class=""field""><label>Flag</label>"
-              & Policy_Level_Menu (Stabbypossum_Policy_Levels.Direct, "")
-              & "</div>"
-              & "<div class=""field""><label>&nbsp;</label>"
-              & Notify_Box ("") & "</div>"
-              & "<div class=""field""><label>&nbsp;</label>"
-              & Purge_Box ("", False) & "</div>"
-              & "<div class=""field""><label>&nbsp;</label>"
-              & "<button class=""ui primary button"" type=""submit"">"
-              & "Add</button></div></div>"
-              & "</form></div>"
-              & "<div class=""xeno-settings-panel"">"
-              & "<h3 class=""ui dividing header"">"
-              & "<i class=""table icon""></i>"
-              & "<span class=""content"">Flags</span></h3>"
-              & (if not Scan_OK
-                 then "<div class=""ui small warning message"">The table "
-                   & "could not be read completely.</div>"
-                 else "")
-              & (if Count = 0
-                 then "<div class=""ui small message"">No rows.</div>"
-                 else "<table class=""ui compact celled table "
-                   & "xeno-policy-table""><thead><tr><th>"
-                   & (if Instance then "Instance" else "Account") & "</th>"
-                   & "<th>Flag</th><th></th></tr></thead>"
-                   & "<tbody>" & To_String (Lines) & "</tbody></table>")
-              & "</div>"
-              & (if Instance
-                 then "<div class=""xeno-settings-panel"">"
-                   & Authorized_Fetch_Card (User, Config) & "</div>"
-                 else "")
-              & "</section></main></div></body></html>");
+         Page : Stabbypossum_Page.Page;
       begin
-         Stabbypossum_Auth.Set_UI_Session (Result, User, Config);
-         return Result;
+         Stabbypossum_Page.Add
+           (Page, Admin_Head (Title & " - @" & UID & "@" & Host)
+            & "</head><body>");
+         Stabbypossum_Page.Add (Page, Top_Nav (User, Config, "settings"));
+         Stabbypossum_Page.Add (Page, "<div class=""xeno-admin-layout"">");
+         Stabbypossum_Page.Add (Page, Settings_Sidebar (User, Config, Which));
+         Stabbypossum_Page.Add
+           (Page, "<main class=""xeno-shell xeno-main"">"
+            & "<section class=""ui basic segment xeno-settings"">"
+            & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
+            & "<i class=""" & Stabbypossum_UI_Panels.Layout (Which).Icon.all
+            & " icon""></i><span class=""content"">" & Title
+            & "<div class=""sub header"">"
+            & (if Instance then Host else "@" & UID & "@" & Host)
+            & "</div></span></h2></div>"
+            & (if Notice = "" then ""
+               else "<div class=""ui message xeno-policy-notice"">"
+                 & HTML_String (Notice) & "</div>"));
+         Stabbypossum_Page.Add
+           (Page, "<div class=""xeno-settings-panel"">"
+            & "<h3 class=""ui dividing header"">"
+            & "<i class=""plus icon""></i>"
+            & "<span class=""content"">Add a flag</span></h3>"
+            & "<form method=""post"" class=""ui form xeno-policy-add"""
+            & " action=""" & Action & """>"
+            & "<input type=""hidden"" name=""action"" value=""add"">"
+            & "<div class=""fields"">"
+            & "<div class=""field""><label>"
+            & (if Instance then "Instance" else "Account") & "</label>"
+            & "<input type=""text"" name=""target"" required"
+            & " autocomplete=""off"" size=""28"" placeholder="""
+            & (if Instance then "instance.example"
+               else "@name@instance.example") & """ value="""
+            & HTML_String (Prefill) & """></div>"
+            & "<div class=""field""><label>Flag</label>"
+            & Policy_Level_Menu (Stabbypossum_Policy_Levels.Direct, "")
+            & "</div>"
+            & "<div class=""field""><label>&nbsp;</label>"
+            & Notify_Box ("") & "</div>"
+            & "<div class=""field""><label>&nbsp;</label>"
+            & Purge_Box ("", False) & "</div>"
+            & "<div class=""field""><label>&nbsp;</label>"
+            & "<button class=""ui primary button"" type=""submit"">"
+            & "Add</button></div></div>"
+            & "</form></div>");
+         Stabbypossum_Page.Add
+           (Page, "<div class=""xeno-settings-panel"">"
+            & "<h3 class=""ui dividing header"">"
+            & "<i class=""table icon""></i>"
+            & "<span class=""content"">Flags</span></h3>"
+            & (if not Scan_OK
+               then "<div class=""ui small warning message"">The table "
+                 & "could not be read completely.</div>"
+               else ""));
+         if Count = 0 then
+            Stabbypossum_Page.Add
+              (Page, "<div class=""ui small message"">No rows.</div>");
+         else
+            Stabbypossum_Page.Add
+              (Page, "<table class=""ui compact celled table "
+               & "xeno-policy-table""><thead><tr><th>"
+               & (if Instance then "Instance" else "Account") & "</th>"
+               & "<th>Flag</th><th></th></tr></thead><tbody>");
+            Stabbypossum_Page.Add (Page, Lines);
+            Stabbypossum_Page.Add (Page, "</tbody></table>");
+         end if;
+         Stabbypossum_Page.Add (Page, "</div>");
+         if Instance then
+            Stabbypossum_Page.Add
+              (Page, "<div class=""xeno-settings-panel"">"
+               & Authorized_Fetch_Card (User, Config) & "</div>");
+         end if;
+         Stabbypossum_Page.Add (Page, "</section></main></div></body></html>");
+         declare
+            Result : Stabbypossum_HTTP_Response.Data :=
+              Stabbypossum_Page.Respond (Page, "text/html; charset=utf-8");
+         begin
+            Stabbypossum_Auth.Set_UI_Session (Result, User, Config);
+            return Result;
+         end;
       end;
    end Policy_Page;
 
