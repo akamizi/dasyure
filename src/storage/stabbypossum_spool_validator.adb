@@ -471,6 +471,13 @@ package body Stabbypossum_Spool_Validator is
                   then "remote-policy-block-after-tarpit"
                   else "remote-policy-block");
                Rejected := True;
+               --  The row is the sender's (Remote_Policy_Gate.Who): the
+               --  signer, or the actor when nothing was signed.
+               if Key_Actor /= "" then
+                  Blame (Key_Actor, "signer");
+               else
+                  Blame (Msg_Actor, "actor");
+               end if;
             end if;
          end if;
 

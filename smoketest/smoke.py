@@ -2094,6 +2094,102 @@ def purge_clears_disk(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"a post after Purge was stored: {left}")
 
 
+def likes_survive_reload(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """A like and a boost the user gives stay shown when Home is read
+    again: on a post that came by itself and on a post that came inside
+    somebody's boost.  Each Home copy that shows the post carries the
+    user in favourited/reblogged and the counts, not only the first
+    answer of the action."""
+    stamp = time.time_ns()
+    friend, other = f"likefriend{stamp % 100000}", f"likeother{stamp % 100000}"
+    for name in (friend, other):
+        stub.add_actor(name)
+    status, found = xeno.api("GET", f"/api/v2/search?q={friend}@{stub.authority}&type=accounts&resolve=true", token)
+    if status != 200 or not found.get("accounts"):
+        raise AssertionError(f"likes: cannot resolve {friend}: {status}")
+    status, _ = xeno.api("POST", f"/api/v1/accounts/{found['accounts'][0]['id']}/follow", token)
+    if status != 200:
+        raise AssertionError(f"likes: follow {friend}: {status}")
+    time.sleep(3)
+
+    direct_word, boosted_word = f"likedirect{stamp}", f"likeboosted{stamp}"
+    direct = stub.note(friend, f"{direct_word} post", ident=f"like-direct-{stamp}")
+    boosted = stub.note(other, f"{boosted_word} post", ident=f"like-boosted-{stamp}")
+    for note in (direct, boosted):
+        stub.add_object(note)
+    for who, activity in ((friend, stub.activity(friend, "Create", direct, ident=f"like-direct-create-{stamp}")),
+                          (friend, stub.activity(friend, "Announce", boosted["id"], ident=f"like-boost-{stamp}"))):
+        code, _ = stub.deliver(who, xeno.inbox, activity)
+        if code not in (200, 202):
+            raise AssertionError(f"likes: deliver {activity['type']}: {code}")
+
+    def shown(item: dict) -> dict:
+        return item.get("reblog") or item
+
+    def home_ids() -> dict:
+        status, home = xeno.api("GET", "/api/v1/timelines/home?limit=80", token)
+        found = {}
+        for item in (home if status == 200 else []):
+            inner = shown(item)
+            for word in (direct_word, boosted_word):
+                if word in (inner.get("content") or "") and word not in found:
+                    found[word] = inner.get("id", "")
+        return found
+
+    deadline = time.monotonic() + 40
+    ids = home_ids()
+    while time.monotonic() < deadline and len(ids) < 2:
+        time.sleep(0.5)
+        ids = home_ids()
+    if len(ids) < 2:
+        raise AssertionError(f"likes: the posts never reached Home: {ids}")
+    # Boost first, keep the page's entity tag, then like: a browser sends
+    # the tag back, and the like must not come back as a 304.
+    for word, status_id in ids.items():
+        status, _ = xeno.api("POST", f"/api/v1/statuses/{status_id}/reblog", token, "")
+        if status != 200:
+            raise AssertionError(f"likes: reblog {word}: {status}")
+    time.sleep(3)
+    headers = {"Host": xeno.host, "Accept": "application/json", "Authorization": f"Bearer {token}"}
+    status, answered, _ = http_json("GET", xeno.base + "/api/v1/timelines/home?limit=80", headers)
+    tag = {k.lower(): v for k, v in answered.items()}.get("etag", "")
+    # The post that is in Home only inside boosts first: its like renames
+    # no copy, so only the indexes can change the tag.
+    for word in (boosted_word, direct_word):
+        status, _ = xeno.api("POST", f"/api/v1/statuses/{ids[word]}/favourite", token, "")
+        if status != 200:
+            raise AssertionError(f"likes: favourite {word}: {status}")
+        if word == boosted_word and tag:
+            time.sleep(3)
+            status, _, _ = http_json("GET", xeno.base + "/api/v1/timelines/home?limit=80",
+                                     {**headers, "If-None-Match": tag})
+            if status == 304:
+                raise AssertionError("likes: Home answered 304 after a like, the browser keeps the old page")
+
+    def marked() -> list[str]:
+        status, home = xeno.api("GET", "/api/v1/timelines/home?limit=80", token)
+        missing = []
+        for word in (direct_word, boosted_word):
+            copies = [shown(item) for item in (home if status == 200 else [])
+                      if word in (shown(item).get("content") or "")]
+            if not copies:
+                missing.append(f"{word}: not in Home")
+            for copy in copies:
+                if not (copy.get("favourited") and copy.get("reblogged")
+                        and copy.get("favourites_count", 0) >= 1 and copy.get("reblogs_count", 0) >= 1):
+                    missing.append(f"{word}: favourited={copy.get('favourited')} reblogged={copy.get('reblogged')}"
+                                   f" counts={copy.get('favourites_count')}/{copy.get('reblogs_count')}")
+        return missing
+
+    deadline = time.monotonic() + 30
+    left = marked()
+    while time.monotonic() < deadline and left:
+        time.sleep(1)
+        left = marked()
+    if left:
+        raise AssertionError(f"likes and boosts lost on reading Home again: {left}")
+
+
 def erase_from_server(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """The administrator's "Delete from the server" of a remote post that
     carries personal data: nothing of it is left on the disk -- the post,
@@ -6019,6 +6115,8 @@ def main() -> int:
     parser.add_argument("--leak-prefill", default="",
                         help="inbound activities sent before the first leak round, in stages "
                              "measured apart (e.g. 6000,6000)")
+    parser.add_argument("--only-likes", action="store_true",
+                        help="only the check that likes and boosts survive reading Home again")
     parser.add_argument("--only-big-payload", type=int, default=0,
                         help="only the big-payload heap rounds, this many")
     parser.add_argument("--only-federated-leak", type=int, default=0,
@@ -6098,6 +6196,10 @@ def main() -> int:
             if status != 200:
                 raise AssertionError(f"verify_credentials: {status}")
             ACCOUNT["id"] = me["id"]
+            if args.only_likes:
+                likes_survive_reload(xeno, stub, cookie)
+                print("PASS likes-only", flush=True)
+                return 0
             if args.only_big_payload:
                 big_payload_rounds(xeno, stub, cookie, args.only_big_payload)
                 print("DONE big-payload", flush=True)
@@ -6549,6 +6651,9 @@ def main() -> int:
 
             home_filters(xeno, stub, cookie)
             phase("Home filters: exclude_direct, exclude_reblogs, exclude_quotes, exclude_replies; a thread stays")
+
+            likes_survive_reload(xeno, stub, cookie)
+            phase("a like and a boost stay shown on reading Home again, on a post and on a boosted post")
 
             purge_clears_disk(xeno, stub, cookie)
             phase("a flag with Purge clears the disk of an account and keeps it off")

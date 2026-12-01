@@ -80,6 +80,9 @@ package body Stabbypossum_Spool_Watchdog is
    begin
       accept Start;
       Next := Ada.Real_Time.Clock;
+      --  Counted from Start, when the spool is up: from the task's birth,
+      --  a slow start-up (four minutes on a busy node) read as a stall.
+      Moved_At := [others => Next];
       for Which in G.Gauge loop
          Seen (Which) := G.Progress (Which);
       end loop;

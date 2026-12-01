@@ -4091,6 +4091,15 @@ package body Stabbypossum_MastoAPI is
         (Stabbypossum_HTTP_Messages.S404, "" & ASCII.LF, "application/json");
    end Status_Action_Post;
 
+   function Index_Count
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      ID     : String;
+      Suffix : String) return Natural;
+   function Index_Contains
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      ID     : String;
+      Suffix : String;
+      Actor  : String) return Boolean;
 
    function Materialized_Timeline_Response
      (Request              : Stabbypossum_HTTP_Request.Data;
@@ -4199,6 +4208,92 @@ package body Stabbypossum_MastoAPI is
          Append (List, Result);
          Set_Field (Item, "filtered", List);
       end Mark_Blocked;
+
+      --  A copy is a picture of the post taken when it came: a post shown
+      --  inside a boost -- somebody's, or the viewer's own -- is never
+      --  touched by the likes and boosts that follow, so the viewer's own
+      --  like vanished on reading Home again.  The viewer's like and boost
+      --  and the counts are read here from the object's indexes, as the
+      --  single status does; a count already higher in the copy stays.
+      --  What the indexes changed, page by page: it goes into the entity
+      --  tag, which reads only the copies' names -- a browser sends the
+      --  tag back and a 304 would bring the old like state again.
+      Applied : Unbounded_String;
+
+      procedure Overlay_Indexes (Item : in out Stabbypossum_JSON.Value) is
+         Actor : constant String :=
+           (if Viewer_Ready then To_String (Viewer.Actor)
+            else To_String (User.Actor));
+
+         procedure One (Status : in out Stabbypossum_JSON.Value) is
+            URI : constant String := String_Field (Status, "uri");
+         begin
+            if URI = "" then
+               return;
+            end if;
+            declare
+               Likes : constant Natural := Index_Count (Config, URI, "_l.idx");
+               Boosts : constant Natural := Index_Count (Config, URI, "_a.idx");
+            begin
+               if Likes > Number_Field (Status, "favourites_count") then
+                  Set_Field (Status, "favourites_count", Integer (Likes));
+               end if;
+               if Boosts > Number_Field (Status, "reblogs_count") then
+                  Set_Field (Status, "reblogs_count", Integer (Boosts));
+               end if;
+            end;
+            if Actor /= "" then
+               if Index_Contains (Config, URI, "_l.idx", Actor) then
+                  Set_Field (Status, "favourited", True);
+               end if;
+               if Index_Contains (Config, URI, "_a.idx", Actor) then
+                  Set_Field (Status, "reblogged", True);
+               end if;
+            end if;
+            Append
+              (Applied,
+               URI & Integer'Image (Number_Field (Status, "favourites_count"))
+               & Integer'Image (Number_Field (Status, "reblogs_count"))
+               & (if Boolean_Field (Status, "favourited") then "F" else "f")
+               & (if Boolean_Field (Status, "reblogged") then "R" else "r")
+               & ASCII.LF);
+         end One;
+      begin
+         if Kind (Item) /= Object_Value then
+            return;
+         end if;
+         One (Item);
+         --  The post inside a boost, and the one a notification is about.
+         for Name in 1 .. 2 loop
+            declare
+               Inner_Name : constant String :=
+                 (if Name = 1 then "reblog" else "status");
+            begin
+               if Has_Field (Item, Inner_Name)
+                 and then Kind (Field (Item, Inner_Name)) = Object_Value
+               then
+                  declare
+                     Inner : Stabbypossum_JSON.Value := Field (Item, Inner_Name);
+                  begin
+                     One (Inner);
+                     Set_Field (Item, Inner_Name, Inner);
+                  end;
+               end if;
+            end;
+         end loop;
+      exception
+         --  The picture is shown as it is rather than nothing, and said.
+         when Error : others =>
+            Stabbypossum_Log.Error_XULF
+              (Context => "mastoapi.timeline",
+               Event   => "counts-not-read",
+               Reason  => Ada.Exceptions.Exception_Name (Error),
+               File    => "src/http/stabbypossum_mastoapi.adb",
+               Line    => 1,
+               Site    => "xulf-93e47172-fdd4-4e4f-8c80-0555699c548b",
+               Extra   => Stabbypossum_Log.Field ("retry", "next-read"),
+               Required_Fields => "retry");
+      end Overlay_Indexes;
 
       function Member (Actor : String) return Boolean is
          Digest : constant String := GNAT.MD5.Digest (Actor);
@@ -4538,6 +4633,7 @@ package body Stabbypossum_MastoAPI is
                    else True)
             then
                Stabbypossum_Status_Projection.Overlay_Viewer (Item, Viewer_Handle);
+               Overlay_Indexes (Item);
                Mark_Blocked (Item);
                Append (Visible_Items, Item);
             end if;
@@ -4571,7 +4667,9 @@ package body Stabbypossum_MastoAPI is
            (if List_ID /= "" or else ETag = Null_Unbounded_String
               or else Viewer_Ready or else Home_Filter.Any (Filters)
             then ""
-            else To_String (ETag));
+            elsif Length (Applied) = 0 then To_String (ETag)
+            else '"' & GNAT.MD5.Digest (To_String (ETag) & To_String (Applied))
+                 & '"');
          If_None_Match : constant String :=
            Stabbypossum_HTTP_Fields.Get_Values
              (Stabbypossum_HTTP_Request.Header (Request), "if-none-match");
