@@ -2,6 +2,8 @@ with Ada.Directories;
 with Ada.Exceptions;
 with Ada.Real_Time;
 with Ada.Strings.Unbounded;
+with Ada.Strings.Fixed;
+with Stabbypossum_SS_Watch;
 
 with Stabbypossum_Actor;
 with Stabbypossum_HTTP_Messages;
@@ -575,6 +577,22 @@ package body Stabbypossum_HTTP is
             end;
          end if;
 
+         --  Measured before compression: the page as it was built, not
+         --  the bytes sent -- Traefik asks for gzip on every request, and
+         --  1.5 MB of JSON went out as 90 KB, under the threshold.
+         declare
+            use type Stabbypossum_HTTP_Response.Data_Mode;
+            Query : constant Natural := Ada.Strings.Fixed.Index (URI, "?");
+         begin
+            if Stabbypossum_HTTP_Response.Mode (Result) =
+                 Stabbypossum_HTTP_Response.Message
+            then
+               Stabbypossum_SS_Watch.Note_Response
+                 ("http " & Stabbypossum_HTTP_Request.Method (Request) & " "
+                  & (if Query = 0 then URI else URI (URI'First .. Query - 1)),
+                  Stabbypossum_HTTP_Response.Content_Length (Result));
+            end if;
+         end;
          return Stabbypossum_HTTP_Compression.Finalize (Request, Result);
       end Finalize_Response;
 

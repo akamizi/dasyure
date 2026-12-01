@@ -1204,7 +1204,7 @@ package body Stabbypossum_MastoAPI is
 
    function Custom_Emojis
      (Config : Stabbypossum_Server_Config.Server_Config;
-      Query  : String := "") return String
+      Query  : String := "") return Unbounded_String
    is
       use Stabbypossum_JSON;
       Result : Unbounded_String := To_Unbounded_String ("[");
@@ -1333,7 +1333,7 @@ package body Stabbypossum_MastoAPI is
             Required_Fields =>
               "action,query,query-length,minimum-length,accepted,"
               & "response-bytes,retry");
-         return To_String (Result);
+         return Result;
       end if;
 
       declare
@@ -1367,7 +1367,7 @@ package body Stabbypossum_MastoAPI is
          Required_Fields =>
            "action,baseurl,query,search-enabled,accepted,rejected,"
            & "query-skipped,response-bytes,retry");
-      return To_String (Result);
+      return Result;
    exception
       when Error : others =>
          Stabbypossum_Log.Error_XULF
@@ -1389,7 +1389,7 @@ package body Stabbypossum_MastoAPI is
               & Stabbypossum_Log.Field
                 ("exception", Ada.Exceptions.Exception_Information (Error))
               & Stabbypossum_Log.Field ("retry", "false"));
-         return "[]";
+         return To_Unbounded_String ("[]");
    end Custom_Emojis;
 
    --  The peers were read from the shared inboxes earlier releases
@@ -9560,9 +9560,11 @@ package body Stabbypossum_MastoAPI is
             end if;
          end;
       elsif Strip_Query (URI) = "/api/v1/custom_emojis" then
+         --  Handed on as it was built, on the heap: 1.5 MB as a String
+         --  stayed on the HTTP task's secondary stack for good.
          return Stabbypossum_HTTP_Response.Build
            ("application/json",
-            Custom_Emojis
+            UString_Message => Custom_Emojis
               (Config, Query => Stabbypossum_HTTP_Request.Parameter (Request, "q")));
       elsif URI = "/api/v1/instance" then
          return Stabbypossum_HTTP_Response.Build ("application/json", Instance (Config));

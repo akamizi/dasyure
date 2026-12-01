@@ -274,10 +274,6 @@ package body Native_HTTP_Server is
               & (if Query = 0 then Path else Path (Path'First .. Query - 1));
          begin
             Stabbypossum_SS_Watch.Note (What);
-            Stabbypossum_SS_Watch.Note_Response
-              (What,
-               (if Replies.Mode (Reply) = Replies.File_Body then 0
-                else Replies.Content_Length (Reply)));
          end;
          -- The application owns response-size policy (including attachments).
          -- Do not impose the prototype's 16 MiB ceiling on valid responses.
