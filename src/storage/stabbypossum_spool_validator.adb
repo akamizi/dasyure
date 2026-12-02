@@ -471,9 +471,19 @@ package body Stabbypossum_Spool_Validator is
                   then "remote-policy-block-after-tarpit"
                   else "remote-policy-block");
                Rejected := True;
-               --  The row is the sender's (Remote_Policy_Gate.Who): the
-               --  signer, or the actor when nothing was signed.
-               if Key_Actor /= "" then
+               --  Whose row (Remote_Policy_Gate.Who): on the way out the
+               --  destination's -- a post of ours not sent to a blocked
+               --  server, the author read as the culprit -- on the way in
+               --  the signer's, or the actor's when nothing was signed.
+               if Envelope.Kind (Decoded) =
+                    Stabbypossum_Spool_Envelope_Helpers.Output_Job
+               then
+                  Blame
+                    ((if String_Field (Data, "target_actor") /= ""
+                      then String_Field (Data, "target_actor")
+                      else String_Field (Data, "inbox")),
+                     "destination");
+               elsif Key_Actor /= "" then
                   Blame (Key_Actor, "signer");
                else
                   Blame (Msg_Actor, "actor");
