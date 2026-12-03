@@ -2934,8 +2934,13 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
         raise AssertionError(f"a row added without a flag is not Direct: {status} {item!r}")
     if f'data-target="{flagged}"' not in text:
         raise AssertionError("the added row is not listed")
-    if f'<a href="{flagged}" target="_blank" rel="noopener noreferrer">{flagged}</a>' not in text:
+    if f'<a href="{flagged}" target="_blank" rel="noopener noreferrer"' not in text:
         raise AssertionError("the flagged account is not a link to it in a new tab")
+    policy_row(xeno, "https://names.example/users/somebody", {"flag": "Slow"})
+    _, text = page("remote-users")
+    if ">somebody@names.example</a>" not in text:
+        raise AssertionError("a flagged account is not shown as name@server")
+    send("remote-users", {"action": "remove", "target": "https://names.example/users/somebody"})
     for name in five:
         status, _ = send("remote-users", {"action": "change", "target": flagged, "flag": name})
         if status != 200 or flag_of(row(users, flagged)) != name:

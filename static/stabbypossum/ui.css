@@ -1762,3 +1762,22 @@ button.xeno-reaction {
     min-height: 0;
   }
 }
+
+/* The flags pages: one line per row, a box never apart from its words. */
+.xeno-policy-table td:first-child { overflow-wrap: anywhere; }
+.xeno-policy-set,
+.xeno-policy-buttons {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem 0.9rem;
+}
+.xeno-policy-buttons { justify-content: flex-end; }
+.xeno-policy-buttons form { margin: 0; }
+.xeno-policy-purge,
+.xeno-policy-notify { white-space: nowrap; }
+.xeno-policy-row [hidden],
+.xeno-policy-add [hidden] { display: none !important; }
+@media (max-width: 767px) {
+  .xeno-policy-set { flex-wrap: wrap; }
+  .xeno-policy-buttons { justify-content: flex-start; }
+}

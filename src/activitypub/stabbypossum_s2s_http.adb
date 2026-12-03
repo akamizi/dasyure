@@ -579,6 +579,7 @@ package body Stabbypossum_S2S_HTTP is
       then
          return False;
       end if;
+      Stabbypossum_Remote_Failure.Note_Not_Contacted;
       if Stabbypossum_Dead_Instances.Should_Log_Drop (URL) then
          Stabbypossum_Log.Warn_XULF
            (Context => "s2s.http",

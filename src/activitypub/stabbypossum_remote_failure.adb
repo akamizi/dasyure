@@ -4,6 +4,7 @@ package body Stabbypossum_Remote_Failure is
 
    type Failure_Note is record
       Set    : Boolean := False;
+      Dead   : Boolean := False;
       Length : Natural range 0 .. Max_Reason_Length := 0;
       Text   : String (1 .. Max_Reason_Length) := [others => ' '];
    end record;
@@ -31,6 +32,15 @@ package body Stabbypossum_Remote_Failure is
    end Note;
 
    function Noted return Boolean is (Notes.Value.Set);
+
+   procedure Note_Not_Contacted is
+      Current : Failure_Note := Notes.Value;
+   begin
+      Current.Dead := True;
+      Notes.Set_Value (Current);
+   end Note_Not_Contacted;
+
+   function Not_Contacted return Boolean is (Notes.Value.Dead);
 
    function Reason return String is
       Current : constant Failure_Note := Notes.Value;

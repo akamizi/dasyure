@@ -7267,7 +7267,10 @@ package body Stabbypossum_Queue is
                                 or else
                                   (Decision.Disposition =
                                      Stabbypossum_Spool_Helpers.Quarantine_Exhausted
-                                   and then Stabbypossum_Remote_Failure.Noted)
+                                   and then
+                                     (Stabbypossum_Remote_Failure.Noted
+                                      or else Stabbypossum_Remote_Failure
+                                                .Not_Contacted))
                               then
                                  Stabbypossum_Log.Warn_XULF
                                    (Context => "queue.worker", Event => "job-stopped",

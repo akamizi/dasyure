@@ -2550,7 +2550,44 @@ package body Stabbypossum_UI is
         ("<label class=""xeno-policy-purge""><input type=""checkbox"""
          & " name=""purge"" value=""1"""
          & (if Checked then " checked" else "")
-         & Form & "> Purge (with None)</label>");
+         & Form & "> Purge</label>");
+
+      --  An account as name@server: from its address when that says it
+      --  (/users/name), else from its profile kept here, else the address.
+      --  A profile's name is shown only when it is a plain name.
+      function Account_Name (Target : String) return String is
+         use Ada.Strings.Fixed;
+         Scheme : constant Natural := Index (Target, "://");
+         Slash  : constant Natural :=
+           (if Scheme = 0 then 0 else Index (Target, "/", Scheme + 3));
+         Users  : constant String := "/users/";
+
+         function Plain (Name : String) return Boolean is
+           (Name /= "" and then
+            (for all C of Name => C in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9'
+                                     | '_' | '-' | '.'));
+      begin
+         if Slash = 0 then
+            return Target;
+         end if;
+         declare
+            Server : constant String := Target (Scheme + 3 .. Slash - 1);
+            Path   : constant String := Target (Slash .. Target'Last);
+            Actor  : Stabbypossum_JSON.Value;
+         begin
+            if Stabbypossum_String_Helpers.Starts_With (Path, Users)
+              and then Plain (Path (Path'First + Users'Length .. Path'Last))
+            then
+               return Path (Path'First + Users'Length .. Path'Last)
+                 & "@" & Server;
+            elsif Stabbypossum_Storage.Get_Object (Config, Target, Actor)
+              and then Plain (String_Field (Actor, "preferredUsername"))
+            then
+               return String_Field (Actor, "preferredUsername") & "@" & Server;
+            end if;
+            return Target;
+         end;
+      end Account_Name;
 
       procedure Visit (Item : Rows.Row) is
          Target : constant String := HTML_String (To_String (Item.Target));
@@ -2573,7 +2610,9 @@ package body Stabbypossum_UI is
                  or else Stabbypossum_String_Helpers.Starts_With
                        (To_String (Item.Target), "http://")
                then "<a href=""" & Target & """ target=""_blank"""
-                 & " rel=""noopener noreferrer"">" & Target & "</a>"
+                 & " rel=""noopener noreferrer"" title=""" & Target & """>"
+                 & HTML_String (Account_Name (To_String (Item.Target)))
+                 & "</a>"
                else Target)
             & (if Item.Resurrected
                then " <span class=""ui tiny basic label"">resurrected</span>"
@@ -2591,15 +2630,17 @@ package body Stabbypossum_UI is
                  & "purge pending</span>"
                else " <span class=""ui tiny red basic label"">purged "
                  & Policy_Purged_Date (Item.Purged) & "</span>")
-            & "</td><td>"
+            --  settings.js shows what applies: Purge with None, the notice
+            --  when the flag is another, Save when something changed.
+            & "</td><td><div class=""xeno-policy-set"">"
             & Policy_Level_Menu (Item.Level, Form)
-            & " " & Notify_Box (Form) & " " & Purge_Box (Form, Item.Purge)
-            & "</td><td class=""collapsing"">"
+            & Purge_Box (Form, Item.Purge) & Notify_Box (Form)
+            & "</div></td><td><div class=""xeno-policy-buttons"">"
             & "<form id=""" & Id & """ method=""post"" action=""" & Action
             & """ class=""xeno-policy-change"">"
             & "<input type=""hidden"" name=""action"" value=""change"">"
             & "<input type=""hidden"" name=""target"" value=""" & Target
-            & """><button class=""ui tiny basic button"" type=""submit"">"
+            & """><button class=""ui tiny primary button"" type=""submit"">"
             & "Save</button></form>"
             & "<form method=""post"" action=""" & Action
             & """ class=""xeno-policy-remove"">"
@@ -2607,7 +2648,7 @@ package body Stabbypossum_UI is
             & "<input type=""hidden"" name=""target"" value=""" & Target
             & """><button class=""ui tiny red basic button"" type=""submit"">"
             & "Remove</button></form>"
-            & "</td></tr>");
+            & "</div></td></tr>");
       end Visit;
 
       Scan_OK : Boolean;

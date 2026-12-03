@@ -25,6 +25,12 @@ package Stabbypossum_Remote_Failure is
 
    function Noted return Boolean;
 
+   --  The remote is a dead instance and was not asked.  It changes no
+   --  retry, as Noted does: it only says that giving up the job is the
+   --  remote's doing, a warning and not an error.
+   procedure Note_Not_Contacted;
+   function Not_Contacted return Boolean;
+
    --  "<reason> <host>", at most Max_Reason_Length characters, printable
    --  ASCII; "" when nothing was noted.
    function Reason return String;

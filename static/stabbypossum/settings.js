@@ -22,6 +22,32 @@
     window.alert(message);
   }
 
+  // The flags pages: each row shows only what applies to it -- Purge with
+  // None, the notice when the flag is another than the saved one, Save
+  // when something changed.  Without this script everything is shown.
+  document.querySelectorAll(".xeno-policy-row, .xeno-policy-add").forEach(row => {
+    const flag = row.querySelector("select[name=flag]");
+    const purge = row.querySelector("input[name=purge]");
+    const notify = row.querySelector("input[name=notify]");
+    const save = row.querySelector(".xeno-policy-change");
+    const saved = [...flag.options].find(option => option.defaultSelected)?.value;
+    const refresh = () => {
+      const none = flag.value === "None";
+      purge.parentElement.hidden = !none;
+      if (!save) return;
+      const changed = flag.value !== saved;
+      notify.parentElement.hidden = !changed;
+      save.hidden = !changed && !(none && purge.checked !== purge.defaultChecked);
+    };
+    row.addEventListener("change", refresh);
+    // A browser puts back what was chosen before a reload, after this ran.
+    window.addEventListener("pageshow", refresh);
+    refresh();
+  });
+
+  //  Pages that carry no settings form end here: what follows is its own.
+  if (!form) return;
+
   const aliasInput = document.getElementById("xeno-alias-input");
   const aliasResult = form.querySelector(".xeno-alias-result");
 
@@ -98,10 +124,6 @@
   //  it was split into pages.  Posting where the form says posts to
   //  the panel, and the panel is what tells the server which fields
   //  this page owns.
-  //  Pages that carry no form -- Remote instances is one -- skip this and
-  //  keep the button handlers above.
-  if (!form) return;
-
   form.addEventListener("submit", async event => {
     event.preventDefault();
     submit.disabled = true;
