@@ -270,15 +270,36 @@ separate (Stabbypossum_Queue)
       --  to the groups timeline, and a comment -- or anything from a
       --  community not followed -- to no timeline at all; it is stored,
       --  and the thread view finds it.  Everything else goes to Home.
+      --
+      --  A reply to the reader's own post in a community is the community's
+      --  too, though its author's server seldom says so (Mastodon sends no
+      --  audience): addressed to the reader, it is a notification.
       function Publish_Content_Upsert
         (Status_Object : Stabbypossum_JSON.Value;
          Announcer     : String := "") return Boolean
       is
          Port : constant Stabbypossum_Group_Port.Reader :=
            Stabbypossum_Group_Port.For_Reader (Config, User);
-         Community : constant String :=
+
+         function Community_Answered return String is
+            Parent : Stabbypossum_JSON.Value;
+         begin
+            if Is_Message_Mine (User, In_Reply_To (Status_Object))
+              and then Recipients_Contain (Config, Status_Object, User)
+              and then Stabbypossum_Storage.Get_Object
+                (Config, In_Reply_To (Status_Object), Parent)
+            then
+               return Stabbypossum_Groups.Federation.Community_Of
+                 (Port, Parent);
+            end if;
+            return "";
+         end Community_Answered;
+
+         Declared : constant String :=
            Stabbypossum_Groups.Federation.Community_Of
              (Port, Status_Object, Announcer);
+         Community : constant String :=
+           (if Declared /= "" then Declared else Community_Answered);
       begin
          if Community = "" then
             return Publish_Upsert
@@ -2797,6 +2818,13 @@ separate (Stabbypossum_Queue)
                                 Stabbypossum_Local_Delivery_Helpers.Add_Reblog,
                                 Stabbypossum_Counter_Delivery.Handle_Of
                                   (Config, Actor))
+                           then
+                              return Transient_Error;
+                           elsif Group_Relays
+                             and then not Deliver_Counter
+                               (In_Reply_To (Announced),
+                                Stabbypossum_Local_Delivery_Helpers.Add_Reply,
+                                Effective_Target)
                            then
                               return Transient_Error;
                            else

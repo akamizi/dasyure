@@ -3622,8 +3622,19 @@ def group_timeline(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError("a comment addressed to the reader did not notify them")
     if "alice" not in json.dumps(found.get("account") or {}):
         raise AssertionError(f"the notification is not from the comment's author: {found.get('account')!r}")
-    if in_timeline("/api/v1/stabbypossum/groups", ctag):
+    if in_timeline("/api/v1/stabbypossum/groups", f"to you {ctag}"):
         raise AssertionError("a comment reached the groups timeline")
+
+    # The thread counts the comment its community relayed.
+    def thread_replies():
+        status, items = xeno.api("GET", "/api/v1/stabbypossum/groups", token)
+        return [item.get("replies_count") for item in (items if status == 200 else [])
+                if item.get("uri") == thread["id"]]
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and thread_replies() != [1]:
+        time.sleep(0.5)
+    if thread_replies() != [1]:
+        raise AssertionError(f"the thread counts {thread_replies()} replies, not one")
 
     # Its author's server sends the same comment straight to the reader too:
     # still one notification.  A later mention, once notified, shows the
@@ -3701,6 +3712,34 @@ def group_timeline(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     edited = edits[-1]["activity"].get("object", {}).get("content", "")
     if edited.count(footer) != 1:
         raise AssertionError(f"the edit lost or doubled the cc line: {edited!r}")
+
+    # An answer to the reader's post in the community, sent straight to them
+    # with no audience, as Mastodon does: a notification, and not in Home.
+    btag = f"back{time.time_ns()}"
+    back = stub.note("alice", f"back {btag}", ident=btag, in_reply_to=obj["id"])
+    back["cc"] = [xeno.actor]
+    back["tag"] = [{"type": "Mention", "href": xeno.actor}]
+    plain = stub.note("alice", f"plain {btag}", ident=f"{btag}-plain")
+    for note in (back, plain):
+        code, _ = stub.deliver("alice", xeno.inbox, stub.activity(
+            "alice", "Create", note, ident=f"{note['id'].rsplit('/', 1)[1]}-create",
+            to=[PUBLIC], cc=[xeno.actor]))
+        if code not in (200, 202):
+            raise AssertionError(f"answer to the reader's post in the community: {code}")
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline and not (
+            in_timeline("/api/v1/notifications?limit=40", f"back {btag}")
+            and in_timeline("/api/v1/timelines/home?limit=40", f"plain {btag}")):
+        time.sleep(0.5)
+    if not in_timeline("/api/v1/notifications?limit=40", f"back {btag}"):
+        raise AssertionError("an answer to the reader's post in a community did not notify them")
+    if not in_timeline("/api/v1/timelines/home?limit=40", f"plain {btag}"):
+        raise AssertionError("an ordinary post sent after the answer did not reach Home")
+    if in_timeline("/api/v1/timelines/home?limit=40", f"back {btag}"):
+        raise AssertionError("an answer to the reader's post in a community reached Home")
+
+    if thread_replies() != [1]:
+        raise AssertionError(f"the comment sent twice counts as {thread_replies()} replies, not one")
 
     # The community hands the reply to its members with an Announce, as it
     # does every comment.  The reader's own message in a community stays in
@@ -4252,6 +4291,23 @@ def build_cases(xeno: Stabbypossum, stub: PeerStub, local_uris: list, local_id: 
 
 
 CORPUS = ROOT / "corpus"
+
+
+def awaited(cases: dict) -> dict:
+    """Every C2S check that follows a pause is made once what it looks for
+    is there: how long a delivery takes depends on the machine, so no fixed
+    pause is enough.  The pause stays, for the checks that nothing came."""
+    for steps in cases.values():
+        waiting = False
+        for step in steps:
+            if "pause_ms" in step:
+                waiting = True
+            elif step.get("method", "GET") != "GET":
+                waiting = False
+            elif waiting and step.get("headers") == BEARER and (
+                    {"json_check", "body_contains", "body_excludes"} & step.keys()):
+                step["await"] = True
+    return cases
 
 
 def corpus_sessions(xeno: Stabbypossum, stub: PeerStub, targets: dict, settle: int) -> dict:
@@ -6694,13 +6750,13 @@ def main() -> int:
             consistency_removes_broken(xeno, stub, cookie)
             phase("the consistency run removes an entry and a notification broken for days")
 
-            cases = expand_cases(build_cases(xeno, stub, local_uris, local_id, args.settle_ms))
+            cases = expand_cases(awaited(build_cases(xeno, stub, local_uris, local_id, args.settle_ms)))
             status, before = xeno.api("GET", "/api/v1/notifications?limit=80", cookie)
             for name, label in (("mallory", "manual"), ("eve", "automatic")):
                 already = sum(1 for n in (before if status == 200 else []) if name in (n.get("account") or {}).get("acct", ""))
-                cases.update(expand_cases(blocked_actor_cases(
+                cases.update(expand_cases(awaited(blocked_actor_cases(
                     xeno, stub, name, label, blocked_targets[name], args.settle_ms,
-                    already)))
+                    already))))
             # One local target per recorded peer, so replayed conversations never
             # share counters; the local user follows each replaying actor so the
             # replayed posts reach Home, as the peer's did during recording.
@@ -6754,7 +6810,7 @@ def main() -> int:
                              "note_url": known["id"], "recorded_note_url": recorded_note}
             cases.update(expand_cases(c2s_corpus_sessions(xeno, stub, ids, args.settle_ms)))
             phase("c2s corpus sessions ready")
-            cases.update(expand_cases(corpus_sessions(xeno, stub, targets, args.settle_ms)))
+            cases.update(expand_cases(awaited(corpus_sessions(xeno, stub, targets, args.settle_ms))))
             # Stagger the session starts: 27 clients hitting the C2S API in the
             # same millisecond trip Stabbypossum's rate limiter (429), which no
             # real client population does.

@@ -42,6 +42,37 @@ def expand_cases(cases):
     return expanded
 
 
+#  Asks for the URL until jq finds what is awaited in the answer, read on
+#  standard input: Home is longer than one argument may be.
+AWAIT = ('url=$1 host=$2 auth=$3; shift 3; n=0; while [ $n -lt 30 ]; do '
+         'curl -s -m 10 -H "Host: $host" -H "Authorization: $auth" "$url" '
+         '| jq -e "$@" >/dev/null 2>&1 && exit 0; n=$((n+1)); sleep 2; done; exit 1')
+
+
+def append_await(tree, label, request):
+    condition = (f". as $response | {request['json_check']}" if "json_check" in request
+                 else "tostring | contains($text)" if "body_contains" in request
+                 else "tostring | contains($text) | not")
+    arguments = ["-c", AWAIT, "await",
+                 "${__P(app_scheme,http)}://${__P(app_host)}:${__P(app_port)}" + request["path"],
+                 "${__P(canonical_host)}", request["headers"]["Authorization"],
+                 "--arg", "host", "${__P(canonical_host)}"]
+    for key, value in (request.get("json_args", {}) if "json_check" in request
+                       else {"text": (request.get("body_contains") or request["body_excludes"])[0]}).items():
+        arguments.extend(("--arg", key, value))
+    arguments.append(condition)
+    sampler = ET.SubElement(tree, "SystemSampler", testname=label, enabled="true")
+    ET.SubElement(sampler, "boolProp", name="SystemSampler.checkReturnCode").text = "true"
+    for key, value in (("command", "sh"), ("expectedReturnCode", "0"), ("timeout", "90000")):
+        ET.SubElement(sampler, "stringProp", name="SystemSampler." + key).text = value
+    element = ET.SubElement(sampler, "elementProp", name="SystemSampler.arguments", elementType="Arguments")
+    values = ET.SubElement(element, "collectionProp", name="Arguments.arguments")
+    for value in arguments:
+        argument = ET.SubElement(values, "elementProp", name="", elementType="Argument")
+        ET.SubElement(argument, "stringProp", name="Argument.value").text = value
+    ET.SubElement(tree, "hashTree")
+
+
 def append_http_cases(destination, cases):
     """Declarative replacements for response-only Python smoke tests.
 
@@ -68,6 +99,8 @@ def append_http_cases(destination, cases):
                 ET.SubElement(pause, "stringProp", name="ActionProcessor.duration").text = str(int(request["pause_ms"]))
                 ET.SubElement(tree, "hashTree")
                 continue
+            if request.get("await"):
+                append_await(tree, f"{name}/{index}/await", request)
             sampler = ET.SubElement(tree, "HTTPSamplerProxy", testname=f"{name}/{index}", enabled="true")
             for field, value in (("domain", "${__P(app_host)}"), ("port", "${__P(app_port)}"),
                                  ("protocol", "${__P(app_scheme,http)}"), ("path", request["path"]), ("method", request.get("method", "GET"))):

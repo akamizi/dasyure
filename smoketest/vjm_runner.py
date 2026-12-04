@@ -74,6 +74,9 @@ def check_results(path, cases):
     expected.update({f"{name}/{index}/json": "200"
                      for name, requests in cases.items()
                      for index, request in enumerate(requests) if "json_check" in request})
+    expected.update({f"{name}/{index}/await": "200"
+                     for name, requests in cases.items()
+                     for index, request in enumerate(requests) if request.get("await")})
     seen = set()
     problems = []
     with Path(path).open(newline="") as stream:
