@@ -2632,10 +2632,12 @@ package body Stabbypossum_UI is
                  & Policy_Purged_Date (Item.Purged) & "</span>")
             --  settings.js shows what applies: Purge with None, the notice
             --  when the flag is another, Save when something changed.
-            & "</td><td><div class=""xeno-policy-set"">"
+            & "</td><td class=""collapsing"">"
             & Policy_Level_Menu (Item.Level, Form)
+            & "</td><td><div class=""xeno-policy-set"">"
             & Purge_Box (Form, Item.Purge) & Notify_Box (Form)
-            & "</div></td><td><div class=""xeno-policy-buttons"">"
+            & "</div></td><td class=""collapsing"">"
+            & "<div class=""xeno-policy-buttons"">"
             & "<form id=""" & Id & """ method=""post"" action=""" & Action
             & """ class=""xeno-policy-change"">"
             & "<input type=""hidden"" name=""action"" value=""change"">"
@@ -2730,7 +2732,7 @@ package body Stabbypossum_UI is
               (Page, "<table class=""ui compact celled table "
                & "xeno-policy-table""><thead><tr><th>"
                & (if Instance then "Instance" else "Account") & "</th>"
-               & "<th>Flag</th><th></th></tr></thead><tbody>");
+               & "<th>Flag</th><th>Options</th><th></th></tr></thead><tbody>");
             Stabbypossum_Page.Add (Page, Lines);
             Stabbypossum_Page.Add (Page, "</tbody></table>");
          end if;

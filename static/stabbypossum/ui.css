@@ -1771,6 +1771,7 @@ button.xeno-reaction {
   align-items: center;
   gap: 0.4rem 0.9rem;
 }
+.xeno-policy-set { flex-wrap: wrap; }
 .xeno-policy-buttons { justify-content: flex-end; }
 .xeno-policy-buttons form { margin: 0; }
 .xeno-policy-purge,
@@ -1778,6 +1779,5 @@ button.xeno-reaction {
 .xeno-policy-row [hidden],
 .xeno-policy-add [hidden] { display: none !important; }
 @media (max-width: 767px) {
-  .xeno-policy-set { flex-wrap: wrap; }
   .xeno-policy-buttons { justify-content: flex-start; }
 }
