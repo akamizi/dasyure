@@ -2132,7 +2132,11 @@ package body Stabbypossum_MastoAPI is
         & To_String (Fields)
         & ",""source"":{""privacy"":"
         & JSON_String ((if Is_Private then "private" else "public"))
-        & ",""language"":""en"",""follow_requests_count"":0,"
+        & ",""language"":""en"",""follow_requests_count"":"
+        & Ada.Strings.Fixed.Trim
+            (Natural'Image (Contact_File_Count (User, "pending")),
+             Ada.Strings.Both)
+        & ","
         & """sensitive"":"
         & (if To_String (CW) = "open" then "true" else "false")
         & ",""fields"":"
@@ -3267,7 +3271,11 @@ package body Stabbypossum_MastoAPI is
                  (Config, User, Actor, Pending);
             end if;
          elsif Op = "reject" then
-            OK := Stabbypossum_Storage.Delete_Pending_Follower (User, Actor);
+            if Stabbypossum_FS.Exists (Pending_Path) then
+               Pending := Stabbypossum_JSON.Read (Read_File (Pending_Path));
+               OK := Stabbypossum_Queue.Reject_Follow_Request
+                 (User, Actor, Pending);
+            end if;
          end if;
       end;
 

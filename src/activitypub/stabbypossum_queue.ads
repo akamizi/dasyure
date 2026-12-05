@@ -265,6 +265,13 @@ package Stabbypossum_Queue is
       Actor   : String;
       Message : Stabbypossum_JSON.Value) return Boolean;
 
+   --  Tells the account that asked, then forgets the request.  Message is
+   --  the pending Follow; one without an id is rebuilt from who asked.
+   function Reject_Follow_Request
+     (User    : Stabbypossum_Storage.User;
+      Actor   : String;
+      Message : Stabbypossum_JSON.Value) return Boolean;
+
    function Like_Object
      (Config : Stabbypossum_Server_Config.Server_Config;
       User   : Stabbypossum_Storage.User;

@@ -610,6 +610,8 @@ separate (Stabbypossum_Queue)
             return "reblog";
          elsif To_String (Notify_Type) = "Follow" then
             return "follow";
+         elsif To_String (Notify_Type) = "FollowRequest" then
+            return "follow_request";
          elsif To_String (Notify_Type) = "Move" then
             return "move";
          elsif To_String (Notify_Type) = "Block" then
@@ -770,8 +772,8 @@ separate (Stabbypossum_Queue)
             Stabbypossum_JSON.Set_Field
               (Projection, "instance_claimed_actor", To_String (Notify_Objid));
          end if;
-         if Kind not in "follow" | "unfollow" | "block" | "block_attempt"
-                      | "move"
+         if Kind not in "follow" | "follow_request" | "unfollow" | "block"
+                      | "block_attempt" | "move"
            and then To_String (Notify_Objid) /= ""
            and then Stabbypossum_Storage.Get_Object
              (Config, To_String (Notify_Objid), Status_Object)
@@ -1808,7 +1810,8 @@ separate (Stabbypossum_Queue)
                      return Transient_Error;
                   end if;
 
-                  Mark_Notify (Objid => Follow_ID);
+                  --  A request, not a follow: the reader answers it.
+                  Mark_Notify (Event_Type => "FollowRequest", Objid => Follow_ID);
                else
                   declare
                      Follow_Message : Stabbypossum_JSON.Value := Copy_JSON (Message);

@@ -4292,6 +4292,36 @@ package body Stabbypossum_Queue is
         and then Stabbypossum_Storage.Delete_Pending_Follower (User, Actor);
    end Authorize_Follow_Request;
 
+   function Reject_Follow_Request
+     (User    : Stabbypossum_Storage.User;
+      Actor   : String;
+      Message : Stabbypossum_JSON.Value) return Boolean
+   is
+      Reply : Stabbypossum_JSON.Value;
+   begin
+      if Actor = "" then
+         return False;
+      elsif String_Field (Message, "id") = "" then
+         Reply := Msg_Reject_Follow (User, Actor);
+      else
+         declare
+            --  The Follow as they sent it, by its id: what Mastodon
+            --  finds the request by.
+            Follow : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Object;
+         begin
+            Stabbypossum_JSON.Set_Field (Follow, "id", String_Field (Message, "id"));
+            Stabbypossum_JSON.Set_Field (Follow, "type", String'("Follow"));
+            Stabbypossum_JSON.Set_Field (Follow, "actor", Actor);
+            Stabbypossum_JSON.Set_Field (Follow, "object", To_String (User.Actor));
+            Reply := Msg_Base
+              (User, "Reject", "@dummy", To_String (User.Actor), "", Follow);
+            Stabbypossum_JSON.Set_Field (Reply, "to", Actor);
+         end;
+      end if;
+      return Stabbypossum_Storage.Enqueue_Message (User, Reply)
+        and then Stabbypossum_Storage.Delete_Pending_Follower (User, Actor);
+   end Reject_Follow_Request;
+
    function Boost_Object
      (Config : Stabbypossum_Server_Config.Server_Config;
       User   : Stabbypossum_Storage.User;

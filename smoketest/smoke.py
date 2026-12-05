@@ -3821,6 +3821,66 @@ def group_menu_post(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"a group the reader does not follow answers {status}, not 422")
 
 
+def follow_requests(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """A locked account: a follow is a request, notified as one with its
+    answers, counted for the apps; the reader's Reject reaches the account
+    that asked, its Accept too, and either takes the request away."""
+    status, _ = xeno.api("PATCH", "/api/v1/accounts/update_credentials", token, "locked=true")
+    if status != 200:
+        raise AssertionError(f"lock the account: {status}")
+    if "follow_request" not in ui_notification_types():
+        raise AssertionError("the web UI does not ask for follow requests among its notifications")
+    tag = time.time_ns() % 100000
+    askers = {}
+    for role in ("refused", "taken"):
+        name = f"{role}{tag}"
+        stub.add_actor(name)
+        follow = stub.activity(name, "Follow", xeno.actor, ident=f"{name}-follow", to=[xeno.actor], cc=[])
+        code, _ = stub.deliver(name, xeno.inbox, follow)
+        if code not in (200, 202):
+            raise AssertionError(f"follow request of {name}: {code}")
+        askers[role] = (name, follow["id"])
+
+    def requests():
+        status, items = xeno.api("GET", "/api/v1/notifications?limit=80&types[]=follow_request", token)
+        return {item["account"]["acct"].split("@")[0]: item["account"]["id"]
+                for item in (items if status == 200 else []) if item.get("type") == "follow_request"}
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline and not all(name in requests() for name, _ in askers.values()):
+        time.sleep(0.5)
+    found = requests()
+    if not all(name in found for name, _ in askers.values()):
+        raise AssertionError(f"the requests were not notified as follow requests: {found}")
+    status, me = xeno.api("GET", "/api/v1/accounts/verify_credentials", token)
+    if status != 200 or me.get("source", {}).get("follow_requests_count") != 2 or me.get("locked") is not True:
+        raise AssertionError(f"the account does not count two requests: {status} {me.get('source')!r}")
+
+    for role, operation, answer in (("refused", "reject", "Reject"), ("taken", "authorize", "Accept")):
+        name, follow_id = askers[role]
+        status, _ = xeno.api("POST", f"/api/v1/follow_requests/{found[name]}/{operation}", token, "")
+        if status != 200:
+            raise AssertionError(f"{operation} the request of {name}: {status}")
+        def answered():
+            return [item for item in stub.received(answer, actor=xeno.actor)
+                    if isinstance(item["activity"].get("object"), dict)
+                    and item["activity"]["object"].get("id") == follow_id]
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and not answered():
+            time.sleep(0.5)
+        sent = answered()
+        if not sent:
+            raise AssertionError(f"{name} never received the {answer} of its follow")
+    status, me = xeno.api("GET", "/api/v1/accounts/verify_credentials", token)
+    if status != 200 or me.get("source", {}).get("follow_requests_count") != 0:
+        raise AssertionError(f"answered requests are still counted: {me.get('source')!r}")
+    status, listed = xeno.api("GET", "/api/v1/follow_requests", token)
+    if status != 200 or listed:
+        raise AssertionError(f"answered requests are still listed: {status} {listed!r}")
+    status, _ = xeno.api("PATCH", "/api/v1/accounts/update_credentials", token, "locked=false")
+    if status != 200:
+        raise AssertionError(f"unlock the account: {status}")
+
+
 def account_expiry(xeno: Stabbypossum) -> None:
     """The administrator's two rules on the Retention page.  An account
     whose profile lacks a name, a bio or an avatar is removed once its
@@ -6952,6 +7012,9 @@ def main() -> int:
 
             stats_page(xeno)
             phase("the stats page shows the run to the administrator and to nobody else")
+
+            follow_requests(xeno, stub, cookie)
+            phase("a locked account is asked, answers, and the asker is told either way")
 
             account_expiry(xeno)
             phase("accounts past the administrator's days without posts or a profile are removed, and no other")

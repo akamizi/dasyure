@@ -1727,6 +1727,25 @@ function renderStatus(inputStatus, depth = 0) {
       wrapper.append(node("p", "xeno-notification-note",
         followRepairedNote(notification.instance_reason)));
     }
+    if (notification.type === "follow_request" && notification.account) {
+      const answer = (operation, done) => {
+        const button = node("button",
+          operation === "authorize" ? "ui black compact button" : "ui basic compact button",
+          operation === "authorize" ? "Accept" : "Reject");
+        button.type = "button";
+        button.addEventListener("click", () => perform(button, async () => {
+          await api(
+            `/api/v1/follow_requests/${encodeURIComponent(notification.account.id)}/${operation}`,
+            { method: "POST", body: "{}" }
+          );
+          answers.replaceChildren(node("p", "xeno-notification-note", done));
+        }));
+        return button;
+      };
+      const answers = node("div", "xeno-follow-request-answers");
+      answers.append(answer("authorize", "Accepted."), answer("reject", "Rejected."));
+      wrapper.append(answers);
+    }
     if (
       notification.type === "mention"
       && notification.status
@@ -1770,6 +1789,7 @@ function renderStatus(inputStatus, depth = 0) {
       ["reaction", "Emoji reactions"],
       ["reblog", "Reposts"],
       ["follow", "Follows"],
+      ["follow_request", "Follow requests"],
       ["follow_repaired", "Repaired follows"],
       ["unfollow", "Unfollows"],
       ["block", "Blocks"],
