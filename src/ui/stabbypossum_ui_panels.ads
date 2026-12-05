@@ -31,7 +31,6 @@ package Stabbypossum_UI_Panels is
       Followers_Policy, --  who is allowed to follow, and on what terms
       Location,      --  the coordinates posts may carry
       Retention,     --  how long posts are kept
-      Display,       --  language and time zone of this interface
       Languages,     --  what is written here, and what is not read
       Alias,         --  the other names this account answers to
       Identity,      --  how this account proves it is itself: the
@@ -69,7 +68,6 @@ package Stabbypossum_UI_Panels is
    S_Followers_P   : aliased constant String := "who-may-follow";
    S_Location      : aliased constant String := "location";
    S_Retention     : aliased constant String := "retention";
-   S_Display       : aliased constant String := "interface";
    S_Languages     : aliased constant String := "languages";
    S_Alias         : aliased constant String := "alias";
    S_Identity      : aliased constant String := "identity";
@@ -91,7 +89,6 @@ package Stabbypossum_UI_Panels is
    L_Followers_P   : aliased constant String := "Who may follow";
    L_Location      : aliased constant String := "Location";
    L_Retention     : aliased constant String := "Retention";
-   L_Display       : aliased constant String := "Interface";
    L_Languages     : aliased constant String := "Languages";
    L_Alias         : aliased constant String := "Alias";
    L_Identity      : aliased constant String := "Identity";
@@ -113,7 +110,6 @@ package Stabbypossum_UI_Panels is
    I_Followers_P   : aliased constant String := "user plus";
    I_Location      : aliased constant String := "map marker alternate";
    I_Retention     : aliased constant String := "calendar alternate outline";
-   I_Display       : aliased constant String := "desktop";
    I_Languages     : aliased constant String := "language";
    I_Alias         : aliased constant String := "at";
    I_Identity      : aliased constant String := "key";
@@ -144,8 +140,6 @@ package Stabbypossum_UI_Panels is
                         I_Location'Access, False),
       Retention     => (S_Retention'Access, L_Retention'Access,
                         I_Retention'Access, False),
-      Display       => (S_Display'Access, L_Display'Access,
-                        I_Display'Access, False),
       Languages     => (S_Languages'Access, L_Languages'Access,
                         I_Languages'Access, False),
       Alias         => (S_Alias'Access, L_Alias'Access,

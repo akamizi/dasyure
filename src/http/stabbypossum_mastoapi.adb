@@ -4188,6 +4188,78 @@ package body Stabbypossum_MastoAPI is
       Members       : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Array;
       Viewer        : Stabbypossum_Storage.User;
       Viewer_Ready  : Boolean := False;
+      --  The reader's "Don't show posts written in these languages",
+      --  for Home and the federated timeline; "" for the others.
+      Excluded      : Unbounded_String;
+      Reader_Actor  : Unbounded_String;
+
+      --  A post written in one of them is left out: its own language,
+      --  or a boosted post's.  "de" leaves out de-AT too, "de_AT" only
+      --  de-AT.  A post that names no language stays, and so does one
+      --  the reader wrote, boosted, or is named in, or a direct one.
+      function Language_Excluded (Item : Stabbypossum_JSON.Value) return Boolean is
+         Boosted : constant Boolean :=
+           String_Field (Object_Field (Item, "reblog"), "id") /= "";
+         Shown   : constant Stabbypossum_JSON.Value :=
+           (if Boosted then Object_Field (Item, "reblog") else Item);
+         Me      : constant String := To_String (Reader_Actor);
+
+         function Normal (Code : String) return String is
+            Result : String := Lower (Code);
+         begin
+            for C of Result loop
+               if C = '_' then
+                  C := '-';
+               end if;
+            end loop;
+            return Result;
+         end Normal;
+
+         Lang    : constant String := Normal (String_Field (Shown, "language"));
+         Dash    : constant Natural := Ada.Strings.Fixed.Index (Lang, "-");
+         Primary : constant String :=
+           (if Dash = 0 then Lang else Lang (Lang'First .. Dash - 1));
+         List    : constant String := Normal (To_String (Excluded));
+         First   : Positive := List'First;
+         Mentions : constant Stabbypossum_JSON.Value := Field (Shown, "mentions");
+      begin
+         if Lang = ""
+           or else String_Field (Object_Field (Item, "account"), "uri") = Me
+           or else String_Field (Object_Field (Shown, "account"), "uri") = Me
+           or else String_Field (Shown, "visibility") = "direct"
+         then
+            return False;
+         end if;
+         if Kind (Mentions) = Array_Value then
+            for Index in 1 .. Length (Mentions) loop
+               if String_Field (Get (Mentions, Index), "url") = Me then
+                  return False;
+               end if;
+            end loop;
+         end if;
+         for Index in List'Range loop
+            if List (Index) in ' ' | ',' | ';' | ASCII.HT
+              or else Index = List'Last
+            then
+               declare
+                  Last : constant Natural :=
+                    (if List (Index) in ' ' | ',' | ';' | ASCII.HT
+                     then Index - 1 else Index);
+                  Code : constant String := List (First .. Last);
+               begin
+                  if Code /= ""
+                    and then (Code = Lang
+                              or else (Ada.Strings.Fixed.Index (Code, "-") = 0
+                                       and then Code = Primary))
+                  then
+                     return True;
+                  end if;
+               end;
+               First := Index + 1;
+            end if;
+         end loop;
+         return False;
+      end Language_Excluded;
 
       --  The federated timeline is one for everybody and nothing is left
       --  out of it: a post by whom the viewer blocked, as author or
@@ -4543,6 +4615,10 @@ package body Stabbypossum_MastoAPI is
          Target := Stabbypossum_Local_Delivery.Federated_Target (Config);
          Viewer_Ready := Viewer_UID /= ""
            and then Stabbypossum_Storage.Open_User (Config, Viewer_UID, Viewer);
+         if Viewer_Ready then
+            Excluded := Viewer.Excluded_Langs;
+            Reader_Actor := Viewer.Actor;
+         end if;
       elsif UID = ""
         or else not Stabbypossum_Storage.Open_User (Config, UID, User)
       then
@@ -4550,6 +4626,10 @@ package body Stabbypossum_MastoAPI is
            (Stabbypossum_HTTP_Messages.S404, "{}", "application/json");
       else
          Target := Stabbypossum_Local_Delivery.User_Target (User, Timeline);
+         if Timeline = Stabbypossum_Local_Delivery.Home_Timeline then
+            Excluded := User.Excluded_Langs;
+            Reader_Actor := User.Actor;
+         end if;
       end if;
 
       Secret := To_Unbounded_String (Stabbypossum_Keystore.Read_Master_Key (Config));
@@ -4637,7 +4717,9 @@ package body Stabbypossum_MastoAPI is
          declare
             Item : Stabbypossum_JSON.Value := Get (Items, Index);
          begin
-            if not Home_Filter.Shown (Filters, Kind_Of (Item)) then
+            if not Home_Filter.Shown (Filters, Kind_Of (Item))
+              or else (Length (Excluded) > 0 and then Language_Excluded (Item))
+            then
                null;
             elsif (if List_ID /= "" then List_Selected (Item)
                    elsif Filter_Notifications then Notification_Selected (Item)
@@ -4677,6 +4759,7 @@ package body Stabbypossum_MastoAPI is
          Entity_Tag : constant String :=
            (if List_ID /= "" or else ETag = Null_Unbounded_String
               or else Viewer_Ready or else Home_Filter.Any (Filters)
+              or else Length (Excluded) > 0
             then ""
             elsif Length (Applied) = 0 then To_String (ETag)
             else '"' & GNAT.MD5.Digest (To_String (ETag) & To_String (Applied))

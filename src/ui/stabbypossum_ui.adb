@@ -3827,10 +3827,6 @@ package body Stabbypossum_UI is
         HTML_String (String_Field (JSON, "longitude"));
       Metadata  : constant String :=
         HTML_String (String_Field (JSON, "metadata"));
-      Lang      : constant String :=
-        HTML_String (String_Field (JSON, "lang", "en"));
-      TZ        : constant String :=
-        HTML_String (String_Field (JSON, "tz", "UTC"));
       Post_Lang : constant String :=
         HTML_String (String_Field (JSON, "post_langs"));
       Excl_Lang : constant String :=
@@ -3903,17 +3899,7 @@ package body Stabbypossum_UI is
         & " name=""repair_follows"""
         & Checked (Boolean_Field (JSON, "repair_follows", True)) & ">"
         & "<label>Follow again who writes to you as to a follower, and "
-        & "who stopped writing while still posting</label></div></div>"
-        & "<div class=""field"">"
-        & "<div class=""ui toggle checkbox""><input type=""checkbox"""
-        & " name=""collapse_threads"""
-        & Checked (Boolean_Field (JSON, "collapse_threads")) & ">"
-        & "<label>Collapse top threads by default</label></div></div>"
-        & "<div class=""field"">"
-        & "<div class=""ui toggle checkbox""><input type=""checkbox"""
-        & " name=""show_unlisted"""
-        & Checked (Boolean_Field (JSON, "show_unlisted")) & ">"
-        & "<label>Show unlisted posts publicly</label></div></div>";
+        & "who stopped writing while still posting</label></div></div>";
 
       Group_Account : constant String :=
         "<h3 class=""ui dividing header""><i class=""user secret icon""></i>"
@@ -4050,17 +4036,6 @@ package body Stabbypossum_UI is
         & "Use 0 to keep the server default.</div></div>"
         & Account_Expiry_Fields;
 
-      Group_Display : constant String :=
-        "<h3 class=""ui dividing header"">"
-        & "<i class=""desktop icon""></i>"
-        & "<span class=""content"">Interface</span></h3>"
-        & "<div class=""two fields""><div class=""field"">"
-        & "<label>Web interface language</label>"
-        & "<input type=""text"" name=""web_ui_lang"" value=""" & Lang
-        & """></div>"
-        & "<div class=""field""><label>Time zone</label>"
-        & "<input type=""text"" name=""tz"" value=""" & TZ & """></div></div>";
-
       Group_Languages : constant String :=
         "<h3 class=""ui dividing header"">"
         & "<i class=""language icon""></i>"
@@ -4092,7 +4067,6 @@ package body Stabbypossum_UI is
            when Stabbypossum_UI_Panels.Followers_Policy => Group_Followers_Policy,
            when Stabbypossum_UI_Panels.Location      => Group_Location,
            when Stabbypossum_UI_Panels.Retention     => Group_Retention,
-           when Stabbypossum_UI_Panels.Display       => Group_Display,
            when Stabbypossum_UI_Panels.Languages     => Group_Languages,
            when Stabbypossum_UI_Panels.Alias         => Group_Alias,
            when Stabbypossum_UI_Panels.Identity      => Group_Password);
@@ -4406,9 +4380,7 @@ package body Stabbypossum_UI is
            or else Param = "excluded_langs"
          then
             return Stabbypossum_Form_Helpers.Is_Language_List_Safe (Value);
-         elsif Param = "web_ui_lang"
-           or else Param = "tz"
-           or else Param = "latitude"
+         elsif Param = "latitude"
            or else Param = "longitude"
          then
             return Stabbypossum_Form_Helpers.Is_Short_Setting_Safe (Value);
@@ -4451,8 +4423,6 @@ package body Stabbypossum_UI is
            and then Check ("header")
            and then Check ("post_langs")
            and then Check ("excluded_langs")
-           and then Check ("web_ui_lang")
-           and then Check ("tz")
            and then Check ("latitude")
            and then Check ("longitude")
            and then Check ("purge_days")
@@ -4506,18 +4476,6 @@ package body Stabbypossum_UI is
          end if;
       end if;
 
-      if Owns (Stabbypossum_UI_Panels.Display)
-        and then Stabbypossum_HTTP_Parameters.Exist (P, "web_ui_lang")
-      then
-         Stabbypossum_JSON.Set_Field (JSON, "lang", Stabbypossum_HTTP_Parameters.Get (P, "web_ui_lang"));
-      end if;
-
-      if Owns (Stabbypossum_UI_Panels.Display)
-        and then Stabbypossum_HTTP_Parameters.Exist (P, "tz")
-      then
-         Stabbypossum_JSON.Set_Field (JSON, "tz", Stabbypossum_HTTP_Parameters.Get (P, "tz"));
-      end if;
-
       if Owns (Stabbypossum_UI_Panels.Retention)
         and then Stabbypossum_HTTP_Parameters.Exist (P, "purge_days")
       then
@@ -4563,8 +4521,6 @@ package body Stabbypossum_UI is
       --  it only may, on the page that shows them.
       if Owns (Stabbypossum_UI_Panels.Publishing) then
          Set_Checkbox ("auto_boost", "auto_boost");
-         Set_Checkbox ("collapse_threads", "collapse_threads");
-         Set_Checkbox ("show_unlisted", "show_unlisted");
          Set_Checkbox ("repair_follows", "repair_follows");
       end if;
 

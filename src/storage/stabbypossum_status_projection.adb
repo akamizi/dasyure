@@ -651,6 +651,39 @@ package body Stabbypossum_Status_Projection is
          return False;
    end Names_Searchers;
 
+   --  The language a post says it is written in: its language -- a code,
+   --  or Lemmy's {identifier, name} -- or else the first key of its
+   --  contentMap, which is where most remote posts say it; null when it
+   --  says none.  Every post that said none read "en", and so did nearly
+   --  every remote one.
+   function Post_Language (Object : Stabbypossum_JSON.Value)
+     return Stabbypossum_JSON.Value
+   is
+      Said  : constant Stabbypossum_JSON.Value := Field (Object, "language");
+      Code  : constant String :=
+        (if Kind (Said) = String_Value then String'(Get (Said))
+         elsif Kind (Said) = Object_Value then String_Field (Said, "identifier")
+         else "");
+      Found : Unbounded_String;
+
+      procedure First_Key (Name : String; Data : Stabbypossum_JSON.Value) is
+         pragma Unreferenced (Data);
+      begin
+         if Length (Found) = 0 and then Name /= "und" then
+            Found := To_Unbounded_String (Name);
+         end if;
+      end First_Key;
+   begin
+      if Code /= "" and then Code /= "und" then
+         return Create (Code);
+      end if;
+      if Kind (Object_Field (Object, "contentMap")) = Object_Value then
+         Iterate (Object_Field (Object, "contentMap"), First_Key'Access);
+      end if;
+      return (if Length (Found) = 0 then Create_Null
+              else Create (To_String (Found)));
+   end Post_Language;
+
    function Build_Base
      (Object   : Stabbypossum_JSON.Value;
       Account  : Stabbypossum_JSON.Value) return Stabbypossum_JSON.Value
@@ -719,7 +752,7 @@ package body Stabbypossum_Status_Projection is
       Stabbypossum_JSON.Set_Field (Result, "spoiler_text", String_Field (Object, "summary"));
       Stabbypossum_JSON.Set_Field (Result, "reblog", Stabbypossum_JSON.Create_Null);
       Stabbypossum_JSON.Set_Field (Result, "card", Stabbypossum_JSON.Create_Null);
-      Stabbypossum_JSON.Set_Field (Result, "language", String_Field (Object, "language", "en"));
+      Stabbypossum_JSON.Set_Field (Result, "language", Post_Language (Object));
       Stabbypossum_JSON.Set_Field (Result, "filtered", Empty_JSON_Array);
       Stabbypossum_JSON.Set_Field (Result, "muted", False);
       Stabbypossum_JSON.Set_Field (Result, "text", String_Field (Object, "sourceContent"));
