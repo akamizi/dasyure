@@ -3829,8 +3829,8 @@ package body Stabbypossum_UI is
         HTML_String (String_Field (JSON, "metadata"));
       Post_Lang : constant String :=
         HTML_String (String_Field (JSON, "post_langs"));
-      Excl_Lang : constant String :=
-        HTML_String (String_Field (JSON, "excluded_langs"));
+      Only_Lang : constant String :=
+        HTML_String (String_Field (JSON, "only_langs"));
       Profile_Image_Max_MiB : constant String :=
         Stabbypossum_Number_Format_Helpers.Natural_Image
           (Stabbypossum_Form_Helpers.Max_Profile_Image_Bytes / (1_024 * 1_024));
@@ -4040,13 +4040,20 @@ package body Stabbypossum_UI is
         "<h3 class=""ui dividing header"">"
         & "<i class=""language icon""></i>"
         & "<span class=""content"">Languages</span></h3>"
-        & "<div class=""field""><label>Languages you usually post in</label>"
+        & "<div class=""field""><label>Language of your posts</label>"
         & "<input type=""text"" name=""post_langs"" value=""" & Post_Lang
-        & """ placeholder=""en fr es de_AT""></div>"
+        & """ placeholder=""it en de"">"
+        & "<div class=""hint"">A post you write without choosing a language "
+        & "is marked with the first one here.</div></div>"
         & "<div class=""field"">"
-        & "<label>Don't show posts written in these languages</label>"
-        & "<input type=""text"" name=""excluded_langs"" value=""" & Excl_Lang
-        & """ placeholder=""en fr es de_AT""></div>";
+        & "<label>Show only posts written in these languages</label>"
+        & "<input type=""text"" name=""only_langs"" value=""" & Only_Lang
+        & """ placeholder=""it en de"">"
+        & "<div class=""hint"">Home and the federated timeline leave out "
+        & "posts in any other language. Empty shows every language. "
+        & "&quot;de&quot; takes de-AT and de-CH too. Posts that name no "
+        & "language, your own, direct ones and those that name you always "
+        & "stay.</div></div>";
 
       Group_Password : constant String :=
         "<h3 class=""ui dividing header""><i class=""key icon""></i>"
@@ -4377,7 +4384,7 @@ package body Stabbypossum_UI is
          elsif Param = "avatar" or else Param = "header" then
             return Stabbypossum_Form_Helpers.Is_Profile_URL_Safe (Value);
          elsif Param = "post_langs"
-           or else Param = "excluded_langs"
+           or else Param = "only_langs"
          then
             return Stabbypossum_Form_Helpers.Is_Language_List_Safe (Value);
          elsif Param = "latitude"
@@ -4422,7 +4429,7 @@ package body Stabbypossum_UI is
            and then Check ("avatar")
            and then Check ("header")
            and then Check ("post_langs")
-           and then Check ("excluded_langs")
+           and then Check ("only_langs")
            and then Check ("latitude")
            and then Check ("longitude")
            and then Check ("purge_days")
@@ -4454,7 +4461,7 @@ package body Stabbypossum_UI is
 
       if Owns (Stabbypossum_UI_Panels.Languages) then
          Set_String ("post_langs", "post_langs");
-         Set_String ("excluded_langs", "excluded_langs");
+         Set_String ("only_langs", "only_langs");
       end if;
 
       if Owns (Stabbypossum_UI_Panels.Location) then

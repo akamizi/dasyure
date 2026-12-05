@@ -1781,3 +1781,10 @@ button.xeno-reaction {
 @media (max-width: 767px) {
   .xeno-policy-buttons { justify-content: flex-start; }
 }
+
+/* What a settings field does, under it. */
+.ui.form .field > .hint {
+  margin-top: .3rem;
+  color: #666;
+  font-size: .9rem;
+}

@@ -1677,11 +1677,11 @@ def home_filters(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"home filters: all four: {got}, wanted {want}")
 
 
-def excluded_languages(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
-    """"Don't show posts written in these languages": a post in one of
-    them leaves Home, its region too ("de" takes de-AT); "de_AT" takes
-    de-AT only; a post naming no language stays, and so does one that
-    names the reader.  A remote post's language is the key of its
+def only_languages(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """"Show only posts written in these languages": a post in a language
+    the list does not take leaves Home; "de" takes de-AT, "de_AT" de-AT
+    only; a post naming no language stays, and so does one that names
+    the reader.  A remote post's language is the key of its
     contentMap, and one naming none reads null, not "en"."""
     stamp = time.time_ns()
     notes = {}
@@ -1696,7 +1696,7 @@ def excluded_languages(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         code, _ = stub.deliver("alice", xeno.inbox,
                                stub.activity("alice", "Create", note, ident=f"xl-{name}-{stamp}-create"))
         if code not in (200, 202):
-            raise AssertionError(f"excluded languages: delivery of {name}: {code}")
+            raise AssertionError(f"only languages: delivery of {name}: {code}")
 
     def home() -> dict:
         status, items = xeno.api("GET", "/api/v1/timelines/home?limit=40", token)
@@ -1713,11 +1713,11 @@ def excluded_languages(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     got = home()
     want = {"de": "de", "at": "de-AT", "fr": "fr", "none": None, "named": "de"}
     if got != want:
-        raise AssertionError(f"excluded languages: Home before any rule, by language: {got}, wanted {want}")
+        raise AssertionError(f"only languages: Home before any rule, by language: {got}, wanted {want}")
 
     user_json = xeno.data / "user" / UID / "user.json"
 
-    def exclude(value: str) -> None:
+    def only(value: str) -> None:
         code, _, _ = http_json(
             "POST", f"{xeno.base}/{UID}/admin/settings/languages",
             {"Host": xeno.host,
@@ -1725,21 +1725,23 @@ def excluded_languages(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
              "Cookie": xeno.guard,
              "Content-Type": "application/x-www-form-urlencoded"},
             urllib.parse.urlencode({"post_langs": json.loads(user_json.read_text()).get("post_langs", ""),
-                                    "excluded_langs": value}).encode())
+                                    "only_langs": value}).encode())
         if code not in (200, 302, 303):
-            raise AssertionError(f"excluded languages: saving {value!r}: {code}")
-        if json.loads(user_json.read_text()).get("excluded_langs") != value:
-            raise AssertionError(f"excluded languages: {value!r} not saved")
+            raise AssertionError(f"only languages: saving {value!r}: {code}")
+        if json.loads(user_json.read_text()).get("only_langs") != value:
+            raise AssertionError(f"only languages: {value!r} not saved")
 
     try:
-        for value, left_out in (("de", {"de", "at"}), ("fr de_AT", {"fr", "at"})):
-            exclude(value)
+        for value, left_out in (("it de", {"fr"}),
+                                ("fr de_AT", {"de"}),
+                                ("fr", {"de", "at"})):
+            only(value)
             got = set(home())
             wanted = set(notes) - left_out
             if got != wanted:
-                raise AssertionError(f"excluded languages: {value!r} shows {sorted(got)}, wanted {sorted(wanted)}")
+                raise AssertionError(f"only languages: {value!r} shows {sorted(got)}, wanted {sorted(wanted)}")
     finally:
-        exclude("")
+        only("")
     if set(home()) != set(notes):
         raise AssertionError("excluded languages: Home not whole again with no language excluded")
 
@@ -6923,8 +6925,8 @@ def main() -> int:
             home_filters(xeno, stub, cookie)
             phase("Home filters: exclude_direct, exclude_reblogs, exclude_quotes, exclude_replies; a thread stays")
 
-            excluded_languages(xeno, stub, cookie)
-            phase("posts in a language the reader excludes leave Home; none named, or naming the reader, stay")
+            only_languages(xeno, stub, cookie)
+            phase("posts in a language the reader does not take leave Home; none named, or naming the reader, stay")
 
             likes_survive_reload(xeno, stub, cookie)
             phase("a like and a boost stay shown on reading Home again, on a post and on a boosted post")

@@ -4188,15 +4188,15 @@ package body Stabbypossum_MastoAPI is
       Members       : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Array;
       Viewer        : Stabbypossum_Storage.User;
       Viewer_Ready  : Boolean := False;
-      --  The reader's "Don't show posts written in these languages",
-      --  for Home and the federated timeline; "" for the others.
-      Excluded      : Unbounded_String;
+      --  The reader's "Show only posts written in these languages", for
+      --  Home and the federated timeline; "" for the others, and for all.
+      Only          : Unbounded_String;
       Reader_Actor  : Unbounded_String;
 
-      --  A post written in one of them is left out: its own language,
-      --  or a boosted post's.  "de" leaves out de-AT too, "de_AT" only
-      --  de-AT.  A post that names no language stays, and so does one
-      --  the reader wrote, boosted, or is named in, or a direct one.
+      --  A post written in a language the "only" list does not take is
+      --  left out: its own language, or a boosted post's.  "de" takes de-AT too, "de_AT" only de-AT.  A post that
+      --  names no language stays, and so does one the reader wrote,
+      --  boosted, or is named in, or a direct one.
       function Language_Excluded (Item : Stabbypossum_JSON.Value) return Boolean is
          Boosted : constant Boolean :=
            String_Field (Object_Field (Item, "reblog"), "id") /= "";
@@ -4219,8 +4219,36 @@ package body Stabbypossum_MastoAPI is
          Dash    : constant Natural := Ada.Strings.Fixed.Index (Lang, "-");
          Primary : constant String :=
            (if Dash = 0 then Lang else Lang (Lang'First .. Dash - 1));
-         List    : constant String := Normal (To_String (Excluded));
-         First   : Positive := List'First;
+
+         --  The language is in this list.
+         function Listed (List : String) return Boolean is
+            First : Positive := List'First;
+         begin
+            for Index in List'Range loop
+               if List (Index) in ' ' | ',' | ';' | ASCII.HT
+                 or else Index = List'Last
+               then
+                  declare
+                     Last : constant Natural :=
+                       (if List (Index) in ' ' | ',' | ';' | ASCII.HT
+                        then Index - 1 else Index);
+                     Code : constant String := List (First .. Last);
+                  begin
+                     if Code /= ""
+                       and then (Code = Lang
+                                 or else (Ada.Strings.Fixed.Index (Code, "-") = 0
+                                          and then Code = Primary))
+                     then
+                        return True;
+                     end if;
+                  end;
+                  First := Index + 1;
+               end if;
+            end loop;
+            return False;
+         end Listed;
+
+         Only_List : constant String := Normal (To_String (Only));
          Mentions : constant Stabbypossum_JSON.Value := Field (Shown, "mentions");
       begin
          if Lang = ""
@@ -4237,28 +4265,8 @@ package body Stabbypossum_MastoAPI is
                end if;
             end loop;
          end if;
-         for Index in List'Range loop
-            if List (Index) in ' ' | ',' | ';' | ASCII.HT
-              or else Index = List'Last
-            then
-               declare
-                  Last : constant Natural :=
-                    (if List (Index) in ' ' | ',' | ';' | ASCII.HT
-                     then Index - 1 else Index);
-                  Code : constant String := List (First .. Last);
-               begin
-                  if Code /= ""
-                    and then (Code = Lang
-                              or else (Ada.Strings.Fixed.Index (Code, "-") = 0
-                                       and then Code = Primary))
-                  then
-                     return True;
-                  end if;
-               end;
-               First := Index + 1;
-            end if;
-         end loop;
-         return False;
+         return Ada.Strings.Fixed.Trim (Only_List, Ada.Strings.Both) /= ""
+           and then not Listed (Only_List);
       end Language_Excluded;
 
       --  The federated timeline is one for everybody and nothing is left
@@ -4616,7 +4624,7 @@ package body Stabbypossum_MastoAPI is
          Viewer_Ready := Viewer_UID /= ""
            and then Stabbypossum_Storage.Open_User (Config, Viewer_UID, Viewer);
          if Viewer_Ready then
-            Excluded := Viewer.Excluded_Langs;
+            Only := Viewer.Only_Langs;
             Reader_Actor := Viewer.Actor;
          end if;
       elsif UID = ""
@@ -4627,7 +4635,7 @@ package body Stabbypossum_MastoAPI is
       else
          Target := Stabbypossum_Local_Delivery.User_Target (User, Timeline);
          if Timeline = Stabbypossum_Local_Delivery.Home_Timeline then
-            Excluded := User.Excluded_Langs;
+            Only := User.Only_Langs;
             Reader_Actor := User.Actor;
          end if;
       end if;
@@ -4718,7 +4726,7 @@ package body Stabbypossum_MastoAPI is
             Item : Stabbypossum_JSON.Value := Get (Items, Index);
          begin
             if not Home_Filter.Shown (Filters, Kind_Of (Item))
-              or else (Length (Excluded) > 0 and then Language_Excluded (Item))
+              or else (Length (Only) > 0 and then Language_Excluded (Item))
             then
                null;
             elsif (if List_ID /= "" then List_Selected (Item)
@@ -4759,7 +4767,7 @@ package body Stabbypossum_MastoAPI is
          Entity_Tag : constant String :=
            (if List_ID /= "" or else ETag = Null_Unbounded_String
               or else Viewer_Ready or else Home_Filter.Any (Filters)
-              or else Length (Excluded) > 0
+              or else Length (Only) > 0
             then ""
             elsif Length (Applied) = 0 then To_String (ETag)
             else '"' & GNAT.MD5.Digest (To_String (ETag) & To_String (Applied))

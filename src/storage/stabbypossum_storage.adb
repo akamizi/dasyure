@@ -710,7 +710,7 @@ package body Stabbypossum_Storage is
          Longitude => Null_Unbounded_String,
          Metadata  => Null_Unbounded_String,
          Post_Langs => Null_Unbounded_String,
-         Excluded_Langs => Null_Unbounded_String,
+         Only_Langs => Null_Unbounded_String,
          Published => Null_Unbounded_String,
          Bot       => False,
          Approve_Followers => False,
@@ -772,8 +772,8 @@ package body Stabbypossum_Storage is
               (String_Field (User_Config, "metadata")),
             Post_Langs => To_Unbounded_String
               (String_Field (User_Config, "post_langs")),
-            Excluded_Langs => To_Unbounded_String
-              (String_Field (User_Config, "excluded_langs")),
+            Only_Langs => To_Unbounded_String
+              (String_Field (User_Config, "only_langs")),
             Published => To_Unbounded_String
               (String_Field (User_Config, "published")),
             Bot       => Boolean_Field (User_Config, "bot"),

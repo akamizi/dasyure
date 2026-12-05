@@ -25,8 +25,8 @@ package Stabbypossum_Storage is
       Longitude : Text;
       Metadata  : Text;
       Post_Langs : Text;
-      --  "Don't show posts written in these languages".
-      Excluded_Langs : Text;
+      --  "Show only posts written in these languages"; "" for all.
+      Only_Langs : Text;
       Published : Text;
       Bot       : Boolean := False;
       Approve_Followers : Boolean := False;
