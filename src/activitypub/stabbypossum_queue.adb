@@ -3748,7 +3748,8 @@ package body Stabbypossum_Queue is
 
    function Delete_Local_User
      (Config : Stabbypossum_Server_Config.Server_Config;
-      UID    : String) return Boolean
+      UID    : String;
+      Reason : String := "administrator-request") return Boolean
    is
       Base : constant String :=
         Ada.Strings.Unbounded.To_String (Config.Basedir);
@@ -3857,7 +3858,7 @@ package body Stabbypossum_Queue is
       Stabbypossum_Log.Info_XULF
         (Context => "user.delete",
          Event   => "removed",
-         Reason  => "administrator-request",
+         Reason  => Reason,
          File    => "src/activitypub/stabbypossum_queue.adb",
          Line    => 3553,
          Site    => "xulf-1e7b4c93-2a56-4f08-9d31-7c6a0b5e2f84",

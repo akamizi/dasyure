@@ -1,3 +1,4 @@
+with Stabbypossum_Account_Expiry;
 with Stabbypossum_Legacy_Fields;
 with Stabbypossum_JSON;
 with Stabbypossum_Counter_Delivery;
@@ -1134,6 +1135,12 @@ separate (Stabbypossum_Queue)
                end;
             end if;
          end;
+      end if;
+
+      --  A post of the user's own, a reply too: the inactivity rule
+      --  counts from it.  A boost is no post.
+      if Type_Name = "Create" then
+         Stabbypossum_Account_Expiry.Note_Post (User);
       end if;
 
       return True;

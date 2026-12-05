@@ -3821,6 +3821,86 @@ def group_menu_post(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"a group the reader does not follow answers {status}, not 422")
 
 
+def account_expiry(xeno: Stabbypossum) -> None:
+    """The administrator's two rules on the Retention page.  An account
+    whose profile lacks a name, a bio or an avatar is removed once its
+    days from creation are past, at the first run.  An account that has
+    not posted is removed once its days are past counting from the day
+    the rule was set, not before; one that posted since stays, and so
+    does the administrator's account, whatever it lacks."""
+    login = base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()
+    admin = {"Host": xeno.host, "Authorization": f"Basic {login}", "Cookie": xeno.guard, "Accept": "text/html"}
+    form = {**admin, "Content-Type": "application/x-www-form-urlencoded"}
+    tag = time.time_ns() % 100000
+    old = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 40 * 86400))
+    names = {"bare": f"bare{tag}", "idle": f"idle{tag}", "writer": f"writer{tag}"}
+    for uid in names.values():
+        status, _, _ = http_json("POST", f"{xeno.base}/{UID}/admin/settings/users", form,
+                                 urllib.parse.urlencode({"action": "create", "uid": uid}).encode())
+        if status != 200:
+            raise AssertionError(f"create {uid}: {status}")
+        path = xeno.data / "user" / uid / "user.json"
+        user = json.loads(path.read_text())
+        user["published"] = old
+        if uid != names["bare"]:
+            user.update(name=f"Name {uid}", bio="a bio", avatar=f"{xeno.base}/static/{uid}.png")
+        path.write_text(json.dumps(user))
+    (xeno.data / "user" / names["writer"] / "last-post").write_text(f"{int(time.time())}\n")
+    # Posts of the reader's own were made all along: the last one is noted.
+    if not (xeno.data / "user" / UID / "last-post").exists():
+        raise AssertionError("the administrator's posts left no last-post")
+
+    status, _, page = http_json("GET", f"{xeno.base}/{UID}/admin/settings/retention", admin)
+    if status != 200 or b'name="expiry_inactive_days"' not in page or b'name="expiry_profile_days"' not in page:
+        raise AssertionError(f"the Retention page has no account rules for the administrator: {status}")
+    status, _, _ = http_json("POST", f"{xeno.base}/{UID}/admin/settings/retention", form,
+                             urllib.parse.urlencode({"purge_days": "0", "expiry_inactive_days": "30",
+                                                     "expiry_profile_days": "30"}).encode())
+    if status not in (200, 303):
+        raise AssertionError(f"save the account rules: {status}")
+    folder = xeno.data / "account-expiry"
+    home = lambda key: xeno.data / "user" / names[key]
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline and not (
+            (folder / "inactivity.last-run").exists() and (folder / "incomplete-profile.last-run").exists()
+            and not home("bare").exists()):
+        time.sleep(0.5)
+    if home("bare").exists():
+        raise AssertionError("an account without a name and a bio after its days was not removed")
+    if not home("idle").exists() or not home("writer").exists():
+        raise AssertionError("an account was removed for not posting before the rule's days from when it was set")
+
+    # Forty days later, as far as the rule knows: the next run removes who
+    # has not posted, and nobody else.
+    days, since = (folder / "inactivity").read_text().split()
+    (folder / "inactivity").write_text(f"{days} {int(since) - 40 * 86400}\n")
+    for marker in ("inactivity.last-run", "incomplete-profile.last-run"):
+        (folder / marker).unlink()
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline and home("idle").exists():
+        time.sleep(0.5)
+    if home("idle").exists():
+        raise AssertionError("an account that has not posted for its days was not removed")
+    if not home("writer").exists():
+        raise AssertionError("an account that posted was removed")
+    if not (xeno.data / "user" / UID / "user.json").exists():
+        raise AssertionError("the administrator's account was removed")
+    log = xeno.log()
+    for key, rule in (("bare", "incomplete-profile"), ("idle", "inactivity")):
+        if not any('"user.delete"' in line and f'"reason":"{rule}"' in line and f'"uid":"{names[key]}"' in line
+                   for line in log.splitlines()):
+            raise AssertionError(f"no log line says {names[key]} was removed for {rule}")
+    status, _, _ = http_json("GET", f"{xeno.base}/{names['idle']}", {"Host": xeno.host, "Accept": "application/activity+json"})
+    if status != 410:
+        raise AssertionError(f"a removed account answers {status}, not 410")
+
+    status, _, _ = http_json("POST", f"{xeno.base}/{UID}/admin/settings/retention", form,
+                             urllib.parse.urlencode({"purge_days": "0", "expiry_inactive_days": "0",
+                                                     "expiry_profile_days": "0"}).encode())
+    if status not in (200, 303) or (folder / "inactivity").exists() or (folder / "incomplete-profile").exists():
+        raise AssertionError(f"the account rules were not switched off: {status}")
+
+
 def stats_page(xeno: Stabbypossum) -> None:
     """The administrator's Stats page shows its lights, and the traffic of
     this run in its charts; an account that is not the administrator has
@@ -6872,6 +6952,9 @@ def main() -> int:
 
             stats_page(xeno)
             phase("the stats page shows the run to the administrator and to nobody else")
+
+            account_expiry(xeno)
+            phase("accounts past the administrator's days without posts or a profile are removed, and no other")
 
             # ---- instance policy: shut out, and the one road back ----
             #

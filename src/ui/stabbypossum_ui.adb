@@ -44,6 +44,7 @@ with Stabbypossum_Number_Format_Helpers;
 with Stabbypossum_Path_Safety_Helpers;
 with Stabbypossum_PEM_Boundary;
 with Stabbypossum_PEM_Helpers;
+with Stabbypossum_Account_Expiry;
 with Stabbypossum_Queue;
 with Stabbypossum_Account_Import_Helpers;
 with Stabbypossum_Instance_Policy_Helpers;
@@ -3998,6 +3999,45 @@ package body Stabbypossum_UI is
            & "<div class=""ui message xeno-alias-result"" hidden></div>"
            & Webfinger_Aliases_HTML (User);
 
+      --  Instance rules, the administrator's only: who stays on it.
+      function Account_Expiry_Fields return String is
+         function Field
+           (Name, Label, Hint : String;
+            Which : Stabbypossum_Account_Expiry.Rule) return String
+         is
+           ("<div class=""field""><label>" & Label & "</label>"
+            & "<input type=""number"" min=""0"" max="""
+            & Stabbypossum_Account_Expiry.Max_Days'Image (2 .. 6)
+            & """ name=""" & Name & """ value="""
+            & Ada.Strings.Fixed.Trim
+                (Natural'Image (Stabbypossum_Account_Expiry.Days (Config, Which)),
+                 Ada.Strings.Both)
+            & """><div class=""hint"">" & Hint
+            & " Use 0 to never remove anybody for it.</div></div>");
+      begin
+         if not Stabbypossum_Instance_Health_Helpers.Is_Instance_Admin
+           (To_String (User.UID), To_String (Config.Admin_Account))
+         then
+            return "";
+         end if;
+         return
+           "<h4 class=""ui header"">Accounts on this instance</h4>"
+           & Field
+               ("expiry_inactive_days",
+                "Remove accounts that have not posted for (days)",
+                "Counted from the last post, a reply too, not a boost; for "
+                & "accounts that have not posted since this was set, from "
+                & "the day it was set. Yours is never removed.",
+                Stabbypossum_Account_Expiry.Inactivity)
+           & Field
+               ("expiry_profile_days",
+                "Remove accounts still without name, bio and avatar after "
+                & "(days)",
+                "Counted from the account's creation: one of the three "
+                & "missing is enough. Yours is never removed.",
+                Stabbypossum_Account_Expiry.Incomplete_Profile);
+      end Account_Expiry_Fields;
+
       Group_Retention : constant String :=
         "<h3 class=""ui dividing header"">"
         & "<i class=""calendar alternate outline icon""></i>"
@@ -4007,7 +4047,8 @@ package body Stabbypossum_UI is
         & """>"
         & "<div class=""hint"">Counted from the post's date, or from when it "
         & "reached this server if that came first. "
-        & "Use 0 to keep the server default.</div></div>";
+        & "Use 0 to keep the server default.</div></div>"
+        & Account_Expiry_Fields;
 
       Group_Display : constant String :=
         "<h3 class=""ui dividing header"">"
@@ -4481,6 +4522,40 @@ package body Stabbypossum_UI is
         and then Stabbypossum_HTTP_Parameters.Exist (P, "purge_days")
       then
          Stabbypossum_JSON.Set_Field (JSON, "purge_days", Number_Param ("purge_days"));
+      end if;
+
+      if Which = Stabbypossum_UI_Panels.Retention
+        and then not API_Mode
+        and then Stabbypossum_Instance_Health_Helpers.Is_Instance_Admin
+          (To_String (User.UID), To_String (Config.Admin_Account))
+      then
+         for Item in Stabbypossum_Account_Expiry.Rule loop
+            declare
+               Param : constant String :=
+                 (case Item is
+                    when Stabbypossum_Account_Expiry.Inactivity =>
+                      "expiry_inactive_days",
+                    when Stabbypossum_Account_Expiry.Incomplete_Profile =>
+                      "expiry_profile_days");
+               Value : constant Integer := Number_Param (Param);
+            begin
+               if Stabbypossum_HTTP_Parameters.Exist (P, Param)
+                 and then Value in 0 .. Stabbypossum_Account_Expiry.Max_Days
+                 and then not Stabbypossum_Account_Expiry.Save (Config, Item, Value)
+               then
+                  Stabbypossum_Log.Error_XULF
+                    (Context => "ui.settings",
+                     Event   => "save-failed",
+                     Reason  => "account-expiry-not-saved",
+                     File    => "src/ui/stabbypossum_ui.adb",
+                     Line    => 1,
+                     Extra   =>
+                       Stabbypossum_Log.Field ("field", Param)
+                       & Stabbypossum_Log.Field ("retry", "false"),
+                     Required_Fields => "field,retry");
+               end if;
+            end;
+         end loop;
       end if;
 
       --  Every one of these is destructive when absent: an unticked box

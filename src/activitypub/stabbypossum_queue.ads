@@ -192,7 +192,9 @@ package Stabbypossum_Queue is
    --  which is not a safety net -- it is the absence of one.
    function Delete_Local_User
      (Config : Stabbypossum_Server_Config.Server_Config;
-      UID    : String) return Boolean;
+      UID    : String;
+      Reason : String := "administrator-request") return Boolean
+   with Pre => Reason'Length > 0;
 
    function Unfollow_Actor
      (Config : Stabbypossum_Server_Config.Server_Config;

@@ -38,6 +38,7 @@ with Stabbypossum_Number_Format_Helpers;
 with Stabbypossum_Instance_Auto_Block;
 with Stabbypossum_Remote_Policy_Convert;
 with Stabbypossum_Remote_Policy_Rows;
+with Stabbypossum_Account_Expiry;
 with Stabbypossum_Remote_Policy_Follows;
 with Stabbypossum_Sweep_Schedule;
 with Stabbypossum_Account_Tarpit;
@@ -945,6 +946,10 @@ procedure Stabbypossum is
                   Stabbypossum_Remote_Policy_Convert.Run (Config);
                   Stabbypossum_Remote_Policy_Follows.Run (Config);
                end if;
+
+               --  Accounts left inactive, or without a profile, past the
+               --  administrator's days: each rule once a day.
+               Stabbypossum_Account_Expiry.Run (Config);
 
                --  Said from the loop as well as from the sweep, because
                --  this is the only exit an automatic block has: if it
