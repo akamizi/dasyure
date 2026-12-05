@@ -1614,7 +1614,10 @@ package body Stabbypossum_MastoAPI is
         & JSON_String (Header)
         & ",""emojis"":"
         & Mastodon_Emojis_JSON (Tags)
-        & ",""locked"":false,"
+        & ",""locked"":"
+        & (if Boolean_Field (Actor, "manuallyApprovesFollowers")
+           then "true" else "false")
+        & ","
         & """followers_count"":"
         & Number_Image (Followers_Count)
         & ",""following_count"":"

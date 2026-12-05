@@ -2021,6 +2021,12 @@ function renderStatus(inputStatus, depth = 0) {
       remote.append(icon("external square alternate"));
       name.append(" ", remote);
     }
+    // Following it takes the account's approval.
+    if (account.locked) {
+      const lock = icon("lock");
+      lock.title = "Follow requests are approved";
+      name.append(" ", lock);
+    }
     identity.append(name, node("div", "xeno-acct", `@${account.acct}`));
     head.append(accountAvatar(account, true), identity);
     section.append(head);

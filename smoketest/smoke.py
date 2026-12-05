@@ -3828,6 +3828,9 @@ def follow_requests(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     status, _ = xeno.api("PATCH", "/api/v1/accounts/update_credentials", token, "locked=true")
     if status != 200:
         raise AssertionError(f"lock the account: {status}")
+    status, found = xeno.api("GET", f"/api/v1/accounts/lookup?acct={UID}", token)
+    if status != 200 or found.get("locked") is not True:
+        raise AssertionError(f"the locked account reads unlocked to the apps: {status} {found.get('locked')!r}")
     if "follow_request" not in ui_notification_types():
         raise AssertionError("the web UI does not ask for follow requests among its notifications")
     tag = time.time_ns() % 100000
