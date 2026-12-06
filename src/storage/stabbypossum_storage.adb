@@ -6253,6 +6253,7 @@ package body Stabbypossum_Storage is
       ID       : String) return Boolean
    is
       use type Stabbypossum_Local_Delivery_Purge.Delete_Preparation_Status;
+      use type Stabbypossum_Local_Delivery.Timeline_Kind;
       Entry_Key : Unbounded_String;
       Mutation_Key : Unbounded_String;
       Prepared : Stabbypossum_Local_Delivery_Purge.Delete_Preparation_Status;
@@ -6302,7 +6303,10 @@ package body Stabbypossum_Storage is
          Entry_ID        => ID,
          Object_ID       => ID,
          Revision        => "",
-         Projection_Type => Stabbypossum_Local_Delivery.Status_Projection,
+         Projection_Type =>
+           (if Timeline = Stabbypossum_Local_Delivery.Notifications_Timeline
+            then Stabbypossum_Local_Delivery.Notification_Projection
+            else Stabbypossum_Local_Delivery.Status_Projection),
          Projection      => Empty_Projection);
    exception
       when others =>
@@ -7280,6 +7284,8 @@ package body Stabbypossum_Storage is
       Home_Deleted : Stabbypossum_JSON.Value;
       Authored_Deleted : Stabbypossum_JSON.Value;
       Blog_Deleted : Stabbypossum_JSON.Value;
+      Notes_Deleted : Stabbypossum_JSON.Value;
+      Notes_Complete : Boolean;
       Home_Complete : Boolean;
       Authored_Complete : Boolean;
       Blog_Complete : Boolean;
@@ -7328,8 +7334,21 @@ package body Stabbypossum_Storage is
          Locality => Purge_Local_Only,
          Deleted  => Blog_Deleted,
          Complete => Blog_Complete);
+      --  A notification holds a copy of the post it is about: it goes
+      --  with the days Home keeps.  None ever went, and they kept the
+      --  text of posts the purge had removed everywhere else.
+      Purge_Local_Delivery_Target
+        (Config   => Config,
+         Target   => Stabbypossum_Local_Delivery.User_Target
+           (User, Stabbypossum_Local_Delivery.Notifications_Timeline),
+         UID      => To_String (User.UID),
+         Timeline => Stabbypossum_Local_Delivery.Notifications_Timeline,
+         Days     => Priv_Days,
+         Locality => Purge_All_Objects,
+         Deleted  => Notes_Deleted,
+         Complete => Notes_Complete);
       Complete := Complete and Home_Complete
-        and Authored_Complete and Blog_Complete;
+        and Authored_Complete and Blog_Complete and Notes_Complete;
 
       --  The receipts of a post go with the days its author keeps it.
       if Pub_Days > 0 then

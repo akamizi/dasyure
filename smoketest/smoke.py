@@ -2598,6 +2598,55 @@ def unfetchable_boost(xeno: Stabbypossum, stub: PeerStub) -> None:
         raise AssertionError("a boost of an unfetchable object was fetched or logged as an error")
 
 
+def consistency_removes_own_deleted(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """A notification about a post of this instance that is no longer
+    stored -- the purge took it -- holds the post's text: the consistency
+    run removes it at once, and asks nobody for the post, least of all
+    this very server, which answers 404."""
+    marker = f"owngone{time.time_ns()}"
+    status, mine = xeno.api("POST", "/api/v1/statuses", token,
+                            urllib.parse.urlencode({"status": f"soon purged {marker}", "visibility": "public"}))
+    if status != 200:
+        raise AssertionError(f"own post: {status}")
+    code, _ = stub.deliver("alice", xeno.inbox,
+                           stub.activity("alice", "Like", mine["uri"], ident=f"{marker}-like"))
+    if code not in (200, 202):
+        raise AssertionError(f"like delivery: {code}")
+
+    def notified() -> bool:
+        status, listed = xeno.api("GET", "/api/v1/notifications?limit=80", token)
+        return any(marker in ((item.get("status") or {}).get("content") or "")
+                   for item in (listed if status == 200 else []))
+
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not notified():
+        time.sleep(0.5)
+    if not notified():
+        raise AssertionError("the like never became a notification")
+
+    # What the purge leaves: the post's object gone, the notification not.
+    obj = xeno.data / "object" / (hashlib.md5(mine["uri"].encode()).hexdigest() + ".json")
+    if not obj.exists():
+        raise AssertionError(f"the own post is not stored where expected: {obj}")
+    obj.unlink()
+    (xeno.data / "consistency").mkdir(parents=True, exist_ok=True)
+    (xeno.data / "consistency" / "last-run").write_text(str(int(time.time()) - 7 * 3600))
+
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline and notified():
+        time.sleep(1)
+    if notified():
+        raise AssertionError("a notification about a purged own post was kept")
+    held = subprocess.run(["grep", "-rl", marker, str(xeno.data / "user" / UID / "maildir-v1" / "notifications")],
+                          text=True, stdout=subprocess.PIPE).stdout.split()
+    if held:
+        raise AssertionError(f"the purged post's text is still on disk in notifications: {held}")
+    asked = [line for line in xeno.log().splitlines()
+             if mine["uri"] in line and ("object-fetch-status" in line or "object_request" in line)]
+    if asked:
+        raise AssertionError(f"the purged own post was asked for again: {asked[:2]}")
+
+
 def consistency_removes_broken(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """The six-hourly consistency run: an entry of the federated timeline
     whose post is no longer stored, and was first seen broken more than
@@ -6964,6 +7013,9 @@ def main() -> int:
 
             consistency_removes_broken(xeno, stub, cookie)
             phase("the consistency run removes an entry and a notification broken for days")
+
+            consistency_removes_own_deleted(xeno, stub, cookie)
+            phase("a notification about a purged own post goes at the next consistency run, nobody asked")
 
             cases = expand_cases(awaited(build_cases(xeno, stub, local_uris, local_id, args.settle_ms)))
             status, before = xeno.api("GET", "/api/v1/notifications?limit=80", cookie)

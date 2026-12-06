@@ -142,6 +142,12 @@ package body Stabbypossum_Timeline_Consistency is
 
    procedure Run (Config : Stabbypossum_Server_Config.Server_Config) is
       Base : constant String := To_String (Config.Basedir);
+      Ours : constant String := To_String (Config.Baseurl) & "/";
+
+      function Is_Ours (ID : String) return Boolean is
+        (Ours'Length > 1
+         and then ID'Length > Ours'Length
+         and then ID (ID'First .. ID'First + Ours'Length - 1) = Ours);
       Total : Counts;
       Asked : String_Sets.Set;  --  one request per object or actor per run
 
@@ -289,8 +295,19 @@ package body Stabbypossum_Timeline_Consistency is
             Total.Checked := Total.Checked + 1;
 
             if not Stabbypossum_Storage.Get_Object (Config, URI, Object) then
-               Ask_Object (URI);
-               Broken := True;
+               --  A post of this instance that is not stored was deleted
+               --  here, by its author or by the purge: there is nobody to
+               --  ask -- it was asked of this very server, which answered
+               --  404 -- and the entry, a notification above all, still
+               --  holds its copy.
+               if Is_Ours (URI)
+                 and then not Stabbypossum_Storage.Object_Exists (Config, URI)
+               then
+                  Gone := True;
+               else
+                  Ask_Object (URI);
+                  Broken := True;
+               end if;
             elsif Stabbypossum_JSON.String_Field (Object, "type") = "Tombstone" then
                Gone := True;
             else
