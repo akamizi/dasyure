@@ -1603,11 +1603,13 @@ package body Stabbypossum_ActivityPub is
                      return Stabbypossum_UI.Groups_Page (User, Config);
                   when Stabbypossum_UI_Panels.Users =>
                      return Stabbypossum_UI.Users_Page (User, Config);
+                  when Stabbypossum_UI_Panels.Feeds =>
+                     return Stabbypossum_UI.Feeds_Page (User, Config);
                   when Stabbypossum_UI_Panels.Stats =>
                      return Stabbypossum_UI.Stats_Page (User, Config);
                   when Stabbypossum_UI_Panels.Client_Panel =>
                      --  Drawn by the browser: the slug is the view it
-                     --  asks for, so these three need no arm each.
+                     --  asks for, so these two need no arm each.
                      return Stabbypossum_UI.Admin_Page
                        (User, Config,
                         View => Stabbypossum_UI_Panels.Layout (Which).Slug.all,
@@ -2398,6 +2400,9 @@ package body Stabbypossum_ActivityPub is
                   --  Its own form, and its own refusal inside: adding
                   --  and removing accounts is not a settings field.
                   return Stabbypossum_UI.Save_Users (Request, User, Config);
+               end if;
+               if Found and then Which in Stabbypossum_UI_Panels.Feeds then
+                  return Stabbypossum_UI.Save_Feeds (Request, User, Config);
                end if;
                if not Found
                  or else Which not in Stabbypossum_UI_Panels.Form_Panel

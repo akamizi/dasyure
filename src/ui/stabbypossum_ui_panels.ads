@@ -42,9 +42,9 @@ package Stabbypossum_UI_Panels is
       Remote_Instances, --  the instance's rules on remote instances
       Flags,         --  the five flags and their numbers, to read
       Users,         --  the accounts on this instance: add, and remove
+      Feeds,         --  RSS and Atom feeds, made accounts here
       Following,     --  who this account follows, and how to follow more
       Followers,     --  who follows it
-      Feeds,         --  RSS and Atom sources, which are not people
       Stats);        --  how the instance is doing, at a glance
    --  Instance leads because it is the page a visitor sees, and it was
    --  buried behind a button inside Advanced.  It is also the only one
@@ -163,7 +163,7 @@ package Stabbypossum_UI_Panels is
       Followers     => (S_Followers'Access, L_Followers'Access,
                         I_Followers'Access, False),
       Feeds         => (S_Feeds'Access, L_Feeds'Access,
-                        I_Feeds'Access, False),
+                        I_Feeds'Access, True),
       Stats         => (S_Stats'Access, L_Stats'Access,
                         I_Stats'Access, True)];
 
@@ -182,11 +182,11 @@ package Stabbypossum_UI_Panels is
 
    --  Which panels the settings form renders itself: the groups the
    --  one big form used to show all at once.  The rest are pages of
-   --  their own -- the landing page, the two tables of rules, and the three the
+   --  their own -- the landing page, the two tables of rules, and the two the
    --  client draws.
    subtype Form_Panel is Panel range Profile .. Identity;
 
    --  The ones the browser fills in, named by the view it asks for.
-   subtype Client_Panel is Panel range Following .. Feeds;
+   subtype Client_Panel is Panel range Following .. Followers;
 
 end Stabbypossum_UI_Panels;

@@ -59,9 +59,10 @@ package body Stabbypossum_Feed_Parser is
    begin
       case Field is
          when Feed_Title_Field | Entry_ID_Field | Entry_Title_Field
-            | Entry_URL_Field =>
+            | Entry_URL_Field | Feed_Link_Field | Feed_Image_Field
+            | Feed_Language_Field | Entry_Date_Field | Entry_Language_Field =>
             return Stabbypossum_Feed_Helpers.Max_Title_Bytes;
-         when Entry_Summary_Field =>
+         when Entry_Summary_Field | Feed_Description_Field =>
             return Stabbypossum_Feed_Helpers.Max_Subtitle_Bytes;
          when Entry_Content_Field =>
             return Stabbypossum_Feed_Helpers.Max_Entry_Content_Bytes;
@@ -79,6 +80,35 @@ package body Stabbypossum_Feed_Parser is
       Handler.Field_Depth := Handler.Depth;
       Handler.Buffer := Null_Unbounded_String;
    end Begin_Field;
+
+   --  An image of the entry, when Atts say it is one.
+   procedure Add_Image
+     (Handler : in out Feed_Reader;
+      Atts    : System.Address;
+      Always  : Boolean)
+   is
+      URL    : constant String := Trimmed (Attribute (Atts, "url"));
+      Kind   : constant String := Lower (Trimmed (Attribute (Atts, "type")));
+      Medium : constant String := Lower (Trimmed (Attribute (Atts, "medium")));
+   begin
+      if URL = ""
+        or else Handler.Image_Count >= Max_Entry_Images
+        or else not (Always
+                     or else Medium = "image"
+                     or else (Kind'Length > 6
+                              and then Kind (Kind'First .. Kind'First + 5)
+                                = "image/"))
+        or else Ada.Strings.Fixed.Index
+          (To_String (Handler.Current.Images), URL) /= 0
+      then
+         return;
+      end if;
+      if Handler.Image_Count > 0 then
+         Append (Handler.Current.Images, ASCII.LF);
+      end if;
+      Append (Handler.Current.Images, URL);
+      Handler.Image_Count := Handler.Image_Count + 1;
+   end Add_Image;
 
    overriding procedure Start_Element
      (Handler : in out Feed_Reader;
@@ -108,6 +138,8 @@ package body Stabbypossum_Feed_Parser is
             end;
          elsif Lower_Name = "feed" then
             Handler.Result.Kind := Stabbypossum_Feed_Helpers.Atom_Feed;
+            Handler.Result.Language :=
+              To_Unbounded_String (Lower (Trimmed (Attribute (Atts, "xml:lang"))));
          end if;
          return;
       end if;
@@ -122,15 +154,62 @@ package body Stabbypossum_Feed_Parser is
       then
          Handler.Entry_Depth := Handler.Depth;
          Handler.Current := (others => Null_Unbounded_String);
+         Handler.Current.Language :=
+           To_Unbounded_String (Lower (Trimmed (Attribute (Atts, "xml:lang"))));
+         Handler.Image_Count := 0;
          Handler.Field := No_Field;
          return;
       end if;
 
       if Handler.Entry_Depth = 0 then
-         if Lower_Name = "title"
+         if Handler.Field /= No_Field then
+            return;
+         elsif Lower_Name = "image" and then Handler.Image_Depth = 0 then
+            Handler.Image_Depth := Handler.Depth;
+         elsif Handler.Image_Depth /= 0 then
+            if Lower_Name = "url"
+              and then Handler.Result.Image = Null_Unbounded_String
+            then
+               Begin_Field (Handler, Feed_Image_Field);
+            end if;
+         elsif Lower_Name = "title"
            and then Handler.Result.Title = Null_Unbounded_String
          then
             Begin_Field (Handler, Feed_Title_Field);
+         elsif (Lower_Name = "description" or else Lower_Name = "subtitle")
+           and then Handler.Result.Description = Null_Unbounded_String
+         then
+            Begin_Field (Handler, Feed_Description_Field);
+         elsif (Lower_Name = "language" or else Lower_Name = "dc:language")
+           and then Handler.Result.Language = Null_Unbounded_String
+         then
+            Begin_Field (Handler, Feed_Language_Field);
+         elsif Lower_Name = "logo"
+           or else (Lower_Name = "icon"
+                    and then Handler.Result.Image = Null_Unbounded_String)
+         then
+            Begin_Field (Handler, Feed_Image_Field);
+         elsif Lower_Name = "itunes:image"
+           and then Handler.Result.Image = Null_Unbounded_String
+         then
+            Handler.Result.Image :=
+              To_Unbounded_String (Trimmed (Attribute (Atts, "href")));
+         elsif Lower_Name = "link"
+           and then Handler.Result.Link = Null_Unbounded_String
+         then
+            if Handler.Result.Kind = Stabbypossum_Feed_Helpers.Atom_Feed then
+               declare
+                  Rel : constant String :=
+                    Lower (Trimmed (Attribute (Atts, "rel")));
+               begin
+                  if Rel = "" or else Rel = "alternate" then
+                     Handler.Result.Link :=
+                       To_Unbounded_String (Trimmed (Attribute (Atts, "href")));
+                  end if;
+               end;
+            else
+               Begin_Field (Handler, Feed_Link_Field);
+            end if;
          end if;
          return;
       end if;
@@ -140,8 +219,26 @@ package body Stabbypossum_Feed_Parser is
          return;
       end if;
 
+      --  Images may sit deeper, in a media:group.
+      if Lower_Name = "media:thumbnail" then
+         Add_Image (Handler, Atts, Always => True);
+         return;
+      elsif Lower_Name = "enclosure" or else Lower_Name = "media:content" then
+         Add_Image (Handler, Atts, Always => False);
+         return;
+      end if;
+
       if Handler.Depth /= Handler.Entry_Depth + 1 then
          return;
+      elsif Lower_Name = "pubdate"
+        or else Lower_Name = "published"
+        or else Lower_Name = "dc:date"
+        or else (Lower_Name = "updated"
+                 and then Handler.Current.Published = Null_Unbounded_String)
+      then
+         Begin_Field (Handler, Entry_Date_Field);
+      elsif Lower_Name = "dc:language" or else Lower_Name = "language" then
+         Begin_Field (Handler, Entry_Language_Field);
       elsif Lower_Name = "title" then
          Begin_Field (Handler, Entry_Title_Field);
       elsif Lower_Name = "guid"
@@ -227,6 +324,18 @@ package body Stabbypossum_Feed_Parser is
       case Handler.Field is
          when Feed_Title_Field =>
             Handler.Result.Title := To_Unbounded_String (Clean);
+         when Feed_Description_Field =>
+            Handler.Result.Description := To_Unbounded_String (Clean);
+         when Feed_Link_Field =>
+            Handler.Result.Link := To_Unbounded_String (Raw);
+         when Feed_Image_Field =>
+            Handler.Result.Image := To_Unbounded_String (Raw);
+         when Feed_Language_Field =>
+            Handler.Result.Language := To_Unbounded_String (Lower (Raw));
+         when Entry_Date_Field =>
+            Handler.Current.Published := To_Unbounded_String (Raw);
+         when Entry_Language_Field =>
+            Handler.Current.Language := To_Unbounded_String (Lower (Raw));
          when Entry_ID_Field =>
             Handler.Current.Identity := To_Unbounded_String (Raw);
          when Entry_Title_Field =>
@@ -256,6 +365,11 @@ package body Stabbypossum_Feed_Parser is
          return;
       end if;
 
+      if Handler.Image_Depth /= 0 and then Handler.Depth = Handler.Image_Depth
+      then
+         Handler.Image_Depth := 0;
+      end if;
+
       if Handler.Field /= No_Field
         and then Handler.Depth = Handler.Field_Depth
       then
@@ -275,7 +389,10 @@ package body Stabbypossum_Feed_Parser is
             Handler.Result.Entries.Append (Handler.Current);
          end if;
 
-         if Handler.First_Only then
+         if Handler.Max_Entries > 0
+           and then Natural (Handler.Result.Entries.Length)
+             >= Handler.Max_Entries
+         then
             Handler.Why_Stopped := Snapshot_Complete;
             Native_XML_SAX.Stop (Handler);
             return;
@@ -406,9 +523,10 @@ package body Stabbypossum_Feed_Parser is
       Parse_Chunks (Reader, Next_Chunk'Access, Result, Success, Error);
    end Parse;
 
-   procedure Parse_First
-     (Connection : in out Native_HTTP_Client.Stream;
-      Result     : out Parsed_Feed;
+   procedure Parse_Stream
+     (Connection  : in out Native_HTTP_Client.Stream;
+      Max_Entries : Positive;
+      Result      : out Parsed_Feed;
       Success    : out Boolean;
       Error      : out Text)
    is
@@ -437,7 +555,7 @@ package body Stabbypossum_Feed_Parser is
          Done := False;
       end Next_Chunk;
    begin
-      Reader.First_Only := True;
+      Reader.Max_Entries := Max_Entries;
       Parse_Chunks (Reader, Next_Chunk'Access, Result, Success, Error);
-   end Parse_First;
+   end Parse_Stream;
 end Stabbypossum_Feed_Parser;

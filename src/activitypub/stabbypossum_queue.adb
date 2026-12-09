@@ -4588,6 +4588,45 @@ package body Stabbypossum_Queue is
         and then Stabbypossum_Storage.Enqueue_Webmention (Config, Note);
    end Note_Command;
 
+   function Feed_Note_Command
+     (Config      : Stabbypossum_Server_Config.Server_Config;
+      User        : Stabbypossum_Storage.User;
+      Content     : String;
+      Article     : String;
+      Published   : String;
+      Lang        : String;
+      Attachments : String;
+      Sensitive   : Boolean;
+      ID          : out Stabbypossum_Storage.Text) return Boolean
+   is
+      Note : Stabbypossum_JSON.Value :=
+        Msg_Note
+          (Config, User, Content, "unlisted", "", "", Lang, Attachments);
+      Note_ID : constant String := Object_ID (Note);
+   begin
+      ID := Ada.Strings.Unbounded.Null_Unbounded_String;
+      if Content = "" or else Note_ID = "" then
+         return False;
+      end if;
+      if Article /= "" then
+         Stabbypossum_JSON.Set_Field (Note, "url", Article);
+      end if;
+      if Published /= "" then
+         Stabbypossum_JSON.Set_Field (Note, "published", Published);
+      end if;
+      if Sensitive then
+         Set_Content_Warning (Note, "NSFW");
+      end if;
+      if (Stabbypossum_Storage.Object_Exists (Config, Note_ID)
+          or else Stabbypossum_Storage.Add_Object (Config, Note_ID, Note))
+        and then Enqueue_Note_Activity (Config, User, Note, "Create")
+      then
+         ID := Ada.Strings.Unbounded.To_Unbounded_String (Note_ID);
+         return True;
+      end if;
+      return False;
+   end Feed_Note_Command;
+
    function Recipients_Contain
      (Config  : Stabbypossum_Server_Config.Server_Config;
       Message : Stabbypossum_JSON.Value;
@@ -6727,21 +6766,10 @@ package body Stabbypossum_Queue is
    procedure RSS_Poll_Hashtags
      (Config : Stabbypossum_Server_Config.Server_Config)
    is
-      function Publish
-        (User            : Stabbypossum_Storage.User;
-         Content         : String;
-         Content_Warning : String) return Boolean
-      is
-      begin
-         return Note_Command
-           (Config          => Config,
-            User            => User,
-            Content         => Content,
-            Scope           => "public",
-            Content_Warning => Content_Warning);
-      end Publish;
    begin
-      Stabbypossum_Feeds.Poll_All (Config, Publish'Access);
+      --  Feeds are accounts now (doc/feed-actors.md): each reads its own
+      --  feed and posts as itself.
+      Stabbypossum_Feeds.Poll_All (Config);
    end RSS_Poll_Hashtags;
 
    procedure Process_Queue_Item

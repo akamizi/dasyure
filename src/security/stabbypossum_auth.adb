@@ -301,6 +301,8 @@ package body Stabbypossum_Auth is
       OK       : constant Boolean :=
         Stabbypossum_HTTP_Request.Authorization_Mode (Request) = Stabbypossum_HTTP_Request.Basic
         and then Auth_UID = UID
+        --  Nobody logs into a feed account (doc/feed-actors.md).
+        and then not User.Feed
         and then Check_Password (Config, UID, Password, Hash, Cookie);
    begin
       if OK then

@@ -336,6 +336,22 @@ package Stabbypossum_Queue is
       Attachments  : String := "";
       Content_Warning : String := "") return Boolean;
 
+   --  One entry of a feed, posted by its feed account
+   --  (doc/feed-actors.md): unlisted, its url the article, its date the
+   --  entry's when one is given (RFC 3339, UTC), sensitive when the feed
+   --  is.  No webmention: the article's site is not told.  ID is the new
+   --  post's id.
+   function Feed_Note_Command
+     (Config      : Stabbypossum_Server_Config.Server_Config;
+      User        : Stabbypossum_Storage.User;
+      Content     : String;
+      Article     : String;
+      Published   : String;
+      Lang        : String;
+      Attachments : String;
+      Sensitive   : Boolean;
+      ID          : out Stabbypossum_Storage.Text) return Boolean;
+
    function Msg_Create
      (User   : Stabbypossum_Storage.User;
       Object : Stabbypossum_JSON.Value) return Stabbypossum_JSON.Value;

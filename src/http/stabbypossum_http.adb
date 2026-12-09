@@ -413,7 +413,7 @@ package body Stabbypossum_HTTP is
             & Stabbypossum_Version.Full_Version
             & """},"
             & """protocols"":[""activitypub""],"
-            --  The Feeds panel follows RSS and Atom sources; nothing is
+            --  RSS and Atom feeds come in as feed accounts; nothing is
             --  published to another service.
             & """services"":{""outbound"":[],"
             & """inbound"":[""atom1.0"",""rss2.0""]},"
@@ -462,7 +462,7 @@ package body Stabbypossum_HTTP is
             & Stabbypossum_Version.Repository
             & """},"
             & """protocols"":[""activitypub""],"
-            --  The Feeds panel follows RSS and Atom sources; nothing is
+            --  RSS and Atom feeds come in as feed accounts; nothing is
             --  published to another service.
             & """services"":{""outbound"":[],"
             & """inbound"":[""atom1.0"",""rss2.0""]},"

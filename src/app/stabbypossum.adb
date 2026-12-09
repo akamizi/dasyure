@@ -27,6 +27,7 @@ with Stabbypossum_Stats_Report;
 with Stabbypossum_Durable_Spool.V2;
 with Stabbypossum_Emoji_Content;
 with Stabbypossum_Federated_View;
+with Stabbypossum_Feeds;
 with Stabbypossum_FS;
 with Stabbypossum_Local_Delivery;
 with Stabbypossum_HTTP;
@@ -525,8 +526,6 @@ procedure Stabbypossum is
         --  The first ordinary scheduler pass happens shortly after startup;
         --  subsequent passes retain the configured multi-hour cadence.
         Ada.Calendar.Clock + 5.0;
-      RSS_Hours : constant Natural :=
-        Natural'Max (Config.RSS_Hashtag_Poll_Hours, 1);
       Cycle : Natural := 0;
 
       --  One thread, one folder; one folder, one thread.  These three
@@ -1049,8 +1048,13 @@ procedure Stabbypossum is
                end if;
 
                if Ada.Calendar.Clock > Next_RSS then
+                  --  The Feeds page says how often; read when due, so a
+                  --  change counts from the next reading.
                   Next_RSS :=
-                    Ada.Calendar.Clock + Duration (RSS_Hours * 60 * 60);
+                    Ada.Calendar.Clock
+                    + Duration
+                        (Stabbypossum_Feeds.Current_Settings (Config)
+                           .Poll_Minutes * 60);
                   if not Stabbypossum_Storage.Enqueue_RSS_Hashtag_Poll (Config)
                   then
                      Stabbypossum_Log.Error_XULF

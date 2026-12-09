@@ -207,6 +207,8 @@ package body Stabbypossum_Account_Expiry is
                  "user.json"))
            or else not Stabbypossum_Storage.Open_User (Config, UID, User)
            or else Length (User.Moved_To) > 0
+           --  A feed account goes only when the administrator removes it.
+           or else User.Feed
          then
             return;
          end if;

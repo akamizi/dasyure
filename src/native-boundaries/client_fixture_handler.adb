@@ -104,7 +104,7 @@ package body Client_Fixture_Handler is
          begin
             pragma Assert (Outcome = OK and HTTP_Status = 200);
             Native_HTTP_XML.Initialize (Source);
-            Stabbypossum_Feed_Parser.Parse_First (Source, Parsed, Success, Error);
+            Stabbypossum_Feed_Parser.Parse_Stream (Source, 1, Parsed, Success, Error);
             pragma Assert (Success, Ada.Strings.Unbounded.To_String (Error));
             pragma Assert (Parsed.Entries.Length = 1);
             pragma Assert (Ada.Strings.Unbounded.To_String (Parsed.Entries.First_Element.Title) = "Caffè");

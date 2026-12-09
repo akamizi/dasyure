@@ -2598,6 +2598,218 @@ def unfetchable_boost(xeno: Stabbypossum, stub: PeerStub) -> None:
         raise AssertionError("a boost of an unfetchable object was fetched or logged as an error")
 
 
+def feed_accounts(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+    """A feed is an account here (doc/feed-actors.md).  The administrator
+    adds it from a page that names it; it is a Service nobody logs into,
+    not on the landing page, with the feed's title, description and image
+    and the small RSS sign after its name.  What the feed held is not
+    posted; a reading posts the newest unseen entries up to the page's
+    limit, oldest first, unlisted, with the entry's language, link and
+    picture; a long text is cut near word 300.  It keeps 40 posts.  A
+    feeds.json of before becomes a feed account its user follows.  Deleted
+    on the Users page, it goes with its posts."""
+    stamp = time.time_ns()
+    feed_path, page_path = f"/feed-{stamp}.xml", f"/page-{stamp}.html"
+    feed_url = f"{stub.base}{feed_path}"
+    counter = {"n": 0}
+
+    def item(n: int, body: str = "", image: bool = False) -> str:
+        return (f"<item><title>Entry {n} {stamp}</title><link>{stub.base}/article/{stamp}/{n}</link>"
+                f"<guid>{stamp}-{n}</guid><pubDate>Tue, 08 Dec 2026 10:{n % 60:02d}:00 +0100</pubDate>"
+                f"<description>Summary {n} of entry {stamp}.</description>"
+                + (f"<content:encoded><![CDATA[<p>{body}</p>]]></content:encoded>" if body else "")
+                + (f'<enclosure url="{stub.base}/emoji/pic-{stamp}-{n}.png" type="image/png" length="68"/>'
+                   if image else "")
+                + "</item>")
+
+    def publish(numbers, extra: dict | None = None) -> None:
+        items = "".join(item(n, **(extra or {}).get(n, {})) for n in sorted(numbers, reverse=True))
+        stub.raw[feed_path] = (200, "application/rss+xml", (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">'
+            f"<channel><title>Smoke Feed {stamp}</title><link>{stub.base}/site</link>"
+            f"<description>What the smoke feed says of itself {stamp}</description>"
+            f"<language>it-IT</language><image><url>{stub.base}/emoji/logo-{stamp}.png</url>"
+            f"<title>logo</title><link>{stub.base}/site</link></image>"
+            + items + "</channel></rss>"))
+
+    def admin(page: str, form: dict) -> str:
+        code, _, body = http_json(
+            "POST", f"{xeno.base}/{UID}/admin/settings/{page}",
+            {"Host": xeno.host,
+             "Authorization": "Basic " + base64.b64encode(f"{UID}:{xeno.password}".encode()).decode(),
+             "Cookie": xeno.guard,
+             "Content-Type": "application/x-www-form-urlencoded"},
+            urllib.parse.urlencode(form).encode(), timeout=60)
+        if code != 200:
+            raise AssertionError(f"feeds: {page} {form.get('action')}: {code}")
+        return body.decode("utf-8", "replace")
+
+    def feed_uid(url: str) -> str | None:
+        for state in (xeno.data / "user").glob("*/feed.json"):
+            if json.loads(state.read_text()).get("url") == url:
+                return state.parent.name
+        return None
+
+    publish([1, 2])
+    stub.raw[page_path] = (200, "text/html", (
+        f'<html><head><title>site</title><link rel="alternate" type="application/rss+xml" '
+        f'href="{feed_path}"></head><body>news</body></html>'))
+    answer = admin("feeds", {"action": "add", "url": f"{stub.base}{page_path}"})
+    feed = feed_uid(feed_url)
+    if "Added as @" not in answer or not feed:
+        raise AssertionError(f"feeds: not added from the page that names it: {answer[-400:]}")
+    account = json.loads((xeno.data / "user" / feed / "user.json").read_text())
+    wanted = {"kind": "feed", "bot": True, "passwd": "", "post_langs": "it",
+              "name": f"Smoke Feed {stamp} :xeno_rss:",
+              "bio": f"What the smoke feed says of itself {stamp}"}
+    got = {key: account.get(key) for key in wanted}
+    if got != wanted or not account.get("header", "").endswith("/static/stabbypossum/feed-header.jpg") \
+            or f"/{feed}/s/avatar-" not in account.get("avatar", ""):
+        raise AssertionError(f"feeds: the account is not the feed's: {account}")
+    if not feed.startswith("smoke_feed_"):
+        raise AssertionError(f"feeds: name {feed} is not the slug of the title")
+    code, _, body = http_json("GET", f"{xeno.base}/{feed}",
+                              {"Host": xeno.host, "Accept": "application/activity+json"})
+    if code != 200 or json.loads(body).get("type") != "Service":
+        raise AssertionError(f"feeds: the actor is not a Service: {code}")
+    code, _, body = http_json("GET", f"{xeno.base}/", {"Host": xeno.host, "Accept": "text/html"})
+    if f"/{feed}\"" in body.decode("utf-8", "replace"):
+        raise AssertionError("feeds: the feed account is on the landing page")
+    code, _, _ = http_json(
+        "GET", f"{xeno.base}/{feed}/admin/settings/profile",
+        {"Host": xeno.host, "Cookie": xeno.guard,
+         "Authorization": "Basic " + base64.b64encode(f"{feed}:".encode()).decode()})
+    if code == 200:
+        raise AssertionError("feeds: somebody logged into the feed account")
+
+    status, found = xeno.api("GET", f"/api/v1/accounts/lookup?acct={feed}", token)
+    if status != 200:
+        raise AssertionError(f"feeds: lookup {feed}: {status}")
+    status, _ = xeno.api("POST", f"/api/v1/accounts/{found['id']}/follow", token)
+    if status != 200:
+        raise AssertionError(f"feeds: follow: {status}")
+
+    def posts() -> dict:
+        status, items = xeno.api("GET", "/api/v1/timelines/home?limit=40", token)
+        return {re.search(r"Entry (\d+) " + str(stamp), item.get("content", "")).group(1): item
+                for item in (items if status == 200 else [])
+                if (item.get("account") or {}).get("acct", "").split("@")[0] == feed
+                and re.search(r"Entry (\d+) " + str(stamp), item.get("content", ""))}
+
+    def read_until(count: int) -> dict:
+        admin("feeds", {"action": "read"})
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and len(posts()) < count:
+            time.sleep(1)
+        return posts()
+
+    long_text = " ".join(f"word{i}." if i % 20 == 19 else f"word{i}" for i in range(600))
+    admin("feeds", {"action": "settings", "minutes": "240", "entries": "2"})
+    publish([1, 2, 3, 4, 5], {5: {"body": long_text}, 4: {"image": True}})
+    got = read_until(2)
+    if set(got) != {"4", "5"}:
+        raise AssertionError(f"feeds: a reading of 3 new with a limit of 2 posted {sorted(got)}, wanted 4 and 5")
+    five, four = got["5"], got["4"]
+    for post in (five, four):
+        if post.get("visibility") != "unlisted" or post.get("language") != "it" \
+                or not post["account"].get("bot"):
+            raise AssertionError(f"feeds: post not unlisted/it/bot: {post.get('visibility')} {post.get('language')}")
+    #  The article is the object's url, what other servers link to.
+    stored = json.loads((xeno.data / "object" / (hashlib.md5(four["uri"].encode()).hexdigest() + ".json")).read_text())
+    if stored.get("url") != f"{stub.base}/article/{stamp}/4" or len(four.get("media_attachments") or []) != 1:
+        raise AssertionError(f"feeds: entry 4 lacks its link or picture: {stored.get('url')} {four.get('media_attachments')}")
+    if four.get("created_at", "")[:16] != "2026-12-08T09:04":
+        raise AssertionError(f"feeds: entry 4 is not dated as the feed says: {four.get('created_at')}")
+    text = re.sub(r"<[^>]+>", " ", five.get("content", ""))
+    words = len(re.findall(r"word\d+", text))
+    #  Word 300 is "word299.", a full stop: the cut is right there.
+    if words != 300 or "word299." not in text:
+        raise AssertionError(f"feeds: a 600-word text was not cut at the stop of word 300: {words} words")
+    if f"{stub.base}/article/{stamp}/5" not in five.get("content", ""):
+        raise AssertionError("feeds: the article link does not close the post")
+    if json.loads((xeno.data / "user" / feed / "feed.json").read_text())["posted"][0]["id"] != four["uri"]:
+        raise AssertionError("feeds: not posted oldest first")
+
+    #  40 kept: 20 and 20 more make 42, the two oldest go.
+    admin("feeds", {"action": "settings", "minutes": "240", "entries": "20"})
+    publish(range(1, 26))
+    read_until(22)
+    publish(range(1, 46))
+    admin("feeds", {"action": "read"})
+    state_file = xeno.data / "user" / feed / "feed.json"
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline and len(json.loads(state_file.read_text())["posted"]) != 40:
+        time.sleep(1)
+    kept = json.loads(state_file.read_text())["posted"]
+    if len(kept) != 40:
+        raise AssertionError(f"feeds: {len(kept)} posts kept, wanted 40")
+    first = xeno.data / "object" / (hashlib.md5(four["uri"].encode()).hexdigest() + ".json")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and first.exists():
+        time.sleep(1)
+    if first.exists():
+        raise AssertionError("feeds: the oldest post was not deleted past 40")
+    pictures = list((xeno.data / "user" / feed / "static").glob("media-*"))
+    if pictures:
+        raise AssertionError(f"feeds: the picture of a removed post stayed: {pictures}")
+
+    #  A feeds.json of before: a feed account its user follows.
+    old_path = f"/old-{stamp}.xml"
+    stub.raw[old_path] = (200, "application/atom+xml", (
+        '<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom">'
+        f"<title>Old Feed {stamp}</title><subtitle>old</subtitle>"
+        f'<link href="{stub.base}/old"/><entry><title>Old 1</title><id>old-{stamp}-1</id>'
+        f'<link href="{stub.base}/old/1"/><summary>old one</summary>'
+        "<updated>2026-12-01T00:00:00Z</updated></entry></feed>"))
+    legacy = xeno.data / "user" / "stabbypossum" / "feeds.json"
+    legacy.write_text(json.dumps({"schema": 1, "feeds": [
+        {"id": "x", "url": f"{stub.base}{old_path}", "nsfw": True, "seen": []}]}))
+    admin("feeds", {"action": "read"})
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline and legacy.exists():
+        time.sleep(1)
+    old = feed_uid(f"{stub.base}{old_path}")
+    if legacy.exists() or not old:
+        raise AssertionError("feeds: a feeds.json of before did not become a feed account")
+    if not json.loads((xeno.data / "user" / old / "feed.json").read_text()).get("nsfw"):
+        raise AssertionError("feeds: the NSFW flag of before was lost")
+    deadline = time.monotonic() + 30
+    following = xeno.data / "user" / "stabbypossum" / "following"
+    while time.monotonic() < deadline and not any(
+            f"/{old}" in p.read_text(errors="replace") for p in following.glob("*")):
+        time.sleep(1)
+    if not any(f"/{old}" in p.read_text(errors="replace") for p in following.glob("*")):
+        raise AssertionError("feeds: the user of a feeds.json of before does not follow its feed account")
+
+    #  Deleted on the Users page: hidden at once, its posts deleted; the
+    #  readings that follow let its followers go, then remove it.
+    for uid in (feed, old):
+        answer = admin("users", {"action": "delete", "uid": uid, "confirm": uid})
+        if "is gone" not in answer:
+            raise AssertionError(f"feeds: deleting {uid}: {answer[-300:]}")
+    for page in ("users", "feeds"):
+        code, _, body = http_json(
+            "GET", f"{xeno.base}/{UID}/admin/settings/{page}",
+            {"Host": xeno.host, "Cookie": xeno.guard,
+             "Authorization": "Basic " + base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()})
+        if code != 200 or feed in body.decode("utf-8", "replace"):
+            raise AssertionError(f"feeds: a deleted feed account is still on the {page} page ({code})")
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline and posts():
+        time.sleep(1)
+    if posts():
+        raise AssertionError("feeds: the posts of a deleted feed account stayed in Home")
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline and any((xeno.data / "user" / uid).exists() for uid in (feed, old)):
+        admin("feeds", {"action": "read"})
+        time.sleep(3)
+    if any((xeno.data / "user" / uid).exists() for uid in (feed, old)):
+        raise AssertionError("feeds: a deleted feed account was not removed by the readings after it")
+    if any(f"/{old}" in p.read_text(errors="replace") for p in following.glob("*")):
+        raise AssertionError("feeds: a local follower still follows a removed feed account")
+
+
 def consistency_removes_own_deleted(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     """A notification about a post of this instance that is no longer
     stored -- the purge took it -- holds the post's text: the consistency
@@ -6437,6 +6649,8 @@ def main() -> int:
     parser.add_argument("--leak-prefill", default="",
                         help="inbound activities sent before the first leak round, in stages "
                              "measured apart (e.g. 6000,6000)")
+    parser.add_argument("--only-feeds", action="store_true",
+                        help="only the check of feed accounts")
     parser.add_argument("--only-likes", action="store_true",
                         help="only the check that likes and boosts survive reading Home again")
     parser.add_argument("--only-big-payload", type=int, default=0,
@@ -6518,6 +6732,10 @@ def main() -> int:
             if status != 200:
                 raise AssertionError(f"verify_credentials: {status}")
             ACCOUNT["id"] = me["id"]
+            if args.only_feeds:
+                feed_accounts(xeno, stub, cookie)
+                print("PASS feeds-only", flush=True)
+                return 0
             if args.only_likes:
                 likes_survive_reload(xeno, stub, cookie)
                 print("PASS likes-only", flush=True)
@@ -7016,6 +7234,8 @@ def main() -> int:
 
             consistency_removes_own_deleted(xeno, stub, cookie)
             phase("a notification about a purged own post goes at the next consistency run, nobody asked")
+            feed_accounts(xeno, stub, cookie)
+            phase("a feed is an account: added from a page, read, capped at 40, migrated, deleted")
 
             cases = expand_cases(awaited(build_cases(xeno, stub, local_uris, local_id, args.settle_ms)))
             status, before = xeno.api("GET", "/api/v1/notifications?limit=80", cookie)

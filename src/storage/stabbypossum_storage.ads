@@ -29,6 +29,9 @@ package Stabbypossum_Storage is
       Only_Langs : Text;
       Published : Text;
       Bot       : Boolean := False;
+      --  An RSS or Atom feed (doc/feed-actors.md): polled, never logged
+      --  into.
+      Feed      : Boolean := False;
       Approve_Followers : Boolean := False;
       Show_Contact_Metrics : Boolean := False;
       --  FEP-5feb: other servers may index this account's public posts.
@@ -131,6 +134,25 @@ package Stabbypossum_Storage is
      (Config   : Stabbypossum_Server_Config.Server_Config;
       UID      : String;
       Password : out Text) return Boolean;
+
+   --  Whether UID could be created now: a valid name, no account, no
+   --  grave.
+   function Name_Available
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      UID    : String) return Boolean;
+
+   --  A feed account (doc/feed-actors.md): an account like any other,
+   --  with "kind": "feed", "bot": true and no password -- nobody logs
+   --  into it.  Fields, an object, is written into its user.json.
+   function Create_Feed_User
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      UID    : String;
+      Fields : Stabbypossum_JSON.Value) return Boolean;
+
+   --  Fields, an object, written into User's user.json; the rest kept.
+   function Set_User_Fields
+     (User   : Stabbypossum_Storage.User;
+      Fields : Stabbypossum_JSON.Value) return Boolean;
 
    function Create_User_With_Password
      (Config   : Stabbypossum_Server_Config.Server_Config;

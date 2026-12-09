@@ -1386,31 +1386,6 @@ button.xeno-reaction {
   margin-left: auto !important;
 }
 
-.xeno-feed-source {
-  display: grid !important;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 1rem;
-  align-items: center;
-}
-
-.xeno-feed-source > .content,
-.xeno-feed-source .header,
-.xeno-feed-source .description {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-@media (max-width: 560px) {
-  .xeno-feed-sources .fields,
-  .xeno-feed-source {
-    grid-template-columns: 1fr;
-  }
-
-  .xeno-feed-source > .button {
-    width: 100%;
-  }
-}
-
 @media (max-width: 700px) {
   .xeno-people-blocklists {
     grid-template-columns: 1fr;

@@ -25,7 +25,7 @@ untouched either way -- only a leading `/` triggers the resolution.
 | `openmoji` | `om_` | 2453 | [OpenMoji](https://openmoji.org/) 17.0, 72x72 color PNG | CC BY-SA 4.0 ([LICENSE.txt](openmoji/LICENSE.txt)) |
 | `twemoji` | `tw_` | 1870 | [Twemoji](https://github.com/twitter/twemoji) v14.0.2, 72x72 PNG | CC-BY 4.0 ([LICENSE.txt](twemoji/LICENSE.txt)) |
 | `noto` | `noto_` | 1687 | [Noto Emoji](https://github.com/googlefonts/noto-emoji) (googlefonts), 72px PNG | Apache 2.0 / OFL ([LICENSE.txt](noto/LICENSE.txt)) |
-| `xeno` | `xeno_` | 40 | Curated by the instance owner from a private icon collection | Owner's own images |
+| `xeno` | `xeno_` | 41 | Curated by the instance owner from a private icon collection; `xeno_rss` drawn for feed accounts | Owner's own images |
 
 All three open packs are shortcode-named from the emoji's Unicode CLDR
 annotation (e.g. `om_grinning_face.png`), lowercased and

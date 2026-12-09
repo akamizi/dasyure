@@ -2286,7 +2286,10 @@ package body Stabbypossum_S2S_HTTP is
          elsif not Response_OK or else not Link_OK or else not Etag_OK
            or else not Last_Modified_OK
          then
-            Stabbypossum_Log.Error_XULF
+            --  The site's doing, not ours: a page where a feed was asked
+            --  for is what an administrator adding a feed by its page
+            --  meets every time.
+            Stabbypossum_Log.Warn_XULF
               (Context => "s2s.http",
                Event   => "response-rejected",
                Reason  => "untrusted-stream-feed-response",
@@ -2308,6 +2311,78 @@ package body Stabbypossum_S2S_HTTP is
    exception
       when others => null; -- Connection finalization closes the transfer even on early parser exit.
    end Plain_Stream_Feed;
+
+   function Plain_Get_Image
+     (URL       : String;
+      Max_Bytes : Positive;
+      Timeout   : Duration := 0.0) return HTTP_Result
+   is
+      Headers : Stabbypossum_HTTP_Fields.List :=
+        Stabbypossum_HTTP_Fields.Empty_List;
+   begin
+      Stabbypossum_HTTP_Fields.Add
+        (Headers, "accept",
+         "image/avif,image/webp,image/gif,image/png,image/jpeg;q=0.8");
+      Stabbypossum_HTTP_Fields.Add
+        (Headers, "user-agent", Stabbypossum_Version.Runtime_Product_Token);
+      declare
+         Raw : constant Guarded_Raw_Outcome :=
+           Guarded_Raw_Fetch
+             (Method    => "GET",
+              URL       => URL,
+              Operation => "plain-get-image",
+              Cap       => Max_Bytes,
+              Headers   => Headers,
+              Timeouts  => Timeout);
+      begin
+         if not Raw.Fetched then
+            return Empty_HTTP_Result;
+         end if;
+         declare
+            Kind : constant String :=
+              Ada.Characters.Handling.To_Lower
+                (To_String (Raw.Content_Type));
+            Bare : constant String :=
+              (if Ada.Strings.Fixed.Index (Kind, ";") > 0
+               then Ada.Strings.Fixed.Trim
+                 (Kind (Kind'First .. Ada.Strings.Fixed.Index (Kind, ";") - 1),
+                  Ada.Strings.Both)
+               else Ada.Strings.Fixed.Trim (Kind, Ada.Strings.Both));
+         begin
+            if Raw.Raw_Status not in 200 .. 299
+              or else Bare not in "image/jpeg" | "image/png" | "image/gif"
+                                | "image/webp" | "image/avif" | "image/x-icon"
+                                | "image/vnd.microsoft.icon"
+              or else Raw.Actual_Length not in 1 .. Max_Bytes
+            then
+               Stabbypossum_Log.Info_XULF
+                 (Context => "s2s.image",
+                  Event   => "refused",
+                  Reason  => "not-an-image-within-limits",
+                  File    => "src/activitypub/stabbypossum_s2s_http.adb",
+                  Line    => 1,
+                  Extra   =>
+                    Stabbypossum_Log.Field ("url", URL)
+                    & Stabbypossum_Log.Field ("status", Raw.Raw_Status)
+                    & Stabbypossum_Log.Field ("content-type", Bare)
+                    & Stabbypossum_Log.Field ("bytes", Raw.Actual_Length)
+                    & Stabbypossum_Log.Field ("retry", "false"),
+                  Required_Fields => "url,status,content-type,bytes,retry");
+               return Empty_HTTP_Result (Raw.Raw_Status);
+            end if;
+            return
+              (Status => Raw.Raw_Status,
+               Content_Type => To_Unbounded_String (Bare),
+               Link => Null_Unbounded_String,
+               Etag => Null_Unbounded_String,
+               Last_Modified => Null_Unbounded_String,
+               Payload => Raw.Body_Text);
+         end;
+      end;
+   exception
+      when others =>
+         return Empty_HTTP_Result;
+   end Plain_Get_Image;
 
    function Plain_Get_Remote_Emoji
      (URL     : String;

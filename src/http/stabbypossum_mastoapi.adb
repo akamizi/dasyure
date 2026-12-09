@@ -26,7 +26,6 @@ with Stabbypossum_Emoji_Helpers;
 with Stabbypossum_Escaping_Helpers;
 with Stabbypossum_Form_Boundary;
 with Stabbypossum_Form_Helpers;
-with Stabbypossum_Feeds;
 with Stabbypossum_Delivery_Receipts;
 with Stabbypossum_FS;
 with Stabbypossum_HTTP_In_Boundary;
@@ -9332,51 +9331,7 @@ package body Stabbypossum_MastoAPI is
          return HTML_Unauthorized;
       end if;
 
-      if URI = "/api/v1/stabbypossum/feeds/create" then
-         declare
-            URL : constant String :=
-              Post_Parameter (Request, Payload, Data, "url");
-            NSFW_Text : constant String :=
-              Post_Parameter (Request, Payload, Data, "nsfw");
-            NSFW : constant Boolean :=
-              Boolean_Field (Data, "nsfw")
-              or else NSFW_Text in "true" | "on" | "1";
-            Success : Boolean := False;
-            Error   : Stabbypossum_Storage.Text;
-         begin
-            Stabbypossum_Feeds.Subscribe
-              (Config, User, URL, NSFW, Success, Error);
-            if not Success then
-               return Stabbypossum_HTTP_Response.Acknowledge
-                 (Stabbypossum_HTTP_Messages.S422,
-                  "{""error"":" & JSON_String (To_String (Error)) & "}",
-                  "application/json");
-            end if;
-            return Stabbypossum_HTTP_Response.Build
-              ("application/json",
-               String'(Stabbypossum_JSON.Write
-                 (Stabbypossum_Feeds.List_JSON (User))));
-         end;
-      elsif URI = "/api/v1/stabbypossum/feeds/delete" then
-         declare
-            Feed_ID : constant String :=
-              Post_Parameter (Request, Payload, Data, "id");
-            Success : Boolean := False;
-            Error   : Stabbypossum_Storage.Text;
-         begin
-            Stabbypossum_Feeds.Remove (User, Feed_ID, Success, Error);
-            if not Success then
-               return Stabbypossum_HTTP_Response.Acknowledge
-                 (Stabbypossum_HTTP_Messages.S422,
-                  "{""error"":" & JSON_String (To_String (Error)) & "}",
-                  "application/json");
-            end if;
-            return Stabbypossum_HTTP_Response.Build
-              ("application/json",
-               String'(Stabbypossum_JSON.Write
-                 (Stabbypossum_Feeds.List_JSON (User))));
-         end;
-      elsif URI = "/api/v1/stabbypossum/webfinger-aliases/create" then
+      if URI = "/api/v1/stabbypossum/webfinger-aliases/create" then
          declare
             Alias : constant String :=
               Post_Parameter (Request, Payload, Data, "alias");
@@ -9927,23 +9882,6 @@ package body Stabbypossum_MastoAPI is
                   False,
                   Auth_UID,
                   State));
-         end;
-      elsif URI = "/api/v1/stabbypossum/feeds" then
-         if not Is_Authenticated (Auth_UID)
-           or else not Stabbypossum_Request_Auth.Is_Private_UI_Request (Request)
-         then
-            return HTML_Unauthorized;
-         end if;
-         declare
-            User : Stabbypossum_Storage.User;
-         begin
-            if not Stabbypossum_Storage.Open_User (Config, Auth_UID, User) then
-               return HTML_Unauthorized;
-            end if;
-            return Stabbypossum_HTTP_Response.Build
-              ("application/json",
-               String'(Stabbypossum_JSON.Write
-                 (Stabbypossum_Feeds.List_JSON (User))));
          end;
       elsif URI = "/api/v1/follow_requests" then
          if Is_Authenticated (Auth_UID) then

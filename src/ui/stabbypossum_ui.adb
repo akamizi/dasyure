@@ -22,6 +22,7 @@ with Stabbypossum_ActivityPub_Helpers;
 with Stabbypossum_Auth;
 with Stabbypossum_Escaping_Helpers;
 with Stabbypossum_Form_Helpers;
+with Stabbypossum_Feeds;
 with Stabbypossum_FS;
 with Stabbypossum_Greeting_Helpers;
 with Stabbypossum_Groups.Federation;
@@ -703,6 +704,8 @@ package body Stabbypossum_UI is
                if UID /= "."
                  and then UID /= ".."
                  and then Stabbypossum_Storage.Open_User (Config, UID, User)
+                 --  Feed accounts are not the people who live here.
+                 and then not User.Feed
                then
                   declare
                      Data : constant Stabbypossum_JSON.Value :=
@@ -2264,6 +2267,20 @@ package body Stabbypossum_UI is
           (To_String (User.UID), To_String (Config.Admin_Account));
       Rows : Unbounded_String;
 
+      function Is_Feed (Account : String) return Boolean is
+         Other : Stabbypossum_Storage.User;
+      begin
+         return Stabbypossum_Storage.Open_User (Config, Account, Other)
+           and then Other.Feed;
+      end Is_Feed;
+
+      function Leaving (Account : String) return Boolean is
+         Other : Stabbypossum_Storage.User;
+      begin
+         return Stabbypossum_Storage.Open_User (Config, Account, Other)
+           and then Stabbypossum_Feeds.Leaving (Other);
+      end Leaving;
+
       procedure Row (Account : String) is
          Safe : constant String := HTML_String (Account);
          --  No button where there is no action: the administrator's
@@ -2273,6 +2290,9 @@ package body Stabbypossum_UI is
            Stabbypossum_Instance_Health_Helpers.Is_Instance_Admin
              (Account, To_String (Config.Admin_Account));
       begin
+         if Is_Feed (Account) and then Leaving (Account) then
+            return;  --  Deleted already; it waits only for its Deletes.
+         end if;
          Append
            (Rows,
             "<div class=""item""><div class=""right floated content"">"
@@ -2291,8 +2311,11 @@ package body Stabbypossum_UI is
                  & "<button class=""ui small red button"" type=""submit"">"
                  & "Delete</button></form>")
             & "</div>"
-            & "<i class=""user circle icon""></i>"
+            & (if Is_Feed (Account) then "<i class=""rss icon""></i>"
+               else "<i class=""user circle icon""></i>")
             & "<div class=""content""><div class=""header"">" & Safe
+            & (if Is_Feed (Account)
+               then " <span class=""ui mini basic label"">feed</span>" else "")
             & "</div><div class=""description"">@" & Safe & "@" & Host
             & "</div></div></div>");
       end Row;
@@ -2427,10 +2450,27 @@ package body Stabbypossum_UI is
                "Nothing was deleted: the name typed did not match "
                & Target & ".");
          end if;
-         if Stabbypossum_Queue.Delete_Local_User (Config, Target) then
-            return Users_Page
-              (User, Config, Target & " is gone, files and all.");
-         end if;
+         declare
+            Other : Stabbypossum_Storage.User;
+            Feed  : constant Boolean :=
+              Stabbypossum_Storage.Open_User (Config, Target, Other)
+              and then Other.Feed;
+         begin
+            --  A feed account takes its posts and its followers with it
+            --  (doc/feed-actors.md).
+            if Feed and then Stabbypossum_Feeds.Remove (Config, Target) then
+               return Users_Page
+                 (User, Config,
+                  Target & " is gone: its posts are deleted now, and the "
+                  & "account itself at the next two readings, once the "
+                  & "Deletes are out.");
+            elsif not Feed
+              and then Stabbypossum_Queue.Delete_Local_User (Config, Target)
+            then
+               return Users_Page
+                 (User, Config, Target & " is gone, files and all.");
+            end if;
+         end;
          return Users_Page
            (User, Config,
             "Could not delete " & Target
@@ -2459,6 +2499,240 @@ package body Stabbypossum_UI is
            (Ada.Calendar.Formatting.Time_Of (1970, 1, 1, 0.0),
             Duration (Seconds)))
       & " UTC");
+
+   function Feeds_Page
+     (User   : Stabbypossum_Storage.User;
+      Config : Stabbypossum_Server_Config.Server_Config;
+      Notice : String := "") return Stabbypossum_HTTP_Response.Data
+   is
+      Host   : constant String := HTML_String (To_String (Config.Host));
+      Actor  : constant String := HTML_String (To_String (User.Actor));
+      Action : constant String := Actor & "/admin/settings/feeds";
+      Is_Admin : constant Boolean :=
+        Stabbypossum_Instance_Health_Helpers.Is_Instance_Admin
+          (To_String (User.UID), To_String (Config.Admin_Account));
+      Now_Settings : constant Stabbypossum_Feeds.Settings :=
+        Stabbypossum_Feeds.Current_Settings (Config);
+      Rows  : Unbounded_String;
+      Count : Natural := 0;
+
+      function Number (N : Integer) return String is
+        (Ada.Strings.Fixed.Trim (Integer'Image (N), Ada.Strings.Both));
+
+      procedure Row (Account : String) is
+         Feed : Stabbypossum_Storage.User;
+      begin
+         if not Stabbypossum_Storage.Open_User (Config, Account, Feed)
+           or else not Feed.Feed
+           or else Stabbypossum_Feeds.Leaving (Feed)
+         then
+            return;
+         end if;
+         Count := Count + 1;
+         declare
+            use Stabbypossum_JSON;
+            Info    : constant Stabbypossum_JSON.Value := Stabbypossum_Feeds.Info (Feed);
+            Safe    : constant String := HTML_String (Account);
+            NSFW    : constant Boolean := Boolean_Field (Info, "nsfw");
+            Failing : constant Natural := Natural_Field (Info, "failing_since");
+            Read_At : constant Natural := Natural_Field (Info, "last_read");
+         begin
+            Append
+              (Rows,
+               "<div class=""item""><div class=""right floated content"">"
+               & "<form method=""post"" action=""" & Action & """>"
+               & "<input type=""hidden"" name=""action"" value=""nsfw"">"
+               & "<input type=""hidden"" name=""uid"" value=""" & Safe & """>"
+               & "<input type=""hidden"" name=""nsfw"" value="""
+               & (if NSFW then "off" else "on") & """>"
+               & "<button class=""ui small " & (if NSFW then "orange " else "")
+               & "button"" type=""submit"">"
+               & (if NSFW then "NSFW: on" else "NSFW: off") & "</button></form>"
+               & "</div><i class=""rss icon""></i>"
+               & "<div class=""content""><div class=""header"">"
+               & "<a href=""/" & Safe & """>"
+               & HTML_String (To_String (Feed.Name)) & "</a> "
+               & "<span class=""description"">@" & Safe & "@" & Host & "</span>"
+               & "</div><div class=""description"">"
+               & HTML_String (String_Field (Info, "url")) & "<br>"
+               & Number (Natural_Field (Info, "posts")) & " of "
+               & Number (Stabbypossum_Feeds.Max_Posts) & " posts kept; "
+               & (if Failing /= 0
+                  then "<strong>not read since " & Policy_Purged_Date (Failing)
+                       & "</strong>"
+                  elsif Read_At /= 0
+                  then "last read " & Policy_Purged_Date (Read_At)
+                  else "not read yet")
+               & "</div></div></div>");
+         end;
+      end Row;
+   begin
+      if not Is_Admin then
+         return Stabbypossum_HTTP_Response.Acknowledge
+           (Stabbypossum_HTTP_Messages.S403, "forbidden" & ASCII.LF,
+            "text/plain");
+      end if;
+
+      Stabbypossum_Storage.For_Each_Local_User (Config, Row'Access);
+
+      declare
+         Result : Stabbypossum_HTTP_Response.Data :=
+           Stabbypossum_HTTP_Response.Build
+             ("text/html; charset=utf-8",
+              Admin_Head ("Feeds - " & Host)
+              & "</head><body>"
+              & Top_Nav (User, Config, "settings")
+              & "<div class=""xeno-admin-layout"">"
+              & Settings_Sidebar (User, Config, Stabbypossum_UI_Panels.Feeds)
+              & "<main class=""xeno-shell xeno-main"">"
+              & "<section class=""ui basic segment xeno-settings"">"
+              & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
+              & "<i class=""rss icon""></i><span class=""content"">Feeds"
+              & "<div class=""sub header"">" & Host & "</div></span></h2>"
+              & "</div>"
+              & (if Notice = "" then ""
+                 else "<div class=""ui message"">" & HTML_String (Notice)
+                   & "</div>")
+
+              & "<div class=""xeno-settings-panel"">"
+              & "<h3 class=""ui dividing header""><i class=""clock icon""></i>"
+              & "<span class=""content"">Reading</span></h3>"
+              & "<form method=""post"" class=""ui form"" action=""" & Action & """>"
+              & "<input type=""hidden"" name=""action"" value=""settings"">"
+              & "<div class=""two fields"">"
+              & "<div class=""field""><label>Read every feed every (minutes)</label>"
+              & "<input type=""number"" name=""minutes"" min="""
+              & Number (Stabbypossum_Feeds.Min_Poll_Minutes) & """ max="""
+              & Number (Stabbypossum_Feeds.Max_Poll_Minutes) & """ value="""
+              & Number (Now_Settings.Poll_Minutes) & """></div>"
+              & "<div class=""field""><label>New entries one reading may post, "
+              & "per feed</label>"
+              & "<input type=""number"" name=""entries"" min="""
+              & Number (Stabbypossum_Feeds.Min_New_Entries) & """ max="""
+              & Number (Stabbypossum_Feeds.Max_New_Entries) & """ value="""
+              & Number (Now_Settings.New_Entries) & """></div></div>"
+              & "<p class=""hint"">A fast feed may have more new entries than "
+              & "this at one reading: the newest are posted, the older ones "
+              & "are passed over.</p>"
+              & "<button class=""ui primary button"" type=""submit"">Save</button>"
+              & "</form>"
+              & "<form method=""post"" class=""ui form"" action=""" & Action & """>"
+              & "<input type=""hidden"" name=""action"" value=""read"">"
+              & "<button class=""ui button"" type=""submit"">"
+              & "<i class=""sync icon""></i>Read every feed now</button>"
+              & "</form></div>"
+
+              & "<div class=""xeno-settings-panel"">"
+              & "<h3 class=""ui dividing header""><i class=""plus icon""></i>"
+              & "<span class=""content"">Add a feed</span></h3>"
+              & "<form method=""post"" class=""ui form"" action=""" & Action & """>"
+              & "<input type=""hidden"" name=""action"" value=""add"">"
+              & "<div class=""fields"">"
+              & "<div class=""twelve wide field"">"
+              & "<input type=""url"" name=""url"" placeholder=""https://..."""
+              & " required autocomplete=""off""></div>"
+              & "<div class=""four wide field"">"
+              & "<button class=""ui primary fluid button"" type=""submit"">"
+              & "Add</button></div></div>"
+              & "<div class=""field""><div class=""ui checkbox"">"
+              & "<input type=""checkbox"" name=""nsfw"" id=""feed-nsfw"">"
+              & "<label for=""feed-nsfw"">NSFW: its posts are marked sensitive"
+              & "</label></div></div>"
+              & "<p class=""hint"">The address of the feed, or of a page that "
+              & "names one.  The feed becomes an account here that anybody "
+              & "may follow, here or elsewhere; its posts are the feed's "
+              & "entries, the last " & Number (Stabbypossum_Feeds.Max_Posts)
+              & " kept.  What is in the feed already is not posted.</p>"
+              & "</form></div>"
+
+              & "<div class=""xeno-settings-panel"">"
+              & "<h3 class=""ui dividing header""><i class=""rss icon""></i>"
+              & "<span class=""content"">Feeds here</span></h3>"
+              & (if Count = 0 then "<p>None yet.</p>"
+                 else "<div class=""ui relaxed divided list"">"
+                   & To_String (Rows) & "</div>")
+              & "<p class=""hint"">A feed is deleted on the Users page, like "
+              & "any account: its posts go with it, and whoever follows it "
+              & "is let go.</p>"
+              & "</div>"
+              & "</section></main></div></body></html>");
+      begin
+         Stabbypossum_Auth.Set_UI_Session (Result, User, Config);
+         return Result;
+      end;
+   end Feeds_Page;
+
+   function Save_Feeds
+     (Request : Stabbypossum_HTTP_Request.Data;
+      User    : Stabbypossum_Storage.User;
+      Config  : Stabbypossum_Server_Config.Server_Config)
+      return Stabbypossum_HTTP_Response.Data
+   is
+      P : constant Stabbypossum_HTTP_Parameters.List :=
+        Stabbypossum_HTTP_Request.Parameters (Request);
+      Is_Admin : constant Boolean :=
+        Stabbypossum_Instance_Health_Helpers.Is_Instance_Admin
+          (To_String (User.UID), To_String (Config.Admin_Account));
+      Action : constant String := Stabbypossum_HTTP_Parameters.Get (P, "action");
+   begin
+      if not Is_Admin then
+         return Stabbypossum_HTTP_Response.Acknowledge
+           (Stabbypossum_HTTP_Messages.S403, "forbidden" & ASCII.LF,
+            "text/plain");
+      end if;
+
+      if Action = "settings" then
+         declare
+            Value : Stabbypossum_Feeds.Settings;
+         begin
+            Value.Poll_Minutes :=
+              Integer'Value (Stabbypossum_HTTP_Parameters.Get (P, "minutes"));
+            Value.New_Entries :=
+              Integer'Value (Stabbypossum_HTTP_Parameters.Get (P, "entries"));
+            if Stabbypossum_Feeds.Save_Settings (Config, Value) then
+               return Feeds_Page (User, Config, "Saved.");
+            end if;
+            return Feeds_Page (User, Config, "Not saved: a number is out of range.");
+         exception
+            when Constraint_Error =>
+               return Feeds_Page (User, Config, "Not saved: a number is out of range.");
+         end;
+      elsif Action = "add" then
+         declare
+            UID, Error : Stabbypossum_Storage.Text;
+         begin
+            Stabbypossum_Feeds.Add
+              (Config, Stabbypossum_HTTP_Parameters.Get (P, "url"),
+               Stabbypossum_HTTP_Parameters.Get (P, "nsfw") in "on" | "true" | "1",
+               UID, Error);
+            if Length (Error) > 0 then
+               return Feeds_Page (User, Config, To_String (Error));
+            end if;
+            return Feeds_Page
+              (User, Config,
+               "Added as @" & To_String (UID) & "@" & To_String (Config.Host)
+               & ". Follow it to read it in your Home.");
+         end;
+      elsif Action = "read" then
+         if Stabbypossum_Storage.Enqueue_RSS_Hashtag_Poll (Config) then
+            return Feeds_Page
+              (User, Config, "Every feed is being read; the posts follow in a moment.");
+         end if;
+         return Feeds_Page (User, Config, "The reading was not queued; the log says why.");
+      elsif Action = "nsfw" then
+         if Stabbypossum_Feeds.Set_NSFW
+           (Config, Stabbypossum_HTTP_Parameters.Get (P, "uid"),
+            Stabbypossum_HTTP_Parameters.Get (P, "nsfw") = "on")
+         then
+            return Feeds_Page (User, Config, "Saved.");
+         end if;
+         return Feeds_Page (User, Config, "Not saved; the log says why.");
+      end if;
+      return Feeds_Page (User, Config, "Unknown action.");
+   exception
+      when others =>
+         return Feeds_Page (User, Config, "That did not work; the log says why.");
+   end Save_Feeds;
 
    --  The menu of the five flags (doc/flags-five-levels.md), by name;
    --  Direct is the first, the one a new row gets.

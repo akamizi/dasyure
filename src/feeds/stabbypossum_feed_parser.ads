@@ -15,7 +15,14 @@ package Stabbypossum_Feed_Parser is
       URL      : Text;
       Summary  : Text;
       Content  : Text;
+      --  As the feed writes it (RFC 822 or RFC 3339); "" when absent.
+      Published : Text;
+      Language : Text;
+      --  Image URLs, one per line, at most Max_Entry_Images.
+      Images   : Text;
    end record;
+
+   Max_Entry_Images : constant := 4;
 
    package Entry_Vectors is new Ada.Containers.Vectors
      (Index_Type   => Positive,
@@ -25,6 +32,12 @@ package Stabbypossum_Feed_Parser is
       Kind    : Stabbypossum_Feed_Helpers.Feed_Kind :=
         Stabbypossum_Feed_Helpers.Unsupported_Feed;
       Title   : Text;
+      --  RSS <description>, Atom <subtitle>.
+      Description : Text;
+      --  The site, not the feed.
+      Link    : Text;
+      Image   : Text;
+      Language : Text;
       Entries : Entry_Vectors.Vector;
    end record;
 
@@ -36,20 +49,24 @@ package Stabbypossum_Feed_Parser is
       Success : out Boolean;
       Error   : out Text);
 
-   --  Parse directly from an HTTP response body stream and stop after the
-   --  first complete entry. This is the feed-worker entry point: a large
-   --  RSS tail is never materialized and need not be transferred after the
-   --  newest entry has been read.
-   procedure Parse_First
-     (Connection : in out Native_HTTP_Client.Stream;
-      Result     : out Parsed_Feed;
+   --  Parse directly from an HTTP response body stream and stop after
+   --  Max_Entries complete entries. This is the feed-worker entry point: a
+   --  large RSS tail is never materialized and need not be transferred
+   --  after the newest entries have been read.
+   procedure Parse_Stream
+     (Connection  : in out Native_HTTP_Client.Stream;
+      Max_Entries : Positive;
+      Result      : out Parsed_Feed;
       Success    : out Boolean;
       Error      : out Text);
 
 private
    type Field_Kind is
-     (No_Field, Feed_Title_Field, Entry_ID_Field, Entry_Title_Field,
-      Entry_URL_Field, Entry_Summary_Field, Entry_Content_Field);
+     (No_Field, Feed_Title_Field, Feed_Description_Field, Feed_Link_Field,
+      Feed_Image_Field, Feed_Language_Field,
+      Entry_ID_Field, Entry_Title_Field,
+      Entry_URL_Field, Entry_Summary_Field, Entry_Content_Field,
+      Entry_Date_Field, Entry_Language_Field);
 
    type Stop_Reason is (No_Reason, Size_Rejected, DTD_Rejected, Snapshot_Complete);
 
@@ -63,7 +80,11 @@ private
       Current       : Feed_Entry;
       Root_Seen     : Boolean := False;
       RSS_Version_2 : Boolean := False;
-      First_Only    : Boolean := False;
+      --  0: every entry, up to Max_Snapshot_Entries.
+      Max_Entries   : Natural := 0;
+      --  Depth of the channel's <image>, 0 outside it.
+      Image_Depth   : Natural := 0;
+      Image_Count   : Natural := 0;
       Consumed_Bytes : Natural := 0;
       Why_Stopped   : Stop_Reason := No_Reason;
    end record;

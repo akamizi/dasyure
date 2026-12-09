@@ -2185,89 +2185,9 @@ function renderStatus(inputStatus, depth = 0) {
     return card;
   }
 
-  async function feedSourcesCard() {
-    const section = node("section", "ui segment xeno-feed-sources");
-    section.append(node("h2", "ui header", "RSS and Atom sources"));
-    section.append(node(
-      "p", "xeno-muted",
-      "At each feed check, import at most the newest article from each source."
-    ));
-
-    const form = node("form", "ui form");
-    const fields = node("div", "fields");
-    const urlField = node("div", "ten wide field");
-    const url = document.createElement("input");
-    url.type = "url";
-    url.required = true;
-    url.placeholder = "https://example.net/feed.xml";
-    url.setAttribute("aria-label", "RSS or Atom feed URL");
-    urlField.append(url);
-    const nsfwField = node("div", "three wide field");
-    const nsfwLabel = node("label", "ui checkbox");
-    const nsfw = document.createElement("input");
-    nsfw.type = "checkbox";
-    nsfwLabel.append(nsfw, document.createTextNode(" NSFW"));
-    nsfwField.append(nsfwLabel);
-    const buttonField = node("div", "three wide field");
-    const subscribe = node("button", "ui black fluid button", "Subscribe");
-    subscribe.type = "submit";
-    buttonField.append(subscribe);
-    fields.append(urlField, nsfwField, buttonField);
-    form.append(fields);
-    section.append(form);
-
-    const list = node("div", "ui relaxed divided list xeno-feed-list");
-    section.append(list);
-    const feeds = await api("/api/v1/stabbypossum/feeds");
-    subscribe.disabled = feeds.length >= 8;
-    if (!feeds.length) {
-      list.append(emptyState("No RSS or Atom sources subscribed"));
-    } else {
-      feeds.forEach(feed => {
-        const item = node("div", "item xeno-feed-source");
-        const content = node("div", "content");
-        const title = node("a", "header", feed.title || feed.url);
-        title.href = safeURL(feed.url, "#");
-        title.target = "_blank";
-        title.rel = "noopener noreferrer";
-        content.append(title, node(
-          "div", "description",
-          `${feed.url}${feed.nsfw ? " · NSFW" : ""}`
-        ));
-        const remove = node("button", "ui basic compact button", "Remove");
-        remove.type = "button";
-        remove.addEventListener("click", () => perform(remove, async () => {
-          await api("/api/v1/stabbypossum/feeds/delete", {
-            method: "POST",
-            body: JSON.stringify({ id: feed.id })
-          });
-          item.remove();
-        }));
-        item.append(content, remove);
-        list.append(item);
-      });
-    }
-
-    form.addEventListener("submit", event => {
-      event.preventDefault();
-      perform(subscribe, async () => {
-        await api("/api/v1/stabbypossum/feeds/create", {
-          method: "POST",
-          body: JSON.stringify({ url: url.value.trim(), nsfw: nsfw.checked })
-        });
-        toast("Feed subscribed; existing articles were used as the baseline");
-        //  The list again, with the new feed in it.
-        app.replaceChildren();
-        await feedsPage();
-      });
-    });
-    return section;
-  }
-
   //  Three subjects lived on one page: a box to follow somebody new,
-  //  the list of people followed, the list of followers -- and the
-  //  RSS sources, which are not people at all.  Four pages now, each
-  //  the answer to one question.
+  //  the list of people followed, the list of followers.  Feeds are
+  //  accounts now, added on the administrator's Feeds page.
   function followSearchForm() {
     app.replaceChildren();
     const search = node("form", "ui form xeno-people-search");
@@ -2384,14 +2304,6 @@ function renderStatus(inputStatus, depth = 0) {
           card.hidden = wanted !== "" && !card.dataset.filter.includes(wanted);
         });
       });
-    } catch (error) {
-      app.append(errorState(error));
-    }
-  }
-
-  async function feedsPage() {
-    try {
-      app.append(await feedSourcesCard());
     } catch (error) {
       app.append(errorState(error));
     }
@@ -2727,9 +2639,6 @@ function renderStatus(inputStatus, depth = 0) {
       break;
     case "followers":
       followersPage();
-      break;
-    case "feeds":
-      feedsPage();
       break;
     case "follow-requests":
       followRequestsPage();

@@ -80,6 +80,20 @@ package Stabbypossum_UI is
       Config  : Stabbypossum_Server_Config.Server_Config)
       return Stabbypossum_HTTP_Response.Data;
 
+   --  The feeds (doc/feed-actors.md): how often they are read, how many
+   --  new entries one reading may post, adding one, and each one's NSFW
+   --  flag.  The administrator's only.
+   function Feeds_Page
+     (User   : Stabbypossum_Storage.User;
+      Config : Stabbypossum_Server_Config.Server_Config;
+      Notice : String := "") return Stabbypossum_HTTP_Response.Data;
+
+   function Save_Feeds
+     (Request : Stabbypossum_HTTP_Request.Data;
+      User    : Stabbypossum_Storage.User;
+      Config  : Stabbypossum_Server_Config.Server_Config)
+      return Stabbypossum_HTTP_Response.Data;
+
    --  How the instance is doing: lights, the last two days hour by
    --  hour, and the tables behind them.  The administrator's only.
    function Stats_Page

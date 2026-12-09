@@ -724,6 +724,10 @@ package body Stabbypossum_OAuth is
          if not Stabbypossum_Storage.Open_User (Config, Login, User) then
             return Failure ("open-user");
          end if;
+         --  Nobody logs into a feed account (doc/feed-actors.md).
+         if User.Feed then
+            return Failure ("feed-account");
+         end if;
 
          declare
             Hash : constant String := To_String (User.Passwd_Hash);
@@ -1120,6 +1124,10 @@ package body Stabbypossum_OAuth is
          if not Stabbypossum_Storage.Open_User (Config, Login, User) then
             return Failure ("open-user");
          end if;
+         --  Nobody logs into a feed account (doc/feed-actors.md).
+         if User.Feed then
+            return Failure ("feed-account");
+         end if;
 
          declare
             Hash : constant String := To_String (User.Passwd_Hash);
@@ -1231,6 +1239,10 @@ package body Stabbypossum_OAuth is
       begin
          if not Stabbypossum_Storage.Open_User (Config, Login, User) then
             return Failure ("open-user");
+         end if;
+         --  Nobody logs into a feed account (doc/feed-actors.md).
+         if User.Feed then
+            return Failure ("feed-account");
          end if;
 
          declare

@@ -704,7 +704,11 @@ separate (Stabbypossum_Queue)
          Status_Object : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Null;
          Status_Projection : Stabbypossum_JSON.Value := Stabbypossum_JSON.Create_Null;
       begin
-         if not Has_User or else not Do_Notify or else Kind = "" then
+         if not Has_User or else not Do_Notify or else Kind = ""
+           --  Nobody reads a feed account's notifications
+           --  (doc/feed-actors.md); none are kept.
+           or else User.Feed
+         then
             return True;
          elsif not Resolve_Local_Key (Target, Identity, True, Entry_Key) then
             return False;
@@ -1659,8 +1663,11 @@ separate (Stabbypossum_Queue)
                   Required_Fields => "uid,actor,type,activity-id,retry");
             elsif not Stabbypossum_Storage.Is_Follower (User, Actor) then
                declare
+                  --  A feed account takes every follower: it has no
+                  --  one to protect (doc/feed-actors.md).
                   Gate_Disabled : constant Boolean :=
-                    Boolean_Field
+                    User.Feed
+                    or else Boolean_Field
                       (User_Config (User), "disable_follow_maturity_gate");
                begin
                   if Stabbypossum_Follow_Maturity_Helpers.Gate_Enabled

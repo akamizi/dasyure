@@ -752,6 +752,8 @@ package body Stabbypossum_Graph_Repair is
             begin
                if UID /= "." and then UID /= ".."
                  and then Stabbypossum_Storage.Open_User (Config, UID, User)
+                 --  A feed account follows nobody and asks nobody back.
+                 and then not User.Feed
                  and then Enabled (User)
                then
                   Strangers (Config, User, Total);

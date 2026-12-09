@@ -713,6 +713,7 @@ package body Stabbypossum_Storage is
          Only_Langs => Null_Unbounded_String,
          Published => Null_Unbounded_String,
          Bot       => False,
+         Feed      => False,
          Approve_Followers => False,
          Show_Contact_Metrics => False,
          Indexable => False,
@@ -777,6 +778,7 @@ package body Stabbypossum_Storage is
             Published => To_Unbounded_String
               (String_Field (User_Config, "published")),
             Bot       => Boolean_Field (User_Config, "bot"),
+            Feed      => String_Field (User_Config, "kind") = "feed",
             Approve_Followers =>
               Boolean_Field (User_Config, "approve_followers"),
             Show_Contact_Metrics =>
@@ -1367,6 +1369,99 @@ package body Stabbypossum_Storage is
         (if OK then To_Unbounded_String (Clear) else Null_Unbounded_String);
       return OK;
    end Create_User;
+
+   function Name_Available
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      UID    : String) return Boolean
+   is
+      Base : constant String := To_String (Config.Basedir);
+   begin
+      return Validate_UID (UID)
+        and then UID /= Federated_UID
+        and then not Stabbypossum_FS.Exists
+          (Ada.Directories.Compose (Ada.Directories.Compose (Base, "user"), UID))
+        and then not Stabbypossum_FS.Exists
+          (Ada.Directories.Compose
+             (Ada.Directories.Compose (Base, "grave"), MD5_Hex (UID)));
+   exception
+      when others =>
+         return False;
+   end Name_Available;
+
+   function Set_User_Fields
+     (User   : Stabbypossum_Storage.User;
+      Fields : Stabbypossum_JSON.Value) return Boolean
+   is
+      Path : constant String :=
+        Ada.Directories.Compose (To_String (User.Basedir), "user.json");
+      Config_JSON : Stabbypossum_JSON.Value := User_Config (User);
+
+      procedure Put (Name : String; Value : Stabbypossum_JSON.Value) is
+      begin
+         Stabbypossum_JSON.Set_Field (Config_JSON, Name, Value);
+      end Put;
+   begin
+      if Stabbypossum_JSON.Kind (Config_JSON) /= Stabbypossum_JSON.Object_Value
+        or else Stabbypossum_JSON.Kind (Fields) /= Stabbypossum_JSON.Object_Value
+      then
+         return False;
+      end if;
+      Stabbypossum_JSON.Iterate (Fields, Put'Access);
+      return Write_JSON_File (Path, Config_JSON, True);
+   exception
+      when others =>
+         return False;
+   end Set_User_Fields;
+
+   function Create_Feed_User
+     (Config : Stabbypossum_Server_Config.Server_Config;
+      UID    : String;
+      Fields : Stabbypossum_JSON.Value) return Boolean
+   is
+      User : Stabbypossum_Storage.User;
+      All_Fields : Stabbypossum_JSON.Value := Fields;
+   begin
+      --  Made with a password nobody is told, which is then taken away:
+      --  an empty hash matches nothing, and every login refuses a feed
+      --  account before it asks.
+      if not Create_User_Internal (Config, UID, New_Clear_Password)
+        or else not Open_User (Config, UID, User)
+      then
+         return False;
+      end if;
+      Stabbypossum_JSON.Set_Field (All_Fields, "kind", "feed");
+      Stabbypossum_JSON.Set_Field (All_Fields, "bot", True);
+      Stabbypossum_JSON.Set_Field (All_Fields, "passwd", "");
+      if Set_User_Fields (User, All_Fields) then
+         return True;
+      end if;
+      Stabbypossum_Log.Error_XULF
+        (Context => "storage.user",
+         Event   => "create-failed",
+         Reason  => "feed-fields-not-written",
+         File    => "src/storage/stabbypossum_storage.adb",
+         Line    => 1,
+         Extra   =>
+           Stabbypossum_Log.Field ("uid", UID)
+           & Stabbypossum_Log.Field ("retry", "false"),
+         Required_Fields => "uid,retry");
+      begin
+         if Stabbypossum_Signing_Keystore.Wallet_Exists (Config, UID)
+           and then not Stabbypossum_Keystore_IO.Delete
+             (To_String (Config.Basedir), UID)
+         then
+            null;
+         end if;
+         Stabbypossum_FS.Delete_Tree (To_String (User.Basedir));
+      exception
+         when others =>
+            null;
+      end;
+      return False;
+   exception
+      when others =>
+         return False;
+   end Create_Feed_User;
 
    function Create_User_With_Password
      (Config   : Stabbypossum_Server_Config.Server_Config;

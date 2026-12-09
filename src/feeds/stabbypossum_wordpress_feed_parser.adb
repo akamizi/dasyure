@@ -101,7 +101,11 @@ package body Stabbypossum_WordPress_Feed_Parser is
                       Title    => To_Unbounded_String (Title),
                       URL      => To_Unbounded_String (URL),
                       Summary  => To_Unbounded_String (Summary),
-                      Content  => To_Unbounded_String (Content)));
+                      Content  => To_Unbounded_String (Content),
+                      Published => To_Unbounded_String
+                        (Stabbypossum_JSON.String_Field (Post, "date_gmt")),
+                      Language => Null_Unbounded_String,
+                      Images   => Null_Unbounded_String));
                end if;
             end;
          end loop;

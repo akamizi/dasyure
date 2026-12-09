@@ -164,6 +164,14 @@ package Stabbypossum_S2S_HTTP is
      (URL     : String;
       Timeout : Duration := 0.0) return HTTP_Result;
 
+   --  An image for a feed account or post (doc/feed-actors.md): JPEG,
+   --  PNG, GIF, WebP, AVIF or ICO, at most Max_Bytes; Status 0 and no Payload
+   --  when it is anything else.
+   function Plain_Get_Image
+     (URL       : String;
+      Max_Bytes : Positive;
+      Timeout   : Duration := 0.0) return HTTP_Result;
+
    function Actor_Get_Collections
      (Config : Stabbypossum_Server_Config.Server_Config;
       User   : Stabbypossum_Storage.User;
