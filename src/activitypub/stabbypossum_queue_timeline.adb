@@ -29,9 +29,9 @@ separate (Stabbypossum_Queue)
               Stabbypossum_Log.Field ("action", "timeline-request")
               & Stabbypossum_Log.Field ("uid", To_String (User.UID))
               & Stabbypossum_Log.Field ("id", ID)
-              & Stabbypossum_Log.Field ("level", Integer (Level))
+              & Stabbypossum_Log.Field ("depth", Integer (Level))
               & Stabbypossum_Log.Field ("retry", "false"),
-            Required_Fields => "action,uid,id,level,retry");
+            Required_Fields => "action,uid,id,depth,retry");
          return Status;
       end if;
 
@@ -90,8 +90,8 @@ separate (Stabbypossum_Queue)
                   Extra   =>
                     Stabbypossum_Log.Field ("id", To_String (NID))
                     & Stabbypossum_Log.Field ("kind", To_String (Kind))
-                    & Stabbypossum_Log.Field ("level", Level),
-                  Required_Fields => "id,kind,level");
+                    & Stabbypossum_Log.Field ("depth", Level),
+                  Required_Fields => "id,kind,depth");
             elsif Hashtag_Blocked (User, Object) then
                Stabbypossum_Log.Info_XULF
                  (Context => "queue.timeline_request",
@@ -103,8 +103,8 @@ separate (Stabbypossum_Queue)
                   Extra   =>
                     Stabbypossum_Log.Field ("id", To_String (NID))
                     & Stabbypossum_Log.Field ("kind", To_String (Kind))
-                    & Stabbypossum_Log.Field ("level", Level),
-                  Required_Fields => "id,kind,level");
+                    & Stabbypossum_Log.Field ("depth", Level),
+                  Required_Fields => "id,kind,depth");
             else
                declare
                   Actor : constant String := Attributed_To (Object);
@@ -131,7 +131,7 @@ separate (Stabbypossum_Queue)
                              & Stabbypossum_Log.Field ("actor", Actor)
                              & Stabbypossum_Log.Field
                                ("actor-status", Actor_Status)
-                             & Stabbypossum_Log.Field ("level", Level),
+                             & Stabbypossum_Log.Field ("depth", Level),
                            Required_Fields =>
                              "id,kind,actor,actor-status,level");
                         if not Stabbypossum_Storage.Enqueue_Actor_Refresh
@@ -151,7 +151,7 @@ separate (Stabbypossum_Queue)
                                   ("uid", To_String (User.UID))
                                 & Stabbypossum_Log.Field ("actor", Actor)
                                 & Stabbypossum_Log.Field ("id", To_String (NID))
-                                & Stabbypossum_Log.Field ("level", Level)
+                                & Stabbypossum_Log.Field ("depth", Level)
                                 & Stabbypossum_Log.Field ("retry", "true"));
                         end if;
                      end if;

@@ -106,7 +106,7 @@ package body Stabbypossum_Host_Resources is
          end if;
          Unknown ("memory-unknown", "proc-status-unreadable",
                   Unreadable_Site,
-                  Stabbypossum_Log.Field ("line", Name)
+                  Stabbypossum_Log.Field ("proc-line", Name)
                   & Stabbypossum_Log.Field
                     ("exception", Ada.Exceptions.Exception_Name (Error)));
          return 0;

@@ -166,7 +166,8 @@ package body Stabbypossum_Local_Delivery_Purge is
       Object_ID    : String;
       Entry_Key    : out Ada.Strings.Unbounded.Unbounded_String;
       Mutation_Key : out Ada.Strings.Unbounded.Unbounded_String;
-      Status       : out Delete_Preparation_Status)
+      Status       : out Delete_Preparation_Status;
+      Entry_ID     : String := "")
    is
       use Ada.Strings.Unbounded;
       Last_Mutation_Key : Unbounded_String;
@@ -179,7 +180,7 @@ package body Stabbypossum_Local_Delivery_Purge is
       begin
          Stabbypossum_Local_Delivery.Find_Entry_State
            (Target            => Target,
-            Entry_ID          => "",
+            Entry_ID          => Entry_ID,
             Object_ID         => Object_ID,
             Entry_Key         => Entry_Key,
             Last_Mutation_Key => Last_Mutation_Key,

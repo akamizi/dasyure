@@ -20,6 +20,7 @@ with GNAT.SHA256;
 with Stabbypossum_JSON; use Stabbypossum_JSON;
 with Stabbypossum_Local_Delivery; use Stabbypossum_Local_Delivery;
 with Stabbypossum_Local_Delivery_Helpers;
+with Stabbypossum_Local_Delivery_Purge;
 with Stabbypossum_Maildir;
 with Stabbypossum_Maildir_Names;
 with Stabbypossum_Server_Config;
@@ -402,7 +403,8 @@ begin
       Home : constant Delivery_Target := User_Target (Bob, Home_Timeline);
       Expired : Unbounded_String;
       Complete : Boolean;
-      procedure Note (Object_ID : String) is
+      procedure Note (Entry_ID, Object_ID : String) is
+         pragma Unreferenced (Entry_ID);
       begin
          Append (Expired, Object_ID & ";");
       end Note;
@@ -422,6 +424,58 @@ begin
              "the old entry and the old post are expired: " & To_String (Expired));
       Check (Count_In (Copies (Bob, "home"), Stabbypossum_Maildir.Gone_State) = 0,
              "a tombstone older than a week is removed");
+   end;
+
+   --  The purge of notifications: an older notification names the post as
+   --  its object and the activity as its entry, and two can be about the
+   --  same post.  Each goes by its own entry (it went by the post: one at
+   --  most, and that one was a conflict).
+   declare
+      Dora  : constant Stabbypossum_Storage.User := New_User ("dora");
+      Notes : constant Delivery_Target := User_Target (Dora, Notifications_Timeline);
+      Found : Unbounded_String;
+      Complete : Boolean;
+      Entries : array (1 .. 2) of Unbounded_String;
+      Count : Natural := 0;
+      procedure Note (Entry_ID, Object_ID : String) is
+      begin
+         Append (Found, Entry_ID & "|" & Object_ID & ";");
+         if Count < Entries'Last then
+            Count := Count + 1;
+            Entries (Count) := To_Unbounded_String (Entry_ID);
+         end if;
+      end Note;
+   begin
+      Check (Put (Notes, 71, Key_At (50), Key_At (50), Created => ISO (50),
+                  Object => "status-shared", Notification => True) = Mutation_Applied,
+             "old notification");
+      Check (Put (Notes, 72, Key_At (49), Key_At (49), Created => ISO (49),
+                  Object => "status-shared", Notification => True) = Mutation_Applied,
+             "second old notification about the same post");
+      Scan_Expired (Notes, Ada.Calendar.Clock - 45.0 * 86_400.0, Note'Access, Complete);
+      Check (Complete and then Count = 2,
+             "both notifications are expired: " & To_String (Found));
+      for E of Entries (1 .. Count) loop
+         declare
+            Entry_Key, Mutation_Key : Unbounded_String;
+            Prepared : Stabbypossum_Local_Delivery_Purge.Delete_Preparation_Status;
+            use type Stabbypossum_Local_Delivery_Purge.Delete_Preparation_Status;
+            N : constant Natural :=
+              Natural'Value (To_String (E) (To_String (E)'First + 6 .. To_String (E)'Last));
+         begin
+            Stabbypossum_Local_Delivery_Purge.Prepare_Delete
+              (Notes, "status-shared", Entry_Key, Mutation_Key, Prepared,
+               Entry_ID => To_String (E));
+            Check (Prepared = Stabbypossum_Local_Delivery_Purge.Delete_Ready,
+                   "delete prepared for " & To_String (E) & ": " & Prepared'Image);
+            Check (Put (Notes, N, To_String (Entry_Key), To_String (Mutation_Key),
+                        Delete_Operation, Object => "status-shared",
+                        Notification => True) = Mutation_Applied,
+                   "notification deleted by its entry: " & To_String (E));
+         end;
+      end loop;
+      Check (Count_In (Copies (Dora, "notifications"), Stabbypossum_Maildir.Gone_State) = 2,
+             "both notifications are gone");
    end;
 
    --  The migration from the earlier store.

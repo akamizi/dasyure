@@ -36,5 +36,8 @@ package Stabbypossum_Local_Delivery_Purge is
       Object_ID    : String;
       Entry_Key    : out Ada.Strings.Unbounded.Unbounded_String;
       Mutation_Key : out Ada.Strings.Unbounded.Unbounded_String;
-      Status       : out Delete_Preparation_Status);
+      Status       : out Delete_Preparation_Status;
+      Entry_ID     : String := "");
+   --  Entry_ID, when given, picks the one entry of Object_ID: several
+   --  notifications can be about the same post.
 end Stabbypossum_Local_Delivery_Purge;

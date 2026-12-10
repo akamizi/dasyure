@@ -3,6 +3,7 @@ with Stabbypossum_Purge;
 with Ada.Characters.Handling;
 with Ada.Calendar.Formatting;
 with Ada.Containers.Indefinite_Hashed_Sets;
+with Ada.Containers.Indefinite_Ordered_Maps;
 with Ada.Containers.Indefinite_Ordered_Sets;
 with Ada.Containers.Vectors;
 with Ada.Directories;
@@ -6345,10 +6346,14 @@ package body Stabbypossum_Storage is
       Target   : Stabbypossum_Local_Delivery.Delivery_Target;
       UID      : String;
       Timeline : Stabbypossum_Local_Delivery.Timeline_Kind;
-      ID       : String) return Boolean
+      ID       : String;
+      Entry_ID : String := "") return Boolean
    is
       use type Stabbypossum_Local_Delivery_Purge.Delete_Preparation_Status;
       use type Stabbypossum_Local_Delivery.Timeline_Kind;
+      --  ID is the object.  The entry is the same unless the stored
+      --  entry says otherwise (a notification: the activity).
+      Entry_Name : constant String := (if Entry_ID = "" then ID else Entry_ID);
       Entry_Key : Unbounded_String;
       Mutation_Key : Unbounded_String;
       Prepared : Stabbypossum_Local_Delivery_Purge.Delete_Preparation_Status;
@@ -6356,7 +6361,7 @@ package body Stabbypossum_Storage is
         Stabbypossum_JSON.Create_Object;
    begin
       Stabbypossum_Local_Delivery_Purge.Prepare_Delete
-        (Target, ID, Entry_Key, Mutation_Key, Prepared);
+        (Target, ID, Entry_Key, Mutation_Key, Prepared, Entry_ID => Entry_ID);
       if Prepared = Stabbypossum_Local_Delivery_Purge.Delete_Not_Found then
          return True;
       elsif Prepared /= Stabbypossum_Local_Delivery_Purge.Delete_Ready then
@@ -6390,12 +6395,12 @@ package body Stabbypossum_Storage is
          UID             => UID,
          Parent_Job_ID   =>
            "purge:" & Local_Delivery_Timeline_Name (Timeline) & ":"
-           & UID & ":" & MD5_Hex (ID) & ":" & To_String (Mutation_Key),
+           & UID & ":" & MD5_Hex (Entry_Name) & ":" & To_String (Mutation_Key),
          Timeline        => Timeline,
          Operation       => Stabbypossum_Local_Delivery.Delete_Operation,
          Entry_Key       => To_String (Entry_Key),
          Mutation_Key    => To_String (Mutation_Key),
-         Entry_ID        => ID,
+         Entry_ID        => Entry_Name,
          Object_ID       => ID,
          Revision        => "",
          Projection_Type =>
@@ -6420,7 +6425,12 @@ package body Stabbypossum_Storage is
    is
       use Stabbypossum_JSON;
       package ID_Sets is new Ada.Containers.Indefinite_Ordered_Sets (String);
-      Expired : ID_Sets.Set;
+      package Entry_Maps is new Ada.Containers.Indefinite_Ordered_Maps
+        (Key_Type => String, Element_Type => String);
+      --  Entry -> object: a delete names both, and one post can have
+      --  several entries (notifications about it).
+      Expired : Entry_Maps.Map;
+      Listed  : ID_Sets.Set;
       Scanned : Boolean;
       Cutoff  : Ada.Calendar.Time;
 
@@ -6443,7 +6453,7 @@ package body Stabbypossum_Storage is
 
       --  An expired entry, as its name says: the earlier of its post's
       --  date and its arrival is before the cutoff.
-      procedure Consider (Object_ID : String) is
+      procedure Consider (Entry_ID, Object_ID : String) is
          Is_Local : constant Boolean := Is_Config_Local_ID (Config, Object_ID);
       begin
          if Object_ID /= ""
@@ -6452,7 +6462,8 @@ package body Stabbypossum_Storage is
                        when Purge_Local_Only => Is_Local,
                        when Purge_Remote_Only => not Is_Local)
          then
-            Expired.Include (Object_ID);
+            Expired.Include
+              ((if Entry_ID = "" then Object_ID else Entry_ID), Object_ID);
          end if;
       end Consider;
    begin
@@ -6472,13 +6483,24 @@ package body Stabbypossum_Storage is
          Log_Failure ("state-scan-incomplete", "n/a");
       end if;
 
-      for ID of Expired loop
-         if Publish_Purge_Delete (Config, Target, UID, Timeline, ID) then
-            Append (Deleted, Create (ID));
-         else
-            Complete := False;
-            Log_Failure ("delete-publication-failed", ID);
-         end if;
+      for Position in Expired.Iterate loop
+         declare
+            Entry_ID  : constant String := Entry_Maps.Key (Position);
+            Object_ID : constant String := Entry_Maps.Element (Position);
+         begin
+            if Publish_Purge_Delete
+                 (Config, Target, UID, Timeline, Object_ID, Entry_ID)
+            then
+               --  Deleted lists objects, once each.
+               if not Listed.Contains (Object_ID) then
+                  Listed.Include (Object_ID);
+                  Append (Deleted, Create (Object_ID));
+               end if;
+            else
+               Complete := False;
+               Log_Failure ("delete-publication-failed", Object_ID);
+            end if;
+         end;
       end loop;
    exception
       when others =>

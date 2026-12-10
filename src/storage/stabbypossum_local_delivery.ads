@@ -257,7 +257,7 @@ package Stabbypossum_Local_Delivery is
    procedure Scan_Expired
      (Target   : Delivery_Target;
       Cutoff   : Ada.Calendar.Time;
-      Process  : not null access procedure (Object_ID : String);
+      Process  : not null access procedure (Entry_ID, Object_ID : String);
       Complete : out Boolean);
 
    --  False while the timeline migrates from the earlier store: its local

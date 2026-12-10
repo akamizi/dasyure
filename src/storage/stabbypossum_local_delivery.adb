@@ -1864,7 +1864,7 @@ package body Stabbypossum_Local_Delivery is
    procedure Scan_Expired
      (Target   : Delivery_Target;
       Cutoff   : Ada.Calendar.Time;
-      Process  : not null access procedure (Object_ID : String);
+      Process  : not null access procedure (Entry_ID, Object_ID : String);
       Complete : out Boolean)
    is
       List : Maildir.Listing;
@@ -1894,7 +1894,11 @@ package body Stabbypossum_Local_Delivery is
                     Item_Of (Target, C, Opened);
                begin
                   if Opened then
-                     Process (String_Field (Item, "object_id"));
+                     --  Both: a notification's entry is the activity,
+                     --  its object may be the post, and only the pair
+                     --  names the copy a delete must reach.
+                     Process (String_Field (Item, "entry_id"),
+                              String_Field (Item, "object_id"));
                   else
                      Complete := False;
                   end if;
