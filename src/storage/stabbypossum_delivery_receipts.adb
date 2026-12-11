@@ -419,23 +419,33 @@ package body Stabbypossum_Delivery_Receipts is
       for N of Counts loop
          Total := Total + N;
       end loop;
-      if Total = 0 then
-         return "";
-      elsif Counts (Sent) = Total then
-         return "green";
-      elsif Counts (Sent) > 0 then
-         return "yellow";
-      elsif Counts (Rate) > 0 then
-         return "purple";
-      elsif Counts (Tarpit) > 0 then
-         return "orange";
-      elsif Counts (Retry) > 0 then
-         return "blue";
-      elsif Counts (Sending) > 0 then
-         return "grey";
-      else
-         return "red";
-      end if;
+      declare
+         Done : constant Natural := Counts (Sent);
+         Base : constant Natural := Total - Counts (Failed);
+      begin
+         --  The share sent among the inboxes that can still get it: an
+         --  inbox that failed for good does not count.  Grey until one
+         --  copy has an outcome; red when every copy failed.
+         if Total = 0 then
+            return "";
+         elsif Done = 0 and then Counts (Failed) = 0 then
+            return "grey";
+         elsif Base = 0 then
+            return "red";
+         elsif Done * 10 > Base * 9 then
+            return "green";
+         elsif Done * 4 >= Base * 3 then
+            return "yellow";
+         elsif Done * 2 >= Base then
+            return "purple";
+         elsif Done * 10 >= Base * 3 then
+            return "orange";
+         elsif Done * 10 >= Base then
+            return "blue";
+         else
+            return "red";
+         end if;
+      end;
    end Colour;
 
    function Deliveries_JSON (Counts : State_Counts) return String is

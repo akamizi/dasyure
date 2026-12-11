@@ -137,15 +137,21 @@ begin
 
    --  The colour.
    Check (R.Colour (Make (Sent => 3)) = "green", "all sent: green");
-   Check (R.Colour (Make (Sent => 1, Failed => 2)) = "yellow", "one sent: yellow");
-   Check (R.Colour (Make (Sent => 1, Rate => 2)) = "yellow", "one sent, others held: yellow");
-   Check (R.Colour (Make (Rate => 1, Failed => 1)) = "purple", "none sent, one in rate: purple");
-   Check (R.Colour (Make (Rate => 1, Tarpit => 1, Retry => 1, Sending => 1)) = "purple",
-          "rate is the furthest behind");
-   Check (R.Colour (Make (Tarpit => 1, Retry => 1, Sending => 1)) = "orange",
-          "then tarpit");
-   Check (R.Colour (Make (Retry => 1, Sending => 1)) = "blue", "then retry");
-   Check (R.Colour (Make (Sending => 2, Failed => 1)) = "grey", "then sending");
+   Check (R.Colour (Make (Sent => 10, Failed => 30)) = "green",
+          "failed for good does not count");
+   Check (R.Colour (Make (Sent => 91, Retry => 9)) = "green", "91%: green");
+   Check (R.Colour (Make (Sent => 9, Retry => 1)) = "yellow", "90%: yellow");
+   Check (R.Colour (Make (Sent => 3, Rate => 1)) = "yellow", "75%: yellow");
+   Check (R.Colour (Make (Sent => 74, Tarpit => 26)) = "purple", "74%: purple");
+   Check (R.Colour (Make (Sent => 1, Retry => 1)) = "purple", "50%: purple");
+   Check (R.Colour (Make (Sent => 49, Sending => 51)) = "orange", "49%: orange");
+   Check (R.Colour (Make (Sent => 3, Retry => 7, Failed => 5)) = "orange", "30%: orange");
+   Check (R.Colour (Make (Sent => 29, Retry => 71)) = "blue", "29%: blue");
+   Check (R.Colour (Make (Sent => 1, Rate => 9)) = "blue", "10%: blue");
+   Check (R.Colour (Make (Sent => 9, Sending => 91)) = "red", "9%: red");
+   Check (R.Colour (Make (Sending => 2, Retry => 1)) = "grey", "no outcome yet: grey");
+   Check (R.Colour (Make (Sending => 2, Failed => 1)) = "red",
+          "an outcome, none sent: red");
    Check (R.Colour (Make (Failed => 2)) = "red", "all failed: red");
    Check (R.Colour (Make) = "", "nothing: no colour");
 
@@ -191,7 +197,7 @@ begin
    R.Follow (Base, Q.V2_Terminal, Queue_ID,
              Output (Activity ("Create", Post & "/activity", Post), Inbox_B));
    Check (Counts_Of = Make (Sent => 1, Failed => 1), "one sent, one failed");
-   Check (R.Colour (Counts_Of) = "yellow", "and so yellow");
+   Check (R.Colour (Counts_Of) = "green", "the failed one does not count: green");
    R.Follow (Base, Q.V2_Tmp, Queue_ID,
              Output (Activity ("Like", "https://here.example/alice/l/1"), Inbox_A));
    Check (not Ada.Directories.Exists

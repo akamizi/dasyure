@@ -61,8 +61,9 @@ package Stabbypossum_Delivery_Receipts is
      (Base, UID, Post_MD5 : String;
       Found               : out Boolean) return State_Counts;
 
-   --  green, yellow, purple, orange, blue, grey or red: the table in the
-   --  design.
+   --  By the share sent among the inboxes not failed for good: green
+   --  over 90%, yellow from 75%, purple from 50%, orange from 30%, blue
+   --  from 10%, red below; grey before any copy has an outcome.
    function Colour (Counts : State_Counts) return String;
 
    --  The answer of GET /api/v1/statuses/:id/deliveries.

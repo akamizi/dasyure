@@ -78,21 +78,23 @@ counts the names in the post's folder:
 
 A post with no receipts answers 404, and the UI draws no mark.
 
-The colour:
+The colour is the share of `sent` among the inboxes that can still get
+the post: every receipt but those `failed` for good, a dead instance or
+a permanent refusal. A post goes to many instances, and some never
+answer; counting them, the mark was yellow for ever.
 
 | colour | when |
 |---|---|
-| green | every inbox: `sent` |
-| yellow | at least one `sent`, not all |
-| purple | none `sent`, the furthest behind is `rate` |
-| orange | none `sent`, the furthest behind is `tarpit` |
-| blue | none `sent`, the furthest behind is `retry` |
-| grey | none `sent`, the furthest behind is `sending` |
-| red | every inbox: `failed` |
+| grey | no copy has an outcome yet: none `sent`, none `failed` |
+| green | over 90% |
+| yellow | 75% to 90% |
+| purple | 50% to under 75% |
+| orange | 30% to under 50% |
+| blue | 10% to under 30% |
+| red | under 10%, or every inbox `failed` |
 
-"Furthest behind", among the receipts that have not ended, is the
-first of `rate`, `tarpit`, `retry`, `sending`: the order in which they
-are left to wait the longest.
+A threshold belongs to the colour above it. The title adds the share:
+"sent to 12, waiting in rate 2, failed 1 (85%)".
 
 The UI draws a `✔` coloured by CSS next to the date of the user's own
 posts and boosts, and the title, shown on hover or a long press, gives

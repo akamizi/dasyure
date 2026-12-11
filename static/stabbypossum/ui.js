@@ -866,6 +866,11 @@ function deliveryMark(statusId) {
       .filter(([key]) => counts[key] > 0)
       .map(([key, words]) => `${words} ${counts[key]}`)
       .join(", ");
+    const reachable = deliveryWords.reduce((n, [key]) => n + (counts[key] || 0), 0)
+      - (counts.failed || 0);
+    if (reachable > 0 && counts.sent + counts.failed > 0) {
+      mark.title += ` (${Math.floor((100 * counts.sent) / reachable)}%)`;
+    }
     mark.hidden = false;
     if (counts.sending + counts.rate + counts.tarpit + counts.retry > 0) {
       window.setTimeout(ask, 86400000);
