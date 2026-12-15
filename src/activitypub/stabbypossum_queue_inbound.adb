@@ -54,6 +54,28 @@ separate (Stabbypossum_Queue)
          Notify_Objid := To_Unbounded_String (Objid);
       end Mark_Notify;
 
+      --  The job is put back to be tried again: which step did not finish,
+      --  so a job that runs out of tries says where it stopped.  Point
+      --  names the place in this file.
+      procedure Deferred (Step, Point : String) is
+      begin
+         Stabbypossum_Log.Warn_XULF
+           (Context => "queue.input",
+            Event   => "deferred",
+            Reason  => Step,
+            File    => "src/activitypub/stabbypossum_queue_inbound.adb",
+            Line    => 1,
+            Site    => "xulf-6daa0506-7d73-4778-9c7e-40389ed1be72",
+            Extra   =>
+              Stabbypossum_Log.Field ("point", Point)
+              & Stabbypossum_Log.Field ("uid", To_String (User.UID))
+              & Stabbypossum_Log.Field ("actor", Actor)
+              & Stabbypossum_Log.Field ("type", Type_Name)
+              & Stabbypossum_Log.Field ("activity-id", Activity_ID)
+              & Stabbypossum_Log.Field ("retry", "true"),
+            Required_Fields => "point,uid,actor,type,activity-id,retry");
+      end Deferred;
+
       --  Object_ID is the object the entry must be bound to; "" accepts the
       --  one the record holds and returns it in Bound_Object.
       function Resolve_Bound_Key
@@ -1202,7 +1224,7 @@ separate (Stabbypossum_Queue)
                   Required_Fields => "scope,actor,status,retry");
                return Fatal_Error;
             elsif not (Status >= 200 and then Status <= 299) then
-               Stabbypossum_Log.Debug_XULF
+               Stabbypossum_Log.Warn_XULF
                  (Context => "queue.input",
                   Event   => "retry",
                   Reason  => "actor-fetch-transient",
@@ -1324,6 +1346,7 @@ separate (Stabbypossum_Queue)
                  "action,uid,actor,remote-host,type,activity-id,result,"
                  & "retry");
             if Policy_Result = -1 then
+               Deferred ("policy-result", "in-01");
                return Transient_Error;
             end if;
          end;
@@ -1682,7 +1705,7 @@ separate (Stabbypossum_Queue)
                         if Evaluation.Decision =
                           Stabbypossum_Follow_Maturity_Helpers.Retry
                         then
-                           Stabbypossum_Log.Debug_XULF
+                           Stabbypossum_Log.Info_XULF
                              (Context => "queue.follow-maturity",
                               Event   => "retry",
                               Reason  => "outbox-evaluation-transient",
@@ -1760,6 +1783,7 @@ separate (Stabbypossum_Queue)
                                    & "authored-posts,required-posts,"
                                    & "block-result,retry");
                               if Block_Result /= 0 then
+                                 Deferred ("block-result", "in-02");
                                  return Transient_Error;
                               end if;
                               return Processed;
@@ -1805,6 +1829,7 @@ separate (Stabbypossum_Queue)
                        and then not Stabbypossum_Storage.Add_Object
                          (Config, Actor, Actor_Object)
                      then
+                        Deferred ("add-object-actor", "in-03");
                         return Transient_Error;
                      end if;
                   end;
@@ -1814,6 +1839,7 @@ separate (Stabbypossum_Queue)
                   if not Stabbypossum_Storage.Add_Pending_Follower
                     (User, Actor, Message)
                   then
+                     Deferred ("add-pending-follower", "in-04");
                      return Transient_Error;
                   end if;
 
@@ -1828,6 +1854,7 @@ separate (Stabbypossum_Queue)
                      if not Post_Message_To_Actor
                        (Config, User, Actor, Reply)
                      then
+                        Deferred ("post-message-to-actor", "in-05");
                         return Transient_Error;
                      end if;
 
@@ -1839,12 +1866,14 @@ separate (Stabbypossum_Queue)
                        and then not Stabbypossum_Storage.Add_Object
                          (Config, Follow_ID, Follow_Message)
                      then
+                        Deferred ("add-object", "in-06");
                         return Transient_Error;
                      end if;
 
                      if not Stabbypossum_Storage.Add_Follower
                        (Config, User, Actor)
                      then
+                        Deferred ("add-follower", "in-07");
                         return Transient_Error;
                      end if;
 
@@ -1858,6 +1887,7 @@ separate (Stabbypossum_Queue)
                  (Config, User, Actor,
                   Msg_Accept (User, Copy_JSON (Message), Actor))
                then
+                  Deferred ("post-message-to-actor", "in-08");
                   return Transient_Error;
                end if;
             end if;
@@ -1882,6 +1912,7 @@ separate (Stabbypossum_Queue)
                                    (User, Post_Identity
                                             (Actor, Undone, Kind))))
             then
+               Deferred ("publish-notification-delete", "in-09");
                return Transient_Error;
             end if;
          end;
@@ -1911,6 +1942,7 @@ separate (Stabbypossum_Queue)
                then
                   if Stabbypossum_Storage.Is_Follower (User, Actor) then
                      if not Stabbypossum_Storage.Delete_Follower (User, Actor) then
+                        Deferred ("delete-follower", "in-10");
                         return Transient_Error;
                      end if;
 
@@ -1919,6 +1951,7 @@ separate (Stabbypossum_Queue)
                      if not Stabbypossum_Storage.Delete_Pending_Follower
                        (User, Actor)
                      then
+                        Deferred ("delete-pending-follower", "in-11");
                         return Transient_Error;
                      end if;
                   end if;
@@ -1933,6 +1966,7 @@ separate (Stabbypossum_Queue)
                    (Target, Stabbypossum_Local_Delivery_Helpers.Remove_Dislike,
                     Stabbypossum_Counter_Delivery.Handle_Of (Config, Actor))
                then
+                  Deferred ("deliver-counter", "in-12");
                   return Transient_Error;
                end if;
             end;
@@ -1950,16 +1984,19 @@ separate (Stabbypossum_Queue)
                      if not Stabbypossum_Storage.Delete_Emoji_React
                        (Config, Target, Reaction_ID)
                      then
+                        Deferred ("delete-emoji-react", "in-13");
                         return Transient_Error;
                      end if;
                   elsif not Stabbypossum_Storage.Unadmire_Object
                     (Config, Target, Actor, True)
                   then
+                     Deferred ("unadmire-object", "in-14");
                      return Transient_Error;
                   elsif not Deliver_Counter
                     (Target, Stabbypossum_Local_Delivery_Helpers.Remove_Star,
                      Stabbypossum_Counter_Delivery.Handle_Of (Config, Actor))
                   then
+                     Deferred ("deliver-counter", "in-15");
                      return Transient_Error;
                   end if;
                end if;
@@ -1976,6 +2013,7 @@ separate (Stabbypossum_Queue)
                  and then not Stabbypossum_Storage.Delete_Emoji_React
                    (Config, Target, Reaction_ID)
                then
+                  Deferred ("delete-emoji-react", "in-16");
                   return Transient_Error;
                end if;
             end;
@@ -1987,17 +2025,20 @@ separate (Stabbypossum_Queue)
                  and then not Stabbypossum_Storage.Unadmire_Object
                    (Config, Target, Actor, False)
                then
+                  Deferred ("unadmire-object", "in-17");
                   return Transient_Error;
                elsif not Deliver_Counter
                  (Target, Stabbypossum_Local_Delivery_Helpers.Remove_Reblog,
                   Stabbypossum_Counter_Delivery.Handle_Of (Config, Actor))
                then
+                  Deferred ("deliver-counter", "in-18");
                   return Transient_Error;
                --  The boost's own entry in Home goes with it.
                elsif not Publish_Timeline_Delete
                  (User, Object_ID (Object), False,
                   Stabbypossum_Local_Delivery.Home_Timeline)
                then
+                  Deferred ("publish-timeline-delete", "in-19");
                   return Transient_Error;
                end if;
             end;
@@ -2172,6 +2213,7 @@ separate (Stabbypossum_Queue)
                                          and then not Stabbypossum_Storage.Add_Object
                                            (Config, Quoted_ID, Quoted_Post)
                                        then
+                                          Deferred ("add-object-quoted", "in-20");
                                           return Transient_Error;
                                        end if;
                                     end if;
@@ -2208,6 +2250,7 @@ separate (Stabbypossum_Queue)
                           (Evidence, Is_Create => True);
                         if Action = Stabbypossum_Delete_Evidence_Helpers.Retry_Upsert
                         then
+                           Deferred ("delete-evidence-retry-upsert", "in-21");
                            return Transient_Error;
                         elsif Action =
                             Stabbypossum_Delete_Evidence_Helpers.Reject_Upsert
@@ -2224,6 +2267,7 @@ separate (Stabbypossum_Queue)
                             ((if Evidence = Stabbypossum_Delete_Evidence.Evidence_Live
                               then Existing else Stored_Object))
                         then
+                           Deferred ("publish-content-upsert", "in-22");
                            return Transient_Error;
                         else
                            Stored := True;
@@ -2258,11 +2302,13 @@ separate (Stabbypossum_Queue)
                         begin
                            if Keep_Parent and then not Publish_Content_Upsert (Parent)
                            then
+                              Deferred ("publish-content-upsert", "in-23");
                               return Transient_Error;
                            elsif not Deliver_Counter
                              (Reply_ID,
                               Stabbypossum_Local_Delivery_Helpers.Add_Reply, ID)
                            then
+                              Deferred ("deliver-counter", "in-24");
                               return Transient_Error;
                            end if;
                            Stabbypossum_Log.Debug_XULF
@@ -2295,6 +2341,7 @@ separate (Stabbypossum_Queue)
                        and then not Update_Question
                          (Config, User, Reply_ID, Parent_Job_ID, Parent_Order_Key)
                      then
+                        Deferred ("update-question", "in-25");
                         return Transient_Error;
                      end if;
                   end if;
@@ -2329,6 +2376,7 @@ separate (Stabbypossum_Queue)
                     or else not Stabbypossum_Storage.Enqueue_Collect_Outbox
                       (User, Actor))
                then
+                  Deferred ("enqueue-collect-outbox", "in-26");
                   return Transient_Error;
                end if;
             elsif Utype = "Create" then
@@ -2353,6 +2401,7 @@ separate (Stabbypossum_Queue)
                if not Stabbypossum_Storage.Archive_Ignored
                  (Config, Message)
                then
+                  Deferred ("archive-ignored", "in-27");
                   return Transient_Error;
                end if;
                Stabbypossum_Log.Info_XULF
@@ -2388,6 +2437,7 @@ separate (Stabbypossum_Queue)
               and then Stabbypossum_Storage.Is_Following (User, Actor)
             then
                if not Stabbypossum_Storage.Delete_Following (User, Actor) then
+                  Deferred ("delete-following", "in-28");
                   return Transient_Error;
                end if;
                Stabbypossum_Log.Info_XULF
@@ -2412,6 +2462,7 @@ separate (Stabbypossum_Queue)
                  (Target, Stabbypossum_Local_Delivery_Helpers.Add_Dislike,
                   Stabbypossum_Counter_Delivery.Handle_Of (Config, Actor))
                then
+                  Deferred ("deliver-counter", "in-29");
                   return Transient_Error;
                elsif Is_Message_Mine (User, Target) then
                   Mark_Notify (Objid => Target);
@@ -2430,6 +2481,7 @@ separate (Stabbypossum_Queue)
                      Stabbypossum_Remote_Emoji_Content.Import_Remote_Emoji_Tags
                        (Config, Emoji_Reaction_Object (User, Message)))
                   then
+                     Deferred ("add-emoji-react", "in-30");
                      return Transient_Error;
                   end if;
 
@@ -2439,11 +2491,13 @@ separate (Stabbypossum_Queue)
                elsif not Stabbypossum_Storage.Admire_Object
                  (Config, Target, Actor, True)
                then
+                  Deferred ("admire-object", "in-31");
                   return Transient_Error;
                elsif not Deliver_Counter
                  (Target, Stabbypossum_Local_Delivery_Helpers.Add_Star,
                   Stabbypossum_Counter_Delivery.Handle_Of (Config, Actor))
                then
+                  Deferred ("deliver-counter", "in-32");
                   return Transient_Error;
                elsif Is_Message_Mine (User, Target) then
                   Mark_Notify (Objid => Target);
@@ -2466,6 +2520,7 @@ separate (Stabbypossum_Queue)
             then
                --  A delete that failed is logged at ERR and tried again.
                if Stabbypossum_Storage.Is_Following (User, Actor) then
+                  Deferred ("delete-following-failed", "in-33");
                   return Transient_Error;
                end if;
             elsif Target = "" then
@@ -2625,6 +2680,7 @@ separate (Stabbypossum_Queue)
                   if Embedded_Result =
                     Stabbypossum_Groups.Federation.Embedded_Store_Failed
                   then
+                     Deferred ("embedded-store-failed", "in-34");
                      return Transient_Error;
                   elsif Embedded_Result =
                     Stabbypossum_Groups.Federation.Embedded_Not_Applicable
@@ -2810,6 +2866,7 @@ separate (Stabbypossum_Queue)
                              and then not Stabbypossum_Storage.Admire_Object
                                (Config, Effective_Target, Actor, False)
                            then
+                              Deferred ("admire-object", "in-35");
                               return Transient_Error;
                            elsif (if Actor /= Relay_Actor
                                     and then not From_Group
@@ -2820,6 +2877,7 @@ separate (Stabbypossum_Queue)
                                   else not Publish_Content_Upsert
                                          (Announced, Actor))
                            then
+                              Deferred ("publish-content-upsert", "in-36");
                               return Transient_Error;
                            elsif Actor /= Relay_Actor
                              and then not Group_Relays
@@ -2829,6 +2887,7 @@ separate (Stabbypossum_Queue)
                                 Stabbypossum_Counter_Delivery.Handle_Of
                                   (Config, Actor))
                            then
+                              Deferred ("deliver-counter", "in-37");
                               return Transient_Error;
                            elsif Group_Relays
                              and then not Deliver_Counter
@@ -2836,6 +2895,7 @@ separate (Stabbypossum_Queue)
                                 Stabbypossum_Local_Delivery_Helpers.Add_Reply,
                                 Effective_Target)
                            then
+                              Deferred ("deliver-counter", "in-38");
                               return Transient_Error;
                            else
                               declare
@@ -2920,6 +2980,7 @@ separate (Stabbypossum_Queue)
                        or else not Stabbypossum_Storage.Refresh_Following_Actor
                          (User, Actor, Object)
                      then
+                        Deferred ("refresh-following-actor", "in-39");
                         return Transient_Error;
                      end if;
 
@@ -2932,6 +2993,7 @@ separate (Stabbypossum_Queue)
                   elsif not Stabbypossum_Storage.Enqueue_Actor_Refresh
                     (User, Actor, -10)
                   then
+                     Deferred ("enqueue-actor-refresh", "in-40");
                      return Transient_Error;
                   else
                      Stabbypossum_Log.Debug_XULF
@@ -2991,6 +3053,7 @@ separate (Stabbypossum_Queue)
                           (Evidence, Is_Create => False);
                         if Action = Stabbypossum_Delete_Evidence_Helpers.Retry_Upsert
                         then
+                           Deferred ("delete-evidence-retry-upsert", "in-41");
                            return Transient_Error;
                         elsif Action =
                           Stabbypossum_Delete_Evidence_Helpers.Reject_Upsert
@@ -3043,6 +3106,7 @@ separate (Stabbypossum_Queue)
                            if not Stabbypossum_Storage.Enqueue_Object_Request
                              (User, ID, -10)
                            then
+                              Deferred ("enqueue-object-request", "in-42");
                               return Transient_Error;
                            end if;
 
@@ -3113,6 +3177,7 @@ separate (Stabbypossum_Queue)
                                (Config, ID, Object)
                              or else not Publish_Content_Upsert (Object))
                         then
+                           Deferred ("publish-content-upsert", "in-43");
                            return Transient_Error;
                         else
                            if Preserve_Local then
@@ -3228,6 +3293,7 @@ separate (Stabbypossum_Queue)
                   Required_Fields => "uid,actor,type,activity-id,retry");
             elsif Evidence = Stabbypossum_Delete_Evidence.Evidence_Lookup_Error
             then
+               Deferred ("delete-evidence-lookup-error", "in-44");
                return Transient_Error;
             elsif Evidence /= Stabbypossum_Delete_Evidence.Evidence_Absent then
                Atto := To_Unbounded_String (Attributed_To (Stored));
@@ -3293,6 +3359,7 @@ separate (Stabbypossum_Queue)
                     (Evidence, Owner_Matches => True);
                   if Action = Stabbypossum_Delete_Evidence_Helpers.Retry_Delete
                   then
+                     Deferred ("delete-evidence-retry-delete", "in-45");
                      return Transient_Error;
                   elsif Action =
                     Stabbypossum_Delete_Evidence_Helpers.Reject_Delete
@@ -3339,12 +3406,14 @@ separate (Stabbypossum_Queue)
                     or else not Publish_Federated_Delete (Target)
                     or else not Publish_Notification_Deletes (Target)
                   then
+                     Deferred ("publish-notification-deletes", "in-46");
                      return Transient_Error;
                   elsif Stabbypossum_JSON.Kind (Stored) = Stabbypossum_JSON.Object_Value
                     and then not Deliver_Counter
                       (In_Reply_To (Stored),
                        Stabbypossum_Local_Delivery_Helpers.Remove_Reply, Target)
                   then
+                     Deferred ("deliver-counter", "in-47");
                      return Transient_Error;
                   end if;
                end if;
@@ -3374,6 +3443,7 @@ separate (Stabbypossum_Queue)
                if not Enqueue_Output_By_Actor
                  (Config, User, Actor, Msg_Pong (User, Actor, ID))
                then
+                  Deferred ("enqueue-output-by-actor", "in-48");
                   return Transient_Error;
                end if;
             end if;
@@ -3557,7 +3627,7 @@ separate (Stabbypossum_Queue)
                         --  A failed delete is logged at ERR by
                         --  Leave_Banning_Community; a follow gone meanwhile
                         --  is a race, said here, and tried again.
-                        Stabbypossum_Log.Debug_XULF
+                        Stabbypossum_Log.Info_XULF
                           (Context => "queue.input",
                            Event   => "block",
                            Reason  => "community-leave-not-done",
@@ -3729,7 +3799,7 @@ separate (Stabbypossum_Queue)
                              Old_Account))
                     and then not Refetched
                   then
-                     Stabbypossum_Log.Debug_XULF
+                     Stabbypossum_Log.Info_XULF
                        (Context => "queue.input",
                         Event   => "defer",
                         Reason  => "move-new-actor-missing",
@@ -3785,6 +3855,7 @@ separate (Stabbypossum_Queue)
                              or else not Enqueue_Output_By_Actor
                                (Config, User, New_ID, Follow)
                            then
+                              Deferred ("enqueue-output-by-actor", "in-49");
                               return Transient_Error;
                            end if;
                         end if;
@@ -3802,6 +3873,7 @@ separate (Stabbypossum_Queue)
                                 or else not Enqueue_Output_By_Actor
                                   (Config, User, Old_Account, Undo)
                               then
+                                 Deferred ("enqueue-output-by-actor", "in-50");
                                  return Transient_Error;
                               end if;
                            end;
@@ -3877,6 +3949,7 @@ separate (Stabbypossum_Queue)
             begin
                if Stabbypossum_JSON.Kind (Boost) /= Stabbypossum_JSON.Null_Value then
                   if not Stabbypossum_Storage.Enqueue_Message (User, Boost) then
+                     Deferred ("enqueue-message", "in-51");
                      return Transient_Error;
                   end if;
 
