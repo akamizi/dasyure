@@ -86,35 +86,45 @@ package body Dasyure_HTTP is
       --  its login page in bookmarks.
       function Moved_Here return String is
          use Dasyure_Legacy_Names;
-         Prefix : constant String := Legacy_Static_Prefix;
+
+         function Rest_After (Prefix : String) return String is
+         begin
+            if URI'Length > Prefix'Length
+              and then URI (URI'First .. URI'First + Prefix'Length - 1)
+                = Prefix
+            then
+               return URI (URI'First + Prefix'Length .. URI'Last);
+            end if;
+            return "";
+         end Rest_After;
+
+         Legacy_Rest : constant String :=
+           Rest_After (Legacy_Static_Prefix);
+         Previous_Rest : constant String :=
+           Rest_After (Previous_Static_Prefix);
+         Rest : constant String :=
+           (if Legacy_Rest /= "" then Legacy_Rest else Previous_Rest);
       begin
-         if URI = Legacy_Login_Path then
+         if URI = Legacy_Login_Path or else URI = Previous_Login_Path then
             return "/oauth/dasyure-ui-login";
-         elsif URI'Length <= Prefix'Length
-           or else URI (URI'First .. URI'First + Prefix'Length - 1) /= Prefix
-         then
+         elsif Rest = "" then
             return "";
          end if;
-         declare
-            Rest : constant String :=
-              URI (URI'First + Prefix'Length .. URI'Last);
-         begin
-            --  Only a plain path goes back out in a header.
-            for Ch of Rest loop
-               if Ch not in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9'
-                 | '.' | '_' | '-' | '/'
-               then
-                  return "";
-               end if;
-            end loop;
-            return
-              (if Rest = "default-icon.jpg"
-               then "/static/dasyure/default-icon.png"
-               elsif Rest = "default-icon-white.svg"
-                 or else Rest = "default-icon-black.svg"
-               then "/static/dasyure/emblem.png"
-               else "/static/dasyure/" & Rest);
-         end;
+         --  Only a plain path goes back out in a header.
+         for Ch of Rest loop
+            if Ch not in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9'
+              | '.' | '_' | '-' | '/'
+            then
+               return "";
+            end if;
+         end loop;
+         return
+           (if Rest = "default-icon.jpg"
+            then "/static/dasyure/default-icon.png"
+            elsif Rest = "default-icon-white.svg"
+              or else Rest = "default-icon-black.svg"
+            then "/static/dasyure/emblem.png"
+            else "/static/dasyure/" & Rest);
       end Moved_Here;
 
       function Moved_Response return Dasyure_HTTP_Response.Data is

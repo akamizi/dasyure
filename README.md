@@ -95,9 +95,13 @@ The implemented list is intentionally conservative. It should only describe what
 
 Development installation is documented in [INSTALL.md](INSTALL.md). Container
 and Docker Swarm deployment is documented in [DOCKER.md](DOCKER.md). Container
-images use the
-[akamizi/dasyure Docker Hub repository](https://hub.docker.com/r/akamizi/dasyure)
-as their publication target.
+images use `akamizi/dasyure` as their example/publication target.
+
+An existing Stabbypossum instance can move to Dasyure without losing data:
+the storage layout, accounts, posts, keys and sessions are read unchanged.
+See [MIGRATION.md](MIGRATION.md) for the procedure and the compatibility
+redirects/aliases kept for old URLs, environment variables and generated
+files.
 
 ## Design Shape
 

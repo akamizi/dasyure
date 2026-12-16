@@ -30,7 +30,8 @@ is
        Global => null,
        Post => Show_Dashboard'Result = (Viewer_UID'Length > 0);
 
-   --  Generated greetings from older Dasyure/snac layouts must follow the
+   --  Generated greetings from older Dasyure, Stabbypossum and snac
+   --  layouts must follow the
    --  maintained bundled page after an upgrade. A genuinely custom document
    --  remains an override.
    function Use_Bundled_Template (Template : String) return Boolean

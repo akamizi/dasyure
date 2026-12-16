@@ -15,6 +15,7 @@ with Dasyure_HTTP_In_Helpers;
 with GNAT.MD5;
 with GNAT.OS_Lib;
 with Dasyure_JSON;
+with Dasyure_Legacy_Names;
 
 with Dasyure_Account_Import_Helpers;
 with Dasyure_Account_Lists;
@@ -104,6 +105,11 @@ procedure Dasyure is
          return Ada.Command_Line.Argument (3);
       elsif Ada.Environment_Variables.Exists ("DASYURE_BASEDIR") then
          return Ada.Environment_Variables.Value ("DASYURE_BASEDIR");
+      elsif Ada.Environment_Variables.Exists
+        (Dasyure_Legacy_Names.Previous_Basedir_Var)
+      then
+         return Ada.Environment_Variables.Value
+           (Dasyure_Legacy_Names.Previous_Basedir_Var);
       elsif Ada.Environment_Variables.Exists ("SNAC_BASEDIR") then
          return Ada.Environment_Variables.Value ("SNAC_BASEDIR");
       else

@@ -4,6 +4,7 @@ with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded;
 
 with Dasyure_HTTP_Messages;
+with Dasyure_Legacy_Names;
 
 with Dasyure_Auth;
 with Dasyure_Escaping_Helpers;
@@ -594,7 +595,9 @@ package body Dasyure_OAuth is
                OAuth_Login_Page
                  (Config, "", "oauth/x-snac-get-token", "", "", "", "")),
             Request, Config);
-      elsif URI = "/oauth/dasyure-ui-login" then
+      elsif URI = "/oauth/dasyure-ui-login"
+        or else URI = Dasyure_Legacy_Names.Previous_Login_Path
+      then
          return Primed_With_Guard_Cookie
            (Dasyure_HTTP_Response.Build
               ("text/html",
@@ -1308,7 +1311,9 @@ package body Dasyure_OAuth is
          return Revoke_Post (Request, Payload, Data, Config);
       elsif URI = "/oauth/x-snac-get-token" then
          return X_Snac_Get_Token_Post (Request, Payload, Data, Config);
-      elsif URI = "/oauth/dasyure-ui-login" then
+      elsif URI = "/oauth/dasyure-ui-login"
+        or else URI = Dasyure_Legacy_Names.Previous_Login_Path
+      then
          return Dasyure_UI_Login_Post (Request, Payload, Data, Config);
       end if;
 

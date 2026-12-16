@@ -212,16 +212,21 @@ docker service update --force dasyure_dasyure   # after editing server.json
 On NFS, mount the two exports at those paths. The data export needs working
 POSIX rename, link, locking and fsync.
 
-## Upgrading from a release before 1.0.0
+## Migrating from Stabbypossum
 
 The data is read as it is: no migration, no `upgrade` run. Names outside
-the data changed: the image is `akamizi/dasyure:latest` (https://hub.docker.com/r/akamizi/dasyure), the variables
-are `DASYURE_BASEDIR` and `DASYURE_CONFIG`, the executable is
-`dasyure`, the default basedir is `/var/lib/dasyure/data`. The
-old variable names are not read any more.
+the data changed: the image used by these examples is `akamizi/dasyure:latest`
+(build or publish it from this repository, or substitute your own image), the
+variables are `DASYURE_BASEDIR` and `DASYURE_CONFIG`, the executable is
+`dasyure`, and the default basedir is `/var/lib/dasyure/data`. The old
+Stabbypossum variable names `STABBYPOSSUM_BASEDIR`, `STABBYPOSSUM_CONFIG` and
+`STABBYPOSSUM_BUILD` are still read as fallbacks, old static URLs
+`/static/stabbypossum/...` redirect to `/static/dasyure/...`, and the old
+login and API paths keep working. See [MIGRATION.md](MIGRATION.md) for the
+complete compatibility list and data guarantees.
 
 An image without a command looks for the data under
-`/var/lib/dasyure/data`. A stack that mounts the data somewhere else
+`/var/lib/dasyure/data`. A stack that mounts the old data somewhere else
 must say where, or the server finds no `server.json` and stops. The
 service, its volumes, networks and labels keep their names. In the stack,
 with `OLD` the directory the data is mounted on:

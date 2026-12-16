@@ -140,11 +140,19 @@ sudo -u dasyure /usr/local/bin/dasyure \
 sudo systemctl restart dasyure
 ```
 
-From a release before 1.0.0 the data directory is read as it is. Install
-`dasyure` in place of the old executable, set `DASYURE_BASEDIR`
-and `DASYURE_CONFIG` in the unit, and pass the data directory on the
-command line if it stays where it was. See `DOCKER.md` for containers; the image is
-`akamizi/dasyure:latest` on Docker Hub (https://hub.docker.com/r/akamizi/dasyure).
+From Stabbypossum the data directory is read as it is: no conversion, no
+`init` or `adduser`, and no need to move the basedir or change the domain.
+Stop the old service, back up the basedir, install the `dasyure` executable
+and the new `static/` tree, and point the unit at the same data directory.
+Set `DASYURE_BASEDIR` and `DASYURE_CONFIG` in the unit (the old
+`STABBYPOSSUM_BASEDIR`/`STABBYPOSSUM_CONFIG` names are accepted as fallbacks)
+and pass the data directory on the command line if it stays where it was.
+Existing passwords, sessions, posts and keys are preserved; old
+`/static/stabbypossum/...`, login and `/api/v1/stabbypossum/...` URLs keep
+working through compatibility redirects/handlers. See [MIGRATION.md](MIGRATION.md)
+for the full procedure and rollback notes, and [DOCKER.md](DOCKER.md) for
+containers (the examples use `akamizi/dasyure:latest`, built or published from
+this repository).
 
 The filesystem is the database. A consistent backup of
 `/var/lib/dasyure/data` is therefore the instance backup.

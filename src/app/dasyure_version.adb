@@ -1,4 +1,5 @@
 with Ada.Environment_Variables;
+with Dasyure_Legacy_Names;
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded;
 
@@ -46,10 +47,14 @@ package body Dasyure_Version is
 
    function Build return String is
       Explicit : constant String := Env ("DASYURE_BUILD");
+      Previous : constant String :=
+        Env (Dasyure_Legacy_Names.Previous_Build_Var);
       Drone_SHA : constant String := Env ("DRONE_COMMIT_SHA");
    begin
       if Explicit /= "" then
          return Explicit;
+      elsif Previous /= "" then
+         return Previous;
       elsif Drone_SHA /= "" then
          return Drone_SHA;
       else

@@ -5,6 +5,7 @@ with Ada.Exceptions;
 with Dasyure_FS;
 with Dasyure_JSON_Boundary;
 with Dasyure_JSON_Helpers;
+with Dasyure_Legacy_Names;
 with Dasyure_Log;
 
 package body Dasyure_Server_Config is
@@ -24,6 +25,11 @@ package body Dasyure_Server_Config is
    begin
       if Ada.Environment_Variables.Exists ("DASYURE_CONFIG") then
          return Ada.Environment_Variables.Value ("DASYURE_CONFIG");
+      elsif Ada.Environment_Variables.Exists
+        (Dasyure_Legacy_Names.Previous_Config_Var)
+      then
+         return Ada.Environment_Variables.Value
+           (Dasyure_Legacy_Names.Previous_Config_Var);
       end if;
 
       return Ada.Directories.Compose (Basedir, "server.json");

@@ -47,6 +47,7 @@ is
         or else Is_Marker
           ("%" & Dasyure_Legacy_Names.Legacy_Word & "_default_greeting%")
         or else Generated_By ("Dasyure")
-        or else Generated_By (Dasyure_Legacy_Names.Legacy_Product);
+        or else Generated_By (Dasyure_Legacy_Names.Legacy_Product)
+        or else Generated_By (Dasyure_Legacy_Names.Previous_Product);
    end Use_Bundled_Template;
 end Dasyure_Greeting_Helpers;

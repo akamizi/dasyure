@@ -95,6 +95,26 @@ package body Dasyure_MastoAPI is
      (Index_Type   => Natural,
       Element_Type => Unbounded_String);
 
+   function Canonical_API_URI
+     (Request : Dasyure_HTTP_Request.Data) return String
+   is
+      URI : constant String := Dasyure_HTTP_Request.URI (Request);
+      Old_Prefix : constant String := "/api/v1/stabbypossum/";
+      New_Prefix : constant String := "/api/v1/dasyure/";
+   begin
+      if URI'Length >= Old_Prefix'Length
+        and then URI (URI'First .. URI'First + Old_Prefix'Length - 1)
+          = Old_Prefix
+      then
+         if URI'Length = Old_Prefix'Length then
+            return New_Prefix;
+         end if;
+         return New_Prefix
+           & URI (URI'First + Old_Prefix'Length .. URI'Last);
+      end if;
+      return URI;
+   end Canonical_API_URI;
+
    function HTML_Not_Found return Dasyure_HTTP_Response.Data is
    begin
       return Dasyure_HTTP_Response.Acknowledge
@@ -9562,7 +9582,7 @@ package body Dasyure_MastoAPI is
       Config  : Dasyure_Server_Config.Server_Config)
       return Dasyure_HTTP_Response.Data
    is
-      URI : constant String := Dasyure_HTTP_Request.URI (Request);
+      URI : constant String := Canonical_API_URI (Request);
       Auth_UID : constant String :=
         Dasyure_Request_Auth.Authenticated_UID (Request, Config);
    begin
@@ -10002,7 +10022,7 @@ package body Dasyure_MastoAPI is
       return Dasyure_HTTP_Response.Data
    is
       use Dasyure_JSON;
-      URI : constant String := Dasyure_HTTP_Request.URI (Request);
+      URI : constant String := Canonical_API_URI (Request);
       Auth_UID : constant String :=
         Dasyure_Request_Auth.Authenticated_UID (Request, Config);
    begin
@@ -10295,7 +10315,7 @@ package body Dasyure_MastoAPI is
       return Dasyure_HTTP_Response.Data
    is
       use Dasyure_JSON;
-      URI : constant String := Dasyure_HTTP_Request.URI (Request);
+      URI : constant String := Canonical_API_URI (Request);
       Auth_UID : constant String :=
         Dasyure_Request_Auth.Authenticated_UID (Request, Config);
    begin
@@ -10396,7 +10416,7 @@ package body Dasyure_MastoAPI is
       return Dasyure_HTTP_Response.Data
    is
       use Dasyure_JSON;
-      URI : constant String := Dasyure_HTTP_Request.URI (Request);
+      URI : constant String := Canonical_API_URI (Request);
       Auth_UID : constant String :=
         Dasyure_Request_Auth.Authenticated_UID (Request, Config);
    begin
@@ -10503,7 +10523,7 @@ package body Dasyure_MastoAPI is
       return Dasyure_HTTP_Response.Data
    is
       use Dasyure_JSON;
-      URI : constant String := Dasyure_HTTP_Request.URI (Request);
+      URI : constant String := Canonical_API_URI (Request);
       Auth_UID : constant String :=
         Dasyure_Request_Auth.Authenticated_UID (Request, Config);
    begin
