@@ -1,23 +1,23 @@
 version: "3.8"
 
 services:
-  stabbypossum:
-    image: loweel/stabbypossum:latest
+  dasyure:
+    image: akamizi/dasyure:latest
     environment:
-      STABBYPOSSUM_BASEDIR: /var/lib/stabbypossum/data
-      STABBYPOSSUM_CONFIG: /etc/stabbypossum/server.json
+      DASYURE_BASEDIR: /var/lib/dasyure/data
+      DASYURE_CONFIG: /etc/dasyure/server.json
       ADMIN_USER: ${ADMIN_USER:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
     volumes:
       - type: volume
-        source: stabbypossum-data
-        target: /var/lib/stabbypossum
+        source: dasyure-data
+        target: /var/lib/dasyure
       - type: volume
-        source: stabbypossum-config
-        target: /etc/stabbypossum
+        source: dasyure-config
+        target: /etc/dasyure
         read_only: true
     networks:
-      - stabbypossum
+      - dasyure
       - traefik_public
     user: "10001:10001"
     tmpfs:
@@ -30,9 +30,9 @@ services:
     healthcheck:
       test:
         - CMD
-        - stabbypossum
+        - dasyure
         - state
-        - /var/lib/stabbypossum/data
+        - /var/lib/dasyure/data
       interval: 30s
       timeout: 5s
       retries: 3
@@ -42,13 +42,13 @@ services:
       labels:
         - "traefik.enable=true"
         - "traefik.docker.network=traefik_public"
-        - "traefik.http.routers.stabbypossum.rule=Host(`social.example.com`)"
-        - "traefik.http.routers.stabbypossum.entrypoints=web"
-        - "traefik.http.routers.stabbypossum.service=stabbypossum-svc"
-        - "traefik.http.services.stabbypossum-svc.loadbalancer.server.port=8001"
+        - "traefik.http.routers.dasyure.rule=Host(`social.example.com`)"
+        - "traefik.http.routers.dasyure.entrypoints=web"
+        - "traefik.http.routers.dasyure.service=dasyure-svc"
+        - "traefik.http.services.dasyure-svc.loadbalancer.server.port=8001"
       placement:
         constraints:
-          - node.labels.stabbypossum == true
+          - node.labels.dasyure == true
       restart_policy:
         condition: on-failure
         delay: 5s
@@ -60,21 +60,21 @@ services:
         failure_action: rollback
 
 networks:
-  stabbypossum:
+  dasyure:
     driver: overlay
   traefik_public:
     external: true
 
 volumes:
-  stabbypossum-data:
+  dasyure-data:
     driver: local
     driver_opts:
       type: none
       o: bind
-      device: /srv/stabbypossum/data
-  stabbypossum-config:
+      device: /srv/dasyure/data
+  dasyure-config:
     driver: local
     driver_opts:
       type: none
       o: bind
-      device: /srv/stabbypossum/config
+      device: /srv/dasyure/config

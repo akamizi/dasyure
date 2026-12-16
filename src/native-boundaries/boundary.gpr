@@ -3,16 +3,16 @@ project Boundary is
    for Source_Dirs use (".", "../helpers", "../../spark");
    for Source_Files use ("native_json.ads", "native_json.adb",
      "json_limits.ads", "json_limits.adb", "jansson_bridge.c",
-     "stabbypossum_json_boundary.ads", "stabbypossum_json_boundary.adb",
-     "stabbypossum_json.ads", "stabbypossum_json.adb",
+     "dasyure_json_boundary.ads", "dasyure_json_boundary.adb",
+     "dasyure_json.ads", "dasyure_json.adb",
      "native_json_values.ads", "native_json_values.adb",
-     "stabbypossum_json_helpers.ads", "stabbypossum_json_helpers.adb",
-     "stabbypossum_activitypub_boundary.ads", "stabbypossum_activitypub_boundary.adb",
-     "stabbypossum_activitypub_helpers.ads", "stabbypossum_activitypub_helpers.adb",
-     "stabbypossum_http_out_helpers.ads", "stabbypossum_http_out_helpers.adb",
-     "stabbypossum_string_helpers.ads", "stabbypossum_string_helpers.adb",
-     "stabbypossum_payload_limits_helpers.ads", "stabbypossum_payload_limits_helpers.adb",
-     "stabbypossum_http_helpers.ads", "stabbypossum_http_helpers.adb",
+     "dasyure_json_helpers.ads", "dasyure_json_helpers.adb",
+     "dasyure_activitypub_boundary.ads", "dasyure_activitypub_boundary.adb",
+     "dasyure_activitypub_helpers.ads", "dasyure_activitypub_helpers.adb",
+     "dasyure_http_out_helpers.ads", "dasyure_http_out_helpers.adb",
+     "dasyure_string_helpers.ads", "dasyure_string_helpers.adb",
+     "dasyure_payload_limits_helpers.ads", "dasyure_payload_limits_helpers.adb",
+     "dasyure_http_helpers.ads", "dasyure_http_helpers.adb",
      "boundary_selftest.adb");
    for Object_Dir use "../../obj/native-boundary-integration";
    for Exec_Dir use "../../bin";

@@ -1,27 +1,27 @@
 with Interfaces.C;
 with Interfaces.C.Strings;
 with System.Address_To_Access_Conversions;
-with Stabbypossum_HTTP_Request_Gate;
-with Stabbypossum_HTTP_Strict_Helpers;
-with Stabbypossum_HTTP_Fields;
-with Stabbypossum_HTTP_In_Helpers;
-with Stabbypossum_Slow_Client_Helpers;
+with Dasyure_HTTP_Request_Gate;
+with Dasyure_HTTP_Strict_Helpers;
+with Dasyure_HTTP_Fields;
+with Dasyure_HTTP_In_Helpers;
+with Dasyure_Slow_Client_Helpers;
 with Native_HTTP_Uploads;
 with Native_Unbounded_Copy;
 with Ada.Streams;
 with Ada.Exceptions;
 with Ada.Characters.Handling;
 with Ada.Strings.Fixed;
-with Stabbypossum_Log;
-with Stabbypossum_SS_Watch;
+with Dasyure_Log;
+with Dasyure_SS_Watch;
 package body Native_HTTP_Server is
    package C renames Interfaces.C;
    package CS renames Interfaces.C.Strings;
-   package Replies renames Stabbypossum_HTTP_Response;
+   package Replies renames Dasyure_HTTP_Response;
    package Server_Pointers is new System.Address_To_Access_Conversions (Server);
-   package Header_Pointers is new System.Address_To_Access_Conversions (Stabbypossum_HTTP_Fields.List);
+   package Header_Pointers is new System.Address_To_Access_Conversions (Dasyure_HTTP_Fields.List);
    use Ada.Strings.Unbounded;
-   use Stabbypossum_HTTP_Fields;
+   use Dasyure_HTTP_Fields;
    use type System.Address;
    use type C.int;
    use type C.size_t;
@@ -102,15 +102,15 @@ package body Native_HTTP_Server is
       if Result /= Added then
          --  The request is answered 431: say which header, never its
          --  value, which may be a credential.
-         Stabbypossum_Log.Warn_XULF
+         Dasyure_Log.Warn_XULF
            ("http.server", "header-refused", Add_Result'Image (Result),
             "src/native-boundaries/native_http_server.adb", 1,
             "xulf-ef5c3a0f-7a64-4b6b-99de-19b72055b1dc",
-            Stabbypossum_Log.Field
+            Dasyure_Log.Field
               ("name", Truncated (CS.Value (Name)))
-            & Stabbypossum_Log.Field ("value-bytes", Natural (CS.Strlen (Value)))
-            & Stabbypossum_Log.Field ("headers-before", Count (Headers))
-            & Stabbypossum_Log.Field ("retry", "false"),
+            & Dasyure_Log.Field ("value-bytes", Natural (CS.Strlen (Value)))
+            & Dasyure_Log.Field ("headers-before", Count (Headers))
+            & Dasyure_Log.Field ("retry", "false"),
             "name,value-bytes,headers-before,retry");
       end if;
       return (if Result = Added then 1 else 0);
@@ -124,21 +124,21 @@ package body Native_HTTP_Server is
      (Context, Connection : System.Address; Method, Target, Version : CS.chars_ptr)
       return C.unsigned
    is
-      Headers : aliased Stabbypossum_HTTP_Fields.List;
+      Headers : aliased Dasyure_HTTP_Fields.List;
       Owner : constant Server_Pointers.Object_Pointer := Server_Pointers.To_Pointer (Context);
    begin
       if Native_Headers (Connection, Capture_Header'Access, Headers'Address) = 0 then return 431; end if;
-      case Stabbypossum_HTTP_Request_Gate.Decide (CS.Value (Method), CS.Value (Target), Headers) is
-         when Stabbypossum_HTTP_Strict_Helpers.Reject_Malformed |
-              Stabbypossum_HTTP_Strict_Helpers.Reject_Websocket => return 400;
-         when Stabbypossum_HTTP_Strict_Helpers.Accept_Request => null;
+      case Dasyure_HTTP_Request_Gate.Decide (CS.Value (Method), CS.Value (Target), Headers) is
+         when Dasyure_HTTP_Strict_Helpers.Reject_Malformed |
+              Dasyure_HTTP_Strict_Helpers.Reject_Websocket => return 400;
+         when Dasyure_HTTP_Strict_Helpers.Accept_Request => null;
       end case;
       declare
-         Input : constant Request := Stabbypossum_HTTP_Request.Build
+         Input : constant Request := Dasyure_HTTP_Request.Build
            (CS.Value (Method), CS.Value (Target), Headers, Null_Unbounded_String,
             Body_Uploaded => False, Version => CS.Value (Version));
       begin
-         if Stabbypossum_HTTP_Request.Content_Length (Input) >
+         if Dasyure_HTTP_Request.Content_Length (Input) >
            Ada.Streams.Stream_Element_Count (Owner.Max_Body)
          then return 413; end if;
       end;
@@ -157,7 +157,7 @@ package body Native_HTTP_Server is
       Received : C.unsigned_long_long; Peer : CS.chars_ptr) return C.unsigned
    is
       pragma Unreferenced (Context);
-      package Slow renames Stabbypossum_Slow_Client_Helpers;
+      package Slow renames Dasyure_Slow_Client_Helpers;
       use type C.long_long;
       use type C.unsigned_long_long;
       use type Slow.Verdict;
@@ -183,26 +183,26 @@ package body Native_HTTP_Server is
          Reason : constant String :=
            Ada.Characters.Handling.To_Lower (Slow.Verdict'Image (Verdict));
          Extra : constant String :=
-           Stabbypossum_Log.Field ("peer", CS.Value (Peer))
-           & Stabbypossum_Log.Field
+           Dasyure_Log.Field ("peer", CS.Value (Peer))
+           & Dasyure_Log.Field
                ("phase", Ada.Characters.Handling.To_Lower
                   (Slow.Phase'Image (Slow.Phase'Val (Phase))))
-           & Stabbypossum_Log.Field
+           & Dasyure_Log.Field
                ("elapsed-ms", Ada.Strings.Fixed.Trim (Elapsed'Image, Ada.Strings.Left))
-           & Stabbypossum_Log.Field
+           & Dasyure_Log.Field
                ("received-bytes", Ada.Strings.Fixed.Trim (Bytes'Image, Ada.Strings.Left))
-           & Stabbypossum_Log.Field ("retry", "false");
+           & Dasyure_Log.Field ("retry", "false");
          File : constant String := "src/native-boundaries/native_http_server.adb";
          Site : constant String := "xulf-845dac37-b915-4a0f-ba77-a2e7c5e5b45a";
       begin
          --  A pooled connection left idle is what keep-alive expiry looks
          --  like, not a slow client: only the others are warnings.
          if Verdict = Slow.Idle_Too_Long then
-            Stabbypossum_Log.Debug_XULF
+            Dasyure_Log.Debug_XULF
               ("http.server", "slow-client-dropped", Reason, File, 1, Site,
                Extra, "peer,phase,retry");
          else
-            Stabbypossum_Log.Warn_XULF
+            Dasyure_Log.Warn_XULF
               ("http.server", "slow-client-dropped", Reason, File, 1, Site,
                Extra, "peer,phase,retry");
          end if;
@@ -219,7 +219,7 @@ package body Native_HTTP_Server is
       Size : C.size_t) return C.int
    is
       Owner : constant Server_Pointers.Object_Pointer := Server_Pointers.To_Pointer (Context);
-      Headers : aliased Stabbypossum_HTTP_Fields.List;
+      Headers : aliased Dasyure_HTTP_Fields.List;
       Body_Bytes : Unbounded_String;
       Output : System.Address := System.Null_Address;
       Sent : C.int;
@@ -232,7 +232,7 @@ package body Native_HTTP_Server is
       if Native_Headers (Connection, Capture_Header'Access, Headers'Address) = 0 then
          return Native_Error (Connection, 431);
       end if;
-      Multipart := Stabbypossum_HTTP_In_Helpers.Is_Multipart_Content_Type (Get_Values (Headers,
+      Multipart := Dasyure_HTTP_In_Helpers.Is_Multipart_Content_Type (Get_Values (Headers,
         "Content-Type"));
       if Size > 0 and then not Multipart then
          declare
@@ -253,7 +253,7 @@ package body Native_HTTP_Server is
          end;
       end if;
       declare
-         Input : Request := Stabbypossum_HTTP_Request.Build
+         Input : Request := Dasyure_HTTP_Request.Build
            (CS.Value (Method), CS.Value (Target), Headers, Body_Bytes, Version => CS.Value (Version),
              Received_Bytes => Natural (Size));
          Reply : Response;
@@ -273,7 +273,7 @@ package body Native_HTTP_Server is
               "http " & CS.Value (Method) & " "
               & (if Query = 0 then Path else Path (Path'First .. Query - 1));
          begin
-            Stabbypossum_SS_Watch.Note (What);
+            Dasyure_SS_Watch.Note (What);
          end;
          -- The application owns response-size policy (including attachments).
          -- Do not impose the prototype's 16 MiB ceiling on valid responses.
@@ -293,7 +293,7 @@ package body Native_HTTP_Server is
                      --  Removed between the handler's look and this open.
                      return Native_Error (Connection, 404);
                   end if;
-                  Stabbypossum_Log.Error_XULF
+                  Dasyure_Log.Error_XULF
                     (Context => "http.response",
                      Event   => "file-open-failed",
                      Reason  => "open-fstat-or-response-failed",
@@ -301,8 +301,8 @@ package body Native_HTTP_Server is
                      Line    => 1,
                      Site    => "xulf-5c2e9a41-7b3d-4e86-9f10-a4d8b6c2e735",
                      Extra   =>
-                       Stabbypossum_Log.Field ("file-path", Replies.File_Path (Reply))
-                       & Stabbypossum_Log.Field ("retry", "true"));
+                       Dasyure_Log.Field ("file-path", Replies.File_Path (Reply))
+                       & Dasyure_Log.Field ("retry", "true"));
                   return Native_Error (Connection, 503);
                end if;
             end;
@@ -326,7 +326,7 @@ package body Native_HTTP_Server is
                end if;
             end;
             if Output = System.Null_Address then
-               Stabbypossum_Log.Error_XULF
+               Dasyure_Log.Error_XULF
                  (Context => "http.response",
                   Event   => "body-not-sent",
                   Reason  => "body-allocation-or-response-failed",
@@ -334,9 +334,9 @@ package body Native_HTTP_Server is
                   Line    => 1,
                   Site    => "xulf-6b1e8d42-3a7c-4f95-9e20-c5d7a1b3f864",
                   Extra   =>
-                    Stabbypossum_Log.Field
+                    Dasyure_Log.Field
                       ("body-bytes", Length (Replies.Body_Text (Reply)))
-                    & Stabbypossum_Log.Field ("retry", "true"));
+                    & Dasyure_Log.Field ("retry", "true"));
                return Native_Error (Connection, 503);
             end if;
          end if;
@@ -349,7 +349,7 @@ package body Native_HTTP_Server is
                Value : aliased C.char_array := C.To_C (Get_Value (Headers, Index));
             begin
                if Native_Header (Output, Name'Address, Value'Address) = 0 then
-                  Stabbypossum_Log.Error ("http.response rejected header name=" & Get_Name (Headers, Index));
+                  Dasyure_Log.Error ("http.response rejected header name=" & Get_Name (Headers, Index));
                   Native_Free_Response (Output);
                   Output := System.Null_Address;
                   return Native_Error (Connection, 500);
@@ -364,7 +364,7 @@ package body Native_HTTP_Server is
    exception
       when Error : others =>
          Native_Free_Response (Output);
-         Stabbypossum_Log.Error ("http.dispatch exception=" & Ada.Exceptions.Exception_Information (Error));
+         Dasyure_Log.Error ("http.dispatch exception=" & Ada.Exceptions.Exception_Information (Error));
          return Native_Error (Connection, 500);
    end Dispatch;
    procedure Start (Item : in out Server; Success : out Boolean) is
@@ -392,7 +392,7 @@ package body Native_HTTP_Server is
       Item.Handle := Native_Start
         (Bound_Port, Dispatch'Access, Admit'Access, Judge'Access, Item'Address,
          C.size_t (Max_Body_Bytes),
-         Stabbypossum_HTTP_Strict_Helpers.Max_URI_Length, Host'Address,
+         Dasyure_HTTP_Strict_Helpers.Max_URI_Length, Host'Address,
          C.unsigned_short (Listen_Port), C.int (Shared_Listener), C.unsigned (Connection_Limit));
       Item.Bound_Port := Natural (Bound_Port);
       Success := Item.Handle /= System.Null_Address;

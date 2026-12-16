@@ -20,7 +20,7 @@
  *  still comfortable on a small server: a login is rare, and the point
  *  is that a million guesses are not.
  */
-int stabbypossum_scrypt_hash(const char *password, size_t password_length,
+int dasyure_scrypt_hash(const char *password, size_t password_length,
                           const unsigned char *salt, size_t salt_length,
                           unsigned long long cost, unsigned long long block,
                           unsigned long long parallel, unsigned char *out,

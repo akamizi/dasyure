@@ -1,14 +1,14 @@
-with Stabbypossum_HTTP_Request;
-with Stabbypossum_HTTP_Response;
-with Stabbypossum_HTTP_Attachments;
-with Stabbypossum_FS;
+with Dasyure_HTTP_Request;
+with Dasyure_HTTP_Response;
+with Dasyure_HTTP_Attachments;
+with Dasyure_FS;
 with Ada.Directories;
 with Ada.Strings.Unbounded;
 package body Server_Fixture_Handler is
    function Process (Input : Native_HTTP_Server.Request) return Native_HTTP_Server.Response is
       Output : Native_HTTP_Server.Response;
-      package Replies renames Stabbypossum_HTTP_Response;
-      package Requests renames Stabbypossum_HTTP_Request;
+      package Replies renames Dasyure_HTTP_Response;
+      package Requests renames Dasyure_HTTP_Request;
       procedure Header (Name, Value : String) is
       begin
          Replies.Add_Header (Output, Name, Value);
@@ -19,7 +19,7 @@ package body Server_Fixture_Handler is
       end if;
       if Requests.URI (Input) = "/upload" or else Requests.URI (Input) = "/upload-throw" then
          declare
-            package Files renames Stabbypossum_HTTP_Attachments;
+            package Files renames Dasyure_HTTP_Attachments;
             List : constant Files.List := Requests.Attachments (Input);
          begin
             pragma Assert (Files.Count (List) = 1);
@@ -31,7 +31,7 @@ package body Server_Fixture_Handler is
                pragma Assert (Files.Content_Id (File) = "image");
                pragma Assert (Files.Filename (File) = "../../hostile.bin");
                pragma Assert (Files.Content_Type (File) = "application/octet-stream");
-               pragma Assert (Stabbypossum_FS.Read_Raw_File_Under
+               pragma Assert (Dasyure_FS.Read_Raw_File_Under
                  (Ada.Directories.Containing_Directory (Path), Path) = "A" & ASCII.NUL & "B");
                pragma Assert (Requests.HTTP_Version (Input) = "HTTP/1.1");
             end;

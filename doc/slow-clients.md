@@ -30,7 +30,7 @@ The hundredth answer on one connection carries `Connection: close`, and the
 client then queues again with the others. A client that never pauses
 between requests can therefore hold a worker for at most 100 requests.
 
-The verdict is the SPARK function `Stabbypossum_Slow_Client_Helpers.Judge`.
+The verdict is the SPARK function `Dasyure_Slow_Client_Helpers.Judge`.
 Its postcondition is the table above. The bridge in `mhd_bridge.c` measures
 the phases, and the Ada side decides and logs.
 

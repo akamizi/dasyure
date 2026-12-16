@@ -1,5 +1,5 @@
-with Stabbypossum_IP_Safety_Helpers;
-with Stabbypossum_HTTP_Fields;
+with Dasyure_IP_Safety_Helpers;
+with Dasyure_HTTP_Fields;
 with Ada.Finalization;
 with Ada.Strings.Unbounded;
 with Ada.Streams;
@@ -21,8 +21,8 @@ package Native_HTTP_Client is
    function CA_Store_State return Integer
      with Import, Convention => C,
           External_Name => "xeno_http_ca_store_state";
-   type IPv4 is array (1 .. 4) of Stabbypossum_IP_Safety_Helpers.Octet;
-   subtype IPv6 is Stabbypossum_IP_Safety_Helpers.IPv6_Octets;
+   type IPv4 is array (1 .. 4) of Dasyure_IP_Safety_Helpers.Octet;
+   subtype IPv6 is Dasyure_IP_Safety_Helpers.IPv6_Octets;
    type Stream is new Ada.Finalization.Limited_Controlled with private;
    procedure Close (Item : in out Stream);
    procedure Read_Some
@@ -38,8 +38,8 @@ package Native_HTTP_Client is
       Content_Type : String; Timeout_MS : Natural;
       Output : out String; Last : out Natural; HTTP_Status : out Natural;
       Status : out Result; Allow_Test_Loopback : Boolean := False;
-      Headers : Stabbypossum_HTTP_Fields.List := Stabbypossum_HTTP_Fields.Empty_List;
-      Response_Headers : access Stabbypossum_HTTP_Fields.List := null;
+      Headers : Dasyure_HTTP_Fields.List := Dasyure_HTTP_Fields.Empty_List;
+      Response_Headers : access Dasyure_HTTP_Fields.List := null;
       Sink : access Stream'Class := null)
      with Post => Last <= Output'Length
        and then (if Status /= OK then Last = 0);
@@ -49,8 +49,8 @@ package Native_HTTP_Client is
       Content_Type : String; Timeout_MS : Natural;
       Output : out String; Last : out Natural; HTTP_Status : out Natural;
       Status : out Result; Allow_Test_Loopback : Boolean := False;
-      Headers : Stabbypossum_HTTP_Fields.List := Stabbypossum_HTTP_Fields.Empty_List;
-      Response_Headers : access Stabbypossum_HTTP_Fields.List := null;
+      Headers : Dasyure_HTTP_Fields.List := Dasyure_HTTP_Fields.Empty_List;
+      Response_Headers : access Dasyure_HTTP_Fields.List := null;
       Sink : access Stream'Class := null)
      with Post => Last <= Output'Length
        and then (if Status /= OK then Last = 0);
@@ -69,8 +69,8 @@ package Native_HTTP_Client is
       Last : out Natural; HTTP_Status : out Natural;
       Status : out Result; Allocated : out Natural;
       Allow_Test_Loopback : Boolean := False;
-      Headers : Stabbypossum_HTTP_Fields.List := Stabbypossum_HTTP_Fields.Empty_List;
-      Response_Headers : access Stabbypossum_HTTP_Fields.List := null;
+      Headers : Dasyure_HTTP_Fields.List := Dasyure_HTTP_Fields.Empty_List;
+      Response_Headers : access Dasyure_HTTP_Fields.List := null;
       Sink : access Stream'Class := null)
      with Post => Last <= Capacity and then Allocated <= Capacity
        and then (if Status /= OK then Last = 0);

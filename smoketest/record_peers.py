@@ -9,7 +9,7 @@ in front of it, then drive one relationship + one conversation both ways:
        follows back, posts, likes, boosts, replies, edits, deletes,
        unlikes, unboosts, unfollows and blocks.  Every activity the peer
        delivers to the stub is saved verbatim (headers + body + signature
-       verdict): that is how the peer talks to Stabbypossum.
+       verdict): that is how the peer talks to Dasyure.
   C2S  every request the stub makes as a Mastodon client (or Honk's own
        API) and its response are saved too: that is what a client expects.
 
@@ -88,7 +88,7 @@ class PeerClient:
     def request(self, method, path, headers=None, body=None, *, https=True, label=None):
         headers = dict(headers or {})
         headers.setdefault("Host", self.spec["host"])
-        headers.setdefault("User-Agent", "stabbypossum-smoke/1")
+        headers.setdefault("User-Agent", "dasyure-smoke/1")
         if self.cookies:
             headers.setdefault("Cookie", "; ".join(f"{k}={v}" for k, v in self.cookies.items()))
         if https:
@@ -160,7 +160,7 @@ class Peer:
             try:
                 conn = http.client.HTTPConnection(self.addr, 80, timeout=3)
                 conn.request("GET", path, headers={"Host": host or self.host, "Accept": "application/json",
-                                                   "User-Agent": "stabbypossum-smoke/1"})
+                                                   "User-Agent": "dasyure-smoke/1"})
                 status = conn.getresponse().status
                 conn.close()
                 if status in expect:
@@ -485,7 +485,7 @@ def record(peer_name, work, certificate, key, ca_bundle):
 
 def main():
     names = sys.argv[1:] or ["snac", "honk", "gts"]
-    work = Path(tempfile.mkdtemp(prefix="stabbypossum-record-", dir=os.environ.get("STABBYPOSSUM_SMOKE_ARTIFACTS", "/dev/shm")))
+    work = Path(tempfile.mkdtemp(prefix="dasyure-record-", dir=os.environ.get("DASYURE_SMOKE_ARTIFACTS", "/dev/shm")))
     certificate, key = make_certificate(work, ("localhost", "localhost.localdomain", *[s["host"] for s in PEERS.values()]))
     ca_bundle = work / "ca-bundle.crt"
     ca_bundle.write_text(Path("/etc/ssl/certs/ca-certificates.crt").read_text() + certificate.read_text())

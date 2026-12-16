@@ -4,7 +4,7 @@ Serves discovery (webfinger, nodeinfo 2.0/2.1, host-meta), actors,
 collections and objects; signs its own requests; verifies the HTTP
 Signature of everything posted to its inboxes against the sender's
 published key; auto-accepts Follow; records every request it serves and
-every activity it receives.  It never serves a C2S API: Stabbypossum is the
+every activity it receives.  It never serves a C2S API: Dasyure is the
 C2S server under test and VJM is the client.
 """
 import base64
@@ -37,7 +37,7 @@ def sha256_digest(body: bytes) -> str:
 def sign_headers(private_key: Path, key_id: str, method: str, path: str, host: str,
                  body: bytes, signed_names: str = "(request-target) host date digest",
                  content_type: str = "application/activity+json", extra: dict | None = None) -> dict:
-    """Signature headers in the shape GTS/snac/Stabbypossum exchange; a recorded
+    """Signature headers in the shape GTS/snac/Dasyure exchange; a recorded
     peer's header list and content type can be replayed verbatim."""
     date = formatdate(usegmt=True)
     digest = sha256_digest(body)
@@ -73,7 +73,7 @@ def http_json(method: str, url: str, headers: dict | None = None, body: bytes | 
     else:
         conn = http.client.HTTPConnection(addr, parts.port or 80, timeout=timeout)
     path = parts.path + ("?" + parts.query if parts.query else "")
-    headers = {"User-Agent": "stabbypossum-smoke/1", **(headers or {})}  # GTS answers 418 without one
+    headers = {"User-Agent": "dasyure-smoke/1", **(headers or {})}  # GTS answers 418 without one
     conn.request(method, path, body=body, headers=headers)
     response = conn.getresponse()
     data = response.read()
@@ -249,7 +249,7 @@ class PeerStub:
             return None
 
     def verify_rfc9421(self, method: str, path: str, headers: dict, body: bytes) -> tuple[bool, str]:
-        """The RFC 9421 profile Stabbypossum signs with: @method, @authority,
+        """The RFC 9421 profile Dasyure signs with: @method, @authority,
         @path and content-digest, rsa-v1_5-sha256."""
         if self.rfc9421 == "refuse":
             return False, "refused-rfc9421"

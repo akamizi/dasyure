@@ -1,18 +1,26 @@
-# Stabbypossum
+# Dasyure
 
-Stabbypossum is a usable ActivityPub server written in Ada.
+Dasyure is a usable ActivityPub server written in Ada.
 
 At this stage it starts as a source-guided port of [snac2](https://codeberg.org/grunfink/snac2), especially for the visible interfaces and filesystem behavior. The long-term goal is not to pretend that Ada is C, but to carry the same small-server idea into a codebase with stronger type safety, better modularity, and a maintenance model that fits exposed Internet software.
 
 The short version is: Daddy is Snac.
 
+## Origin
+
+Dasyure is a fork of [Stabbypossum](https://git.keinpfusch.net/loweel/stabbypossum),
+an Ada/SPARK ActivityPub server by Uriel Fanelli, forked on 2026-12-16.
+The original project's history, copyright and licence notices are retained;
+see [LICENSE.md](LICENSE.md) and [NOTICE](NOTICE).
+
+
 ## Why
 
 snac2 is fascinating because it proves that a single-person project can still implement a practical ActivityPub server without turning into a large platform. ActivityPub federation is difficult, and the protocol often feels much more complicated than it needs to be. snac2 approaches that problem with discipline: plain storage, small moving parts, and a bias toward direct, understandable behavior.
 
-Stabbypossum exists because that approach deserves an Ada implementation.
+Dasyure exists because that approach deserves an Ada implementation.
 
-This is not a claim that snac2 has specific security problems. It is a different engineering bet: C can be used extremely well by expert programmers, but Internet-facing C services also live close to classes of memory and data handling bugs that Ada is designed to make harder. Stabbypossum tries to keep the practical minimalism of snac2 while gaining Ada type and data safety.
+This is not a claim that snac2 has specific security problems. It is a different engineering bet: C can be used extremely well by expert programmers, but Internet-facing C services also live close to classes of memory and data handling bugs that Ada is designed to make harder. Dasyure tries to keep the practical minimalism of snac2 while gaining Ada type and data safety.
 
 Also, it is fun.
 
@@ -25,18 +33,18 @@ Also, it is fun.
 - Make the project suitable for small Docker deployments.
 - Fit homelab-scale servers, including very small machines and NFS-backed storage.
 - Stay aligned with snac2 development where that makes sense.
-- Eventually let Stabbypossum grow its own features once the port has legs.
+- Eventually let Dasyure grow its own features once the port has legs.
 
 ## Current Status
 
-Current version: `Stabbypossum/1.4.33+shiv`.
+Current version: `Dasyure/1.4.33+shiv`.
 
-Stabbypossum runs live instances and is the software behind the author's own.
+Dasyure runs live instances and is the software behind the author's own.
 
 The project currently has working ActivityPub federation for the implemented
 S2S flows, filesystem storage, Web UI work, WebFinger and actor output,
 login/admin scaffolding, and the subset of the Mastodon client API implemented
-by snac2. Comparative smoke tests exercise Stabbypossum and a real snac2 server
+by snac2. Comparative smoke tests exercise Dasyure and a real snac2 server
 side by side.
 
 If this sounds interesting, follow the project and expect the feature list and release notes to become useful as the implementation matures.
@@ -88,42 +96,45 @@ The implemented list is intentionally conservative. It should only describe what
 Development installation is documented in [INSTALL.md](INSTALL.md). Container
 and Docker Swarm deployment is documented in [DOCKER.md](DOCKER.md). Container
 images use the
-[loweel/stabbypossum Docker Hub repository](https://hub.docker.com/r/loweel/stabbypossum)
+[akamizi/dasyure Docker Hub repository](https://hub.docker.com/r/akamizi/dasyure)
 as their publication target.
 
 ## Design Shape
 
-Stabbypossum is meant to stay small.
+Dasyure is meant to stay small.
 
 The intended deployment model is a tiny ActivityPub instance for one person or a few users, especially in a homelab. The concrete target environment is Docker on small machines, such as ODROID-class nodes, with storage that can live on NFS. Ada plus Docker should make the executable and runtime environment highly reproducible, while filesystem storage keeps data visible and easy to reason about.
 
 ## Relationship With snac2
 
-snac2 by grunfink is the reference, inspiration, and credit source for this project. Stabbypossum initially follows it as a port for the externally visible interfaces and for many internal storage and queue decisions.
+snac2 by grunfink is the reference, inspiration, and credit source for this project. Dasyure initially follows it as a port for the externally visible interfaces and for many internal storage and queue decisions.
 
 The goal is not to redesign the product while porting it. The goal is to understand what snac2 does, reproduce the behavior in Ada, and then only add new direction once there is a solid foundation.
 
 One intentional divergence is the browser admin login flow. snac2 exposes the
-admin page through an HTTP Basic authentication challenge; Stabbypossum redirects
+admin page through an HTTP Basic authentication challenge; Dasyure redirects
 unauthenticated `/user/admin` browser requests to its OAuth-style Web UI login
 page and then uses the `instance_ui` session cookie for the admin shell and Web
 UI actions. The ActivityPub and Mastodon-compatible API compatibility tests
-should not assume snac2-style Basic-auth behavior for Stabbypossum's Web UI.
+should not assume snac2-style Basic-auth behavior for Dasyure's Web UI.
 
 ## License
 
-Stabbypossum is intended to be licensed under the European Union Public Licence, using the current version or later: `EUPL-1.2-or-later`.
+Dasyure is intended to be licensed under the European Union Public Licence, using the current version or later: `EUPL-1.2-or-later`.
 
 ## Acknowledgements
 
+- Stabbypossum and Uriel Fanelli, the original project from which Dasyure is forked.
 - snac2 and grunfink, for the design path and the practical approach this project follows.
 - Braille Institute, for the Atkinson Hyperlegible font family used by the Web UI.
 - OpenAI Codex, for refreshing my memory about Ada. The last time I seriously programmed in Ada, it was still called Ada 95 and ran on SGI machines.
-- [OpenMoji](https://openmoji.org/), [Twemoji](https://github.com/twitter/twemoji), and [Noto Emoji](https://github.com/googlefonts/noto-emoji), for the bundled custom-emoji packs (see `static/stabbypossum/emoji-packs/README.md` for per-pack licenses and attribution).
+- [OpenMoji](https://openmoji.org/), [Twemoji](https://github.com/twitter/twemoji), and [Noto Emoji](https://github.com/googlefonts/noto-emoji), for the bundled custom-emoji packs (see `static/dasyure/emoji-packs/README.md` for per-pack licenses and attribution).
 
 ## Contact
 
-This is a personal project, and feedback is welcome through the channels below.
+Dasyure issues and feedback: https://github.com/akamizi/dasyure
+
+The original Stabbypossum project is by Uriel Fanelli:
 
 - Email: `uriel.fanelli@keinpfusch.net`
 - Matrix: `@uriel:chat.keinpfusch.net`

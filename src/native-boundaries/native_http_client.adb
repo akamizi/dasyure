@@ -63,8 +63,8 @@ package body Native_HTTP_Client is
       Content_Type : String; Timeout_MS : Natural;
       Output : out String; Last : out Natural; HTTP_Status : out Natural;
       Status : out Result;
-      Headers : Stabbypossum_HTTP_Fields.List := Stabbypossum_HTTP_Fields.Empty_List;
-      Response_Headers : access Stabbypossum_HTTP_Fields.List := null;
+      Headers : Dasyure_HTTP_Fields.List := Dasyure_HTTP_Fields.Empty_List;
+      Response_Headers : access Dasyure_HTTP_Fields.List := null;
       Sink : access Stream'Class := null;
       Grown : access Unbounded_String := null; Limit : Natural := 0;
       Allocated : access Natural := null)
@@ -83,9 +83,9 @@ package body Native_HTTP_Client is
       Header_Block : Unbounded_String;
       Header_Buffer : String (1 .. 65_536);
       Header_Last : C.size_t := 0;
-      Parsed : Stabbypossum_HTTP_Fields.List;
-      Parsed_Result : Stabbypossum_HTTP_Fields.Add_Result;
-      use type Stabbypossum_HTTP_Fields.Add_Result;
+      Parsed : Dasyure_HTTP_Fields.List;
+      Parsed_Result : Dasyure_HTTP_Fields.Add_Result;
+      use type Dasyure_HTTP_Fields.Add_Result;
    begin
       --  The buffer is not pre-filled: callers read Output (1 .. Last) only, and
       --  zeroing megabytes per call was half of the process's CPU time.
@@ -100,7 +100,7 @@ package body Native_HTTP_Client is
          if Verb /= Get then return; end if;
       end if;
       if Response_Headers /= null then
-         Stabbypossum_HTTP_Fields.Clear (Response_Headers.all);
+         Dasyure_HTTP_Fields.Clear (Response_Headers.all);
       end if;
       if not HTTP_Limits.Host_OK (Host) or else not HTTP_Limits.Target_OK (Target)
         or else (Content_Type /= "" and then not HTTP_Limits.Field_OK (Content_Type))
@@ -109,17 +109,17 @@ package body Native_HTTP_Client is
       then return; end if;
       -- Headers have already passed the single transport-neutral field gate.
       -- Preserve order and exact values (notably signed HTTP fields).
-      if Stabbypossum_HTTP_Fields.Wire_Bytes (Headers) > 65_536 then return; end if;
-      for Index in 1 .. Stabbypossum_HTTP_Fields.Count (Headers) loop
-         Append (Header_Block, Stabbypossum_HTTP_Fields.Get_Name (Headers, Index)
-           & ": " & Stabbypossum_HTTP_Fields.Get_Value (Headers, Index) & ASCII.LF);
+      if Dasyure_HTTP_Fields.Wire_Bytes (Headers) > 65_536 then return; end if;
+      for Index in 1 .. Dasyure_HTTP_Fields.Count (Headers) loop
+         Append (Header_Block, Dasyure_HTTP_Fields.Get_Name (Headers, Index)
+           & ": " & Dasyure_HTTP_Fields.Get_Value (Headers, Index) & ASCII.LF);
       end loop;
       if not Address_Allowed
       then Status := Forbidden_Address; return; end if;
       Code := Perform
         (C.To_C (Host), C.To_C (Target),
          C.To_C (IP),
-         C.To_C (if Stabbypossum_HTTP_Fields.Occurrences (Headers, "content-type") = 0
+         C.To_C (if Dasyure_HTTP_Fields.Occurrences (Headers, "content-type") = 0
                  then Content_Type else ""),
          C.To_C (To_String (Header_Block)), C.int (Port), Boolean'Pos (TLS),
          Method'Pos (Verb), C.int (Timeout_MS), Body_Data'Address,
@@ -145,9 +145,9 @@ package body Native_HTTP_Client is
         and then HTTP_Code in 100 .. 599
         and then Header_Last <= Header_Buffer'Length
       then
-         Stabbypossum_HTTP_Fields.Parse_Response
+         Dasyure_HTTP_Fields.Parse_Response
            (Header_Buffer (1 .. Natural (Header_Last)), Parsed, Parsed_Result);
-         if Parsed_Result /= Stabbypossum_HTTP_Fields.Added then
+         if Parsed_Result /= Dasyure_HTTP_Fields.Added then
             if Sink /= null then Close (Sink.all); end if;
             Status := Transport_Error;
             Release;
@@ -188,11 +188,11 @@ package body Native_HTTP_Client is
                  + Natural'Min (Natural (Count), Output'Length)) :=
            [others => Character'Val (0)];
          if Response_Headers /= null then
-            Stabbypossum_HTTP_Fields.Clear (Response_Headers.all);
+            Dasyure_HTTP_Fields.Clear (Response_Headers.all);
          end if;
    end Request_Resolved;
 
-   package Safety renames Stabbypossum_IP_Safety_Helpers;
+   package Safety renames Dasyure_IP_Safety_Helpers;
 
    function IPv4_Text (Address : IPv4) return String is
      (Image (Address (1)) & "." & Image (Address (2)) & "."
@@ -233,8 +233,8 @@ package body Native_HTTP_Client is
       Content_Type : String; Timeout_MS : Natural;
       Output : out String; Last : out Natural; HTTP_Status : out Natural;
       Status : out Result; Allow_Test_Loopback : Boolean := False;
-      Headers : Stabbypossum_HTTP_Fields.List := Stabbypossum_HTTP_Fields.Empty_List;
-      Response_Headers : access Stabbypossum_HTTP_Fields.List := null;
+      Headers : Dasyure_HTTP_Fields.List := Dasyure_HTTP_Fields.Empty_List;
+      Response_Headers : access Dasyure_HTTP_Fields.List := null;
       Sink : access Stream'Class := null) is
    begin
       Request_Resolved
@@ -250,8 +250,8 @@ package body Native_HTTP_Client is
       Content_Type : String; Timeout_MS : Natural;
       Output : out String; Last : out Natural; HTTP_Status : out Natural;
       Status : out Result; Allow_Test_Loopback : Boolean := False;
-      Headers : Stabbypossum_HTTP_Fields.List := Stabbypossum_HTTP_Fields.Empty_List;
-      Response_Headers : access Stabbypossum_HTTP_Fields.List := null;
+      Headers : Dasyure_HTTP_Fields.List := Dasyure_HTTP_Fields.Empty_List;
+      Response_Headers : access Dasyure_HTTP_Fields.List := null;
       Sink : access Stream'Class := null) is
    begin
       Request_Resolved
@@ -270,8 +270,8 @@ package body Native_HTTP_Client is
       Last : out Natural; HTTP_Status : out Natural;
       Status : out Result; Allocated : out Natural;
       Allow_Test_Loopback : Boolean := False;
-      Headers : Stabbypossum_HTTP_Fields.List := Stabbypossum_HTTP_Fields.Empty_List;
-      Response_Headers : access Stabbypossum_HTTP_Fields.List := null;
+      Headers : Dasyure_HTTP_Fields.List := Dasyure_HTTP_Fields.Empty_List;
+      Response_Headers : access Dasyure_HTTP_Fields.List := null;
       Sink : access Stream'Class := null)
    is
       No_Output : String (1 .. 0);

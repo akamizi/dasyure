@@ -13,6 +13,6 @@ Relevant ActivityStreams vocabulary points:
 - `url` identifies a representation of an object.
 - `mediaType` describes the content type for an Object or Link representation.
 
-For remote custom emoji, Stabbypossum stores inbound `Emoji` tags as local
+For remote custom emoji, Dasyure stores inbound `Emoji` tags as local
 dereferenceable image resources and keeps the shortcode-to-local-URL mapping in
 the instance registry.

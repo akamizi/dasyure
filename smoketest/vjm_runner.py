@@ -98,13 +98,13 @@ def check_results(path, cases):
 
 
 def run_response_book(host, port, login_password=""):
-    executable = os.environ.get("STABBYPOSSUM_VJM") or shutil.which("vjm")
+    executable = os.environ.get("DASYURE_VJM") or shutil.which("vjm")
     if not executable:
-        raise RuntimeError("VJM is required: install vjm or set STABBYPOSSUM_VJM")
+        raise RuntimeError("VJM is required: install vjm or set DASYURE_VJM")
     cases = expand_cases(json.loads((ROOT / "smoketest/http_cases.json").read_text()))
-    artifact_root = Path(os.environ.get("STABBYPOSSUM_SMOKE_ARTIFACTS", tempfile.gettempdir()))
+    artifact_root = Path(os.environ.get("DASYURE_SMOKE_ARTIFACTS", tempfile.gettempdir()))
     artifact_root.mkdir(parents=True, exist_ok=True)
-    artifacts = Path(tempfile.mkdtemp(prefix="stabbypossum-vjm-", dir=artifact_root))
+    artifacts = Path(tempfile.mkdtemp(prefix="dasyure-vjm-", dir=artifact_root))
     book, coverage = compile_book(fragments=(), http_cases=cases)
     book.write(artifacts / "http-testbook.jmx", encoding="utf-8", xml_declaration=True)
     (artifacts / "coverage.json").write_text(json.dumps(coverage, indent=2))

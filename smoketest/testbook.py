@@ -32,8 +32,8 @@ def expand_cases(cases):
             if request.get("login"):
                 steps.extend([
                     {"path": "/loginuser/admin", "status": 302, "accept": "text/html"},
-                    {"path": "/oauth/stabbypossum-ui-login", "status": 200, "body_contains": ["passwd"]},
-                    {"path": "/oauth/stabbypossum-ui-login", "method": "POST", "status": 303,
+                    {"path": "/oauth/dasyure-ui-login", "status": 200, "body_contains": ["passwd"]},
+                    {"path": "/oauth/dasyure-ui-login", "method": "POST", "status": 303,
                      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
                      "body": "login=loginuser&passwd=${__P(login_password_encoded)}"}])
             else:
@@ -222,7 +222,7 @@ def localize_settlement_delays(tree):
 def compile_book(root=ROOT, fragments=FRAGMENTS, http_cases=None):
     result = ET.Element("jmeterTestPlan", version="1.2", properties="5.0", jmeter="5.6.3")
     top = ET.SubElement(result, "hashTree")
-    ET.SubElement(top, "TestPlan", testname="Stabbypossum HTTP testbook", enabled="true")
+    ET.SubElement(top, "TestPlan", testname="Dasyure HTTP testbook", enabled="true")
     destination = ET.SubElement(top, "hashTree")
     coverage = {}
     for group, filename in fragments:

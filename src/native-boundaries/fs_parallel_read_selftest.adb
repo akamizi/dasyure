@@ -1,7 +1,7 @@
 with Ada.Command_Line;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Ada.Text_IO;
-with Stabbypossum_FS;
+with Dasyure_FS;
 procedure FS_Parallel_Read_Selftest is
    Root : constant String := Ada.Command_Line.Argument (1);
    Path : constant String := Root & "/parallel-read.bin";
@@ -17,7 +17,7 @@ procedure FS_Parallel_Read_Selftest is
       function Passed return Boolean is (OK);
    end Results;
 begin
-   pragma Assert (Stabbypossum_FS.Write_Raw_File_Under (Root, Path, Expected));
+   pragma Assert (Dasyure_FS.Write_Raw_File_Under (Root, Path, Expected));
    declare
       task type Reader;
       task body Reader is
@@ -25,9 +25,9 @@ begin
          OK : Boolean;
       begin
          for Iteration in 1 .. 100 loop
-            Stabbypossum_FS.Read_Exact_File_Under (Root, Path, Value, OK);
+            Dasyure_FS.Read_Exact_File_Under (Root, Path, Value, OK);
             if not OK or else To_String (Value) /= Expected then Results.Fail; end if;
-            if Stabbypossum_FS.Read_Raw_Prefix_Under (Root, Path, 128) /= Expected (1 .. 128) then
+            if Dasyure_FS.Read_Raw_Prefix_Under (Root, Path, 128) /= Expected (1 .. 128) then
                Results.Fail;
             end if;
          end loop;

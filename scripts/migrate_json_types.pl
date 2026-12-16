@@ -23,13 +23,13 @@ for my $path (@ARGV) {
     my $changed = 0;
     for my $part (@parts) {
         next if $part =~ /^(?:--|"|')/;
-        $changed += $part =~ s/(?<![\w.])(?:GNATCOLL\.JSON\.)?($tokens)\b/'Stabbypossum_JSON.' . $replace{$1}/ge;
-        $changed += $part =~ s/\bGNATCOLL\.JSON\b/Stabbypossum_JSON/g;
+        $changed += $part =~ s/(?<![\w.])(?:GNATCOLL\.JSON\.)?($tokens)\b/'Dasyure_JSON.' . $replace{$1}/ge;
+        $changed += $part =~ s/\bGNATCOLL\.JSON\b/Dasyure_JSON/g;
     }
     next unless $changed;
     my $result = join '', @parts;
-    if ($result !~ /^\s*with\s+Stabbypossum_JSON\s*;/m) {
-        $result = "with Stabbypossum_JSON;\n" . $result;
+    if ($result !~ /^\s*with\s+Dasyure_JSON\s*;/m) {
+        $result = "with Dasyure_JSON;\n" . $result;
     }
     open my $output, '>', $path or die "$path: $!";
     print {$output} $result;

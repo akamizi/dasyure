@@ -2,12 +2,12 @@
 
 # Images from one static binary, built once.  The last stage, the one a
 # plain `docker build` makes and Drone ships, is the minima: FROM scratch,
-# with the static stabbypossum, the pages it serves and the CA bundle,
+# with the static dasyure, the pages it serves and the CA bundle,
 # nothing else.  The `test` stage carries the same binary among the tools
 # the local smoke wants: `docker build --target test`.  The `unittests`
 # stage runs the unit tests and is built only by the developer.
 
-FROM docker.io/loweel/stabbypossum-builder:app-v2-amd64 AS deps
+FROM docker.io/akamizi/dasyure-builder:app-v2-amd64 AS deps
 
 RUN test "$(uname -m)" = "x86_64"
 
@@ -31,7 +31,7 @@ WORKDIR /src
 
 COPY . .
 
-# Stabbypossum, built once, from the static archives only: -static makes
+# Dasyure, built once, from the static archives only: -static makes
 # the linker refuse a shared library, and the build fails if anything is
 # left for the loader.  No test runs here: the tests run before the push,
 # in the `unittests` stage below, which this image does not depend on.
@@ -48,11 +48,11 @@ RUN jobs="${JOBS:-$(nproc)}" \
         -lMagickWand-6.Q16 -lMagickCore-6.Q16 -lpng16 -ljpeg \
         -lwebpmux -lwebpdemux -lwebp -lcmark-gfm-extensions -lcmark-gfm \
         -lcurl -lssl -lcrypto -lxml2 -lz -lm -lpthread -ldl \
- && file bin/stabbypossum | grep -q 'statically linked' \
- && ! ldd bin/stabbypossum \
- && cp /src/bin/stabbypossum /src/bin/stabbypossum.debug \
- && strip /src/bin/stabbypossum \
- && install -d -o 10001 -g 10001 /out/var/lib/stabbypossum \
+ && file bin/dasyure | grep -q 'statically linked' \
+ && ! ldd bin/dasyure \
+ && cp /src/bin/dasyure /src/bin/dasyure.debug \
+ && strip /src/bin/dasyure \
+ && install -d -o 10001 -g 10001 /out/var/lib/dasyure \
  && install -d -m 1777 /out/tmp
 
 # The unit tests, for the developer before a push and never in Drone:
@@ -76,63 +76,63 @@ RUN jobs="${JOBS:-$(nproc)}" \
 
 FROM debian:12 AS test
 
-ARG STABBYPOSSUM_BUILD=local
+ARG DASYURE_BUILD=local
 
 ENV DEBIAN_FRONTEND=noninteractive \
-    STABBYPOSSUM_BASEDIR=/var/lib/stabbypossum/data \
-    STABBYPOSSUM_CONFIG=/var/lib/stabbypossum/data/server.json \
-    STABBYPOSSUM_BUILD=${STABBYPOSSUM_BUILD} \
+    DASYURE_BASEDIR=/var/lib/dasyure/data \
+    DASYURE_CONFIG=/var/lib/dasyure/data/server.json \
+    DASYURE_BUILD=${DASYURE_BUILD} \
     RES_OPTIONS="timeout:2 attempts:1"
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates curl net-tools procps strace file \
  && rm -rf /var/lib/apt/lists/* \
- && groupadd --system --gid 10001 stabbypossum \
- && useradd --uid 10001 --gid stabbypossum \
-      --home-dir /var/lib/stabbypossum --no-create-home \
-      --shell /usr/sbin/nologin stabbypossum
+ && groupadd --system --gid 10001 dasyure \
+ && useradd --uid 10001 --gid dasyure \
+      --home-dir /var/lib/dasyure --no-create-home \
+      --shell /usr/sbin/nologin dasyure
 
-WORKDIR /opt/stabbypossum
+WORKDIR /opt/dasyure
 
-COPY --from=build /src/bin/stabbypossum /usr/local/bin/stabbypossum
+COPY --from=build /src/bin/dasyure /usr/local/bin/dasyure
 # Unstripped twin for the smoke test's profiler; never executed.
-COPY --from=build /src/bin/stabbypossum.debug /usr/local/lib/stabbypossum/stabbypossum
+COPY --from=build /src/bin/dasyure.debug /usr/local/lib/dasyure/dasyure
 COPY --from=build /src/static ./static
 
-RUN install -d -m 0755 -o stabbypossum -g stabbypossum /var/lib/stabbypossum
+RUN install -d -m 0755 -o dasyure -g dasyure /var/lib/dasyure
 
-USER stabbypossum
+USER dasyure
 EXPOSE 8001
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD ["stabbypossum", "state", "/var/lib/stabbypossum/data"]
+  CMD ["dasyure", "state", "/var/lib/dasyure/data"]
 
-ENTRYPOINT ["/usr/local/bin/stabbypossum"]
-CMD ["httpd", "/var/lib/stabbypossum/data"]
+ENTRYPOINT ["/usr/local/bin/dasyure"]
+CMD ["httpd", "/var/lib/dasyure/data"]
 
 FROM scratch AS minima
 
-ARG STABBYPOSSUM_BUILD=local
+ARG DASYURE_BUILD=local
 
-ENV STABBYPOSSUM_BASEDIR=/var/lib/stabbypossum/data \
-    STABBYPOSSUM_CONFIG=/var/lib/stabbypossum/data/server.json \
-    STABBYPOSSUM_BUILD=${STABBYPOSSUM_BUILD} \
+ENV DASYURE_BASEDIR=/var/lib/dasyure/data \
+    DASYURE_CONFIG=/var/lib/dasyure/data/server.json \
+    DASYURE_BUILD=${DASYURE_BUILD} \
     RES_OPTIONS="timeout:2 attempts:1"
 
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=build /src/bin/stabbypossum /usr/local/bin/stabbypossum
-COPY --from=build /src/static /opt/stabbypossum/static
-COPY --from=build --chown=10001:10001 /out/var/lib/stabbypossum /var/lib/stabbypossum
+COPY --from=build /src/bin/dasyure /usr/local/bin/dasyure
+COPY --from=build /src/static /opt/dasyure/static
+COPY --from=build --chown=10001:10001 /out/var/lib/dasyure /var/lib/dasyure
 COPY --from=build /out/tmp /tmp
 
-WORKDIR /opt/stabbypossum
+WORKDIR /opt/dasyure
 
 USER 10001:10001
 EXPOSE 8001
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD ["stabbypossum", "state", "/var/lib/stabbypossum/data"]
+  CMD ["dasyure", "state", "/var/lib/dasyure/data"]
 
-ENTRYPOINT ["/usr/local/bin/stabbypossum"]
-CMD ["httpd", "/var/lib/stabbypossum/data"]
+ENTRYPOINT ["/usr/local/bin/dasyure"]
+CMD ["httpd", "/var/lib/dasyure/data"]

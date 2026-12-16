@@ -1,4 +1,4 @@
-# Stabbypossum durable spool
+# Dasyure durable spool
 
 Status: design and migration document, started 2026-08-25. This file is the
 canonical restart point for the queue refactor. `TODO.md` says which phase is
@@ -7,34 +7,34 @@ the next action.
 
 Implementation checkpoint: phases 0a, 0b, 1, 2a, 2b, 3a, 3b1, 3b2a, and 3b2b
 are complete. The pure
-`Stabbypossum_Spool_Helpers` state/decision model is present, registered in
+`Dasyure_Spool_Helpers` state/decision model is present, registered in
 `spark_helpers.gpr`, proved with checks-as-errors, and protected by a smoke
 contract. The canonical FS boundary now provides fail-closed directory scans
 and durable exact-write, rename, and delete primitives that synchronize the
 file and affected directories under the reentrant mutation gate. The private
-`Stabbypossum_Spool_IO` boundary now owns partition layout and all lifecycle
+`Dasyure_Spool_IO` boundary now owns partition layout and all lifecycle
 transitions; its runtime test covers FIFO choice, defer, acknowledgement,
 quarantine, and recovery of an orphaned active job. Typed, versioned,
-secret-free envelopes and a single `Stabbypossum_Durable_Spool` facade own schema,
-ordering, job IDs, and transitions. `Stabbypossum_Queue_Publisher` now owns every
+secret-free envelopes and a single `Dasyure_Durable_Spool` facade own schema,
+ordering, job IDs, and transitions. `Dasyure_Queue_Publisher` now owns every
 new producer shape without seeing physical paths. Phase 3b2c must connect live
 producers only as part of the coordinated importer/worker activation; no live
 producer or worker uses the new layout yet.
 
 ## Scope and guarantees
 
-Stabbypossum shall use a mail-transfer-agent-style disk spool, conceptually like
+Dasyure shall use a mail-transfer-agent-style disk spool, conceptually like
 Postfix/sendmail: work is represented by durable control files that move
 between explicit lifecycle directories. A directory listing is not itself a
 queue protocol.
 
-The supported deployment has exactly one Stabbypossum server process. Its basedir
+The supported deployment has exactly one Dasyure server process. Its basedir
 may reside on NFS. The design therefore uses same-filesystem atomic rename and
 the process-local canonical filesystem mutation gate, but does not use NFS
 advisory locks, distributed leases, replicas, or multiple consumers on
 different hosts.
 
-The promised delivery model is **at least once**. Stabbypossum cannot atomically
+The promised delivery model is **at least once**. Dasyure cannot atomically
 commit both a remote HTTP side effect and a local NFS acknowledgement. If the
 remote accepts a delivery and the process dies before local acknowledgement,
 the job will be retried. ActivityPub-facing effects and local storage effects
@@ -66,7 +66,7 @@ malformed names are generally treated as due.
 
 ### Current publication primitive
 
-All observed queue producers call `Stabbypossum_FS.Write_Text_File_Under`. That
+All observed queue producers call `Dasyure_FS.Write_Text_File_Under`. That
 helper validates that temp and target remain under the assigned root, acquires
 the process-local mutation gate, creates the parent path, writes a temporary
 file, closes it, then renames it to the target. It does not fsync the file or
@@ -266,7 +266,7 @@ destination directory for an acknowledgement.
 The physical partition directory is `spool/p-<hex-encoded-partition-key>`.
 Encoding makes every caller-supplied key a single safe component without
 giving callers knowledge of the lifecycle paths. Each partition contains the
-five directories above, created and synchronized through `Stabbypossum_FS`.
+five directories above, created and synchronized through `Dasyure_FS`.
 
 Control names have the fixed, SPARK-validated form
 `<due:19>-<order:19>-<retry:10>-<job-id:32>.json`. The job ID is lowercase
@@ -288,7 +288,7 @@ to the phase-3 envelope schema.
 ### Implemented phase-3 envelope
 
 Every new control payload is a compact, versioned envelope whose decoded type
-is private to `Stabbypossum_Spool_Envelope`. The version-1 fields are `schema`,
+is private to `Dasyure_Spool_Envelope`. The version-1 fields are `schema`,
 `scope`, `kind`, `uid`, `verified_key_id`, and `data`. `scope` is explicit:
 `global` covers shared work and global delivery/maintenance jobs, while `user`
 covers a local user's inbox and local work. The SPARK policy enumerates exactly
@@ -331,16 +331,16 @@ A deferred head does not freeze unrelated eligible work; therefore this is an
 MTA-style set of FIFO scheduling partitions, not one global head-of-line-blocked
 FIFO.
 
-`Stabbypossum_Durable_Spool` is the sole high-level facade for the new disk
+`Dasyure_Durable_Spool` is the sole high-level facade for the new disk
 queues. A publisher never chooses a filename: the facade validates and encodes
 the typed envelope, obtains a 32-hex-character ID from the kernel-backed token
 source, observes the greatest outstanding order across `incoming`, `active`,
 and `deferred`, reserves a strictly greater order, and performs the durable
-publication through `Stabbypossum_Spool_IO`. The entire observe/reserve/publish
+publication through `Dasyure_Spool_IO`. The entire observe/reserve/publish
 sequence and all facade claim/state transitions share one in-process gate, so
 a job cannot move between lifecycle directories and disappear between scans.
 After restart, disk is authoritative; the in-memory previous-order value only
-serializes calls made by the current single Stabbypossum process.
+serializes calls made by the current single Dasyure process.
 
 Publisher handles initialize the layout without running recovery. Worker
 handles must complete recovery before claim is enabled. This distinction
@@ -356,7 +356,7 @@ no RAM FIFO is required for durability or restart recovery.
 - All lifecycle directories for a partition remain on the same mounted
   filesystem so claim/state transitions use rename, never copy+delete.
 - Every path and mutation goes through the dedicated spool boundary layered on
-  `Stabbypossum_FS`.
+  `Dasyure_FS`.
 - A scan returns explicit success/failure; a partial directory enumeration is
   never interpreted as an empty or complete spool state.
 - Control-file publication synchronizes the completed file and containing
@@ -389,9 +389,9 @@ no RAM FIFO is required for durability or restart recovery.
   smoke run: test startup with populated legacy global/user/deferred/scheduled
   work, verify import occurs before workers, and verify rollback handling for
   new-format jobs. Foundation commits may remain local until this gate exists.
-- The final pre-push interoperability gate starts Stabbypossum, snac2, and
+- The final pre-push interoperability gate starts Dasyure, snac2, and
   GoToSocial together. It exercises ActivityPub delivery in both directions,
-  restarts Stabbypossum with durable work outstanding, and proves that the disk
+  restarts Dasyure with durable work outstanding, and proves that the disk
   spool reconstructs scheduling state before the restarted worker resumes.
 
 ## Activated and validated
@@ -402,10 +402,10 @@ Rollback was exercised with pending durable work: the old binary preserved it,
 work created during rollback was re-imported after re-upgrade, and the final
 FIFO drained once in order.
 
-The final interoperability gate used real Stabbypossum, snac2, and GoToSocial
+The final interoperability gate used real Dasyure, snac2, and GoToSocial
 instances. It passed 256/256 mixed text, image, poll, and reply deliveries plus
 156 authenticated C2S calls and cross-implementation follow/unfollow. During
-that run Stabbypossum was killed with one job in `active` and another in
+that run Dasyure was killed with one job in `active` and another in
 `incoming`; after restart both were recovered and delivered once, in durable
 enqueue order, with no visible duplicate. Immediate restart also verifies that
 the HTTP listener enables address reuse and that queue workers do not start if

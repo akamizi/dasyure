@@ -28,15 +28,15 @@ long-term plan is doc/spool-journal.md; this is the step that runs.
 
 | piece | file |
 |---|---|
-| queues and their places | src/storage/stabbypossum_spool_queues.ad[sb] |
-| the journal and its writer | src/storage/stabbypossum_spool_journal.ad[sb] |
-| the moves, Take, start-up, legacy drain | src/storage/stabbypossum_spool_io-v2.adb (Memory_Move, Take, Start_Memory, Drain_Legacy) |
-| the replay rule, proved | spark/stabbypossum_spool_memory_helpers.ad[sb] |
-| gauges and watchdog | src/storage/stabbypossum_spool_gauges.ad[sb], stabbypossum_spool_watchdog.ad[sb] |
-| test-only hangs | src/helpers/stabbypossum_fault_hang.ad[sb] |
+| queues and their places | src/storage/dasyure_spool_queues.ad[sb] |
+| the journal and its writer | src/storage/dasyure_spool_journal.ad[sb] |
+| the moves, Take, start-up, legacy drain | src/storage/dasyure_spool_io-v2.adb (Memory_Move, Take, Start_Memory, Drain_Legacy) |
+| the replay rule, proved | spark/dasyure_spool_memory_helpers.ad[sb] |
+| gauges and watchdog | src/storage/dasyure_spool_gauges.ad[sb], dasyure_spool_watchdog.ad[sb] |
+| test-only hangs | src/helpers/dasyure_fault_hang.ad[sb] |
 
 A queue is Ada.Containers.Bounded_Synchronized_Queues behind
-Stabbypossum_Spool_Queues; next to it is its place count.  A message
+Dasyure_Spool_Queues; next to it is its place count.  A message
 takes a place in a state before anything about it is written into that
 state, and gives it back only once it has left; so putting a message into
 a queue never waits, and a full state is known before anything is
@@ -121,7 +121,7 @@ ingress + validation, from the gauges) and is answered as before.
 ## Start-up
 
 Before any spool thread runs: read every segment, fold each message's
-lines through Step (spark/stabbypossum_spool_memory_helpers.ads, which
+lines through Step (spark/dasyure_spool_memory_helpers.ads, which
 applies a line only when V2_Transition_Allowed allows its move), settle
 the cut crossings as above, write the live messages as one new segment
 (`checkpoint` lines), remove the old segments, queue the live messages.
@@ -140,7 +140,7 @@ with a backlog and no progress for 60 s, naming the operation.
 
 ## Tests
 
-- tests/stabbypossum_spool_memory_selftest.adb: the real writer and moves,
+- tests/dasyure_spool_memory_selftest.adb: the real writer and moves,
   legacy drain; a stop at each instruction of each crossing, then two
   starts; places, the watchdog's verdict, durability within a second.
 - smoketest/smoke.py `stall_tests`: the server with four hangs armed
@@ -233,17 +233,17 @@ reset dropped the Redis-like policy).
 
 | what | where |
 |---|---|
-| nine memory states: `tmp`, `egress-0` .. `egress-7` | `Memory_State` in stabbypossum_spool_queues.ads, `Is_Memory` in spark/stabbypossum_spool_memory_helpers.ads |
-| one queue and one place count per new state: nine queue objects, nine place counts, each its own protected object | stabbypossum_spool_queues.adb |
-| a second instance of the proved ring, for the smaller lanes (capacity is a generic parameter; the proof is the generic's) | stabbypossum_spool_queues.adb |
-| one field of a queued message, `Settle_Pending`: a publication handed over before its line was known durable | `Message` in stabbypossum_spool_queues.ads |
-| one journal line kind, `publish` | `Memory_Publish` beside `Memory_Move` in stabbypossum_spool_io-v2.adb; `Publish_Line` in the replay rule |
-| one logical presence, "in flight" (a publication not yet durable), and its decision, answered "try again" | spark/stabbypossum_spool_helpers.ads |
-| one atomic cell of the journal writer: when the batch it is writing began, 0 when idle | stabbypossum_spool_journal.adb |
-| one count of the HTTP tasks waiting on the journal, with a fixed cap (below) | stabbypossum_spool_io-v2.adb |
-| a batch publication for fan-out jobs: N lines handed, one wait | `Memory_Publish_Batch` in stabbypossum_spool_io-v2.adb |
-| one flag set once at start: this process is the server, not a command-line tool | stabbypossum_spool_io-v2.adb |
-| a test-only cap on a state's places, a test-only hold of a state's worker, and a test-only slowing of every journal fsync (`journal-fsync-slow`) | stabbypossum_fault_hang.ad[sb] |
+| nine memory states: `tmp`, `egress-0` .. `egress-7` | `Memory_State` in dasyure_spool_queues.ads, `Is_Memory` in spark/dasyure_spool_memory_helpers.ads |
+| one queue and one place count per new state: nine queue objects, nine place counts, each its own protected object | dasyure_spool_queues.adb |
+| a second instance of the proved ring, for the smaller lanes (capacity is a generic parameter; the proof is the generic's) | dasyure_spool_queues.adb |
+| one field of a queued message, `Settle_Pending`: a publication handed over before its line was known durable | `Message` in dasyure_spool_queues.ads |
+| one journal line kind, `publish` | `Memory_Publish` beside `Memory_Move` in dasyure_spool_io-v2.adb; `Publish_Line` in the replay rule |
+| one logical presence, "in flight" (a publication not yet durable), and its decision, answered "try again" | spark/dasyure_spool_helpers.ads |
+| one atomic cell of the journal writer: when the batch it is writing began, 0 when idle | dasyure_spool_journal.adb |
+| one count of the HTTP tasks waiting on the journal, with a fixed cap (below) | dasyure_spool_io-v2.adb |
+| a batch publication for fan-out jobs: N lines handed, one wait | `Memory_Publish_Batch` in dasyure_spool_io-v2.adb |
+| one flag set once at start: this process is the server, not a command-line tool | dasyure_spool_io-v2.adb |
+| a test-only cap on a state's places, a test-only hold of a state's worker, and a test-only slowing of every journal fsync (`journal-fsync-slow`) | dasyure_fault_hang.ad[sb] |
 
 Limits.  Owner's decision: 512 MiB of payloads for all thirteen memory
 states together.  The split, and places to match it (a place is taken
@@ -345,7 +345,7 @@ In memory, by the producer's own thread:
      is copied, inside its own operations, to an atomic cell the stats
      page reads.  The HTTP server is
      16 tasks (`Worker_Array`, 1 .. 16, in
-     stabbypossum_http_service.ads), each serving one request at a time
+     dasyure_http_service.ads), each serving one request at a time
      (`Connection_Limit => 1`); a quarter of them may wait on the
      journal, so twelve always serve everything else -- reads, logins,
      the admin, other inboxes -- whatever the journal does;
@@ -443,7 +443,7 @@ worker when it did not.
 
 An assumption, stated: the writer remembers the refused batches as
 ticket ranges, at most 4,096 (`Max_Refused_Ranges` in
-stabbypossum_spool_journal.adb), dropping the oldest past that.  A
+dasyure_spool_journal.adb), dropping the oldest past that.  A
 refused line asked about after its range was dropped would read as
 durable.  The design relies on every refused line being asked about
 while its range is kept: a publisher asks within its budget, and the
@@ -782,16 +782,16 @@ in 1.3.1, there is no rollback past it.  Accepted by the owner.
   array of protected objects each) -- `[spool-channel]` one protected
   object per lane: the lane's producers (ready, tmp, ingress,
   scheduling, deferred-k) and its one worker.
-- `Busy_Since_Cell` in stabbypossum_spool_journal.adb -- `[spool-atomic]`
+- `Busy_Since_Cell` in dasyure_spool_journal.adb -- `[spool-atomic]`
   written by the writer task only.
-- `Journal_Waiters` in stabbypossum_spool_io-v2.adb -- `[no-io]` the HTTP
+- `Journal_Waiters` in dasyure_spool_io-v2.adb -- `[no-io]` the HTTP
   tasks waiting on the journal, at most 4: taken and given back by HTTP
   tasks only, never waited on, no I/O inside.
 - `Journal_Waiters_Cell` -- `[spool-atomic]` written only inside
   `Journal_Waiters`' own operations; read by the stats page.
-- `Server_Mode` in stabbypossum_spool_io-v2.adb -- `[spool-once]` set
+- `Server_Mode` in dasyure_spool_io-v2.adb -- `[spool-once]` set
   before HTTP starts, read only after.
-- the cap and hold tables in stabbypossum_fault_hang.adb -- `[test-only]`.
+- the cap and hold tables in dasyure_fault_hang.adb -- `[test-only]`.
 
 The HTTP tasks become users of the journal's hand-off (`Hand_Off`,
 `[spool-journal]`): they hand a line and wait for it, bounded.  The
@@ -800,7 +800,7 @@ memory state publishing into it.  An HTTP task writes no gauge (a gauge
 has one writer); what it waits for shows in the log and on the stats
 page.
 
-The wake-up gates (`Gates` in stabbypossum_spool_wakeup.adb,
+The wake-up gates (`Gates` in dasyure_spool_wakeup.adb,
 `[spool-channel]`) are not new; the lane worker becomes one more
 producer that signals its own room's gate, and its allow line says so.
 
@@ -883,7 +883,7 @@ runs on and checks each one's failure path.
 
 ### SPARK
 
-In spark/stabbypossum_spool_memory_helpers.ads:
+In spark/dasyure_spool_memory_helpers.ads:
 
 - `Is_Memory` adds `V2_Tmp` and `V2_Egress_State`.
 - `Line_Kind` adds `Publish_Line`: allowed only when nothing about the
@@ -916,7 +916,7 @@ In spark/stabbypossum_spool_memory_helpers.ads:
   `In_Queue` ones, settle the staging file of the `In_Folder` ones), so
   the code's two branches are the proof's two predicates.
 
-In spark/stabbypossum_spool_helpers.ads:
+In spark/dasyure_spool_helpers.ads:
 
 - `V2_Logical_Presence` adds `V2_Logical_In_Flight`,
   `V2_Logical_Decision` adds `V2_Publication_In_Flight`, and
@@ -942,7 +942,7 @@ queues stay ordinary Ada around it.
 
 ### Tests
 
-Unit, tests/stabbypossum_spool_memory_selftest.adb, with the real
+Unit, tests/dasyure_spool_memory_selftest.adb, with the real
 writer:
 
 1. publish: a stop at each step (before the hand-off, line handed and

@@ -3,7 +3,7 @@
 Resettling is a private advanced-user operation for rebuilding social graph
 edges after federation drift.
 
-When an authenticated user triggers resettling, Stabbypossum:
+When an authenticated user triggers resettling, Dasyure:
 
 - sends an idempotent `Follow` activity to every actor in the user's
   `following` list;

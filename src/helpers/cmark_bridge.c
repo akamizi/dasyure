@@ -38,9 +38,9 @@ static const char *const EXTENSIONS[] = {
     "table", "strikethrough", "autolink", "tagfilter", "tasklist", NULL};
 
 /*  Returns freshly allocated HTML, or NULL.  The caller must hand the
- *  pointer back to stabbypossum_markdown_free and to nothing else.
+ *  pointer back to dasyure_markdown_free and to nothing else.
  */
-char *stabbypossum_markdown_to_html(const char *text, size_t length)
+char *dasyure_markdown_to_html(const char *text, size_t length)
 {
     static int registered = 0;
     cmark_parser *parser;
@@ -92,7 +92,7 @@ char *stabbypossum_markdown_to_html(const char *text, size_t length)
     return html;
 }
 
-void stabbypossum_markdown_free(char *html)
+void dasyure_markdown_free(char *html)
 {
     if (html != NULL) {
         free(html);

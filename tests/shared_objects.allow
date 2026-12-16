@@ -30,98 +30,98 @@
 #                     the moves of the others.  Listed so it stays seen.
 
 # --- the spool ---------------------------------------------------------
-src/storage/stabbypossum_spool_queues.adb:Tmp_Queue  # [spool-channel] tmp: its producers (HTTP handlers, jobs, the queue loop) and its one worker
-src/storage/stabbypossum_spool_queues.adb:Ingress_Queue  # [spool-channel] ingress
-src/storage/stabbypossum_spool_queues.adb:Validation_Queue  # [spool-channel] validation
-src/storage/stabbypossum_spool_queues.adb:Ready_Queue  # [spool-channel] ready
-src/storage/stabbypossum_spool_queues.adb:Local_Queue  # [spool-channel] local
-src/storage/stabbypossum_spool_queues.adb:Lane_Queues  # [spool-channel] one protected object per lane: the lane's producers (ready, tmp, ingress, scheduling, deferred-k) and its one worker
-src/storage/stabbypossum_spool_queues.adb:State_Places  # [spool-channel] one protected object per state, its place count: that state's producers and its one worker; no I/O inside
-src/storage/stabbypossum_spool_queues.adb:Limit_Cell  # [spool-atomic] one component per state, written only inside that state's Place_Count operations
-src/storage/stabbypossum_spool_journal.adb:Hand_Off  # [spool-journal] lines handed to the one writer task, and how far the disk has them; no I/O inside
-src/storage/stabbypossum_spool_gauges.ads:Backlogs  # [spool-atomic] one cell per worker, written by that worker only
-src/storage/stabbypossum_spool_gauges.ads:Progresses  # [spool-atomic] one cell per worker, written by that worker only
-src/storage/stabbypossum_spool_gauges.ads:Operations  # [spool-atomic] one cell per worker, written by that worker only
-src/storage/stabbypossum_spool_watchdog.adb:Alert_Count  # [spool-atomic] written by the watchdog task only
-src/storage/stabbypossum_spool_watchdog.adb:Quiet  # [spool-atomic] seconds since each gauge moved; written by the watchdog task only
-src/storage/stabbypossum_spool_journal.adb:Fsync_Cell  # [spool-atomic] written by the writer task only
-src/storage/stabbypossum_spool_journal.adb:Segments_Cell  # [spool-atomic] written by the writer task only
-src/storage/stabbypossum_spool_journal.adb:Written_Cell  # [spool-atomic] written by the writer task only
-src/storage/stabbypossum_spool_journal.adb:Busy_Since_Cell  # [spool-atomic] when the batch being written began; written by the writer task only
-src/storage/stabbypossum_spool_journal.adb:Waiting_Cell  # [spool-atomic] written only inside Hand_Off's own operations
-src/storage/stabbypossum_spool_queues.adb:Places_Cell  # [spool-atomic] one component per state, written only inside that state's Place_Count operations
-src/storage/stabbypossum_spool_queues.adb:Bytes_Cell  # [spool-atomic] one component per state, written only inside that state's Place_Count operations
-src/storage/stabbypossum_spool_queues.adb:Queued_Cell  # [spool-atomic] one component per state, written only inside that state's Queue_Box operations
-src/storage/stabbypossum_spool_watchdog.adb:Alerted  # [spool-atomic] written by the watchdog task only
-src/storage/stabbypossum_spool_io-v2.adb:Active  # [spool-once] atomic; set by Start_Memory before the writer and the workers start
-src/storage/stabbypossum_spool_io-v2.adb:Memory_Base  # [spool-once] set by Start_Memory before any worker starts, read only after
-src/storage/stabbypossum_spool_io-v2.adb:Server_Mode  # [spool-once] atomic; said by the server before HTTP starts, read only after
-src/storage/stabbypossum_spool_io-v2.adb:Journal_Waiters  # [no-io] the HTTP tasks waiting on the journal, at most 4: taken and given back by HTTP tasks only, never waited on
-src/storage/stabbypossum_spool_io-v2.adb:Journal_Waiters_Cell  # [spool-atomic] written only inside Journal_Waiters' own operations
-src/storage/stabbypossum_spool_io-v2.adb:Journal_Waiters_Max_Cell  # [spool-atomic] written only inside Journal_Waiters' own operations
-src/storage/stabbypossum_spool_io-v2.adb:Publication_Book  # [no-io] publications into tmp turned away or handed over, counted by their producers for a rate-limited line; the line is written outside it
-src/storage/stabbypossum_spool_io-v2.adb:Publication_Totals  # [spool-atomic] one component per kind, written only inside Publication_Book's own operations
-src/storage/stabbypossum_spool_io-v2.adb:Lane_Full_Book  # [no-io] controls sent to a lane's room because the lane was full, counted by their producers for a rate-limited line; the line is written outside it
-src/storage/stabbypossum_spool_io-v2.adb:Memory_Generation  # [spool-once] set by Start_Memory before any worker starts, read only after
-src/storage/stabbypossum_spool_wakeup.adb:Gates  # [spool-channel] one gate per folder state: its producers signal, its one worker waits; a lane's worker signals its own room's gate when it has room again
-src/storage/stabbypossum_durable_spool-v2.adb:Queue_ID_Generator  # [no-io] the next queue id, taken by whoever publishes; a counter, no I/O inside
-src/helpers/stabbypossum_fault_hang.adb:Armed  # [test-only] atomic flag
-src/helpers/stabbypossum_fault_hang.adb:Book  # [test-only] the armed hangs
-src/helpers/stabbypossum_fault_hang.adb:Started_Count  # [test-only] atomic
-src/helpers/stabbypossum_fault_hang.adb:Ended_Count  # [test-only] atomic
-src/helpers/stabbypossum_fs_test_hooks.adb:Any_Armed  # [test-only] atomic flag
-src/helpers/stabbypossum_fs_test_hooks.adb:Controller  # [test-only] entered only once Any_Armed
-src/helpers/stabbypossum_fs_test_hooks.adb:Stalls  # [test-only] entered only once Any_Armed
+src/storage/dasyure_spool_queues.adb:Tmp_Queue  # [spool-channel] tmp: its producers (HTTP handlers, jobs, the queue loop) and its one worker
+src/storage/dasyure_spool_queues.adb:Ingress_Queue  # [spool-channel] ingress
+src/storage/dasyure_spool_queues.adb:Validation_Queue  # [spool-channel] validation
+src/storage/dasyure_spool_queues.adb:Ready_Queue  # [spool-channel] ready
+src/storage/dasyure_spool_queues.adb:Local_Queue  # [spool-channel] local
+src/storage/dasyure_spool_queues.adb:Lane_Queues  # [spool-channel] one protected object per lane: the lane's producers (ready, tmp, ingress, scheduling, deferred-k) and its one worker
+src/storage/dasyure_spool_queues.adb:State_Places  # [spool-channel] one protected object per state, its place count: that state's producers and its one worker; no I/O inside
+src/storage/dasyure_spool_queues.adb:Limit_Cell  # [spool-atomic] one component per state, written only inside that state's Place_Count operations
+src/storage/dasyure_spool_journal.adb:Hand_Off  # [spool-journal] lines handed to the one writer task, and how far the disk has them; no I/O inside
+src/storage/dasyure_spool_gauges.ads:Backlogs  # [spool-atomic] one cell per worker, written by that worker only
+src/storage/dasyure_spool_gauges.ads:Progresses  # [spool-atomic] one cell per worker, written by that worker only
+src/storage/dasyure_spool_gauges.ads:Operations  # [spool-atomic] one cell per worker, written by that worker only
+src/storage/dasyure_spool_watchdog.adb:Alert_Count  # [spool-atomic] written by the watchdog task only
+src/storage/dasyure_spool_watchdog.adb:Quiet  # [spool-atomic] seconds since each gauge moved; written by the watchdog task only
+src/storage/dasyure_spool_journal.adb:Fsync_Cell  # [spool-atomic] written by the writer task only
+src/storage/dasyure_spool_journal.adb:Segments_Cell  # [spool-atomic] written by the writer task only
+src/storage/dasyure_spool_journal.adb:Written_Cell  # [spool-atomic] written by the writer task only
+src/storage/dasyure_spool_journal.adb:Busy_Since_Cell  # [spool-atomic] when the batch being written began; written by the writer task only
+src/storage/dasyure_spool_journal.adb:Waiting_Cell  # [spool-atomic] written only inside Hand_Off's own operations
+src/storage/dasyure_spool_queues.adb:Places_Cell  # [spool-atomic] one component per state, written only inside that state's Place_Count operations
+src/storage/dasyure_spool_queues.adb:Bytes_Cell  # [spool-atomic] one component per state, written only inside that state's Place_Count operations
+src/storage/dasyure_spool_queues.adb:Queued_Cell  # [spool-atomic] one component per state, written only inside that state's Queue_Box operations
+src/storage/dasyure_spool_watchdog.adb:Alerted  # [spool-atomic] written by the watchdog task only
+src/storage/dasyure_spool_io-v2.adb:Active  # [spool-once] atomic; set by Start_Memory before the writer and the workers start
+src/storage/dasyure_spool_io-v2.adb:Memory_Base  # [spool-once] set by Start_Memory before any worker starts, read only after
+src/storage/dasyure_spool_io-v2.adb:Server_Mode  # [spool-once] atomic; said by the server before HTTP starts, read only after
+src/storage/dasyure_spool_io-v2.adb:Journal_Waiters  # [no-io] the HTTP tasks waiting on the journal, at most 4: taken and given back by HTTP tasks only, never waited on
+src/storage/dasyure_spool_io-v2.adb:Journal_Waiters_Cell  # [spool-atomic] written only inside Journal_Waiters' own operations
+src/storage/dasyure_spool_io-v2.adb:Journal_Waiters_Max_Cell  # [spool-atomic] written only inside Journal_Waiters' own operations
+src/storage/dasyure_spool_io-v2.adb:Publication_Book  # [no-io] publications into tmp turned away or handed over, counted by their producers for a rate-limited line; the line is written outside it
+src/storage/dasyure_spool_io-v2.adb:Publication_Totals  # [spool-atomic] one component per kind, written only inside Publication_Book's own operations
+src/storage/dasyure_spool_io-v2.adb:Lane_Full_Book  # [no-io] controls sent to a lane's room because the lane was full, counted by their producers for a rate-limited line; the line is written outside it
+src/storage/dasyure_spool_io-v2.adb:Memory_Generation  # [spool-once] set by Start_Memory before any worker starts, read only after
+src/storage/dasyure_spool_wakeup.adb:Gates  # [spool-channel] one gate per folder state: its producers signal, its one worker waits; a lane's worker signals its own room's gate when it has room again
+src/storage/dasyure_durable_spool-v2.adb:Queue_ID_Generator  # [no-io] the next queue id, taken by whoever publishes; a counter, no I/O inside
+src/helpers/dasyure_fault_hang.adb:Armed  # [test-only] atomic flag
+src/helpers/dasyure_fault_hang.adb:Book  # [test-only] the armed hangs
+src/helpers/dasyure_fault_hang.adb:Started_Count  # [test-only] atomic
+src/helpers/dasyure_fault_hang.adb:Ended_Count  # [test-only] atomic
+src/helpers/dasyure_fs_test_hooks.adb:Any_Armed  # [test-only] atomic flag
+src/helpers/dasyure_fs_test_hooks.adb:Controller  # [test-only] entered only once Any_Armed
+src/helpers/dasyure_fs_test_hooks.adb:Stalls  # [test-only] entered only once Any_Armed
 
 # --- the filesystem layer ----------------------------------------------
-src/helpers/stabbypossum_fs.adb:Path_Locks  # [no-io] the table of held storage paths (1.4.30); touched to take or give back one path, never across I/O; spool primitives do not use it
-src/helpers/stabbypossum_fs.adb:Keystore_Gate  # [job-io-lock] the keystore file, used by key reads and writes; no spool transition takes it
+src/helpers/dasyure_fs.adb:Path_Locks  # [no-io] the table of held storage paths (1.4.30); touched to take or give back one path, never across I/O; spool primitives do not use it
+src/helpers/dasyure_fs.adb:Keystore_Gate  # [job-io-lock] the keystore file, used by key reads and writes; no spool transition takes it
 
 # --- jobs: locks held across I/O ---------------------------------------
-src/storage/stabbypossum_storage.adb:Account_Block_Mutex  # [job-io-lock] an account's block row and health file
-src/storage/stabbypossum_instance_auto_block.adb:State_Mutex  # [job-io-lock] the automatic-block counters of an instance
-src/storage/stabbypossum_dead_instances.adb:Gate  # [job-io-lock] a Missing Host row
-src/feeds/stabbypossum_feeds.adb:State_Gate  # [job-io-lock] the feed poller's state file
-src/storage/stabbypossum_webfinger_aliases.adb:State_Gate  # [job-io-lock] the aliases' state
+src/storage/dasyure_storage.adb:Account_Block_Mutex  # [job-io-lock] an account's block row and health file
+src/storage/dasyure_instance_auto_block.adb:State_Mutex  # [job-io-lock] the automatic-block counters of an instance
+src/storage/dasyure_dead_instances.adb:Gate  # [job-io-lock] a Missing Host row
+src/feeds/dasyure_feeds.adb:State_Gate  # [job-io-lock] the feed poller's state file
+src/storage/dasyure_webfinger_aliases.adb:State_Gate  # [job-io-lock] the aliases' state
 
 # --- jobs and HTTP: no I/O inside ---------------------------------------
-src/storage/stabbypossum_dead_instances.adb:Drop_Log  # [no-io] one log line per host and day
-src/storage/stabbypossum_dead_instances.adb:Settings  # [no-io] configured once at start-up
-src/storage/stabbypossum_instance_reputation.adb:Cache_Loaded  # [no-io] reputation cache flag (not the spool)
-src/storage/stabbypossum_instance_reputation.adb:Cached_At  # [no-io] reputation cache time (not the spool)
-src/storage/stabbypossum_instance_reputation.adb:Cached_Rate  # [no-io] reputation cache value (not the spool)
-src/storage/stabbypossum_storage.adb:Generator  # [no-io] random nonces
-src/storage/stabbypossum_storage.adb:Last_Tid_Micros  # [no-io] last time id handed out
-src/activitypub/stabbypossum_queue.adb:Last_Tid_Micros  # [no-io] last time id handed out
-src/activitypub/stabbypossum_queue.adb:Local_Timing  # [no-io] the local worker's hourly timing counts
-src/activitypub/stabbypossum_emoji_content.adb:Background_Loader  # task: loads the bundled emoji catalogue once
-src/activitypub/stabbypossum_emoji_content.adb:Bundled_Cache  # [no-io] the bundled emoji catalogue
-src/activitypub/stabbypossum_fetch_pool.adb:Board  # [no-io] the fetch pool's work board; callers wait with a deadline
-src/activitypub/stabbypossum_fetch_pool.adb:Crew  # tasks: the fetch pool's workers
-src/activitypub/stabbypossum_flag_notice.adb:Jobs  # [no-io] flag notices waiting for their task
-src/activitypub/stabbypossum_followers_sync.adb:Followers_Cache  # [no-io] FEP-8fcf headers noted at the inbox
-src/activitypub/stabbypossum_followers_sync.adb:Last_Run  # [no-io] when the sync last ran
-src/activitypub/stabbypossum_protocol_health.adb:Pending  # [no-io] protocol checks noted, written by the queue loop
-src/activitypub/stabbypossum_s2s_http.adb:Public_Verdict_Cache  # [no-io] DNS public/private verdicts
-src/activitypub/stabbypossum_s2s_http.adb:Recent_Timeouts  # [no-io] hosts that timed out lately
-src/activitypub/stabbypossum_s2s_http.adb:CA_Failure_Logged  # [no-io] an atomic flag: the unreadable CA bundle was logged once; two tasks racing log it twice
-src/app/stabbypossum_log.adb:Debug_Mode  # set once at start-up
-src/app/stabbypossum_log.adb:Log_Output  # [io] one line to stderr at a time; the only lock the watchdog takes, to say what it found
-src/app/stabbypossum_stats.adb:Store  # [no-io] the stats counters; written to disk by their own flusher task
-src/app/stabbypossum_memory_samples.adb:Ring  # [no-io] the Memory chart's samples: put by the stats flusher only, which writes the file outside it; the Stats page takes a copy
-src/ui/stabbypossum_stats_report.adb:Disk_Counts  # [no-io] the disk counts of the Stats page: set by the stats flusher after it walked the disk, outside it; the page takes a copy
-src/helpers/stabbypossum_image_optimizer.adb:Wand_Initialization  # [no-io] ImageMagick initialised once
-src/helpers/stabbypossum_rsa_verification.adb:Resource_Observation  # [no-io] verification resource counts
-src/helpers/stabbypossum_unpredictable_token.adb:Entropy_Gate  # [no-io] the token generator
-src/http/stabbypossum_http.adb:Server_Config  # set once at start-up
+src/storage/dasyure_dead_instances.adb:Drop_Log  # [no-io] one log line per host and day
+src/storage/dasyure_dead_instances.adb:Settings  # [no-io] configured once at start-up
+src/storage/dasyure_instance_reputation.adb:Cache_Loaded  # [no-io] reputation cache flag (not the spool)
+src/storage/dasyure_instance_reputation.adb:Cached_At  # [no-io] reputation cache time (not the spool)
+src/storage/dasyure_instance_reputation.adb:Cached_Rate  # [no-io] reputation cache value (not the spool)
+src/storage/dasyure_storage.adb:Generator  # [no-io] random nonces
+src/storage/dasyure_storage.adb:Last_Tid_Micros  # [no-io] last time id handed out
+src/activitypub/dasyure_queue.adb:Last_Tid_Micros  # [no-io] last time id handed out
+src/activitypub/dasyure_queue.adb:Local_Timing  # [no-io] the local worker's hourly timing counts
+src/activitypub/dasyure_emoji_content.adb:Background_Loader  # task: loads the bundled emoji catalogue once
+src/activitypub/dasyure_emoji_content.adb:Bundled_Cache  # [no-io] the bundled emoji catalogue
+src/activitypub/dasyure_fetch_pool.adb:Board  # [no-io] the fetch pool's work board; callers wait with a deadline
+src/activitypub/dasyure_fetch_pool.adb:Crew  # tasks: the fetch pool's workers
+src/activitypub/dasyure_flag_notice.adb:Jobs  # [no-io] flag notices waiting for their task
+src/activitypub/dasyure_followers_sync.adb:Followers_Cache  # [no-io] FEP-8fcf headers noted at the inbox
+src/activitypub/dasyure_followers_sync.adb:Last_Run  # [no-io] when the sync last ran
+src/activitypub/dasyure_protocol_health.adb:Pending  # [no-io] protocol checks noted, written by the queue loop
+src/activitypub/dasyure_s2s_http.adb:Public_Verdict_Cache  # [no-io] DNS public/private verdicts
+src/activitypub/dasyure_s2s_http.adb:Recent_Timeouts  # [no-io] hosts that timed out lately
+src/activitypub/dasyure_s2s_http.adb:CA_Failure_Logged  # [no-io] an atomic flag: the unreadable CA bundle was logged once; two tasks racing log it twice
+src/app/dasyure_log.adb:Debug_Mode  # set once at start-up
+src/app/dasyure_log.adb:Log_Output  # [io] one line to stderr at a time; the only lock the watchdog takes, to say what it found
+src/app/dasyure_stats.adb:Store  # [no-io] the stats counters; written to disk by their own flusher task
+src/app/dasyure_memory_samples.adb:Ring  # [no-io] the Memory chart's samples: put by the stats flusher only, which writes the file outside it; the Stats page takes a copy
+src/ui/dasyure_stats_report.adb:Disk_Counts  # [no-io] the disk counts of the Stats page: set by the stats flusher after it walked the disk, outside it; the page takes a copy
+src/helpers/dasyure_image_optimizer.adb:Wand_Initialization  # [no-io] ImageMagick initialised once
+src/helpers/dasyure_rsa_verification.adb:Resource_Observation  # [no-io] verification resource counts
+src/helpers/dasyure_unpredictable_token.adb:Entropy_Gate  # [no-io] the token generator
+src/http/dasyure_http.adb:Server_Config  # set once at start-up
 src/native-boundaries/client_fixture_handler.adb:Target_Port  # test fixture
-src/native-boundaries/stabbypossum_http_service.adb:Termination  # [no-io] SIGTERM flag
-src/native-boundaries/stabbypossum_name_resolver.adb:Board  # [no-io] the resolver pool's board; callers wait with a deadline
-src/native-boundaries/stabbypossum_name_resolver.adb:Crew  # tasks: the resolver pool
-src/native-boundaries/stabbypossum_name_resolver.ads:Before_Lookup  # test hook, set by the resolver selftest
-src/security/stabbypossum_c2s_congestion.adb:Window_Controller  # [no-io] the C2S congestion window
-src/security/stabbypossum_keystore_io.adb:Wallet_Cache  # [no-io] the opened keystore wallet
-src/security/stabbypossum_rate_limit.adb:Cookie_Table  # [no-io] login rate limits
-src/storage/stabbypossum_local_delivery.adb:Listings  # [no-io] an atomic count of the timeline listings read, for the tests; an increment two tasks race on is lost
-src/storage/stabbypossum_maintenance.adb:Signal  # [no-io] a purge asked and the configuration to run it with; the maintenance task purges outside it
-src/storage/stabbypossum_federated_view.adb:Registry  # [no-io] who made a request and when, touched by the HTTP tasks and read by the federated-view worker; the marks are written outside it
+src/native-boundaries/dasyure_http_service.adb:Termination  # [no-io] SIGTERM flag
+src/native-boundaries/dasyure_name_resolver.adb:Board  # [no-io] the resolver pool's board; callers wait with a deadline
+src/native-boundaries/dasyure_name_resolver.adb:Crew  # tasks: the resolver pool
+src/native-boundaries/dasyure_name_resolver.ads:Before_Lookup  # test hook, set by the resolver selftest
+src/security/dasyure_c2s_congestion.adb:Window_Controller  # [no-io] the C2S congestion window
+src/security/dasyure_keystore_io.adb:Wallet_Cache  # [no-io] the opened keystore wallet
+src/security/dasyure_rate_limit.adb:Cookie_Table  # [no-io] login rate limits
+src/storage/dasyure_local_delivery.adb:Listings  # [no-io] an atomic count of the timeline listings read, for the tests; an increment two tasks race on is lost
+src/storage/dasyure_maintenance.adb:Signal  # [no-io] a purge asked and the configuration to run it with; the maintenance task purges outside it
+src/storage/dasyure_federated_view.adb:Registry  # [no-io] who made a request and when, touched by the HTTP tasks and read by the federated-view worker; the marks are written outside it

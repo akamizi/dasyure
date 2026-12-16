@@ -7,7 +7,7 @@ those structs, from crates/apub/src/protocol in the 0.19.11 tag: a field the
 struct does not name is ignored, a field it names must have its type, and
 null is only an absent Option.  The files in lemmy-0.19.11/ are Lemmy's own
 examples of the same activities (crates/apub/assets/lemmy/activities): they
-must pass, or these checks are wrong, not Stabbypossum.
+must pass, or these checks are wrong, not Dasyure.
 """
 import json
 from datetime import datetime

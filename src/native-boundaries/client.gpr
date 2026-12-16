@@ -4,9 +4,9 @@ project Client is
    for Source_Files use
      ("native_http_client.ads", "native_http_client.adb",
       "http_limits.ads", "http_limits.adb", "curl_bridge.c",
-      "stabbypossum_http_fields.ads", "stabbypossum_http_fields.adb",
-      "stabbypossum_http_field_helpers.ads", "stabbypossum_http_field_helpers.adb",
-      "stabbypossum_ip_safety_helpers.ads", "stabbypossum_ip_safety_helpers.adb",
+      "dasyure_http_fields.ads", "dasyure_http_fields.adb",
+      "dasyure_http_field_helpers.ads", "dasyure_http_field_helpers.adb",
+      "dasyure_ip_safety_helpers.ads", "dasyure_ip_safety_helpers.adb",
       "client_selftest.adb");
    for Object_Dir use "../../obj/native-client";
    for Exec_Dir use "../../bin";

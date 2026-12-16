@@ -2,7 +2,7 @@
 
 Status: agreed 2026-09-22, not implemented. This file says what the
 thing is for and what shape it has. The authority, once it exists, is
-`spark/stabbypossum_tarpit_policy.ads`; when the two disagree, the code is
+`spark/dasyure_tarpit_policy.ads`; when the two disagree, the code is
 right and this file is stale.
 
 ## What it is for
@@ -230,7 +230,7 @@ comes next, which is the whole of what a delay can honestly promise.
 
 ## Where it plugs in
 
-`Stabbypossum_Tarpit_Policy` was built for this. `Sender_Standing` is a
+`Dasyure_Tarpit_Policy` was built for this. `Sender_Standing` is a
 record rather than a parameter list precisely so the next thing we
 learn to measure is a field with a default and every existing caller
 keeps compiling and keeps meaning what it meant:

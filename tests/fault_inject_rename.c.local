@@ -3,7 +3,7 @@
  * tests/run_rename_fault_selftest.sh.
  *
  * Regression coverage for the Overwrite=False durable-write rename leak in
- * src/helpers/stabbypossum_fs.adb (Write_Durable_Exact_Text_File_Under and
+ * src/helpers/dasyure_fs.adb (Write_Durable_Exact_Text_File_Under and
  * Write_Durable_Exact_Storage_File_Under): when the final same-directory
  * rename() of the ".tmp" staging file onto its destination fails, the
  * orphaned ".tmp" file must not survive the call.
@@ -19,7 +19,7 @@
  * filesystem operation - including the cleanup unlink() the fix performs -
  * completely unaffected.
  *
- * STABBYPOSSUM_FAULT_RENAME_TARGET may name more than one destination path,
+ * DASYURE_FAULT_RENAME_TARGET may name more than one destination path,
  * separated by ':', so a single run can fault-inject both the spool-domain
  * and storage-domain durable-write call sites.
  *
@@ -28,8 +28,8 @@
  *
  * Use:
  *   LD_PRELOAD=./librename_fault.so \
- *   STABBYPOSSUM_FAULT_RENAME_TARGET=/abs/path/one:/abs/path/two \
- *   ./bin/stabbypossum spool-selftest <basedir>
+ *   DASYURE_FAULT_RENAME_TARGET=/abs/path/one:/abs/path/two \
+ *   ./bin/dasyure spool-selftest <basedir>
  */
 
 #define _GNU_SOURCE
@@ -53,7 +53,7 @@ is_fault_target (const char *newpath)
       return 0;
     }
 
-  list = getenv ("STABBYPOSSUM_FAULT_RENAME_TARGET");
+  list = getenv ("DASYURE_FAULT_RENAME_TARGET");
   if (list == (const char *) 0)
     {
       return 0;

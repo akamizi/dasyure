@@ -5,11 +5,11 @@
 12:12:22 started deferred data integrity check
 12:12:22 finished deferred data integrity check
 12:12:22 oauth x-snac-login: 'alice' success, redirect to 87a8a90b8ec353004ce327bb0ff9047b&state=rec
-12:12:22 [alice] serving actor [stabbypossum-smoke/1]
-12:12:25 [alice] serving actor [stabbypossum-smoke/1]
+12:12:22 [alice] serving actor [dasyure-smoke/1]
+12:12:25 [alice] serving actor [dasyure-smoke/1]
 12:12:25 post_message to actor https://localhost.localdomain:57077/actors/alice 202
 12:12:25 [alice] new follower https://localhost.localdomain:57077/actors/alice
-12:12:25 [alice] serving actor [stabbypossum-smoke/1]
+12:12:25 [alice] serving actor [dasyure-smoke/1]
 12:12:25 output message: sent to inbox https://localhost.localdomain:57077/inbox (202 Accepted) [{}]
 12:12:25 [alice] enqueue_message https://snac.localhost.localdomain/alice/p/1789474345.987951/Create
 12:12:28 [alice] confirmed follow from https://localhost.localdomain:57077/actors/alice

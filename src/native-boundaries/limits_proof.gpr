@@ -2,8 +2,8 @@ project Limits_Proof is
    for Source_Dirs use (".", "../../spark");
    for Source_Files use ("json_limits.ads", "json_limits.adb",
      "http_limits.ads", "http_limits.adb",
-     "stabbypossum_http_field_helpers.ads", "stabbypossum_http_field_helpers.adb",
-     "stabbypossum_json_helpers.ads", "stabbypossum_json_helpers.adb");
+     "dasyure_http_field_helpers.ads", "dasyure_http_field_helpers.adb",
+     "dasyure_json_helpers.ads", "dasyure_json_helpers.adb");
    for Object_Dir use "../../obj/native-boundaries-proof";
    package Compiler is
       for Default_Switches ("Ada") use ("-gnat2022", "-gnata");

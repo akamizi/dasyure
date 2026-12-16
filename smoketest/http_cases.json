@@ -3,7 +3,7 @@
     {"login": true},
     {"path": "/", "accept": "text/html", "status": 200,
      "headers_contain": ["text/html"], "headers": {"X-Instance-UI": "1"},
-     "body_excludes": [">Administrator</a>", "href=\"/oauth/stabbypossum-ui-login\""],
+     "body_excludes": [">Administrator</a>", "href=\"/oauth/dasyure-ui-login\""],
      "body_contains": ["href=\"/loginuser/admin\"", ">Dashboard</a>"]}
   ],
   "test_mastoapi_federated_timeline_requires_valid_authentication": [
@@ -19,53 +19,53 @@
     {"path": "/nodeinfo_2_0", "status": 200, "headers_contain": ["application/json"],
      "capture_json": {"node_posts": "$.usage.localPosts"},
      "json_args": {"days": "${__P(synthetic_days)}"},
-     "json_check": "($days|tonumber) as $d | $response | .version == \"2.0\" and .software == {name:\"stabbypossum\",version:\"__XENO_VERSION__\"} and .protocols == [\"activitypub\"] and .openRegistrations == true and (.usage.users | .total >= 1492 and .total <= 2048 and .activeMonth >= ((.total*650/1000)|floor) and .activeMonth <= ((.total*800/1000)|floor) and .activeHalfyear >= ((.total*850/1000)|floor) and .activeHalfyear <= ((.total*950/1000)|floor) and .activeMonth <= .activeHalfyear and .activeHalfyear <= .total) and .usage.localPosts >= (256+$d*8) and .usage.localPosts <= (512+$d*16) and .metadata.nodeName == \"Smoke Stabbypossum\" and .metadata.nodeDescription == \"Smoke nodeinfo description\" and .metadata.baseURL == (\"https://\"+$host) and .metadata.maintainer.email == \"accounts@smoke.example\" and .services == {outbound:[],inbound:[\"atom1.0\",\"rss2.0\"]} and .metadata.staffAccounts == [(\"https://\"+$host+\"/loginuser\")] and .metadata.federation.enabled == true and .metadata.features == [\"mastodon_api\",\"groups\",\"remote_policy_flags\",\"markdown\",\"polls\",\"editing\"]"},
+     "json_check": "($days|tonumber) as $d | $response | .version == \"2.0\" and .software == {name:\"dasyure\",version:\"__XENO_VERSION__\"} and .protocols == [\"activitypub\"] and .openRegistrations == true and (.usage.users | .total >= 1492 and .total <= 2048 and .activeMonth >= ((.total*650/1000)|floor) and .activeMonth <= ((.total*800/1000)|floor) and .activeHalfyear >= ((.total*850/1000)|floor) and .activeHalfyear <= ((.total*950/1000)|floor) and .activeMonth <= .activeHalfyear and .activeHalfyear <= .total) and .usage.localPosts >= (256+$d*8) and .usage.localPosts <= (512+$d*16) and .metadata.nodeName == \"Smoke Dasyure\" and .metadata.nodeDescription == \"Smoke nodeinfo description\" and .metadata.baseURL == (\"https://\"+$host) and .metadata.maintainer.email == \"accounts@smoke.example\" and .services == {outbound:[],inbound:[\"atom1.0\",\"rss2.0\"]} and .metadata.staffAccounts == [(\"https://\"+$host+\"/loginuser\")] and .metadata.federation.enabled == true and .metadata.features == [\"mastodon_api\",\"groups\",\"remote_policy_flags\",\"markdown\",\"polls\",\"editing\"]"},
     {"path": "/nodeinfo_2_0", "status": 200, "json_args": {"baseline": "${node_posts}"},
      "json_check": "$response.usage.localPosts == ($baseline|tonumber)"},
     {"path": "/nodeinfo_2_1", "status": 200, "headers_contain": ["application/json"],
      "json_args": {"days": "${__P(synthetic_days)}", "baseline": "${node_posts}"},
-     "json_check": "($days|tonumber) as $d | $response | .version == \"2.1\" and .software == {name:\"stabbypossum\",version:\"__XENO_VERSION__\",repository:\"https://git.keinpfusch.net/loweel/stabbypossum\",homepage:\"https://git.keinpfusch.net/loweel/stabbypossum\"} and .protocols == [\"activitypub\"] and .openRegistrations == true and (.usage.users | .total >= 1492 and .total <= 2048 and .activeMonth >= ((.total*650/1000)|floor) and .activeMonth <= ((.total*800/1000)|floor) and .activeHalfyear >= ((.total*850/1000)|floor) and .activeHalfyear <= ((.total*950/1000)|floor) and .activeMonth <= .activeHalfyear and .activeHalfyear <= .total) and .usage.localPosts >= (256+$d*8) and .usage.localPosts <= (512+$d*16) and .usage.localPosts == ($baseline|tonumber) and .metadata.nodeName == \"Smoke Stabbypossum\" and .metadata.nodeDescription == \"Smoke nodeinfo description\" and .metadata.baseURL == (\"https://\"+$host) and .metadata.maintainer.email == \"accounts@smoke.example\" and .services == {outbound:[],inbound:[\"atom1.0\",\"rss2.0\"]} and .metadata.staffAccounts == [(\"https://\"+$host+\"/loginuser\")] and .metadata.federation.enabled == true and .metadata.features == [\"mastodon_api\",\"groups\",\"remote_policy_flags\",\"markdown\",\"polls\",\"editing\"]"},
+     "json_check": "($days|tonumber) as $d | $response | .version == \"2.1\" and .software == {name:\"dasyure\",version:\"__XENO_VERSION__\",repository:\"https://github.com/akamizi/dasyure\",homepage:\"https://github.com/akamizi/dasyure\"} and .protocols == [\"activitypub\"] and .openRegistrations == true and (.usage.users | .total >= 1492 and .total <= 2048 and .activeMonth >= ((.total*650/1000)|floor) and .activeMonth <= ((.total*800/1000)|floor) and .activeHalfyear >= ((.total*850/1000)|floor) and .activeHalfyear <= ((.total*950/1000)|floor) and .activeMonth <= .activeHalfyear and .activeHalfyear <= .total) and .usage.localPosts >= (256+$d*8) and .usage.localPosts <= (512+$d*16) and .usage.localPosts == ($baseline|tonumber) and .metadata.nodeName == \"Smoke Dasyure\" and .metadata.nodeDescription == \"Smoke nodeinfo description\" and .metadata.baseURL == (\"https://\"+$host) and .metadata.maintainer.email == \"accounts@smoke.example\" and .services == {outbound:[],inbound:[\"atom1.0\",\"rss2.0\"]} and .metadata.staffAccounts == [(\"https://\"+$host+\"/loginuser\")] and .metadata.federation.enabled == true and .metadata.features == [\"mastodon_api\",\"groups\",\"remote_policy_flags\",\"markdown\",\"polls\",\"editing\"]"},
     {"path": "/nodeinfo_2_1", "status": 200, "json_args": {"baseline": "${node_posts}"},
      "json_check": "$response.usage.localPosts == ($baseline|tonumber)"}
   ],
   "test_activitypub_collections": [
-    {"path": "/stabbypossum/outbox", "status": 200, "headers_contain": ["application/activity+json"],
-     "json_check": "$response | .[\"@context\"] == \"https://www.w3.org/ns/activitystreams\" and .id == (\"https://\" + $host + \"/stabbypossum/outbox\") and .type == \"OrderedCollection\" and .attributedTo == (\"https://\" + $host + \"/stabbypossum\") and .totalItems == 0 and .orderedItems == []"},
-    {"path": "/stabbypossum/featured", "status": 200, "headers_contain": ["application/activity+json"],
-     "json_check": "$response | .[\"@context\"] == \"https://www.w3.org/ns/activitystreams\" and .id == (\"https://\" + $host + \"/stabbypossum/featured\") and .type == \"OrderedCollection\" and .attributedTo == (\"https://\" + $host + \"/stabbypossum\") and .totalItems == 0 and .orderedItems == []"},
-    {"path": "/stabbypossum/followers", "status": 200, "headers_contain": ["application/activity+json"],
-     "json_check": "$response | .[\"@context\"] == \"https://www.w3.org/ns/activitystreams\" and .id == (\"https://\" + $host + \"/stabbypossum/followers\") and .type == \"OrderedCollection\" and .attributedTo == (\"https://\" + $host + \"/stabbypossum\") and .totalItems >= 512 and .totalItems <= 4096 and (has(\"orderedItems\") | not)"},
-    {"path": "/stabbypossum/following", "status": 200, "headers_contain": ["application/activity+json"],
-     "json_check": "$response | .[\"@context\"] == \"https://www.w3.org/ns/activitystreams\" and .id == (\"https://\" + $host + \"/stabbypossum/following\") and .type == \"OrderedCollection\" and .attributedTo == (\"https://\" + $host + \"/stabbypossum\") and .totalItems >= 512 and .totalItems <= 4096 and (has(\"orderedItems\") | not)"}
+    {"path": "/dasyure/outbox", "status": 200, "headers_contain": ["application/activity+json"],
+     "json_check": "$response | .[\"@context\"] == \"https://www.w3.org/ns/activitystreams\" and .id == (\"https://\" + $host + \"/dasyure/outbox\") and .type == \"OrderedCollection\" and .attributedTo == (\"https://\" + $host + \"/dasyure\") and .totalItems == 0 and .orderedItems == []"},
+    {"path": "/dasyure/featured", "status": 200, "headers_contain": ["application/activity+json"],
+     "json_check": "$response | .[\"@context\"] == \"https://www.w3.org/ns/activitystreams\" and .id == (\"https://\" + $host + \"/dasyure/featured\") and .type == \"OrderedCollection\" and .attributedTo == (\"https://\" + $host + \"/dasyure\") and .totalItems == 0 and .orderedItems == []"},
+    {"path": "/dasyure/followers", "status": 200, "headers_contain": ["application/activity+json"],
+     "json_check": "$response | .[\"@context\"] == \"https://www.w3.org/ns/activitystreams\" and .id == (\"https://\" + $host + \"/dasyure/followers\") and .type == \"OrderedCollection\" and .attributedTo == (\"https://\" + $host + \"/dasyure\") and .totalItems >= 512 and .totalItems <= 4096 and (has(\"orderedItems\") | not)"},
+    {"path": "/dasyure/following", "status": 200, "headers_contain": ["application/activity+json"],
+     "json_check": "$response | .[\"@context\"] == \"https://www.w3.org/ns/activitystreams\" and .id == (\"https://\" + $host + \"/dasyure/following\") and .type == \"OrderedCollection\" and .attributedTo == (\"https://\" + $host + \"/dasyure\") and .totalItems >= 512 and .totalItems <= 4096 and (has(\"orderedItems\") | not)"}
   ],
   "test_webfinger_actor_url": [
-    {"path": "/.well-known/webfinger?resource=https%3A%2F%2F${__P(canonical_host)}%2Fstabbypossum", "status": 200,
-     "json_check": "$response.subject == (\"acct:stabbypossum@\" + $host)"}
+    {"path": "/.well-known/webfinger?resource=https%3A%2F%2F${__P(canonical_host)}%2Fdasyure", "status": 200,
+     "json_check": "$response.subject == (\"acct:dasyure@\" + $host)"}
   ],
   "test_webfinger_acct": [
-    {"path": "/.well-known/webfinger?resource=acct:stabbypossum@${__P(canonical_host)}", "status": 200,
+    {"path": "/.well-known/webfinger?resource=acct:dasyure@${__P(canonical_host)}", "status": 200,
      "headers_contain": ["application/jrd+json"],
-     "json_check": "(\"https://\" + $host + \"/stabbypossum\") as $actor | $response.subject == (\"acct:stabbypossum@\" + $host) and $response.aliases == [$actor, (\"https://\" + $host + \"/users/stabbypossum\")] and ([$response.links[] | select(.rel == \"self\" and .type == \"application/activity+json\")][0].href == $actor)"}
+     "json_check": "(\"https://\" + $host + \"/dasyure\") as $actor | $response.subject == (\"acct:dasyure@\" + $host) and $response.aliases == [$actor, (\"https://\" + $host + \"/users/dasyure\")] and ([$response.links[] | select(.rel == \"self\" and .type == \"application/activity+json\")][0].href == $actor)"}
   ],
   "test_actor": [
-    {"path": "/stabbypossum", "status": 200,
+    {"path": "/dasyure", "status": 200,
      "headers_contain": ["application/ld+json", "profile=\"https://www.w3.org/ns/activitystreams\""],
-     "json_check": "(\"https://\" + $host + \"/stabbypossum\") as $actor | $response | .[\"@context\"][0] == \"https://www.w3.org/ns/activitystreams\" and .id == $actor and .type == \"Person\" and .preferredUsername == \"stabbypossum\" and .tag == [] and .inbox == ($actor + \"/inbox\") and .outbox == ($actor + \"/outbox\") and .icon.type == \"Image\" and .icon.mediaType == \"image/png\" and .icon.url == (\"https://\" + $host + \"/static/stabbypossum/default-icon.png\") and .publicKey.id == ($actor + \"#main-key\") and .publicKey.owner == .id and (.publicKey.publicKeyPem | contains(\"BEGIN PUBLIC KEY\")) and (has(\"endpoints\") | not)"}
+     "json_check": "(\"https://\" + $host + \"/dasyure\") as $actor | $response | .[\"@context\"][0] == \"https://www.w3.org/ns/activitystreams\" and .id == $actor and .type == \"Person\" and .preferredUsername == \"dasyure\" and .tag == [] and .inbox == ($actor + \"/inbox\") and .outbox == ($actor + \"/outbox\") and .icon.type == \"Image\" and .icon.mediaType == \"image/png\" and .icon.url == (\"https://\" + $host + \"/static/dasyure/default-icon.png\") and .publicKey.id == ($actor + \"#main-key\") and .publicKey.owner == .id and (.publicKey.publicKeyPem | contains(\"BEGIN PUBLIC KEY\")) and (has(\"endpoints\") | not)"}
   ],
   "test_static_pictures": [
-    {"path": "/static/stabbypossum/default-icon.png", "status": 200, "headers_contain": ["image/png"]},
-    {"path": "/static/stabbypossum/emblem.png", "status": 200, "headers_contain": ["image/png"]},
-    {"path": "/static/xenomorph/default-icon.jpg", "status": 301, "headers_contain": ["/static/stabbypossum/default-icon.png"]},
-    {"path": "/oauth/xenomorph-ui-login", "status": 301, "headers_contain": ["/oauth/stabbypossum-ui-login"]}
+    {"path": "/static/dasyure/default-icon.png", "status": 200, "headers_contain": ["image/png"]},
+    {"path": "/static/dasyure/emblem.png", "status": 200, "headers_contain": ["image/png"]},
+    {"path": "/static/xenomorph/default-icon.jpg", "status": 301, "headers_contain": ["/static/dasyure/default-icon.png"]},
+    {"path": "/oauth/xenomorph-ui-login", "status": 301, "headers_contain": ["/oauth/dasyure-ui-login"]}
   ],
   "test_health": [
     {"path": "/health", "status": 200, "headers_contain": ["application/json"],
-     "body_match": "\\s*\\{\\s*(?:\"status\"\\s*:\\s*\"ok\"\\s*,\\s*\"service\"\\s*:\\s*\"stabbypossum\"|\"service\"\\s*:\\s*\"stabbypossum\"\\s*,\\s*\"status\"\\s*:\\s*\"ok\")\\s*\\}\\s*"}
+     "body_match": "\\s*\\{\\s*(?:\"status\"\\s*:\\s*\"ok\"\\s*,\\s*\"service\"\\s*:\\s*\"dasyure\"|\"service\"\\s*:\\s*\"dasyure\"\\s*,\\s*\"status\"\\s*:\\s*\"ok\")\\s*\\}\\s*"}
   ],
   "test_greeting_page_not_empty": [
     {"path": "/", "accept": "text/html", "status": 200,
      "headers_contain": ["text/html"],
-     "body_contains": ["<!DOCTYPE html>", "${__P(canonical_host)}", "@stabbypossum@", "Smoke Stabbypossum", "Smoke nodeinfo description", "href=\"/static/semantic-ui/semantic.journal.min.css\"", "href=\"/static/stabbypossum/ui.css?v=landing-v1\"", "class=\"xeno-top\"", "href=\"mailto:accounts@smoke.example\"", "To request an account", "href=\"/oauth/stabbypossum-ui-login\"", ">Administrator</a>"],
+     "body_contains": ["<!DOCTYPE html>", "${__P(canonical_host)}", "@dasyure@", "Smoke Dasyure", "Smoke nodeinfo description", "href=\"/static/semantic-ui/semantic.journal.min.css\"", "href=\"/static/dasyure/ui.css?v=landing-v1\"", "class=\"xeno-top\"", "href=\"mailto:accounts@smoke.example\"", "To request an account", "href=\"/oauth/dasyure-ui-login\"", ">Administrator</a>"],
      "body_excludes": ["%instance_"]}
   ],
   "test_host_meta": [
@@ -78,7 +78,7 @@
     {"path": "/.well-known/webfinger?resource=acct:other@${__P(canonical_host)}", "status": 404, "body_equals": "not found\n"}
   ],
   "test_users_endpoint_redirects": [
-    {"path": "/users/stabbypossum", "status": 302, "headers_match": ["(?im)^Location: /stabbypossum\\r?$"], "body_equals": ""},
-    {"path": "/users/stabbypossum/outbox", "status": 302, "headers_match": ["(?im)^Location: /stabbypossum/outbox\\r?$"], "body_equals": ""}
+    {"path": "/users/dasyure", "status": 302, "headers_match": ["(?im)^Location: /dasyure\\r?$"], "body_equals": ""},
+    {"path": "/users/dasyure/outbox", "status": 302, "headers_match": ["(?im)^Location: /dasyure/outbox\\r?$"], "body_equals": ""}
   ]
 }

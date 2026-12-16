@@ -27,7 +27,7 @@ of remote posts and actors that federation fetches; it is not a
 timeline.
 
 The Mastodon API and the web UI do not change. The package
-`Stabbypossum_Local_Delivery` keeps the procedures they call, and only
+`Dasyure_Local_Delivery` keeps the procedures they call, and only
 what is under them changes.
 
 ## Layout

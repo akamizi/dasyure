@@ -8,7 +8,7 @@
    "Content-Type": "application/json",
    "Accept": "application/json",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "{\"client_name\": \"recorder\", \"redirect_uris\": \"urn:ietf:wg:oauth:2.0:oob\", \"scopes\": \"read write follow\"}",
   "status": 200,
@@ -53,7 +53,7 @@
    "Content-Type": "application/json",
    "Accept": "application/json",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "{\"grant_type\": \"authorization_code\", \"code\": \"MTY2MMEYYJGTM2RHMS0ZNTQZLWE0Y2ITN2ZLM2NMMMM4MWFK\", \"redirect_uri\": \"urn:ietf:wg:oauth:2.0:oob\", \"client_id\": \"01S4YVPA7SKMQRKK301FY9C7PB\", \"client_secret\": \"b5183cfe-24d7-443a-a767-10f9383e703d\", \"scope\": \"read write follow\"}",
   "status": 200,
@@ -88,7 +88,7 @@
   "request_headers": {
    "Accept": "application/json",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -162,7 +162,7 @@
    "Accept": "application/json",
    "Content-Type": "application/x-www-form-urlencoded",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "locked=false",
   "status": 200,
@@ -235,7 +235,7 @@
   "request_headers": {
    "Accept": "application/jrd+json",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -286,7 +286,7 @@
    "Content-Type": "application/activity+json",
    "Signature": "keyId=\"https://localhost.localdomain:40817/actors/alice#main-key\",algorithm=\"rsa-sha256\",headers=\"(request-target) host date digest\",signature=\"XCwszm6GT3Qiam8+r/QKU70hBOyEBria1GJUm6FftlJqWqq/4gIvsDB/7a7RU0bzM15X2ovdwBynhFVYXlXOUptgz5TLUCFai/nCmIuEPWXEZsKr2N4zVxqjhwlVXnkT+trZ3Lw/ZAyWEFXG+VhU4s2IWu/5l1IbK8efScboR0sbiwfAHITGKIac4tFbJCqjJ5E4k6xYY3pZIJ0jnMT5onfy49SijE8NGbrIqWH8uBkDbkA9ykQBrJkpxcA6rTTb18z+Ss41rOI1hpjcaR/VlXxljEjM5Tqt7q/+VN0oGElha/tMi47KvxPm0pNKgI1XHtDevw0CcvsFlpQGADMaiQ==\"",
    "Accept": "application/activity+json",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -351,7 +351,7 @@
   "request_headers": {
    "Accept": "application/json",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -383,7 +383,7 @@
   "request_headers": {
    "Accept": "application/json",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -444,7 +444,7 @@
    "Content-Type": "application/x-www-form-urlencoded",
    "Accept": "application/json",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "",
   "status": 200,
@@ -488,7 +488,7 @@
    "Content-Type": "application/x-www-form-urlencoded",
    "Accept": "application/json",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "status=hello+corpus-gts-1789474322330038553&visibility=public",
   "status": 200,
@@ -599,7 +599,7 @@
   "request_headers": {
    "Accept": "application/json",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -712,7 +712,7 @@
    "Content-Type": "application/x-www-form-urlencoded",
    "Accept": "application/json",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "",
   "status": 200,
@@ -819,7 +819,7 @@
    "Content-Type": "application/x-www-form-urlencoded",
    "Accept": "application/json",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "",
   "status": 200,
@@ -1007,7 +1007,7 @@
    "Content-Type": "application/x-www-form-urlencoded",
    "Accept": "application/json",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "status=reply+corpus-gts-1789474322330038553&in_reply_to_id=01M2JFPDJG63K5TQ12EJV357Z5&visibility=public",
   "status": 200,
@@ -1119,7 +1119,7 @@
    "Content-Type": "application/x-www-form-urlencoded",
    "Accept": "application/json",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "",
   "status": 200,
@@ -1226,7 +1226,7 @@
    "Content-Type": "application/x-www-form-urlencoded",
    "Accept": "application/json",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "",
   "status": 200,
@@ -1333,7 +1333,7 @@
    "Accept": "application/json",
    "Content-Type": "application/x-www-form-urlencoded",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "status=edited+corpus-gts-1789474322330038553",
   "status": 200,
@@ -1444,7 +1444,7 @@
   "request_headers": {
    "Accept": "application/json",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -1556,7 +1556,7 @@
    "Content-Type": "application/x-www-form-urlencoded",
    "Accept": "application/json",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "",
   "status": 200,
@@ -1600,7 +1600,7 @@
    "Content-Type": "application/x-www-form-urlencoded",
    "Accept": "application/json",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "",
   "status": 200,
@@ -1644,7 +1644,7 @@
    "Content-Type": "application/x-www-form-urlencoded",
    "Accept": "application/json",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "",
   "status": 200,
@@ -1687,7 +1687,7 @@
   "request_headers": {
    "Accept": "application/json",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -1801,7 +1801,7 @@
   "request_headers": {
    "Accept": "application/json",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -1910,7 +1910,7 @@
   "request_headers": {
    "Accept": "application/json",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -1972,7 +1972,7 @@
   "request_headers": {
    "Accept": "application/json",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -2079,7 +2079,7 @@
   "request_headers": {
    "Accept": "application/json",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -2133,7 +2133,7 @@
   "request_headers": {
    "Accept": "application/json",
    "Host": "gts.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,

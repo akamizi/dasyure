@@ -13,16 +13,16 @@ project Server_Application is
       "jansson_bridge.c");
    for Object_Dir use "../../obj/native-server-application";
    for Exec_Dir use "../../bin/native-server-application";
-   for Main use ("stabbypossum.adb");
+   for Main use ("dasyure.adb");
    package Naming is
-      for Body ("Stabbypossum_Queue.Process_Input_Message") use "stabbypossum_queue_inbound.adb";
-      for Body ("Stabbypossum_Queue.Process_Queue_Item") use "stabbypossum_queue_worker.adb";
-      for Body ("Stabbypossum_Queue.Msg_Note") use "stabbypossum_queue_rendering.adb";
-      for Body ("Stabbypossum_Queue.Timeline_Request_Canonical") use "stabbypossum_queue_timeline.adb";
-      for Body ("Stabbypossum_Queue.Federated_Object") use "stabbypossum_queue_projection.adb";
-      for Body ("Stabbypossum_Queue.Process_User_Message") use "stabbypossum_queue_messages.adb";
-      for Body ("Stabbypossum_Queue.Post_Message_To_Actor") use "stabbypossum_queue_delivery.adb";
-      for Body ("Stabbypossum_Queue.Migrate_Account") use "stabbypossum_queue_social_graph.adb";
+      for Body ("Dasyure_Queue.Process_Input_Message") use "dasyure_queue_inbound.adb";
+      for Body ("Dasyure_Queue.Process_Queue_Item") use "dasyure_queue_worker.adb";
+      for Body ("Dasyure_Queue.Msg_Note") use "dasyure_queue_rendering.adb";
+      for Body ("Dasyure_Queue.Timeline_Request_Canonical") use "dasyure_queue_timeline.adb";
+      for Body ("Dasyure_Queue.Federated_Object") use "dasyure_queue_projection.adb";
+      for Body ("Dasyure_Queue.Process_User_Message") use "dasyure_queue_messages.adb";
+      for Body ("Dasyure_Queue.Post_Message_To_Actor") use "dasyure_queue_delivery.adb";
+      for Body ("Dasyure_Queue.Migrate_Account") use "dasyure_queue_social_graph.adb";
    end Naming;
    package Compiler is
       for Default_Switches ("Ada") use ("-gnat2022", "-gnata", "-g");

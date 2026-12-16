@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""The smoke test: peer stub + Stabbypossum (amd64 image) + VJM + operf.
+"""The smoke test: peer stub + Dasyure (amd64 image) + VJM + operf.
 
-Use cases are VJM sessions: a signed S2S delivery to Stabbypossum's inbox, as
+Use cases are VJM sessions: a signed S2S delivery to Dasyure's inbox, as
 GTS/snac would send it, followed by a C2S read that proves the effect.  All
-sessions run in parallel; the stub records what Stabbypossum delivers back and
-the log is checked once at the end.  operf samples Stabbypossum for the whole
+sessions run in parallel; the stub records what Dasyure delivers back and
+the log is checked once at the end.  operf samples Dasyure for the whole
 VJM run and the per-library report lands in the artifacts.
 
-  XENO_IMAGE=stabbypossum:counters-amd64 python3 smoketest/smoke.py
+  XENO_IMAGE=dasyure:counters-amd64 python3 smoketest/smoke.py
 """
 import argparse
 import base64
@@ -39,7 +39,7 @@ from testbook import ROOT, compile_book, expand_cases  # noqa: E402
 from vjm_runner import check_results, make_certificate, tls_fixture  # noqa: E402
 import urllib.parse  # noqa: E402
 
-XENO_IMAGE = os.environ.get("XENO_IMAGE", "stabbypossum:counters-amd64")
+XENO_IMAGE = os.environ.get("XENO_IMAGE", "dasyure:counters-amd64")
 UID = "loginuser"
 CONTAINER = "xeno-smoke"
 T0 = time.monotonic()
@@ -56,7 +56,7 @@ def fnv_lane(host: str) -> int:
 
 def pick_lane_hosts(count: int) -> list[str]:
     """Names for servers in lanes of their own, none in the lane of the
-    stub's host: each is another server to Stabbypossum, resolved to the
+    stub's host: each is another server to Dasyure, resolved to the
     stub by the container's hosts file."""
     taken = {fnv_lane("localhost.localdomain")}
     hosts = []
@@ -166,15 +166,15 @@ def free_port() -> int:
         return sock.getsockname()[1]
 
 
-class Stabbypossum:
-    """Stabbypossum from the amd64 image, plain HTTP on `port`, advertised as
+class Dasyure:
+    """Dasyure from the amd64 image, plain HTTP on `port`, advertised as
     https behind the TLS fixture on `canonical_host` (as in production)."""
 
     def __init__(self, artifacts: Path, port: int, canonical_host: str, certificate: Path):
         self.port = port
         self.host = canonical_host
         self.base = f"https://{self.host}"
-        self.data = artifacts / "stabbypossum-data"
+        self.data = artifacts / "dasyure-data"
         self.data.mkdir(parents=True)
         # libcurl trusts the system bundle only: hand the container the
         # image's bundle plus the smoke certificate, mounted over it read-only.
@@ -196,20 +196,20 @@ class Stabbypossum:
         (self.data / "server.json").write_text(json.dumps({
             "address": "127.0.0.1", "port": self.port, "host": self.host, "prefix": "",
             "protocol": "https", "debug": True, "queue_timeout": 5, "queue_timeout_2": 10,
-            "title": "Smoke Stabbypossum", "short_description": "Smoke nodeinfo description",
+            "title": "Smoke Dasyure", "short_description": "Smoke nodeinfo description",
             "admin_email": "accounts@smoke.example", "admin_account": UID,
             "http_headers": {"x-smoke-config-header": "snac-http-headers"},
             "vkey": "configured-vapid-key"}, indent=1))
         self.data.chmod(0o777)
-        output = run(["docker", "run", *AS_ME, "--rm", "-v", f"{self.data}:/var/lib/stabbypossum/data",
-                      XENO_IMAGE, "adduser", "/var/lib/stabbypossum/data", UID])
+        output = run(["docker", "run", *AS_ME, "--rm", "-v", f"{self.data}:/var/lib/dasyure/data",
+                      XENO_IMAGE, "adduser", "/var/lib/dasyure/data", UID])
         match = re.search(r"User password is (\S+)", output)
         if not match:
             raise AssertionError(f"adduser printed no password: {output}")
         self.password = match.group(1)
-        # The response-only cases in http_cases.json also expect a "stabbypossum" user.
-        run(["docker", "run", *AS_ME, "--rm", "-v", f"{self.data}:/var/lib/stabbypossum/data",
-             XENO_IMAGE, "adduser", "/var/lib/stabbypossum/data", "stabbypossum"])
+        # The response-only cases in http_cases.json also expect a "dasyure" user.
+        run(["docker", "run", *AS_ME, "--rm", "-v", f"{self.data}:/var/lib/dasyure/data",
+             XENO_IMAGE, "adduser", "/var/lib/dasyure/data", "dasyure"])
         # Edited here, not by a sed in the image: the production image has none.
         user_json = self.data / "user" / UID / "user.json"
         user_json.write_text(user_json.read_text().replace(
@@ -223,26 +223,26 @@ class Stabbypossum:
 
     def start(self) -> None:
         subprocess.run(["docker", "rm", "-f", CONTAINER], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        # STABBYPOSSUM_SMOKE_STRACE=1 runs Stabbypossum under strace (file opens
+        # DASYURE_SMOKE_STRACE=1 runs Dasyure under strace (file opens
         # only) to see which files the process keeps touching; the image must
         # carry strace (e.g. a derived one: FROM <image>; apt-get install strace).
         # The trace lands in the artifacts as strace.txt.
         tracer = ["--cap-add", "SYS_PTRACE", "--entrypoint", "/usr/bin/strace"] \
-            if os.environ.get("STABBYPOSSUM_SMOKE_STRACE") == "1" else []
-        # STABBYPOSSUM_SMOKE_TWIN=1 runs the unstripped twin instead: the same
+            if os.environ.get("DASYURE_SMOKE_STRACE") == "1" else []
+        # DASYURE_SMOKE_TWIN=1 runs the unstripped twin instead: the same
         # code with its symbols, which memleak-bpfcc -O needs to find malloc.
-        twin = ["--entrypoint", "/usr/local/lib/stabbypossum/stabbypossum"] \
-            if not tracer and os.environ.get("STABBYPOSSUM_SMOKE_TWIN") == "1" else []
-        command = (["-f", "-e", "trace=openat", "-o", "/var/lib/stabbypossum/data/strace.txt",
-                    "/usr/local/bin/stabbypossum"] if tracer else []) + ["httpd", "/var/lib/stabbypossum/data"]
+        twin = ["--entrypoint", "/usr/local/lib/dasyure/dasyure"] \
+            if not tracer and os.environ.get("DASYURE_SMOKE_TWIN") == "1" else []
+        command = (["-f", "-e", "trace=openat", "-o", "/var/lib/dasyure/data/strace.txt",
+                    "/usr/local/bin/dasyure"] if tracer else []) + ["httpd", "/var/lib/dasyure/data"]
         run(["docker", "run", *AS_ME, "-d", "--name", CONTAINER, "--network", "host",
-             "-e", "STABBYPOSSUM_CONFIG=/var/lib/stabbypossum/data/server.json",
-             "-e", "STABBYPOSSUM_ALLOW_LOOPBACK_OUTBOUND=1",
+             "-e", "DASYURE_CONFIG=/var/lib/dasyure/data/server.json",
+             "-e", "DASYURE_ALLOW_LOOPBACK_OUTBOUND=1",
              # The leak rounds read the heap row at the moment they ask.
-             "-e", "STABBYPOSSUM_FRESH_HEAP=1", *self.extra_env,
+             "-e", "DASYURE_FRESH_HEAP=1", *self.extra_env,
              "-v", f"{self.hosts}:/etc/hosts:ro",
              "-v", f"{self.ca_bundle}:/etc/ssl/certs/ca-certificates.crt:ro",
-             "-v", f"{self.data}:/var/lib/stabbypossum/data", *tracer, *twin, XENO_IMAGE, *command])
+             "-v", f"{self.data}:/var/lib/dasyure/data", *tracer, *twin, XENO_IMAGE, *command])
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             try:
@@ -253,7 +253,7 @@ class Stabbypossum:
             except OSError:
                 pass
             time.sleep(0.3)
-        raise AssertionError("stabbypossum did not come up")
+        raise AssertionError("dasyure did not come up")
 
     def pid(self) -> int:
         return int(run(["docker", "inspect", "-f", "{{.State.Pid}}", CONTAINER]).strip())
@@ -340,7 +340,7 @@ class Stabbypossum:
         return status, (json.loads(data) if data.strip().startswith((b"{", b"[")) else data)
 
 
-def s2s_step(xeno: Stabbypossum, stub: PeerStub, name: str, activity: dict, status: int = 202) -> dict:
+def s2s_step(xeno: Dasyure, stub: PeerStub, name: str, activity: dict, status: int = 202) -> dict:
     body = json.dumps(activity)
     headers = stub.signed_headers(name, "POST", "/inbox", xeno.host, body.encode())
     return {"path": "/inbox", "method": "POST", "status": status, "body": body,
@@ -358,7 +358,7 @@ def home_contains(marker: str, status: int = 200, present: bool = True) -> dict:
             "headers": BEARER, ("body_contains" if present else "body_excludes"): [marker]}
 
 
-ACCOUNT = {"id": ""}  # the local user's account id, set once Stabbypossum is up
+ACCOUNT = {"id": ""}  # the local user's account id, set once Dasyure is up
 
 
 def home_entry(uri: str, check: str) -> dict:
@@ -389,7 +389,7 @@ def notification_count(check: str, count: int, **args: str) -> dict:
 def ui_notification_types() -> list[str]:
     """The types the web UI asks /api/v1/notifications for: a type left
     out of that list is filtered away by the server and never shown."""
-    source = (ROOT / "static" / "stabbypossum" / "ui.js").read_text()
+    source = (ROOT / "static" / "dasyure" / "ui.js").read_text()
     listing = re.search(r"const notificationTypes = \[(.*?)\];", source, re.S)
     return re.findall(r'\["([a-z_]+)",', listing.group(1)) if listing else []
 
@@ -406,7 +406,7 @@ PNG_1X1 = base64.b64decode(
     "AAAAggCB3UNq9AAAAABJRU5ErkJggg==")
 
 
-def profile_images(xeno: Stabbypossum) -> None:
+def profile_images(xeno: Dasyure) -> None:
     """The profile settings page sends a chosen avatar and header as
     files; the actor must then show those pictures, and they must be
     there to fetch.  Its two file fields were sent and never read."""
@@ -458,7 +458,7 @@ def profile_images(xeno: Stabbypossum) -> None:
         raise AssertionError("the public profile shows the bio's markup as text, or keeps its script")
 
 
-def markdown_mention(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def markdown_mention(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A post written in Markdown that mentions someone: cmark-gfm's
     autolink took "@alice@host" for an @ before an e-mail address and
     showed the local reader a broken mailto link, the first @ left out."""
@@ -503,7 +503,7 @@ def markdown_mention(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     if "mailto:" in content or f'<a href="{xeno.actor}">{name}</a>' not in content:
         raise AssertionError(f"the Markdown mention is not linked to its actor: {content!r}")
 
-def status_search(xeno: Stabbypossum, token: str) -> None:
+def status_search(xeno: Dasyure, token: str) -> None:
     """Search reads post names newest first and matches words, not a
     regex: words in any order, "c++" as written, a missing word finds
     nothing, and offset pages on through the matches."""
@@ -545,7 +545,7 @@ def status_search(xeno: Stabbypossum, token: str) -> None:
             if status == 200 or marker in str(answer):
                 raise AssertionError(f"{path} answered {status} without a login: {answer!r}")
 
-def share_intent(xeno: Stabbypossum) -> None:
+def share_intent(xeno: Dasyure) -> None:
     """FEP-3b86 Create: the WebFinger names /share, and /share answers.
     It asks who the visitor is, then opens their Home with the text in
     the compose box; it never posts."""
@@ -569,7 +569,7 @@ def share_intent(xeno: Stabbypossum) -> None:
     if status != 400:
         raise AssertionError(f"/share for an unknown login answered {status}")
 
-def activity_intents(xeno: Stabbypossum, token: str) -> None:
+def activity_intents(xeno: Dasyure, token: str) -> None:
     """FEP-3b86: every intent is named for the account and for the
     instance itself; each page only asks, carries the way back, and the
     way back is shown, never redirected to."""
@@ -624,7 +624,7 @@ def activity_intents(xeno: Stabbypossum, token: str) -> None:
     if status != 200 or [item.get("id") for item in found.get("statuses", [])] != [posted["id"]]:
         raise AssertionError(f"search by address: {status} {found!r}")
 
-def web_client_sign_in(xeno: Stabbypossum) -> None:
+def web_client_sign_in(xeno: Dasyure) -> None:
     """What Elk, Phanpy and Pinafore ask before the login page: the app
     registered from a form or from JSON, redirect_uris also as a list,
     scopes kept; /api/v2/instance answers as Mastodon 4 does."""
@@ -659,7 +659,7 @@ def web_client_sign_in(xeno: Stabbypossum) -> None:
             if status != 200 or "form-action 'self' https://phanpy.social;" not in policy:
                 raise AssertionError(f"the login page cannot send the browser back: {status} {policy!r}")
 
-def declared_capabilities(xeno: Stabbypossum) -> None:
+def declared_capabilities(xeno: Dasyure) -> None:
     """FEP-844e: the actor's generator lists what cannot be told from the
     objects, RFC 9421 signatures, and the context defines the term."""
     status, _, data = http_json("GET", xeno.actor, {"Host": xeno.host, "Accept": "application/activity+json"})
@@ -693,7 +693,7 @@ def declared_capabilities(xeno: Stabbypossum) -> None:
     if status != 200 or json.loads(data).get("totalItems") != 0:
         raise AssertionError(f"the Application outbox: {status} {data[:200]!r}")
 
-def rfc9421_deliveries(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def rfc9421_deliveries(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """FEP-844e, read: the stub's Application declares RFC 9421, so what
     goes there is signed that way and verifies.  When the stub refuses
     one, the same delivery is sent again with the older signature, and
@@ -731,7 +731,7 @@ def rfc9421_deliveries(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"the refusal was not retried the older way: "
                              f"{[(i['profile'], i['signature']) for i in deliveries(second)]!r}")
 
-def followers_sync_sent(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def followers_sync_sent(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """FEP-8fcf, sent: a post to followers carries, inside the signature,
     the digest of the followers on the stub's server; the list behind it
     answers a signed request from that server with them, and nobody
@@ -785,7 +785,7 @@ def followers_sync_sent(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     if status != 200 or sorted(json.loads(data).get("orderedItems", [])) != sorted(ids):
         raise AssertionError(f"signed list: {status} {data[:300]!r} expected {sorted(ids)!r}")
 
-def followers_sync(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def followers_sync(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """FEP-8fcf, received: a Create carries the digest of the sender's
     followers here, inside the signature.  Where it differs the list is
     read, signed, and the follows mended: one the sender does not count is
@@ -870,7 +870,7 @@ def followers_sync(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     if '"mended"' not in xeno.log():
         raise AssertionError("the sync left no line in the log")
 
-def thread_backfill(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def thread_backfill(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """FEP-f228: a thread opened here is read again from its servers.  A
     post arrives alone; its context lists the replies, which arrive when
     the thread is opened, and opening it again within six hours reads
@@ -947,7 +947,7 @@ def thread_backfill(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     if page.get("orderedItems") != [mine["uri"], answer["uri"]]:
         raise AssertionError(f"the collection page here: {status} {page!r}")
 
-def account_move(xeno: Stabbypossum, stub: PeerStub) -> None:
+def account_move(xeno: Dasyure, stub: PeerStub) -> None:
     """FEP-7628 from the Resettling card: a second account moves to a
     stub account that names it as also known as.  The follower gets the
     Move, the actor gets movedTo and an Update, the API refuses writes.
@@ -1046,7 +1046,7 @@ def account_move(xeno: Stabbypossum, stub: PeerStub) -> None:
     if status != 410 or tomb.get("type") != "Tombstone" or tomb.get("movedTo") != stub.actor_id(target):
         raise AssertionError(f"the tombstone: {status} {tomb!r}")
 
-def problem_details(xeno: Stabbypossum, stub: PeerStub) -> None:
+def problem_details(xeno: Dasyure, stub: PeerStub) -> None:
     """FEP-c180: the inbox refuses in RFC 9457 Problem Details, with the
     status it always answered and a title, nothing that names anybody:
     an unsigned delivery, and one addressed to nobody here."""
@@ -1086,7 +1086,7 @@ def problem_details(xeno: Stabbypossum, stub: PeerStub) -> None:
     if status != 422 or answer.get("type") != "https://w3id.org/fep/c180#no-applicable-addressees":
         raise AssertionError(f"delivery to nobody here: {status} {answer!r}")
 
-def search_consent(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def search_consent(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """FEP-5feb and FEP-268d: a post that reached only the Federated
     timeline is found when its author is indexable or it names who may
     search it, and not otherwise; the copy's name says which, so a post
@@ -1148,7 +1148,7 @@ def search_consent(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         config["indexable"] = False
         user_json.write_text(json.dumps(config))
 
-def remote_emoji(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def remote_emoji(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A post from elsewhere with three custom emoji: the three are
     fetched together and each is cached here, in the registry and in the
     post the federated timeline shows, pointing at the local copy."""
@@ -1182,7 +1182,7 @@ def remote_emoji(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
             raise AssertionError(f"{name} is not in the registry")
 
 
-def quotes(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def quotes(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A post that quotes another, both ways and with no permission asked.
     One from elsewhere names the quoted post under Mastodon's "quote": the
     reader's Home shows it with the quoted post inside.  One written here
@@ -1271,7 +1271,7 @@ def quotes(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"quoting a followers-only post answers {status}, not 422")
 
 
-def notification_dismiss(xeno: Stabbypossum, token: str) -> None:
+def notification_dismiss(xeno: Dasyure, token: str) -> None:
     """Mastodon's dismiss takes one notification away and leaves the rest;
     a second dismiss of it, or of one that never was, is 404."""
     status, items = xeno.api("GET", "/api/v1/notifications?limit=40", token)
@@ -1298,7 +1298,7 @@ def notification_dismiss(xeno: Stabbypossum, token: str) -> None:
             raise AssertionError(f"dismissing {missing} that is not there answers {status}")
 
 
-def like_once(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def like_once(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """One account liking one post is one notification, though the like
     came twice under two ids; its Undo takes the notification away."""
     marker = f"likeonce-{time.time_ns()}"
@@ -1337,7 +1337,7 @@ def like_once(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError("the like was undone and its notification stays")
 
 
-def follow_again(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def follow_again(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A follower who sends its Follow again lost our Accept: it gets one
     more, for the new Follow."""
     marker = f"followagain-{time.time_ns()}"
@@ -1361,7 +1361,7 @@ def follow_again(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
             raise AssertionError(f"no Accept for {follow['id']}")
 
 
-def remove_follower(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def remove_follower(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """Removing a follower: the owner's one way to drop one whose instance
     closed, which kept every post's receipt short of green.  They leave
     the follower list, their server gets a Reject of their Follow, and
@@ -1413,7 +1413,7 @@ def remove_follower(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"removing one who no longer follows answers {status}, not 404")
 
 
-def optional_garbage_quiet(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def optional_garbage_quiet(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """Counting an actor's collections is a request we can do without:
     when they answer an HTML page, as a Pleroma's internal.fetch does,
     the count is missing and the log says so at debug, not as a warning
@@ -1444,7 +1444,7 @@ def optional_garbage_quiet(xeno: Stabbypossum, stub: PeerStub, token: str) -> No
     if warned:
         raise AssertionError(f"an optional count's garbage was a warning: {warned[0][:200]}")
 
-def blocked_marked(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def blocked_marked(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """Whom the user blocked stays in the federated timeline, marked with a
     warn filter for that user only, and is left out of a thread; who did
     not block them sees the post unmarked (doc/block-rules.md).  The mark
@@ -1509,7 +1509,7 @@ def blocked_marked(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     wait({"federated": True, "marked": False, "thread": True} | unmarked_others, "after the unblock")
 
 
-def block_form(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def block_form(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A Block is applied only in its exact form (doc/block-rules.md,
     invariant 6): signed by its actor, about a local user, with an id on
     the actor's host.  Every other form is refused before anything is
@@ -1604,7 +1604,7 @@ def block_form(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"the Undo lifted the block: {after}")
 
 
-def home_filters(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def home_filters(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """Mastodon 5's Home filters (doc/block-rules.md): exclude_direct,
     exclude_reblogs, exclude_quotes and exclude_replies each leave out
     their kind and nothing else; a reply to oneself is a thread and stays;
@@ -1677,7 +1677,7 @@ def home_filters(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"home filters: all four: {got}, wanted {want}")
 
 
-def only_languages(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def only_languages(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """"Show only posts written in these languages": a post in a language
     the list does not take leaves Home; "de" takes de-AT, "de_AT" de-AT
     only; a post naming no language stays, and so does one that names
@@ -1746,7 +1746,7 @@ def only_languages(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError("excluded languages: Home not whole again with no language excluded")
 
 
-def federated_user_rule(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def federated_user_rule(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A message reaches either the timelines of the users it is for or the
     federated timeline, never both (doc/federated-user.md).  A post of
     somebody followed is in Home only; one of somebody nobody follows is in
@@ -1873,7 +1873,7 @@ def federated_user_rule(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"the federated user is listed among the users: {status}")
 
 
-def long_target(xeno: Stabbypossum) -> None:
+def long_target(xeno: Dasyure) -> None:
     """A request line longer than the server takes is answered 414 and
     warned about with the client: it used to be closed unanswered, and
     libmicrohttpd logged only an "internal error"."""
@@ -1892,7 +1892,7 @@ def long_target(xeno: Stabbypossum) -> None:
         raise AssertionError("libmicrohttpd still reports an internal error")
 
 
-def slow_clients(xeno: Stabbypossum) -> None:
+def slow_clients(xeno: Dasyure) -> None:
     """A worker serves one connection at a time, so a client that
     trickles holds one.  Straight to the server, past the TLS fixture:
     a silent connection, headers a line every half second, a body that
@@ -1987,7 +1987,7 @@ def slow_clients(xeno: Stabbypossum) -> None:
             raise AssertionError(f"no warning for {reason} in the log")
 
 
-def authorized_fetch(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def authorized_fetch(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """FEP-d556 and authorized fetch.  /actor has a key and WebFinger
     filters by rel.  With the admin's box ticked an unsigned GET of a
     post is refused 401, with Vary: Signature; an unsigned GET of the
@@ -2095,7 +2095,7 @@ def authorized_fetch(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"unsigned GET of a post with authorized fetch off: {status}")
 
 
-def purge_clears_disk(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def purge_clears_disk(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A flag with Purge, whatever its reason, clears the disk of its
     account: the post, a boost of it by somebody followed, every copy in
     a timeline; and nothing of theirs is stored after, from the inbox or
@@ -2163,7 +2163,7 @@ def purge_clears_disk(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"a post after Purge was stored: {left}")
 
 
-def likes_survive_reload(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def likes_survive_reload(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A like and a boost the user gives stay shown when Home is read
     again: on a post that came by itself and on a post that came inside
     somebody's boost.  Each Home copy that shows the post carries the
@@ -2259,7 +2259,7 @@ def likes_survive_reload(xeno: Stabbypossum, stub: PeerStub, token: str) -> None
         raise AssertionError(f"likes and boosts lost on reading Home again: {left}")
 
 
-def erase_from_server(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def erase_from_server(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """The administrator's "Delete from the server" of a remote post that
     carries personal data: nothing of it is left on the disk -- the post,
     a boost of it, a quote of it, the mention's notification, the like and
@@ -2284,7 +2284,7 @@ def erase_from_server(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
 
     def erase(headers: dict, status_id: str, uri: str):
         status, _, data = http_json(
-            "POST", f"{xeno.base}/api/v1/stabbypossum/erase",
+            "POST", f"{xeno.base}/api/v1/dasyure/erase",
             {"Host": xeno.host, "Accept": "application/json", "x-instance-ui": "1",
              "Content-Type": "application/json", **headers},
             json.dumps({"id": status_id, "uri": uri}).encode())
@@ -2389,7 +2389,7 @@ def erase_from_server(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"a boost of the erased post made an entry: {boosted_again}")
 
 
-def gone_self_delete(xeno: Stabbypossum, stub: PeerStub) -> None:
+def gone_self_delete(xeno: Dasyure, stub: PeerStub) -> None:
     """An account deleted at its origin sends a Delete of itself signed with
     a key its server no longer gives (410 Gone).  It is taken, 202, and the
     sender stops; refused, it came back for days.  A Delete of anything else
@@ -2432,7 +2432,7 @@ def gone_self_delete(xeno: Stabbypossum, stub: PeerStub) -> None:
             raise AssertionError(f"a forged gone key {key_id} answered {status}, stored actor kept: {stored.exists()}")
 
 
-def delete_answered(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def delete_answered(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A post that was answered, from elsewhere and from here, or liked, is
     deleted like any other: 200, then 404 to whoever asks for it."""
     marker = f"answered-{time.time_ns()}"
@@ -2480,7 +2480,7 @@ def delete_answered(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
             raise AssertionError(f"the deleted {who} post still reads {status}")
 
 
-def unfetched_author(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def unfetched_author(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A post shown in a timeline whose author was never fetched -- it came
     in boosted by somebody else -- answered 404 when opened, and so did its
     author's account.  Whatever the API shows must open."""
@@ -2527,7 +2527,7 @@ def unfetched_author(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     raise AssertionError(f"nobody asked for the actor {carol} after it was shown")
 
 
-def boost_shows_booster(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def boost_shows_booster(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A boost by someone followed shows in Home as theirs, the boosted
     post inside it: it used to show as a post of its author, somebody
     not followed, with nothing saying who brought it.  Taking the boost
@@ -2569,7 +2569,7 @@ def boost_shows_booster(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError("a boost taken back is still in Home")
 
 
-def unfetchable_boost(xeno: Stabbypossum, stub: PeerStub) -> None:
+def unfetchable_boost(xeno: Dasyure, stub: PeerStub) -> None:
     """A boost of a Bluesky post bridged by Bridgy names an object at
     bsky.brid.gy/convert/ap/at://..., which we never fetch.  It used to be
     retried for half an hour, two ERR lines a time; now it is let go at
@@ -2598,7 +2598,7 @@ def unfetchable_boost(xeno: Stabbypossum, stub: PeerStub) -> None:
         raise AssertionError("a boost of an unfetchable object was fetched or logged as an error")
 
 
-def feed_accounts(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def feed_accounts(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A feed is an account here (doc/feed-actors.md).  The administrator
     adds it from a page that names it; it is a Service nobody logs into,
     not on the landing page, with the feed's title, description and image
@@ -2664,7 +2664,7 @@ def feed_accounts(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
               "name": f"Smoke Feed {stamp} :xeno_rss:",
               "bio": f"What the smoke feed says of itself {stamp}"}
     got = {key: account.get(key) for key in wanted}
-    if got != wanted or not account.get("header", "").endswith("/static/stabbypossum/feed-header.jpg") \
+    if got != wanted or not account.get("header", "").endswith("/static/dasyure/feed-header.jpg") \
             or f"/{feed}/s/avatar-" not in account.get("avatar", ""):
         raise AssertionError(f"feeds: the account is not the feed's: {account}")
     if not feed.startswith("smoke_feed_"):
@@ -2762,7 +2762,7 @@ def feed_accounts(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         f'<link href="{stub.base}/old"/><entry><title>Old 1</title><id>old-{stamp}-1</id>'
         f'<link href="{stub.base}/old/1"/><summary>old one</summary>'
         "<updated>2026-12-01T00:00:00Z</updated></entry></feed>"))
-    legacy = xeno.data / "user" / "stabbypossum" / "feeds.json"
+    legacy = xeno.data / "user" / "dasyure" / "feeds.json"
     legacy.write_text(json.dumps({"schema": 1, "feeds": [
         {"id": "x", "url": f"{stub.base}{old_path}", "nsfw": True, "seen": []}]}))
     admin("feeds", {"action": "read"})
@@ -2775,7 +2775,7 @@ def feed_accounts(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     if not json.loads((xeno.data / "user" / old / "feed.json").read_text()).get("nsfw"):
         raise AssertionError("feeds: the NSFW flag of before was lost")
     deadline = time.monotonic() + 30
-    following = xeno.data / "user" / "stabbypossum" / "following"
+    following = xeno.data / "user" / "dasyure" / "following"
     while time.monotonic() < deadline and not any(
             f"/{old}" in p.read_text(errors="replace") for p in following.glob("*")):
         time.sleep(1)
@@ -2810,7 +2810,7 @@ def feed_accounts(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError("feeds: a local follower still follows a removed feed account")
 
 
-def consistency_removes_own_deleted(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def consistency_removes_own_deleted(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A notification about a post of this instance that is no longer
     stored -- the purge took it -- holds the post's text: the consistency
     run removes it at once, and asks nobody for the post, least of all
@@ -2859,7 +2859,7 @@ def consistency_removes_own_deleted(xeno: Stabbypossum, stub: PeerStub, token: s
         raise AssertionError(f"the purged own post was asked for again: {asked[:2]}")
 
 
-def consistency_removes_broken(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def consistency_removes_broken(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """The six-hourly consistency run: an entry of the federated timeline
     whose post is no longer stored, and was first seen broken more than
     three days ago, is removed -- what the API shows has to open.  So is
@@ -2939,7 +2939,7 @@ def consistency_removes_broken(xeno: Stabbypossum, stub: PeerStub, token: str) -
         raise AssertionError("the removal left no line in the log")
 
 
-def groups_page(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def groups_page(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """The Groups settings page: a followed Lemmy-style community is
     listed with what it allows, and its Unsubscribe button leaves it."""
     page = f"{xeno.base}/{UID}/admin/settings/groups"
@@ -2987,7 +2987,7 @@ def groups_page(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError("the group is still listed after Unsubscribe")
 
 
-def outbox_on_follow(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def outbox_on_follow(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """Following a person brings their last four posts from their outbox
     to Home.  Three of them are links, as some servers list them, and are
     fetched together; the fourth is embedded."""
@@ -3022,7 +3022,7 @@ def outbox_on_follow(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"posts of the outbox never reached Home: {missing()}")
 
 
-def unanswered_follow(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def unanswered_follow(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A Follow nobody answers for three days puts a row "unanswered
     follow" on the user's table: what that account sends the user waits
     in the tarpit folder."""
@@ -3098,7 +3098,7 @@ def unanswered_follow(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     os.utime(sent, None)
 
 
-def pending_unfollow(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def pending_unfollow(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """An unfollow before the Accept undoes the Follow that was sent, to
     the account; the Undo had the account itself as object."""
     stub.add_actor("shy")
@@ -3148,7 +3148,7 @@ def pending_unfollow(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"the Undo of a pending follow is not addressed to the account: {to!r}")
 
 
-def rotated_key(xeno: Stabbypossum, stub: PeerStub) -> None:
+def rotated_key(xeno: Dasyure, stub: PeerStub) -> None:
     """A peer that rotated its key is believed after one fresh read of
     its actor; a key the actor does not publish is still refused."""
     stub.add_actor("rotor")
@@ -3183,7 +3183,7 @@ def rotated_key(xeno: Stabbypossum, stub: PeerStub) -> None:
         raise AssertionError(f"a bad signature read the actor {again - reads} times, not once")
 
 
-def spool_files_with(xeno: Stabbypossum, state: str, tag: str) -> list:
+def spool_files_with(xeno: Dasyure, state: str, tag: str) -> list:
     """The payloads in one spool folder that carry tag, cleaned or raw."""
     found = []
     for f in (xeno.data / "spool").glob(f"*/{state}/**/*.json"):
@@ -3202,7 +3202,7 @@ def flag_of(item: dict | None) -> str:
     return (item or {}).get("flag", "")
 
 
-def policy_row(xeno: Stabbypossum, actor: str, row: dict) -> None:
+def policy_row(xeno: Dasyure, actor: str, row: dict) -> None:
     """A row of the user's remote policy table, written as the page will."""
     table = xeno.data / "user" / UID / "policy"
     table.mkdir(parents=True, exist_ok=True)
@@ -3212,7 +3212,7 @@ def policy_row(xeno: Stabbypossum, actor: str, row: dict) -> None:
     (table / (hashlib.md5(actor.encode()).hexdigest() + ".json")).write_text(json.dumps(item))
 
 
-def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
+def policy_pages(xeno: Dasyure, stub: PeerStub) -> None:
     """The two pages of rules, used as a person uses them.  Flag opens the
     reader's page with the account filled in; a row is added with one of
     the five flags (doc/flags-five-levels.md), Direct when none is
@@ -3426,7 +3426,7 @@ def policy_pages(xeno: Stabbypossum, stub: PeerStub) -> None:
         raise AssertionError("a reader opened the flags page")
 
 
-def stopped_going_out(xeno: Stabbypossum, actor: str, kind: str) -> bool:
+def stopped_going_out(xeno: Dasyure, actor: str, kind: str) -> bool:
     """Ours, to actor, stopped by a row with a maximum of 0: on the
     straight road the log says so, through the spool it ends in
     terminal."""
@@ -3439,7 +3439,7 @@ def stopped_going_out(xeno: Stabbypossum, actor: str, kind: str) -> bool:
                for f in spool_files_with(xeno, "terminal", actor))
 
 
-def remote_policy(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def remote_policy(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """Fast, two an hour and an hour's latency (doc/flags-five-levels.md):
     the first two messages are counted and wait out the hour in tarpit,
     marked; the third waits in rate.  None stops what comes in terminal,
@@ -3612,7 +3612,7 @@ def remote_policy(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     mark_turns(deaf_post, "red")
 
 
-def graph_repair(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def graph_repair(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """Someone who writes to the user as to a follower, three times on two
     days, is sent a Follow and becomes followed on the Accept, with a
     notification; someone the user unfollowed is never followed back, and
@@ -3712,7 +3712,7 @@ def graph_repair(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError("the Accept sent again to lurker is not written down, so it would go again")
 
 
-def group_post(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def group_post(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A new post that mentions a community goes to it as a titled Page,
     the title being the first line -- what Lemmy and NodeBB take."""
     group = stub.actor_id("economia")
@@ -3796,7 +3796,7 @@ def group_post(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
                              f"summary={obj.get('summary')!r} sensitive={obj.get('sensitive')!r}")
 
 
-def group_timeline(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def group_timeline(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A community's messages have their own timeline.  The post that opens
     a thread goes to the groups timeline and nowhere else; a comment goes to
     no timeline, but a comment addressed to the reader notifies them, from
@@ -3841,7 +3841,7 @@ def group_timeline(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError("the forum never accepted the follow")
 
     def in_groups(marker: str) -> bool:
-        status, items = xeno.api("GET", "/api/v1/stabbypossum/groups", token)
+        status, items = xeno.api("GET", "/api/v1/dasyure/groups", token)
         return status == 200 and any(marker in json.dumps(item) for item in items)
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline and not in_groups(old_tag):
@@ -3850,7 +3850,7 @@ def group_timeline(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError("a thread already in the forum's outbox did not reach the groups timeline")
     # Read from the outbox on follow, as NodeBB's history is: it names
     # its community too.
-    status, items = xeno.api("GET", "/api/v1/stabbypossum/groups", token)
+    status, items = xeno.api("GET", "/api/v1/dasyure/groups", token)
     old_groups = [item.get("instance_community") for item in items if old_tag in json.dumps(item)]
     if not (len(old_groups) == 1 and isinstance(old_groups[0], list)
             and str(old_groups[0][:1]).find(f"@forum@{stub.authority_host}") >= 0):
@@ -3898,19 +3898,19 @@ def group_timeline(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         status, items = xeno.api("GET", path, token)
         return status == 200 and any(marker in json.dumps(item) for item in items)
     deadline = time.monotonic() + 30
-    while time.monotonic() < deadline and not in_timeline("/api/v1/stabbypossum/groups", tag):
+    while time.monotonic() < deadline and not in_timeline("/api/v1/dasyure/groups", tag):
         time.sleep(0.5)
-    if not in_timeline("/api/v1/stabbypossum/groups", tag):
+    if not in_timeline("/api/v1/dasyure/groups", tag):
         raise AssertionError("the thread did not reach the groups timeline")
     # The web UI shows "via @forum@host" beside the author.
-    status, items = xeno.api("GET", "/api/v1/stabbypossum/groups", token)
+    status, items = xeno.api("GET", "/api/v1/dasyure/groups", token)
     shown = [item for item in items if tag in json.dumps(item)]
     groups = shown[0].get("instance_community") if len(shown) == 1 else None
     if not (isinstance(groups, list) and len(groups) == 1
             and str(groups[0]).startswith(f"@forum@{stub.authority_host}")):
         raise AssertionError(f"the thread does not name its community: "
                              f"{[item.get('instance_community') for item in shown]}")
-    if in_timeline("/api/v1/stabbypossum/groups", mtag):
+    if in_timeline("/api/v1/dasyure/groups", mtag):
         raise AssertionError("a blocked account's thread reached the groups timeline")
     if in_timeline("/api/v1/timelines/home?limit=40", tag):
         raise AssertionError("a community's thread reached Home")
@@ -3952,12 +3952,12 @@ def group_timeline(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError("a comment addressed to the reader did not notify them")
     if "alice" not in json.dumps(found.get("account") or {}):
         raise AssertionError(f"the notification is not from the comment's author: {found.get('account')!r}")
-    if in_timeline("/api/v1/stabbypossum/groups", f"to you {ctag}"):
+    if in_timeline("/api/v1/dasyure/groups", f"to you {ctag}"):
         raise AssertionError("a comment reached the groups timeline")
 
     # The thread counts the comment its community relayed.
     def thread_replies():
-        status, items = xeno.api("GET", "/api/v1/stabbypossum/groups", token)
+        status, items = xeno.api("GET", "/api/v1/dasyure/groups", token)
         return [item.get("replies_count") for item in (items if status == 200 else [])
                 if item.get("uri") == thread["id"]]
     deadline = time.monotonic() + 30
@@ -4086,9 +4086,9 @@ def group_timeline(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     stub.add_object(later)
     relay(later, f"{after}-announce")
     deadline = time.monotonic() + 30
-    while time.monotonic() < deadline and not in_timeline("/api/v1/stabbypossum/groups", after):
+    while time.monotonic() < deadline and not in_timeline("/api/v1/dasyure/groups", after):
         time.sleep(0.5)
-    if not in_timeline("/api/v1/stabbypossum/groups", after):
+    if not in_timeline("/api/v1/dasyure/groups", after):
         raise AssertionError("the thread after the relayed reply did not reach the groups timeline")
     if in_timeline("/api/v1/timelines/home?limit=40", rtag):
         raise AssertionError("the reader's reply in a community reached Home")
@@ -4105,24 +4105,24 @@ def group_timeline(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"the retired blog answers {status}, not 410")
 
 
-def group_menu_post(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def group_menu_post(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """The web UI's Group menu lists the groups the reader follows; a post
     sent with one chosen is that group's, as a titled public Page, with no
     address in the text written but a cc line at its end, whatever
     visibility was asked.  A group the reader
     does not follow is refused."""
     forum = stub.actor_id("forum")
-    status, _, _ = http_json("GET", f"{xeno.base}/api/v1/stabbypossum/groups/followed",
+    status, _, _ = http_json("GET", f"{xeno.base}/api/v1/dasyure/groups/followed",
                              {"Host": xeno.host, "Accept": "application/json"})
     if status != 401:
         raise AssertionError(f"the followed groups answer {status} to nobody, not 401")
-    status, groups = xeno.api("GET", "/api/v1/stabbypossum/groups/followed", token)
+    status, groups = xeno.api("GET", "/api/v1/dasyure/groups/followed", token)
     if status != 200 or not any(g.get("id") == forum and g.get("acct", "").startswith(f"@forum@{stub.authority_host}")
                                 for g in groups):
         raise AssertionError(f"the followed groups do not list the forum: {status} {groups!r}")
     tag = f"menupost{time.time_ns()}"
     body = urllib.parse.urlencode({"status": f"Menu {tag}\n\nthe body", "visibility": "direct",
-                                   "stabbypossum_group": forum})
+                                   "dasyure_group": forum})
     status, _ = xeno.api("POST", "/api/v1/statuses", token, body)
     if status != 200:
         raise AssertionError(f"post to the group chosen in the menu: {status}")
@@ -4145,13 +4145,13 @@ def group_menu_post(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     content = obj.get("content", "")
     if content.count(footer) != 1 or "@forum" in content.split(footer)[0]:
         raise AssertionError(f"the group's address is not only in one cc line: {content!r}")
-    body = urllib.parse.urlencode({"status": f"Nope {tag}", "stabbypossum_group": stub.actor_id("nogroup")})
+    body = urllib.parse.urlencode({"status": f"Nope {tag}", "dasyure_group": stub.actor_id("nogroup")})
     status, _ = xeno.api("POST", "/api/v1/statuses", token, body)
     if status != 422:
         raise AssertionError(f"a group the reader does not follow answers {status}, not 422")
 
 
-def follow_requests(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def follow_requests(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A locked account: a follow is a request, notified as one with its
     answers, counted for the apps; the reader's Reject reaches the account
     that asked, its Accept too, and either takes the request away."""
@@ -4214,7 +4214,7 @@ def follow_requests(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"unlock the account: {status}")
 
 
-def account_expiry(xeno: Stabbypossum) -> None:
+def account_expiry(xeno: Dasyure) -> None:
     """The administrator's two rules on the Retention page.  An account
     whose profile lacks a name, a bio or an avatar is removed once its
     days from creation are past, at the first run.  An account that has
@@ -4294,7 +4294,7 @@ def account_expiry(xeno: Stabbypossum) -> None:
         raise AssertionError(f"the account rules were not switched off: {status}")
 
 
-def stats_page(xeno: Stabbypossum) -> None:
+def stats_page(xeno: Dasyure) -> None:
     """The administrator's Stats page shows its lights, and the traffic of
     this run in its charts; an account that is not the administrator has
     no such entry and is refused at the address."""
@@ -4346,7 +4346,7 @@ def stats_page(xeno: Stabbypossum) -> None:
         raise AssertionError(f"the stats entry shows to an account that is not the administrator: {status}")
 
 
-def group_moderation(xeno: Stabbypossum, stub: PeerStub) -> None:
+def group_moderation(xeno: Dasyure, stub: PeerStub) -> None:
     """What a community decides reaches the Groups page.  When it stops
     letting members post, Lemmy sends an Update of the Group and the page
     says so; when a moderator bans the reader, Lemmy sends a Block whose
@@ -4403,7 +4403,7 @@ def group_moderation(xeno: Stabbypossum, stub: PeerStub) -> None:
     wait(lambda: forum not in page(), "the forum's announce of a ban did not leave it")
 
 
-def group_crosspost(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def group_crosspost(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A new post that mentions two communities is two posts, one in each:
     a Lemmy post lives in the one community its audience names, and another
     community sent the same post files it under the first."""
@@ -4435,7 +4435,7 @@ def group_crosspost(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
             raise AssertionError(f"the post for {obj['audience']} is addressed to {addressed}")
 
 
-def lemmy_reads(xeno: Stabbypossum, stub: PeerStub) -> None:
+def lemmy_reads(xeno: Dasyure, stub: PeerStub) -> None:
     """Everything sent to a community has the shape Lemmy 0.19.11 reads.
     Lemmy refuses a field of the wrong type with a 400 that names nothing;
     lemmy_shape holds its structs, checked first against Lemmy's examples."""
@@ -4470,7 +4470,7 @@ def lemmy_reads(xeno: Stabbypossum, stub: PeerStub) -> None:
         raise AssertionError("Lemmy would refuse:\n  " + "\n  ".join(refused))
 
 
-def account_lists(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def account_lists(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """The Import / export settings page: each list comes out as
     Mastodon's CSV, and following, muted and blocked go back in -- one
     job per line, run by the spool, counted on the page."""
@@ -4567,7 +4567,7 @@ def account_lists(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"an imported block is missing from the export: {text!r}")
 
 
-def blocked_actor_cases(xeno: Stabbypossum, stub: PeerStub, name: str, label: str, target_uri: str, settle: int,
+def blocked_actor_cases(xeno: Dasyure, stub: PeerStub, name: str, label: str, target_uri: str, settle: int,
                         already: int = 0) -> dict:
     """Nothing a blocked actor sends reaches Home or Notifications: post,
     reply with mention, like, boost, follow.  Its target status keeps its
@@ -4602,7 +4602,7 @@ def blocked_actor_cases(xeno: Stabbypossum, stub: PeerStub, name: str, label: st
     ]}
 
 
-def build_cases(xeno: Stabbypossum, stub: PeerStub, local_uris: list, local_id: str, settle: int) -> dict:
+def build_cases(xeno: Dasyure, stub: PeerStub, local_uris: list, local_id: str, settle: int) -> dict:
     """local_uris: one local status per counter case, so parallel sessions
     never share a target."""
     (local_uri, like_uri, boost_uri, reply_uri, undo_uri, unboost_uri,
@@ -4783,8 +4783,8 @@ def awaited(cases: dict) -> dict:
     return cases
 
 
-def corpus_sessions(xeno: Stabbypossum, stub: PeerStub, targets: dict, settle: int) -> dict:
-    """The recorded peer conversations replayed against Stabbypossum, one
+def corpus_sessions(xeno: Dasyure, stub: PeerStub, targets: dict, settle: int) -> dict:
+    """The recorded peer conversations replayed against Dasyure, one
     parallel session per recorded activity: the peer's user becomes a stub
     actor, every activity gets its own local target status (so counters
     never interfere), the body shape and the peer's signature header set
@@ -4830,7 +4830,7 @@ def corpus_sessions(xeno: Stabbypossum, stub: PeerStub, targets: dict, settle: i
         for index, item in enumerate(items):
             kind = item["activity"].get("type")
             if kind == "Accept" or index >= len(targets[peer]):
-                continue  # the peer answering our follow; Stabbypossum's Accept is checked on the stub
+                continue  # the peer answering our follow; Dasyure's Accept is checked on the stub
             target = targets[peer][index]
             salt = f"replay{index}"
             steps = []
@@ -4873,7 +4873,7 @@ C2S_SKIP = {"apps", "token", "login", "webfinger", "actor"}  # OAuth and S2S ste
 
 
 def shape_check(recorded) -> dict:
-    """jq: Stabbypossum's response has at least the keys the real peer returned."""
+    """jq: Dasyure's response has at least the keys the real peer returned."""
     if isinstance(recorded, dict):
         keys = ",".join(sorted(recorded))
         check = '($response | type) == "object" and (($keys | split(",")) - ($response | keys)) == []'
@@ -4902,9 +4902,9 @@ def common_keys(peers_exchanges: dict) -> dict:
     return result
 
 
-def c2s_corpus_sessions(xeno: Stabbypossum, stub: PeerStub, ids: dict, settle: int) -> dict:
+def c2s_corpus_sessions(xeno: Dasyure, stub: PeerStub, ids: dict, settle: int) -> dict:
     """One session per recorded Mastodon-API peer: its client calls replayed
-    in order against Stabbypossum with the ids re-mapped, each answer checked
+    in order against Dasyure with the ids re-mapped, each answer checked
     for the recorded status and for the keys all recording peers returned."""
     sessions = {}
     peers_exchanges = {p.name: json.loads((p / "c2s.json").read_text())
@@ -4916,7 +4916,7 @@ def c2s_corpus_sessions(xeno: Stabbypossum, stub: PeerStub, ids: dict, settle: i
         by_label = {e["label"]: e for e in exchanges}
         if peer not in ids:
             continue
-        recorded = {}  # recorded peer ids -> what they become in Stabbypossum
+        recorded = {}  # recorded peer ids -> what they become in Dasyure
         try:
             recorded[by_label["search_account"]["response"]["accounts"][0]["id"]] = ids[peer]["actor_id"]
             recorded[by_label["search_status"]["response"]["statuses"][0]["id"]] = ids[peer]["note_id"]
@@ -4963,10 +4963,10 @@ def c2s_corpus_sessions(xeno: Stabbypossum, stub: PeerStub, ids: dict, settle: i
 NUCLEI_FAILING = ("low", "medium", "high", "critical")
 
 
-def dead_instances(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def dead_instances(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A "Missing Host" row, end to end.  The register writes it after
     three days without an answer -- that arithmetic is
-    stabbypossum_dead_instances_selftest's; here the test writes it as the
+    dasyure_dead_instances_selftest's; here the test writes it as the
     register does: None, origin missing-host.  While it stands nothing
     goes to the host and what it sends is stopped, and the row stays;
     removed by hand, the host hears from us again.  Run after the cases, because the stub is the one
@@ -5027,7 +5027,7 @@ def dead_instances(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError("a host whose row was removed was not delivered to")
 
 
-def known_stranger_not_delivered(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def known_stranger_not_delivered(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A public post goes to the author's followers, the accounts the author
     follows, the groups it is sent to and the actors it mentions or answers,
     and to nobody else.  A server that is known -- one of its actors has
@@ -5087,7 +5087,7 @@ def known_stranger_not_delivered(xeno: Stabbypossum, stub: PeerStub, token: str)
         raise AssertionError("basedir/inbox is there: shared inboxes are still collected")
 
 
-def lane_follower(xeno: Stabbypossum, stub: PeerStub, host: str, owner: str) -> list[Path]:
+def lane_follower(xeno: Dasyure, stub: PeerStub, host: str, owner: str) -> list[Path]:
     """An actor on another server who follows the local user, with an inbox
     of its own there: a public post goes to it.  Written as the server keeps
     a follower -- the actor in the object store, its copy in the user's
@@ -5107,7 +5107,7 @@ def lane_follower(xeno: Stabbypossum, stub: PeerStub, host: str, owner: str) -> 
     return [follower, stored]
 
 
-def lane_followers(xeno: Stabbypossum, stub: PeerStub, owners: dict[str, str]) -> list[Path]:
+def lane_followers(xeno: Dasyure, stub: PeerStub, owners: dict[str, str]) -> list[Path]:
     return [path for owner, host in owners.items() for path in lane_follower(xeno, stub, host, owner)]
 
 
@@ -5117,7 +5117,7 @@ def received_at(stub: PeerStub, owner: str, marker: str) -> list[dict]:
                 if item["path"] == f"/inbox/{owner}" and marker in item["raw"] and "t_end" in item]
 
 
-def eight_lanes(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def eight_lanes(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """The door out is eight lanes, one thread each, a server always in the
     lane of its host.  Four servers in four lanes, each taking two seconds
     to answer, get two posts each: the four take them at the same time,
@@ -5180,7 +5180,7 @@ def eight_lanes(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
             path.unlink(missing_ok=True)
 
 
-def upgrade_into_lanes(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def upgrade_into_lanes(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """Deliveries an earlier release left in the one egress folder and the
     one deferred folder: stopped while a slow server holds its lane, two
     of its queued deliveries -- in the lane's queue, so in the journal --
@@ -5268,7 +5268,7 @@ def upgrade_into_lanes(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
             path.unlink(missing_ok=True)
 
 
-def same_activity_at_once(xeno: Stabbypossum, stub: PeerStub) -> None:
+def same_activity_at_once(xeno: Dasyure, stub: PeerStub) -> None:
     """One Announce delivered at the same moment to the shared inbox and
     to the user's two inbox paths, as a Pleroma sends it: the publishers
     race for its logical identity, the loser finds the marker moved, and
@@ -5298,7 +5298,7 @@ def same_activity_at_once(xeno: Stabbypossum, stub: PeerStub) -> None:
         raise AssertionError(f"a lost spool race was logged as an error: {lost[0][:200]}")
 
 
-def protocol_health(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def protocol_health(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A domain that answers ActivityPub badly more than once in ten, over
     at least 30 answers on 3 days, gets a "Malformed ActivityPub" row on
     the instance's table, written as the admin would (origin
@@ -5370,14 +5370,14 @@ def protocol_health(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"a standing row was rewritten by the protocol check: {row()!r}")
 
 
-def nuclei_dast(xeno: Stabbypossum, token: str, status_id: str, artifacts: Path) -> list[str]:
+def nuclei_dast(xeno: Dasyure, token: str, status_id: str, artifacts: Path) -> list[str]:
     """Fuzz the parameters a reader and a client actually send -- public
     lookups, the OAuth door, the authenticated C2S reads -- with the DAST
     templates of the standard nuclei set.  Anything it can make match at
     low or above fails the smoke; so does an error line the fuzzing
     drives into the log, since bad input has to be refused, not choked
     on."""
-    nuclei = os.environ.get("STABBYPOSSUM_NUCLEI") or shutil.which("nuclei")
+    nuclei = os.environ.get("DASYURE_NUCLEI") or shutil.which("nuclei")
     if not nuclei:
         return ["nuclei not found (install it, or pass --no-nuclei)"]
     host = urllib.parse.quote(xeno.host.split(":")[0])
@@ -5414,7 +5414,7 @@ def nuclei_dast(xeno: Stabbypossum, token: str, status_id: str, artifacts: Path)
             failures.append(f"nuclei dast [{severity}] {finding.get('template-id')} at {finding.get('matched-at')}")
     driven = xeno.log().count('"level":"error"') - before
     if driven:
-        failures.append(f"nuclei dast drove {driven} error lines into the stabbypossum log")
+        failures.append(f"nuclei dast drove {driven} error lines into the dasyure log")
     phase(f"nuclei dast: {len(targets)} targets, {len(findings)} findings")
     return failures
 
@@ -5457,7 +5457,7 @@ RECOVERED_S = 10.0
 MEMORY_STATES = ("tmp", "ingress", "validation", "ready", "local")
 
 
-def stall_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
+def stall_tests(xeno: Dasyure, stub: PeerStub, token: str) -> list[str]:
     """One blocked filesystem call blocks only the state that made it.
 
     The server starts again with two hangs armed, the journal's fsync
@@ -5520,7 +5520,7 @@ def stall_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
 
     try:
         xeno.shutdown()
-        xeno.extra_env = ["-e", f"STABBYPOSSUM_FAULT_HANG={spec}"]
+        xeno.extra_env = ["-e", f"DASYURE_FAULT_HANG={spec}"]
         xeno.start()
         t0 = time.time()
         xeno.extra_env = []
@@ -5708,7 +5708,7 @@ def wait_spool_started(since: float, failures: list[str], label: str) -> None:
     failures.append(f"{label}: the spool did not start within {CRASH_START_S} s")
 
 
-def lane_full_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
+def lane_full_tests(xeno: Dasyure, stub: PeerStub, token: str) -> list[str]:
     """A full lane blocks nothing (doc/spool-memory.md, owner's decision).
 
     The server starts again with one lane capped at 10 places (test-only)
@@ -5728,7 +5728,7 @@ def lane_full_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]
     posts: dict[str, float] = {}
     try:
         xeno.shutdown()
-        xeno.extra_env = ["-e", f"STABBYPOSSUM_FAULT_CAPS=egress-{slow_lane}=10"]
+        xeno.extra_env = ["-e", f"DASYURE_FAULT_CAPS=egress-{slow_lane}=10"]
         restarted = time.time()
         xeno.start()
         xeno.extra_env = []
@@ -5786,7 +5786,7 @@ def lane_full_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]
 FANOUT_COPIES = 2000
 
 
-def fanout_metadata(xeno: Stabbypossum, stub: PeerStub, token: str, failures: list[str],
+def fanout_metadata(xeno: Dasyure, stub: PeerStub, token: str, failures: list[str],
                     artifacts: Path | None = None) -> None:
     """One public post to FANOUT_COPIES followers, each with an inbox of its
     own on the lane hosts, the server as it is: every copy arrives, each
@@ -5861,7 +5861,7 @@ LEAK_SAMPLES = 3
 LEAK_IN_FLIGHT = 4
 
 
-def memory_sample(xeno: Stabbypossum, drained_by: float = 600) -> dict[str, int]:
+def memory_sample(xeno: Dasyure, drained_by: float = 600) -> dict[str, int]:
     """VmRSS and RssAnon of the server, from its /proc status, and the
     live heap the Stats page gives in bytes (malloc's own count, what the
     arenas keep free left out), once the spool's memory states hold at
@@ -5896,7 +5896,7 @@ def memory_sample(xeno: Stabbypossum, drained_by: float = 600) -> dict[str, int]
     return sample
 
 
-def leak_follow_alice(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
+def leak_follow_alice(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """Run alone, the leak rounds follow alice first, so her notes go to Home."""
     status, found = xeno.api("GET", f"/api/v2/search?q=alice@{stub.authority}&type=accounts&resolve=true", token)
     if status != 200 or not found.get("accounts"):
@@ -5907,7 +5907,7 @@ def leak_follow_alice(xeno: Stabbypossum, stub: PeerStub, token: str) -> None:
     stub.wait_for("Follow", actor=xeno.actor, timeout=30)
 
 
-def leak_prefill(xeno: Stabbypossum, stub: PeerStub, count: int) -> int:
+def leak_prefill(xeno: Dasyure, stub: PeerStub, count: int) -> int:
     """`count` notes from alice, eight at a time: the inbound work the
     rounds would take hours to send at two a second.  Returns how many
     were answered 202 (a 429 is sent again)."""
@@ -5930,7 +5930,7 @@ def leak_prefill(xeno: Stabbypossum, stub: PeerStub, count: int) -> int:
         return sum(pool.map(one, range(count)))
 
 
-def big_payload_rounds(xeno: Stabbypossum, stub: PeerStub, token: str, rounds: int) -> None:
+def big_payload_rounds(xeno: Dasyure, stub: PeerStub, token: str, rounds: int) -> None:
     """Does a big message leave memory behind?  The live heap is taken
     before anything, then after each of `rounds` posts of the same size
     (BIG_PAYLOAD_KIB of text) reach the user's Home.  A task's secondary
@@ -5957,7 +5957,7 @@ def big_payload_rounds(xeno: Stabbypossum, stub: PeerStub, token: str, rounds: i
               f"({sample['heap'] - first['heap']:+,} B)")
 
 
-def federated_leak_rounds(xeno: Stabbypossum, stub: PeerStub, token: str, rounds: int,
+def federated_leak_rounds(xeno: Dasyure, stub: PeerStub, token: str, rounds: int,
                           failures: list[str]) -> None:
     """Does the federated view hold memory?  The user is active and has an
     account on None; each round, 60 public posts of accounts nobody here
@@ -6005,7 +6005,7 @@ def federated_leak_rounds(xeno: Stabbypossum, stub: PeerStub, token: str, rounds
             failures.append(f"federated leak: the live heap grew {last - base:,} B")
 
 
-def leak_rounds(xeno: Stabbypossum, stub: PeerStub, token: str, rounds: int, settle: float,
+def leak_rounds(xeno: Dasyure, stub: PeerStub, token: str, rounds: int, settle: float,
                 failures: list[str], artifacts: Path, prefill: tuple[int, ...] = ()) -> None:
     """Does memory held come back after work?  `rounds` fan-outs of one
     public post to FANOUT_COPIES followers, back to back in one server,
@@ -6137,7 +6137,7 @@ MEDIA_BURST_FILES = 16
 MEDIA_BURST_BYTES = 4 * 2**20
 
 
-def media_burst(xeno: Stabbypossum, rounds: int) -> None:
+def media_burst(xeno: Dasyure, rounds: int) -> None:
     """Does serving a user's media keep memory?  MEDIA_BURST_FILES files
     of MEDIA_BURST_BYTES go in the user's static folder; a round GETs all
     of them at once, then the drained server's least heap of three
@@ -6198,7 +6198,7 @@ PURGE_BURST_FILLER = 20000
 PURGE_BURST_LARGEST = int(os.environ.get("PURGE_BURST_LARGEST", 2 * 2**20))
 
 
-def purge_burst(xeno: Stabbypossum, stub: PeerStub, token: str, rounds: int) -> None:
+def purge_burst(xeno: Dasyure, stub: PeerStub, token: str, rounds: int) -> None:
     """Does a Purge keep memory?  In production every Purge row left 5 to
     10 MiB of heap behind.  object/ is filled with PURGE_BURST_FILLER
     objects of production's sizes, a few large; then each round measures
@@ -6284,7 +6284,7 @@ def purge_burst(xeno: Stabbypossum, stub: PeerStub, token: str, rounds: int) -> 
         phase(f"purge burst {number}/{rounds}: Purge, heap {after_purge['heap']:,} B "
               f"({after_purge['heap'] - after_row['heap']:+,})")
         status, _, data = http_json(
-            "POST", f"{xeno.base}/api/v1/stabbypossum/erase",
+            "POST", f"{xeno.base}/api/v1/dasyure/erase",
             {"Host": xeno.host, "Accept": "application/json", "x-instance-ui": "1",
              "Content-Type": "application/json", "Authorization": f"Bearer {token}"},
             json.dumps({"id": hashlib.md5(leaked["id"].encode()).hexdigest(), "uri": leaked["id"]}).encode())
@@ -6296,7 +6296,7 @@ def purge_burst(xeno: Stabbypossum, stub: PeerStub, token: str, rounds: int) -> 
               f"({last['heap'] - after_purge['heap']:+,}), VmRSS {last['VmRSS'] // 1024:,} KiB")
 
 
-def leak_mix(xeno: Stabbypossum, stub: PeerStub, token: str, rounds: int, settle: float,
+def leak_mix(xeno: Dasyure, stub: PeerStub, token: str, rounds: int, settle: float,
              artifacts: Path) -> None:
     """Which inbound work keeps memory?  Two series of `rounds` rounds in
     one server.  A round: LEAK_MIX_ACTORS remote actors each follow the
@@ -6400,7 +6400,7 @@ def leak_mix(xeno: Stabbypossum, stub: PeerStub, token: str, rounds: int, settle
 SPOOL_SHARE_MAX_MS = 2600
 
 
-def fanout_latency_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
+def fanout_latency_tests(xeno: Dasyure, stub: PeerStub, token: str) -> list[str]:
     """Inbox answers during a fan-out of 2,000 copies (the guardian's D2).
 
     2,000 followers with an inbox each on the stub's lane hosts, one
@@ -6418,7 +6418,7 @@ def fanout_latency_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list
     try:
         for label, spec in (("plain", ""), ("slow-fsync", "journal-fsync-slow::0:1.5")):
             xeno.shutdown()
-            xeno.extra_env = ["-e", f"STABBYPOSSUM_FAULT_HANG={spec}"] if spec else []
+            xeno.extra_env = ["-e", f"DASYURE_FAULT_HANG={spec}"] if spec else []
             restarted = time.time()
             xeno.start()
             xeno.extra_env = []
@@ -6500,7 +6500,7 @@ def fanout_latency_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list
 CRASH_START_S = 60
 
 
-def crash_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
+def crash_tests(xeno: Dasyure, stub: PeerStub, token: str) -> list[str]:
     """After any stop the server comes back up with a recoverable state.
 
     The disk is made to look like a production one -- a few thousand
@@ -6560,8 +6560,8 @@ def crash_tests(xeno: Stabbypossum, stub: PeerStub, token: str) -> list[str]:
         # server slow (doc/spool-memory.md, Tests).
         slow_lane = fnv_lane(hosts[0])
         xeno.shutdown()
-        xeno.extra_env = ["-e", f"STABBYPOSSUM_FAULT_CAPS=tmp=20,egress-{slow_lane}=3",
-                          "-e", "STABBYPOSSUM_FAULT_HANG=hold:tmp:3:60"]
+        xeno.extra_env = ["-e", f"DASYURE_FAULT_CAPS=tmp=20,egress-{slow_lane}=3",
+                          "-e", "DASYURE_FAULT_HANG=hold:tmp:3:60"]
         restarted_capped = time.time()
         xeno.start()
         xeno.extra_env = []
@@ -6672,10 +6672,10 @@ def main() -> int:
     parser.add_argument("--no-stall", action="store_true",
                         help="skip the stall test (four hangs, about five minutes)")
     args = parser.parse_args()
-    root = Path(os.environ.get("STABBYPOSSUM_SMOKE_ARTIFACTS", "/dev/shm"))
-    artifacts = Path(tempfile.mkdtemp(prefix="stabbypossum-smoke-", dir=root))
+    root = Path(os.environ.get("DASYURE_SMOKE_ARTIFACTS", "/dev/shm"))
+    artifacts = Path(tempfile.mkdtemp(prefix="dasyure-smoke-", dir=root))
     print(f"artifacts {artifacts}", flush=True)
-    vjm = os.environ.get("STABBYPOSSUM_VJM") or shutil.which("vjm")
+    vjm = os.environ.get("DASYURE_VJM") or shutil.which("vjm")
     if not vjm:
         raise RuntimeError("vjm not found")
     operf = None if args.no_operf else shutil.which("operf")
@@ -6695,12 +6695,12 @@ def main() -> int:
         stub.add_actor("rhea")  # rejects a follow; nobody else touches her
         for name in ("ivan", "judy", "kim"):  # imported: blocked, followed, muted
             stub.add_actor(name)
-        xeno = Stabbypossum(artifacts, upstream, f"localhost:{tls_port}", certificate)
+        xeno = Dasyure(artifacts, upstream, f"localhost:{tls_port}", certificate)
         if args.media_burst or args.purge_burst:
             xeno.extra_env = ["--cpus", "1"]
         try:
             xeno.start()
-            phase("stabbypossum, tls fixture and stub up")
+            phase("dasyure, tls fixture and stub up")
             # An idle server leaves its filesystem alone: its first passes
             # done, nothing arriving, the metadata calls it makes in a
             # window are counted and must stay under the ceiling.
@@ -7054,10 +7054,10 @@ def main() -> int:
                         raise AssertionError(
                             f"unmute left the mute standing: {rel!r}")
             stub.inbox_status["eve"] = 410
-            # Stabbypossum stops delivering to an actor after its first permanent
+            # Dasyure stops delivering to an actor after its first permanent
             # failure and retries only days later, so the third consecutive
             # 410 cannot be produced in a smoke run: start the counter at two
-            # (the file Stabbypossum keeps per account) and let the next 410 be
+            # (the file Dasyure keeps per account) and let the next 410 be
             # the third.
             health = xeno.data / "user" / UID / "account-health"
             health.mkdir(exist_ok=True)
@@ -7268,7 +7268,7 @@ def main() -> int:
             phase(f"following {len(targets)} replaying actors")
             # For each recorded Mastodon-API peer: its own stub actor (so the
             # replayed follow/unfollow/block never touch another session's
-            # relationship) and a note by it already known to Stabbypossum, the
+            # relationship) and a note by it already known to Dasyure, the
             # target the recorded client calls liked, boosted and replied to.
             ids = {}
             for peer in sorted(p.name for p in CORPUS.iterdir() if (p / "c2s.json").exists()):
@@ -7292,14 +7292,14 @@ def main() -> int:
                         break
                     time.sleep(1)
                 if not note_id:
-                    raise AssertionError(f"stabbypossum never showed {actor}'s known note")
+                    raise AssertionError(f"dasyure never showed {actor}'s known note")
                 ids[peer] = {"actor": actor, "actor_id": found["accounts"][0]["id"], "note_id": note_id,
                              "note_url": known["id"], "recorded_note_url": recorded_note}
             cases.update(expand_cases(c2s_corpus_sessions(xeno, stub, ids, args.settle_ms)))
             phase("c2s corpus sessions ready")
             cases.update(expand_cases(awaited(corpus_sessions(xeno, stub, targets, args.settle_ms))))
             # Stagger the session starts: 27 clients hitting the C2S API in the
-            # same millisecond trip Stabbypossum's rate limiter (429), which no
+            # same millisecond trip Dasyure's rate limiter (429), which no
             # real client population does.
             for index, steps in enumerate(cases.values()):
                 steps.insert(0, {"pause_ms": 200 * index})  # spread the burst: dispatch latency grows with it
@@ -7308,7 +7308,7 @@ def main() -> int:
             # be typed into the nodeinfo assertions as well, so renaming
             # a release meant remembering two files and finding out
             # about the second from a failing gate.
-            declared = (ROOT / "src/app/stabbypossum_version.ads").read_text()
+            declared = (ROOT / "src/app/dasyure_version.ads").read_text()
             version = "+".join(
                 re.search(rf'\b{name}\s*:\s*constant String\s*:=\s*"([^"]+)"', declared).group(1)
                 for name in ("Version", "Codename"))
@@ -7414,7 +7414,7 @@ def main() -> int:
             # another process is not noticed by a running one -- so a
             # scenario that asked for it from outside would prove
             # nothing.  The sweep's own halves are covered by
-            # stabbypossum_instance_sweep_selftest: the lists are read, and
+            # dasyure_instance_sweep_selftest: the lists are read, and
             # a host read off one becomes a probe job in the spool.
             stub.policy_stance = "clear"
             stub.policy_subjects = []
@@ -7450,15 +7450,15 @@ def main() -> int:
             except AssertionError as error:
                 failures.append(str(error))
             log = xeno.log()
-            (artifacts / "stabbypossum.log").write_text(log)
+            (artifacts / "dasyure.log").write_text(log)
             errors = [line for line in log.splitlines() if '"level":"error"' in line]
             if errors:
-                failures.append(f"{len(errors)} error lines in stabbypossum log (see stabbypossum.log)")
+                failures.append(f"{len(errors)} error lines in dasyure log (see dasyure.log)")
             stub.dump(artifacts)
             # A refusal the stub was told to make is not ours to count.
             bad_signatures = [item for item in stub.inbox if item["signature"] not in ("ok", "refused-rfc9421")]
             if bad_signatures:
-                failures.append(f"{len(bad_signatures)} deliveries from stabbypossum failed signature verification")
+                failures.append(f"{len(bad_signatures)} deliveries from dasyure failed signature verification")
             phase(f"checks done: {len(stub.inbox)} activities received by stub, {len(errors)} log errors")
 
             if not args.no_nuclei:
@@ -7496,13 +7496,13 @@ def main() -> int:
                 # Symbols and callers come from the unstripped twin shipped in the image.
                 images = artifacts / "img"
                 images.mkdir(exist_ok=True)
-                subprocess.run(["docker", "cp", f"{CONTAINER}:/usr/local/lib/stabbypossum/stabbypossum", str(images / "stabbypossum")],
+                subprocess.run(["docker", "cp", f"{CONTAINER}:/usr/local/lib/dasyure/dasyure", str(images / "dasyure")],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                if (images / "stabbypossum").exists():
-                    symbols = subprocess.run(["opreport", *session, "-l", f"--image-path={images}", "/usr/local/bin/stabbypossum"],
+                if (images / "dasyure").exists():
+                    symbols = subprocess.run(["opreport", *session, "-l", f"--image-path={images}", "/usr/local/bin/dasyure"],
                                              text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
                     (artifacts / "opreport-symbols.txt").write_text(symbols)
-                    callers = subprocess.run(["opreport", *session, "-c", f"--image-path={images}", "/usr/local/bin/stabbypossum"],
+                    callers = subprocess.run(["opreport", *session, "-c", f"--image-path={images}", "/usr/local/bin/dasyure"],
                                              text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
                     (artifacts / "opreport-callgraph.txt").write_text(callers)
                     print("\n".join(symbols.splitlines()[:25]), flush=True)
@@ -7513,7 +7513,7 @@ def main() -> int:
             return 0 if not failures else 1
         finally:
             # Keep the log even when a phase fails before the checks.
-            (artifacts / "stabbypossum.log").write_text(xeno.log())
+            (artifacts / "dasyure.log").write_text(xeno.log())
             stub.dump(artifacts)
             xeno.stop()
 

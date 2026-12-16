@@ -1,9 +1,9 @@
 with Interfaces;
 with System.Address_To_Access_Conversions;
-with Stabbypossum_FS;
-with Stabbypossum_Log;
-with Stabbypossum_Unpredictable_Token;
-with Stabbypossum_HTTP_In_Helpers;
+with Dasyure_FS;
+with Dasyure_Log;
+with Dasyure_Unpredictable_Token;
+with Dasyure_HTTP_In_Helpers;
 package body Native_HTTP_Uploads is
    use Ada.Strings.Unbounded;
    package C renames Interfaces.C;
@@ -24,28 +24,28 @@ package body Native_HTTP_Uploads is
    begin
       if not Owner.Have_Part or else Owner.Failed then return; end if;
       if Length (Owner.Filename) = 0 then
-         Stabbypossum_HTTP_Parameters.Add (Owner.Form, To_String (Owner.Name), To_String (Owner.Bytes));
+         Dasyure_HTTP_Parameters.Add (Owner.Form, To_String (Owner.Name), To_String (Owner.Bytes));
       else
          declare
             Path : constant String := To_String (Owner.Root) & "/upload-" &
-              Stabbypossum_Unpredictable_Token.Random_Hex (32);
+              Dasyure_Unpredictable_Token.Random_Hex (32);
          begin
-            if not Stabbypossum_FS.Write_Secret_File_Under
+            if not Dasyure_FS.Write_Secret_File_Under
               (To_String (Owner.Root), Path, To_String (Owner.Bytes), Overwrite => False)
             then
                Owner.Failed := True;
             else
                begin
-                  Stabbypossum_HTTP_Attachments.Add (Owner.Files, To_String (Owner.Name),
+                  Dasyure_HTTP_Attachments.Add (Owner.Files, To_String (Owner.Name),
                     To_String (Owner.Filename), To_String (Owner.Media_Type), Path);
                exception
                   when others =>
                      declare
                         Removed : constant Boolean
-                          := Stabbypossum_FS.Delete_File_Under (To_String (Owner.Root),
+                          := Dasyure_FS.Delete_File_Under (To_String (Owner.Root),
                           Path);
                      begin
-                        if not Removed then Stabbypossum_Log.Error ("http.upload cleanup failed path="
+                        if not Removed then Dasyure_Log.Error ("http.upload cleanup failed path="
                           & Path);
                           end if;
                      end;
@@ -77,7 +77,7 @@ package body Native_HTTP_Uploads is
          Owner.Have_Part := True;
       end if;
       if not Owner.Have_Part or else Offset /= Interfaces.Unsigned_64 (Length (Owner.Bytes))
-        or else Size > C.size_t (Stabbypossum_HTTP_In_Helpers.Max_Multipart_Length - Length (Owner.Bytes))
+        or else Size > C.size_t (Dasyure_HTTP_In_Helpers.Max_Multipart_Length - Length (Owner.Bytes))
       then Owner.Failed := True; return 0; end if;
       if Size > 0 then
          declare
@@ -100,35 +100,35 @@ package body Native_HTTP_Uploads is
       when others => Owner.Failed := True; return 0;
    end Part;
    procedure Parse
-     (Owner : in out Session; Request : in out Stabbypossum_HTTP_Request.Data;
+     (Owner : in out Session; Request : in out Dasyure_HTTP_Request.Data;
       Connection : System.Address; Body_Address : CS.chars_ptr; Size : C.size_t;
       Root : String; Success : out Boolean)
    is
    begin
       Success := False;
       Owner.Root := To_Unbounded_String (Root);
-      Owner.Form := Stabbypossum_HTTP_Request.Parameters (Request);
+      Owner.Form := Dasyure_HTTP_Request.Parameters (Request);
       if Root = "" then return; end if;
       if Parse_Form (Connection, Body_Address, Size, Part'Access, Owner'Address) = 0 then return; end if;
       Finish_Part (Owner);
       if Owner.Failed then return; end if;
-      Stabbypossum_HTTP_Request.Set_Uploads (Request, Owner.Files, Owner.Form);
+      Dasyure_HTTP_Request.Set_Uploads (Request, Owner.Files, Owner.Form);
       Success := True;
    exception
       when others => Success := False;
    end Parse;
    overriding procedure Finalize (Owner : in out Session) is
    begin
-      for Index in 1 .. Stabbypossum_HTTP_Attachments.Count (Owner.Files) loop
+      for Index in 1 .. Dasyure_HTTP_Attachments.Count (Owner.Files) loop
          declare
-            Path : constant String := Stabbypossum_HTTP_Attachments.Local_Filename
-              (Stabbypossum_HTTP_Attachments.Get (Owner.Files, Index));
+            Path : constant String := Dasyure_HTTP_Attachments.Local_Filename
+              (Dasyure_HTTP_Attachments.Get (Owner.Files, Index));
          begin
-            if not Stabbypossum_FS.Delete_File_Under (To_String (Owner.Root), Path) then
-               Stabbypossum_Log.Error ("http.upload cleanup failed path=" & Path & " operation=delete");
+            if not Dasyure_FS.Delete_File_Under (To_String (Owner.Root), Path) then
+               Dasyure_Log.Error ("http.upload cleanup failed path=" & Path & " operation=delete");
             end if;
          exception
-            when others => Stabbypossum_Log.Error ("http.upload cleanup exception path=" & Path);
+            when others => Dasyure_Log.Error ("http.upload cleanup exception path=" & Path);
          end;
       end loop;
    end Finalize;

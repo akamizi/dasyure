@@ -1,17 +1,17 @@
 with Ada.Text_IO;
 with Ada.Strings.Unbounded;
 with Interfaces;
-with Stabbypossum_JSON;
-with Stabbypossum_Spool_Envelope;
-with Stabbypossum_Spool_Envelope_Helpers;
+with Dasyure_JSON;
+with Dasyure_Spool_Envelope;
+with Dasyure_Spool_Envelope_Helpers;
 
 procedure Envelope_Selftest is
    use Ada.Strings.Unbounded;
-   use Stabbypossum_JSON;
-   use Stabbypossum_Spool_Envelope;
-   use Stabbypossum_Spool_Envelope_Helpers;
+   use Dasyure_JSON;
+   use Dasyure_Spool_Envelope;
+   use Dasyure_Spool_Envelope_Helpers;
    use type Interfaces.Integer_64;
-   use type Stabbypossum_JSON.Value_Kind;
+   use type Dasyure_JSON.Value_Kind;
    Payload : Unbounded_String;
    Status : Envelope_Status;
    Decoded : Decoded_Envelope;
@@ -89,7 +89,7 @@ begin
       exception
          when Wrong_Type => Rejected := True;
       end;
-      pragma Assert (Rejected and then Stabbypossum_JSON.Kind (Wrong) = Null_Value);
+      pragma Assert (Rejected and then Dasyure_JSON.Kind (Wrong) = Null_Value);
    end;
    declare
       Object : Value := Read
@@ -110,13 +110,13 @@ begin
       pragma Assert (I = 42 and then L = 7 and then LL = Long_Long_Integer'Last);
       pragma Assert (F = 1.25 and then Get_Long_Float (Object, "r") = 1.25);
       pragma Assert (S = "ü" & ASCII.NUL & "x" and then To_String (U) = S and then B);
-      pragma Assert (Stabbypossum_JSON.Kind (Object) = Object_Value);
-      pragma Assert (Stabbypossum_JSON.Kind (Items) = Array_Value);
-      pragma Assert (Stabbypossum_JSON.Kind (Missing) = Null_Value);
-      pragma Assert (Stabbypossum_JSON.Kind (Number) = Integer_Value);
-      pragma Assert (Stabbypossum_JSON.Kind (Field (Object, "r")) = Real_Value);
-      pragma Assert (Stabbypossum_JSON.Kind (Field (Object, "s")) = String_Value);
-      pragma Assert (Stabbypossum_JSON.Kind (Field (Object, "b")) = Boolean_Value);
+      pragma Assert (Dasyure_JSON.Kind (Object) = Object_Value);
+      pragma Assert (Dasyure_JSON.Kind (Items) = Array_Value);
+      pragma Assert (Dasyure_JSON.Kind (Missing) = Null_Value);
+      pragma Assert (Dasyure_JSON.Kind (Number) = Integer_Value);
+      pragma Assert (Dasyure_JSON.Kind (Field (Object, "r")) = Real_Value);
+      pragma Assert (Dasyure_JSON.Kind (Field (Object, "s")) = String_Value);
+      pragma Assert (Dasyure_JSON.Kind (Field (Object, "b")) = Boolean_Value);
       begin
          declare
             Bad : constant Integer := Get (Object, "s");
@@ -189,7 +189,7 @@ begin
          begin
             Set_Field (Parent, "bad", String'(1 => Character'Val (255)));
          exception
-            when Stabbypossum_JSON.Invalid_JSON => Rejected := True;
+            when Dasyure_JSON.Invalid_JSON => Rejected := True;
          end;
          pragma Assert (Rejected and then Write (Parent) = Before);
       end;
@@ -230,7 +230,7 @@ begin
                pragma Assert (Status = Envelope_OK);
                Decode (To_String (Payload), Decoded, Status);
                pragma Assert (Status = Envelope_OK and then Is_Valid (Decoded));
-               pragma Assert (Stabbypossum_Spool_Envelope.Kind (Decoded) = Job);
+               pragma Assert (Dasyure_Spool_Envelope.Kind (Decoded) = Job);
                pragma Assert (UID (Decoded) = User);
                pragma Assert (not Has_Field (Legacy_Item (Decoded), "retries"));
                if Job = Output_Job then
@@ -246,8 +246,8 @@ begin
    end loop;
    Encode (Read ("{""type"":""input""}"), User_Scope, "uriel", "", Payload, Status);
    pragma Assert (Status = Unverified_Input and then Length (Payload) = 0);
-   Reject ("[]", Stabbypossum_Spool_Envelope.Invalid_JSON);
-   Reject ("{""schema"":1,""schema"":1}", Stabbypossum_Spool_Envelope.Invalid_JSON);
+   Reject ("[]", Dasyure_Spool_Envelope.Invalid_JSON);
+   Reject ("{""schema"":1,""schema"":1}", Dasyure_Spool_Envelope.Invalid_JSON);
    Reject ("{""schema"":999}", Invalid_Schema);
    Reject ("{""schema"":1,""scope"":""global"",""kind"":""email"",""data"":{""type"":""input""}}", Kind_Mismatch);
    Reject ("{""schema"":1,""scope"":""global"",""kind"":""email"",""data"":{""type"":""email"",""retries"":1}}", Secret_Material_Rejected);

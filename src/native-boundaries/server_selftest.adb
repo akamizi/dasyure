@@ -2,9 +2,9 @@ with Native_HTTP_Server; use Native_HTTP_Server;
 with Ada.Text_IO;
 with Ada.Command_Line;
 with Ada.Directories;
-with Stabbypossum_HTTP_Service;
+with Dasyure_HTTP_Service;
 with Server_Fixture_Handler;
-with Stabbypossum_FS;
+with Dasyure_FS;
 procedure Server_Selftest is
    Item : Server;
    OK : Boolean;
@@ -39,21 +39,21 @@ begin
       declare
          Root : constant String := Ada.Command_Line.Argument (1);
          Path : constant String := Root & "/http.sock";
-         Owner : Stabbypossum_HTTP_Service.Service;
+         Owner : Dasyure_HTTP_Service.Service;
          Other : Server;
       begin
-         Stabbypossum_HTTP_Service.Start
+         Dasyure_HTTP_Service.Start
            (Owner, Server_Fixture_Handler.Process'Access, Address => Path,
             Port => 0, Upload_Root => Root, Max_Body_Bytes => 1024, Success => OK);
          pragma Assert (OK and then Ada.Directories.Exists (Path));
          Start (Other, null, OK, Address => Path);
          pragma Assert (not OK and then Ada.Directories.Exists (Path));
-         Stabbypossum_HTTP_Service.Stop (Owner);
+         Dasyure_HTTP_Service.Stop (Owner);
          pragma Assert (not Ada.Directories.Exists (Path));
-         pragma Assert (Stabbypossum_FS.Write_Raw_File_Under (Root, Path, "preserve"));
+         pragma Assert (Dasyure_FS.Write_Raw_File_Under (Root, Path, "preserve"));
          Start (Other, null, OK, Address => Path);
          pragma Assert (not OK);
-         pragma Assert (Stabbypossum_FS.Read_Raw_File_Under (Root, Path) = "preserve");
+         pragma Assert (Dasyure_FS.Read_Raw_File_Under (Root, Path) = "preserve");
          Ada.Text_IO.Put_Line ("Unix listener lifecycle, collision and ownership PASS");
       end;
    end if;

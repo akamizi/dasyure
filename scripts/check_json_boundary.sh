@@ -9,8 +9,8 @@ if rg -l 'GNATCOLL\.JSON' src spark tests --glob '*.ads' --glob '*.adb'; then
 fi
 if rg -l '\bNative_JSON(_Values)?\b' src \
     --glob '*.ads' --glob '*.adb' --glob '!**/native-boundaries/**' \
-    --glob '!stabbypossum_json.ads' --glob '!stabbypossum_json.adb'; then
-    echo 'FAIL: application code bypasses Stabbypossum_JSON.' >&2
+    --glob '!dasyure_json.ads' --glob '!dasyure_json.adb'; then
+    echo 'FAIL: application code bypasses Dasyure_JSON.' >&2
     failed=1
 fi
 exit "$failed"

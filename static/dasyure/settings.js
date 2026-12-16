@@ -1,0 +1,160 @@
+(() => {
+  "use strict";
+
+  // The admin shell is one page per subject now, and most of them carry
+  // no settings form at all.
+  // Returning here when the form is missing left every handler below
+  // unattached on those pages: the buttons did nothing at all when
+  // clicked, with no error anywhere.
+  const form = document.getElementById("xeno-settings-form");
+  const result = (form && form.querySelector(".xeno-settings-result"))
+    || document.querySelector(".xeno-settings-result");
+  const submit = form && form.querySelector("[type=submit]");
+
+  // Somewhere to put an error on a page that has no result box.
+  function report(message) {
+    if (result) {
+      result.textContent = message;
+      result.classList.add("negative");
+      result.hidden = false;
+      return;
+    }
+    window.alert(message);
+  }
+
+  // The flags pages: each row shows only what applies to it -- Purge with
+  // None, the notice when the flag is another than the saved one, Save
+  // when something changed.  Without this script everything is shown.
+  document.querySelectorAll(".xeno-policy-row, .xeno-policy-add").forEach(row => {
+    const flag = row.querySelector("select[name=flag]");
+    const purge = row.querySelector("input[name=purge]");
+    const notify = row.querySelector("input[name=notify]");
+    const save = row.querySelector(".xeno-policy-change");
+    const saved = [...flag.options].find(option => option.defaultSelected)?.value;
+    const refresh = () => {
+      const none = flag.value === "None";
+      purge.parentElement.hidden = !none;
+      if (!save) return;
+      const changed = flag.value !== saved;
+      notify.parentElement.hidden = !changed;
+      save.hidden = !changed && !(none && purge.checked !== purge.defaultChecked);
+    };
+    row.addEventListener("change", refresh);
+    // A browser puts back what was chosen before a reload, after this ran.
+    window.addEventListener("pageshow", refresh);
+    refresh();
+  });
+
+  //  Pages that carry no settings form end here: what follows is its own.
+  if (!form) return;
+
+  const aliasInput = document.getElementById("xeno-alias-input");
+  const aliasResult = form.querySelector(".xeno-alias-result");
+
+  function showAliasResult(message, positive) {
+    if (!aliasResult) return;
+    aliasResult.textContent = message;
+    aliasResult.classList.toggle("positive", positive);
+    aliasResult.classList.toggle("negative", !positive);
+    aliasResult.hidden = false;
+  }
+
+  async function changeAlias(endpoint, alias, button) {
+    button.disabled = true;
+    button.classList.add("loading");
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          "X-Instance-UI": "1"
+        },
+        credentials: "same-origin",
+        body: JSON.stringify({ alias })
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload.error || `Alias update failed (${response.status})`);
+      }
+      showAliasResult("Alias updated", true);
+      window.setTimeout(() => window.location.reload(), 250);
+    } catch (error) {
+      showAliasResult(error.message || String(error), false);
+      button.disabled = false;
+      button.classList.remove("loading");
+    }
+  }
+
+  form.querySelector(".xeno-alias-add")?.addEventListener("click", event => {
+    const alias = aliasInput?.value.trim() || "";
+    if (!alias) {
+      showAliasResult("Enter an account alias", false);
+      return;
+    }
+    changeAlias(
+      "/api/v1/dasyure/webfinger-aliases/create",
+      alias,
+      event.currentTarget
+    );
+  });
+
+  form.querySelectorAll(".xeno-alias-remove").forEach(button => {
+    button.addEventListener("click", () => {
+      const alias = button.dataset.alias || "";
+      if (!alias || !window.confirm(`Remove @${alias}?`)) return;
+      changeAlias(
+        "/api/v1/dasyure/webfinger-aliases/delete",
+        alias,
+        button
+      );
+    });
+  });
+
+
+
+
+
+
+  //  One address, and it is the form's own.  This used to choose
+  //  between two API endpoints on a data-advanced flag, sending the
+  //  whole form to the settings API for half the fields -- and that
+  //  API means "everything present is everything", which was true
+  //  while one form carried every field and became false the moment
+  //  it was split into pages.  Posting where the form says posts to
+  //  the panel, and the panel is what tells the server which fields
+  //  this page owns.
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    submit.disabled = true;
+    submit.classList.add("loading");
+    result.hidden = true;
+    result.classList.remove("positive", "negative");
+
+    try {
+      const saved = await fetch(form.action, {
+        method: "POST",
+        headers: { "X-Instance-UI": "1" },
+        credentials: "same-origin",
+        body: new FormData(form)
+      });
+      if (!saved.ok) {
+        //  The server says what it refused; show that, not a number.
+        const reason = (await saved.text()).trim();
+        throw new Error(reason || `Save failed (${saved.status})`);
+      }
+
+      result.textContent = "Settings updated";
+      result.classList.add("positive");
+      result.hidden = false;
+      window.setTimeout(() => window.location.reload(), 500);
+    } catch (error) {
+      result.textContent = error.message || String(error);
+      result.classList.add("negative");
+      result.hidden = false;
+    } finally {
+      submit.disabled = false;
+      submit.classList.remove("loading");
+    }
+  });
+})();

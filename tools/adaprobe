@@ -24,11 +24,11 @@ fi
 case "$mode" in
   prove)
     test "$(uname -m)" = "x86_64"
-    docker build --file "$repo_dir/Dockerfile.spark" --tag stabbypossum:spark-check-amd64 "$repo_dir"
+    docker build --file "$repo_dir/Dockerfile.spark" --tag dasyure:spark-check-amd64 "$repo_dir"
     ;;
   amd64)
     test "$(uname -m)" = "x86_64"
-    docker build --file "$repo_dir/Dockerfile.amd64" --tag stabbypossum:compile-check-amd64 "$repo_dir"
+    docker build --file "$repo_dir/Dockerfile.amd64" --tag dasyure:compile-check-amd64 "$repo_dir"
     ;;
   build)
     "$0" amd64
@@ -36,9 +36,9 @@ case "$mode" in
   smoke)
     test "$(uname -m)" = "x86_64"
     "$0" amd64
-    smoke_container=$(docker create stabbypossum:compile-check-amd64)
+    smoke_container=$(docker create dasyure:compile-check-amd64)
     install -d "$repo_dir/bin"
-    docker cp "$smoke_container:/usr/local/bin/stabbypossum" "$repo_dir/bin/stabbypossum"
+    docker cp "$smoke_container:/usr/local/bin/dasyure" "$repo_dir/bin/dasyure"
     smoke_lib_dir=$(mktemp -d)
     docker cp \
       "$smoke_container:/usr/lib/x86_64-linux-gnu/libMagickWand-6.Q16.so.6.0.0" \
@@ -47,17 +47,17 @@ case "$mode" in
       "$smoke_container:/usr/lib/x86_64-linux-gnu/libMagickCore-6.Q16.so.6.0.0" \
       "$smoke_lib_dir/"
     smoke_jansson_real=$(docker run --rm --entrypoint sh \
-      stabbypossum:compile-check-amd64 -c \
+      dasyure:compile-check-amd64 -c \
       'readlink -f /usr/lib/x86_64-linux-gnu/libjansson.so.4')
     test -n "$smoke_jansson_real"
     docker cp "$smoke_container:$smoke_jansson_real" "$smoke_lib_dir/"
     smoke_mhd_real=$(docker run --rm --entrypoint sh \
-      stabbypossum:compile-check-amd64 -c \
+      dasyure:compile-check-amd64 -c \
       'readlink -f /usr/lib/x86_64-linux-gnu/libmicrohttpd.so.12')
     test -n "$smoke_mhd_real"
     docker cp "$smoke_container:$smoke_mhd_real" "$smoke_lib_dir/"
     smoke_coder_path=$(docker run --rm --entrypoint sh \
-      stabbypossum:compile-check-amd64 -c \
+      dasyure:compile-check-amd64 -c \
       'find /usr/lib/x86_64-linux-gnu -type d -path "*/modules-Q16/coders" -print -quit')
     test -n "$smoke_coder_path"
     docker cp \
@@ -74,7 +74,7 @@ case "$mode" in
       "$smoke_lib_dir/libmicrohttpd.so.12"
     LD_LIBRARY_PATH="$smoke_lib_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
       MAGICK_CODER_MODULE_PATH="$smoke_lib_dir/coders" \
-      STABBYPOSSUM_SMOKE_SKIP_TOOLCHAIN=1 \
+      DASYURE_SMOKE_SKIP_TOOLCHAIN=1 \
       python3 "$repo_dir/smoketest/run.py"
     ;;
   all)

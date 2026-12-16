@@ -1,5 +1,5 @@
 with Ada.Text_IO;
-with Stabbypossum_HTTP_Service; use Stabbypossum_HTTP_Service;
+with Dasyure_HTTP_Service; use Dasyure_HTTP_Service;
 with Client_Fixture_Handler;
 procedure Client_Fixture is
    Remote, Gateway : Service;

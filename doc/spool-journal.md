@@ -154,7 +154,7 @@ in the stats. The seven-day sweep job goes.
 
 ## What is proved
 
-Everything `stabbypossum_spool_helpers.ads` proves today still holds,
+Everything `dasyure_spool_helpers.ads` proves today still holds,
 because the table does not change. Added:
 
 - the replay of a journal rebuilds exactly the machine the transitions
@@ -194,7 +194,7 @@ cannot be read is logged at ERROR and left in its folder.
 
 The way back: a version with the folder spool does not read the
 journal, so before rolling back the journal must be written back out as
-folders. That is a command (`stabbypossum spool-export`) shipped with
+folders. That is a command (`dasyure spool-export`) shipped with
 this version, run against a stopped instance.
 
 ## Built in steps, each one deployable

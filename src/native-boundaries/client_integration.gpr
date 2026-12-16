@@ -6,11 +6,11 @@ project Client_Integration extends "server.gpr" is
       "http_limits.ads", "http_limits.adb",
       "native_http_fetch.ads", "native_http_fetch.adb",
       "native_http_xml.ads", "native_http_xml.adb",
-      "stabbypossum_feed_parser.ads", "stabbypossum_feed_parser.adb",
-      "stabbypossum_feed_helpers.ads", "stabbypossum_feed_helpers.adb",
-      "stabbypossum_escaping_helpers.ads", "stabbypossum_escaping_helpers.adb",
-      "stabbypossum_http_out_helpers.ads", "stabbypossum_http_out_helpers.adb",
-      "stabbypossum_ip_safety_helpers.ads", "stabbypossum_ip_safety_helpers.adb");
+      "dasyure_feed_parser.ads", "dasyure_feed_parser.adb",
+      "dasyure_feed_helpers.ads", "dasyure_feed_helpers.adb",
+      "dasyure_escaping_helpers.ads", "dasyure_escaping_helpers.adb",
+      "dasyure_http_out_helpers.ads", "dasyure_http_out_helpers.adb",
+      "dasyure_ip_safety_helpers.ads", "dasyure_ip_safety_helpers.adb");
    for Object_Dir use "../../obj/native-client-integration";
    for Exec_Dir use "../../bin";
    for Main use ("client_fixture.adb");

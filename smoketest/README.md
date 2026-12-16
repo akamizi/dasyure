@@ -3,16 +3,16 @@
 One command, about a minute, no real peers:
 
 ```sh
-XENO_IMAGE=stabbypossum:counters-amd64 python3 smoketest/smoke.py
+XENO_IMAGE=dasyure:counters-amd64 python3 smoketest/smoke.py
 ```
 
 What runs:
 
 1. `peer_stub.py` — a fake ActivityPub peer (S2S only): webfinger, nodeinfo
    2.0/2.1, host-meta, actors, collections, objects; it signs what it sends,
-   verifies the HTTP Signature of everything Stabbypossum delivers to it,
+   verifies the HTTP Signature of everything Dasyure delivers to it,
    auto-accepts Follow and records every request. It never serves a C2S API.
-2. Stabbypossum from the amd64 image, plain HTTP behind a local TLS proxy
+2. Dasyure from the amd64 image, plain HTTP behind a local TLS proxy
    (`vjm_runner.tls_fixture`), advertised as https like production. The
    stub sits behind a second TLS proxy; the container trusts the smoke
    certificate through a bundle mounted over `/etc/ssl/certs/ca-certificates.crt`.
@@ -28,7 +28,7 @@ What runs:
    C2S read that proves the effect (home timeline, entry counters), plus
    the response-only cases of `http_cases.json`. C2S uses one OAuth bearer
    token. All sessions run in parallel.
-4. After VJM: the JTL is checked (every mismatch reported), the Stabbypossum
+4. After VJM: the JTL is checked (every mismatch reported), the Dasyure
    log must contain no `"level":"error"`, and every activity the stub
    received must carry a valid signature.
 5. nuclei DAST: the fuzzing templates of the standard nuclei set
@@ -37,10 +37,10 @@ What runs:
    lookup, the blog, the OAuth door and the authenticated C2S reads, with
    the smoke's bearer token.  A finding at `low` or above fails the run,
    and so does any `"level":"error"` line the fuzzing drives into the
-   Stabbypossum log: bad input is to be refused, not choked on.  The
+   Dasyure log: bad input is to be refused, not choked on.  The
    targets it used are in `nuclei-targets.txt`, its findings in
    `nuclei-dast.jsonl`.  About fifteen seconds; `--no-nuclei` skips it.
-6. `operf -p <stabbypossum pid>` runs for the whole VJM phase; the per-library
+6. `operf -p <dasyure pid>` runs for the whole VJM phase; the per-library
    report (`opreport --long-filenames`) lands in the artifacts. It needs
    `kernel.perf_event_paranoid <= 1` (see `/tmp/fissa.sh`); without it the
    run still passes and `operf.log` says why.
@@ -51,8 +51,8 @@ costs several times more, the queue falls behind the parallel sessions,
 and the checks read timelines the spool has not reached yet -- the
 failures look like a broken spool and are only a slow disk.
 
-Artifacts (`STABBYPOSSUM_SMOKE_ARTIFACTS`, default `/dev/shm`): `smoke.jmx`,
-`results.jtl`, `stabbypossum.log`, `stub-inbox.json`, `stub-served.json`,
+Artifacts (`DASYURE_SMOKE_ARTIFACTS`, default `/dev/shm`): `smoke.jmx`,
+`results.jtl`, `dasyure.log`, `stub-inbox.json`, `stub-served.json`,
 `coverage.json`, `nuclei-targets.txt`, `nuclei-dast.jsonl`,
 `nuclei-dast.log`, `opreport-libraries.txt`. Each phase prints `ok <phase> +Ns`.
 
@@ -71,8 +71,8 @@ minutes.  `--leak-rounds N` (off by default; run it with `--leak-rounds 10` when
 memory after the trim), `--only-leak` (only them, after the start),
 `--leak-prefill 2000,2000` (inbound sent first, measured stage by
 stage).  For live allocation stacks run the image's unstripped twin
-with `STABBYPOSSUM_SMOKE_TWIN=1` and attach
-`sudo memleak-bpfcc -p <pid> -O /proc/<pid>/root/usr/local/lib/stabbypossum/stabbypossum --combined-only`.
+with `DASYURE_SMOKE_TWIN=1` and attach
+`sudo memleak-bpfcc -p <pid> -O /proc/<pid>/root/usr/local/lib/dasyure/dasyure --combined-only`.
 
 ## Corpus: how real peers talk
 
@@ -95,7 +95,7 @@ standalone objects, and finds remote accounts by URL; snac2 does not
 federate Block.
 
 `smoke.py` replays the corpus: for every recorded peer one ordered session
-re-addresses each activity to Stabbypossum (the peer's user becomes a stub
+re-addresses each activity to Dasyure (the peer's user becomes a stub
 actor, the stub's recorded note becomes a local status), keeps the body
 shape and the peer's signature header set, signs it with the stub key and
 verifies the effect through C2S after each step (post in Home, counters
@@ -103,7 +103,7 @@ up and down, edit, delete). The local user follows each replaying actor
 first, as it followed the real peer during recording.
 
 The recorded **C2S** calls of snac2 and GoToSocial are replayed too: one
-session per peer runs its client calls in order against Stabbypossum (its own
+session per peer runs its client calls in order against Dasyure (its own
 stub actor and a note by it as the target; posted/reply ids captured at run
 time), expecting the recorded HTTP status and, for every response object,
 at least the keys that *all* recording peers returned — the Mastodon core a

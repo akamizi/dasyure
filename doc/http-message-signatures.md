@@ -1,4 +1,4 @@
-# HTTP message signatures in Stabbypossum
+# HTTP message signatures in Dasyure
 
 This document is the implementation contract for ActivityPub server-to-server
 request signatures. It deliberately separates the two wire formats that exist
@@ -9,13 +9,13 @@ rules and must never be guessed from one another.
 
 ### Fediverse legacy profile (draft-cavage-http-signatures-12)
 
-Stabbypossum accepts the `Signature` header and the
+Dasyure accepts the `Signature` header and the
 `Authorization: Signature ...` form. Parameters are parsed as a bounded,
 comma-separated parameter list with quoted-string escaping. Duplicate,
 missing, malformed, or unknown security parameters fail closed.
 
 The supported algorithms are `rsa-sha256` and `hs2019` when the resolved actor
-key is RSA. Both are verified as RSASSA-PKCS1-v1_5 with SHA-256. Stabbypossum does
+key is RSA. Both are verified as RSASSA-PKCS1-v1_5 with SHA-256. Dasyure does
 not accept RSA-SHA1, HMAC, or an algorithm label that disagrees with the key
 and verification primitive.
 
@@ -31,18 +31,18 @@ For ActivityPub POST requests, the signature must cover `(request-target)`,
 `host`, `date`, and `digest`. The legacy `Digest` value must independently
 match the received body. A signed `content-length` must also equal the raw
 received field, AWS's parsed content length, the buffered binary size, and the
-payload byte count; Stabbypossum never invents or trusts a framing length.
+payload byte count; Dasyure never invents or trusts a framing length.
 
 ### RFC 9421 profile
 
-Stabbypossum accepts matching dictionary members in `Signature-Input` and
+Dasyure accepts matching dictionary members in `Signature-Input` and
 `Signature`. The fields are parsed as RFC 8941 Structured Fields; legacy
 parameter parsing is never applied to them. Multiple signatures may be
-present. Stabbypossum selects a signature only when one label has a complete,
+present. Dasyure selects a signature only when one label has a complete,
 supported, policy-compliant input/value pair; ambiguity fails closed.
 
 The initial cryptographic profile uses RSASSA-PKCS1-v1_5 with SHA-256, matching
-Stabbypossum's existing RSA actor keys. The optional `alg` signature parameter may
+Dasyure's existing RSA actor keys. The optional `alg` signature parameter may
 be absent; when present it must be `rsa-v1_5-sha256`. Other RFC 9421 algorithms
 are accepted only after the actor key model and cryptographic boundary implement
 and test the exact primitive. Merely changing the `alg` string is forbidden.
@@ -67,14 +67,14 @@ does not serialize that whitespace. It is discarded before the canonical
 `@signature-params` value is reconstructed, so a peer must still have signed
 the strict RFC serialization; this tolerance cannot change the signature base.
 
-Stabbypossum supports the RFC 9421 request components observable at its AWS
+Dasyure supports the RFC 9421 request components observable at its AWS
 boundary: `@method`, `@target-uri`, `@authority`, `@scheme`,
 `@request-target`, `@path`, `@query`, and `@query-param`; ordinary HTTP header
 fields are also supported. `@status`, response `req` components, and trailer
 `tr` components are not request-signature inputs and are rejected here.
 Structured-field modifiers (`sf`, `key`, and `bs`) are currently rejected. The
 AWS request boundary does not expose the raw/type-aware representation needed
-to reproduce their RFC-defined value exactly, and Stabbypossum does not guess.
+to reproduce their RFC-defined value exactly, and Dasyure does not guess.
 
 ## Boundary and persistence rules
 

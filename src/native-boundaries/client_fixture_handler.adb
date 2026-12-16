@@ -1,19 +1,19 @@
 with Native_HTTP_Client;
-with Stabbypossum_HTTP_Request;
-with Stabbypossum_HTTP_Response;
-with Stabbypossum_HTTP_Fields;
+with Dasyure_HTTP_Request;
+with Dasyure_HTTP_Response;
+with Dasyure_HTTP_Fields;
 with Native_HTTP_Fetch;
 with Ada.Streams;
 with Ada.Containers;
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded;
-with Stabbypossum_Feed_Parser;
+with Dasyure_Feed_Parser;
 with Native_HTTP_XML;
 package body Client_Fixture_Handler is
    Target_Port : Positive := 1;
-   package Requests renames Stabbypossum_HTTP_Request;
-   package Replies renames Stabbypossum_HTTP_Response;
-   package Fields renames Stabbypossum_HTTP_Fields;
+   package Requests renames Dasyure_HTTP_Request;
+   package Replies renames Dasyure_HTTP_Response;
+   package Fields renames Dasyure_HTTP_Fields;
    procedure Configure (Port : Positive) is
    begin
       Target_Port := Port;
@@ -97,14 +97,14 @@ package body Client_Fixture_Handler is
       if Mode = "xml" then
          declare
             Source : Native_HTTP_XML.HTTP_Input (Reader'Access);
-            Parsed : Stabbypossum_Feed_Parser.Parsed_Feed;
+            Parsed : Dasyure_Feed_Parser.Parsed_Feed;
             Success : Boolean;
             Error : Ada.Strings.Unbounded.Unbounded_String;
             use type Ada.Containers.Count_Type;
          begin
             pragma Assert (Outcome = OK and HTTP_Status = 200);
             Native_HTTP_XML.Initialize (Source);
-            Stabbypossum_Feed_Parser.Parse_Stream (Source, 1, Parsed, Success, Error);
+            Dasyure_Feed_Parser.Parse_Stream (Source, 1, Parsed, Success, Error);
             pragma Assert (Success, Ada.Strings.Unbounded.To_String (Error));
             pragma Assert (Parsed.Entries.Length = 1);
             pragma Assert (Ada.Strings.Unbounded.To_String (Parsed.Entries.First_Element.Title) = "Caffè");

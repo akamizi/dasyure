@@ -31,7 +31,7 @@ SPARK, smoke completo e gate federativo a quattro istanze: non è ancora
 un via libera al push.
 
 1. **Finire JSON e rimuovere GNATCOLL. IN CORSO**
-   - [x] Helper unico Stabbypossum_JSON su Jansson, primitive e wrapper.
+   - [x] Helper unico Dasyure_JSON su Jansson, primitive e wrapper.
    - [x] Passaggio meccanico su tipi/importazioni e chiamate principali.
    - [x] Test mirati dell'helper, inclusi proprietà delle copie e memoria.
    - [x] Controllo semantico dei chiamanti e rimozione helper locali duplicati.
@@ -55,7 +55,7 @@ un via libera al push.
      timeline in background, senza reintrodurre il blocco dell'ascolto HTTP.
 3. **Sostituire il client AWS con libcurl. IN CORSO**
    - GET/HEAD/POST e streaming integrati tramite un unico helper curl.
-   - [x] Header di richiesta tramite Stabbypossum_HTTP_Fields, senza duplicare
+   - [x] Header di richiesta tramite Dasyure_HTTP_Fields, senza duplicare
      validazione né ricostruire le firme; build e test policy locali passati.
    - [x] Restituzione degli header tramite lo stesso helper: blocco finale dopo
      risposte intermedie, duplicati preservati, parsing atomico e limite 64 KiB.
@@ -108,7 +108,7 @@ un via libera al push.
      runner, non soltanto nella procedura manuale.
    - [ ] Consolidare **tutti i test HTTP in un solo testbook VJM**:
      boundary, client, UI/C2S, upload, S2S, regressioni HTTP oggi in Python
-     e federazione Stabbypossum/snac2/GtS/Honk. Un solo punto di esecuzione e
+     e federazione Dasyure/snac2/GtS/Honk. Un solo punto di esecuzione e
      un report complessivo; frammenti sorgente modulari sono ammessi.
      Conservare le assertion e una mappa vecchio scenario → nuovo scenario.
      Login/create/edit/delete e altre dipendenze rimangono ordinate nella
@@ -145,15 +145,15 @@ Questo NON è il test della UI né il linking dell'applicazione completa.
 Il run MHD con gate condiviso sotto Valgrind termina con exit 0, senza errori
 di memoria o leak definiti/indiretti riportati. Il gate ora è condiviso con
 l'adapter AWS temporaneo: la policy esistente non viene riscritta nel trasporto.
-Richieste e risposte del prototipo MHD usano ora Stabbypossum_HTTP_Request e
-Stabbypossum_HTTP_Response, senza record di trasporto duplicati. Test unitari
+Richieste e risposte del prototipo MHD usano ora Dasyure_HTTP_Request e
+Dasyure_HTTP_Response, senza record di trasporto duplicati. Test unitari
 passati per copie indipendenti, target raw, body NUL, header duplicati,
 cookie separati, redirect e aggiornamento header. Run VJM successivo con
 entrambi gli helper: 280 richieste e zero assertion inattese; Valgrind exit 0.
 
 VJM di test: sorgente https://github.com/xvlet/vjm,
 commit a5b9ad9655140f731482ed3a8ab3778a22c427e4, compilato in
-/tmp/stabbypossum-vjm.ccJJFj/vjm. Scenario persistente: tests/native_http_boundary.jmx.
+/tmp/dasyure-vjm.ccJJFj/vjm. Scenario persistente: tests/native_http_boundary.jmx.
 Il client resta su AWS; il main del progetto di integrazione usa già MHD.
 
 ### Verifica integrazione del 13 settembre — server e concorrenza
@@ -219,7 +219,7 @@ e non inventare percentuali. Aggiornare qui gli esiti, non creare altri piani.
 
 ### Verifica chiamanti del 12 settembre — sessione corrente
 
-- 55 corpi Ada che usano Stabbypossum_JSON verificati con GCC GNAT 14 `-gnatc
+- 55 corpi Ada che usano Dasyure_JSON verificati con GCC GNAT 14 `-gnatc
   -gnat2022 -gnata`. 54 senza specifiche GNATCOLL; main verificato separatamente
   con le specifiche reali GNATCOLL.Refcount richieste da AWS.Server.
 - Nessun linking completo eseguito in questa verifica. Le specifiche AWS reali
@@ -241,8 +241,8 @@ e non inventare percentuali. Aggiornare qui gli esiti, non creare altri piani.
 ## Note storiche di avanzamento (non checklist corrente)
 
 Stato: inventario completato; P1 in corso con Jansson, client curl e lifecycle MHD.
-Primo taglio applicativo: Stabbypossum_JSON è l'unica API JSON applicativa, con
-valori posseduti dal backend Jansson; Stabbypossum_JSON_Boundary usa questa API.
+Primo taglio applicativo: Dasyure_JSON è l'unica API JSON applicativa, con
+valori posseduti dal backend Jansson; Dasyure_JSON_Boundary usa questa API.
 Build/test indipendente del facade e boundary PASS. I chiamanti GNATCOLL
 devono migrare al nuovo tipo: la build completa non è ancora ripristinata.
 Serializzazione bounded e trasformazioni funzionali dei valori ora implementate
@@ -258,7 +258,7 @@ AWS/GNATCOLL e con obj separati: FAIL sui riferimenti residui in main, spool,
 envelope, storage, queue, emoji, HTTP/S2S. Gate ripetibile, non ancora verde.
 Il gate `sh scripts/check_json_boundary.sh` deve diventare verde prima del merge:
 vietati GNATCOLL.JSON e accessi al backend nativo fuori dall'helper unico.
-Branch dedicata: `feature/native-boundaries`, worktree `stabbypossum-native-boundaries`.
+Branch dedicata: `feature/native-boundaries`, worktree `dasyure-native-boundaries`.
 `src/native-boundaries/README.md` registra build, test e limiti.
 La fix urgente `4d769fc` è integrata da master: HTTP precede la migrazione
 timeline in background. Preservare questo comportamento nel server MHD.
@@ -304,17 +304,17 @@ rg -o --no-filename '\bAWS\.[A-Za-z_]+(?:\.[A-Za-z_]+)?' src | sort | uniq -c
 
 | Area | Punti di contatto | Lavoro richiesto |
 | --- | --- | --- |
-| Client | `src/activitypub/stabbypossum_s2s_http.ads/.adb` | Conservare API applicative; sostituire trasporto, timeout, header, streaming e verifica destinazione |
-| Feed | `src/feeds/stabbypossum_feeds.adb` | Eliminare connessione AWS e `AWS.Client.XML.Input_Sources`; conservare lettura incrementale/XMLAda |
-| Avvio server | `src/app/stabbypossum.adb` | Sostituire Config/Start/Wait/Shutdown; preservare barriera di startup dello spool |
-| Dispatch | `src/http/stabbypossum_http.*`, `stabbypossum_http_strict.*`, `src/helpers/stabbypossum_http_in_boundary.*` | Request/response nostri, framing e limiti prima del dispatch |
+| Client | `src/activitypub/dasyure_s2s_http.ads/.adb` | Conservare API applicative; sostituire trasporto, timeout, header, streaming e verifica destinazione |
+| Feed | `src/feeds/dasyure_feeds.adb` | Eliminare connessione AWS e `AWS.Client.XML.Input_Sources`; conservare lettura incrementale/XMLAda |
+| Avvio server | `src/app/dasyure.adb` | Sostituire Config/Start/Wait/Shutdown; preservare barriera di startup dello spool |
+| Dispatch | `src/http/dasyure_http.*`, `dasyure_http_strict.*`, `src/helpers/dasyure_http_in_boundary.*` | Request/response nostri, framing e limiti prima del dispatch |
 | Endpoint | HTTP MastoAPI/OAuth/WebFinger, ActivityPub/Actor, UI | Sostituire Status/Response/Parameters/Attachments senza riscrivere policy |
-| Sicurezza | `src/security/stabbypossum_auth.*`, `stabbypossum_request_auth.*`, `stabbypossum_rate_limit.*` | Convertire ingresso ai contratti propri; mantenere precedenze credenziali e inflight |
-| Risposte | `src/http/stabbypossum_http_compression.*` | Conservare gzip, Vary, MIME, Content-Length, header di sicurezza e file response |
+| Sicurezza | `src/security/dasyure_auth.*`, `dasyure_request_auth.*`, `dasyure_rate_limit.*` | Convertire ingresso ai contratti propri; mantenere precedenze credenziali e inflight |
+| Risposte | `src/http/dasyure_http_compression.*` | Conservare gzip, Vary, MIME, Content-Length, header di sicurezza e file response |
 | Utilità AWS | `AWS.Translator`, `AWS.URL`, `AWS.Messages`, `AWS.Utils` | Inventariare operazioni specifiche e riutilizzare/estendere helper canonici; niente emulazione di AWS |
-| JSON | `src/helpers/stabbypossum_json.*`, `stabbypossum_json_boundary.*` | Attualmente espongono GNATCOLL.JSON.JSON_Value: introdurre valore/documento posseduto da Stabbypossum |
+| JSON | `src/helpers/dasyure_json.*`, `dasyure_json_boundary.*` | Attualmente espongono GNATCOLL.JSON.JSON_Value: introdurre valore/documento posseduto da Dasyure |
 | JSON persistente | Storage, local delivery, spool envelope/io/sanitizer/migration, proiezioni | Preservare null/assente, interi, UTF-8, ordine array, escape e compatibilità dei documenti già salvati |
-| Build | `alire.toml`, `stabbypossum.gpr`, Dockerfile builder/runtime/smoke/SPARK | Dipendenze esplicite amd64/arm64, nessuna modifica manuale ai file generati Alire |
+| Build | `alire.toml`, `dasyure.gpr`, Dockerfile builder/runtime/smoke/SPARK | Dipendenze esplicite amd64/arm64, nessuna modifica manuale ai file generati Alire |
 
 Le 14 specifiche AWS sono ActivityPub, Actor, S2S_HTTP, HTTP_In_Boundary,
 HTTP, HTTP_Compression, HTTP_Strict, MastoAPI, OAuth, WebFinger, Auth,
@@ -413,10 +413,10 @@ La build pulita deve controllare anche il codice staticamente linkato:
 ldd da solo non basta. Non disinstallare la toolchain di sistema; escludere
 le dipendenze dal progetto e dai percorsi del builder isolato.
 
-## Un solo gate: Stabbypossum + snac2 + GoToSocial + Honk
+## Un solo gate: Dasyure + snac2 + GoToSocial + Honk
 
 Non due script sequenziali sotto un nome nuovo. Quattro software attivi nella
-stessa fixture, un solo Stabbypossum e uno snac condivisi, setup/teardown una volta.
+stessa fixture, un solo Dasyure e uno snac condivisi, setup/teardown una volta.
 I proxy TLS sono infrastruttura, non ulteriori istanze federative.
 
 Sorgenti da riutilizzare:
@@ -444,8 +444,8 @@ Procedura:
 6. Isolare utenti/scenari distruttivi. Opaque/nuke e restart hanno reset tramite
    normale protocollo/UI o identità dedicate; nessuna scrittura diretta nei
    dati per far avanzare i test. Non lasciare GTS bloccato per scenari dopo.
-7. Aggiungere fan-out dello stesso post Stabbypossum ai tre peer e verificare le
-   risposte verso Stabbypossum; restano tutti i percorsi dei vecchi gate.
+7. Aggiungere fan-out dello stesso post Dasyure ai tre peer e verificare le
+   risposte verso Dasyure; restano tutti i percorsi dei vecchi gate.
 8. Report per scenario e peer, tempi setup/test/teardown, timeout espliciti,
    pulizia anche su failure. Non dichiarare green un run parzialmente fallito.
 9. Eseguire il nuovo gate sul runtime attuale come baseline, poi su quello
@@ -504,7 +504,7 @@ errori segnalati. Nessun test completo dell'applicazione o push effettuato.
 ### Get e Kind del facade
 
 Aggiornamento Unset_Field: aggiunto wrapper in out delegato a Without_Field.
-Tutte le 11 chiamate applicative ora sono qualificate Stabbypossum_JSON.Unset_Field
+Tutte le 11 chiamate applicative ora sono qualificate Dasyure_JSON.Unset_Field
 (la vecchia tabella ne contava 5 perché escludeva quelle senza prefisso).
 Resi modificabili Obj della migrazione storage, Message_To_Send e Prepared.
 Test PASS e Valgrind senza errori: rimozione presente/assente/ripetuta,
@@ -530,9 +530,9 @@ array e campo mancante, intero massimo/overflow, tipi errati, indice fuori
 limite e proprietà del figlio dopo rilascio del padre. Valgrind exit 0,
 nessun errore segnalato. L'intera applicazione NON è ancora compilabile.
 
-Avanzamento aggiuntivo: busta spool v1 (`Stabbypossum_Spool_Envelope`)
-convertita al solo helper `Stabbypossum_JSON`; serializzazione tramite
-`Stabbypossum_JSON_Boundary.Marshal_Object`, senza parser locali né modifiche
+Avanzamento aggiuntivo: busta spool v1 (`Dasyure_Spool_Envelope`)
+convertita al solo helper `Dasyure_JSON`; serializzazione tramite
+`Dasyure_JSON_Boundary.Marshal_Object`, senza parser locali né modifiche
 alle regole SPARK di scope, tipo, autenticazione e rimozione segreti.
 Il progetto isolato `src/native-boundaries/envelope.gpr` compila e linka
 senza AWS/GNATCOLL; selftest passa 22 combinazioni valide scope/tipo e

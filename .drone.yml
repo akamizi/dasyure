@@ -40,18 +40,18 @@ steps:
     commands:
       - echo "$DOCKER_TOKEN" | docker login -u "$DOCKER_USERNAME" --password-stdin
       - |
-        if docker pull loweel/stabbypossum-builder:app-v2-amd64; then
+        if docker pull akamizi/dasyure-builder:app-v2-amd64; then
           echo "AMD64 builder already available"
         else
-          docker build -f Dockerfile.builder.amd64 -t loweel/stabbypossum-builder:app-v2-amd64 .
-          docker push loweel/stabbypossum-builder:app-v2-amd64
+          docker build -f Dockerfile.builder.amd64 -t akamizi/dasyure-builder:app-v2-amd64 .
+          docker push akamizi/dasyure-builder:app-v2-amd64
         fi
       - |
-        if docker pull loweel/stabbypossum-builder:spark-v1-amd64; then
+        if docker pull akamizi/dasyure-builder:spark-v1-amd64; then
           echo "SPARK builder already available"
         else
-          docker build -f Dockerfile.builder.spark -t loweel/stabbypossum-builder:spark-v1-amd64 .
-          docker push loweel/stabbypossum-builder:spark-v1-amd64
+          docker build -f Dockerfile.builder.spark -t akamizi/dasyure-builder:spark-v1-amd64 .
+          docker push akamizi/dasyure-builder:spark-v1-amd64
         fi
 
   # Builds the image only: the SPARK proof and the unit tests run on the
@@ -62,7 +62,7 @@ steps:
       - name: docker-sock
         path: /var/run/docker.sock
     commands:
-      - docker build --build-arg STABBYPOSSUM_BUILD="$DRONE_COMMIT_SHA" -f Dockerfile.amd64 -t "loweel/stabbypossum:${DRONE_COMMIT_SHA}-amd64" -t loweel/stabbypossum:latest .
+      - docker build --build-arg DASYURE_BUILD="$DRONE_COMMIT_SHA" -f Dockerfile.amd64 -t "akamizi/dasyure:${DRONE_COMMIT_SHA}-amd64" -t akamizi/dasyure:latest .
 
   - name: push-dockerhub
     image: docker:27-cli
@@ -76,8 +76,8 @@ steps:
         path: /var/run/docker.sock
     commands:
       - echo "$DOCKER_TOKEN" | docker login -u "$DOCKER_USERNAME" --password-stdin
-      - docker push "loweel/stabbypossum:${DRONE_COMMIT_SHA}-amd64"
-      - docker push loweel/stabbypossum:latest
+      - docker push "akamizi/dasyure:${DRONE_COMMIT_SHA}-amd64"
+      - docker push akamizi/dasyure:latest
 
   - name: restart-swarm
     image: docker:27-cli
@@ -91,7 +91,7 @@ steps:
       # and the deploy fails exactly when it is most needed.  Detached
       # steps do the work; the loop below is what reports the outcome.
       - docker service update --detach=true --replicas 0 xenomorph_xenomorph || echo "not replicated, skipping scale down"
-      - docker service update --detach=true --update-failure-action continue --image loweel/stabbypossum:latest xenomorph_xenomorph
+      - docker service update --detach=true --update-failure-action continue --image akamizi/dasyure:latest xenomorph_xenomorph
       - docker service update --detach=true --replicas 1 xenomorph_xenomorph || docker service update --detach=true --force xenomorph_xenomorph
       - |
         state=""
@@ -126,7 +126,7 @@ steps:
         from_secret: SMTP_TO
       recipients_only: true
       subject: >
-        [{{ build.status }}] stabbypossum AMD64 #{{ build.number }}
+        [{{ build.status }}] dasyure AMD64 #{{ build.number }}
       body: >
         Result: {{ build.status }}
 
@@ -175,11 +175,11 @@ steps:
     commands:
       - echo "$DOCKER_TOKEN" | docker login -u "$DOCKER_USERNAME" --password-stdin
       - |
-        if docker pull loweel/stabbypossum-builder:app-v2-arm64; then
+        if docker pull akamizi/dasyure-builder:app-v2-arm64; then
           echo "ARM64 builder already available"
         else
-          docker build -f Dockerfile.builder.arm64 -t loweel/stabbypossum-builder:app-v2-arm64 .
-          docker push loweel/stabbypossum-builder:app-v2-arm64
+          docker build -f Dockerfile.builder.arm64 -t akamizi/dasyure-builder:app-v2-arm64 .
+          docker push akamizi/dasyure-builder:app-v2-arm64
         fi
 
   - name: build-and-test-arm64
@@ -188,8 +188,8 @@ steps:
       - name: docker-sock
         path: /var/run/docker.sock
     commands:
-      - docker build --build-arg STABBYPOSSUM_BUILD="$DRONE_COMMIT_SHA" -f Dockerfile.arm64 -t "loweel/stabbypossum:${DRONE_COMMIT_SHA}-arm64" .
-      - docker run --rm "loweel/stabbypossum:${DRONE_COMMIT_SHA}-arm64" --version
+      - docker build --build-arg DASYURE_BUILD="$DRONE_COMMIT_SHA" -f Dockerfile.arm64 -t "akamizi/dasyure:${DRONE_COMMIT_SHA}-arm64" .
+      - docker run --rm "akamizi/dasyure:${DRONE_COMMIT_SHA}-arm64" --version
 
   - name: push-arm64-and-manifest
     image: docker:27-cli
@@ -203,14 +203,14 @@ steps:
         path: /var/run/docker.sock
     commands:
       - echo "$DOCKER_TOKEN" | docker login -u "$DOCKER_USERNAME" --password-stdin
-      - docker manifest inspect "loweel/stabbypossum:${DRONE_COMMIT_SHA}-amd64" >/dev/null
-      - docker push "loweel/stabbypossum:${DRONE_COMMIT_SHA}-arm64"
-      - docker manifest create "loweel/stabbypossum:${DRONE_COMMIT_SHA}" "loweel/stabbypossum:${DRONE_COMMIT_SHA}-amd64" "loweel/stabbypossum:${DRONE_COMMIT_SHA}-arm64"
-      - docker manifest push --purge "loweel/stabbypossum:${DRONE_COMMIT_SHA}"
-      - docker manifest create loweel/stabbypossum:latest "loweel/stabbypossum:${DRONE_COMMIT_SHA}-amd64" "loweel/stabbypossum:${DRONE_COMMIT_SHA}-arm64"
-      - docker manifest push --purge loweel/stabbypossum:latest
+      - docker manifest inspect "akamizi/dasyure:${DRONE_COMMIT_SHA}-amd64" >/dev/null
+      - docker push "akamizi/dasyure:${DRONE_COMMIT_SHA}-arm64"
+      - docker manifest create "akamizi/dasyure:${DRONE_COMMIT_SHA}" "akamizi/dasyure:${DRONE_COMMIT_SHA}-amd64" "akamizi/dasyure:${DRONE_COMMIT_SHA}-arm64"
+      - docker manifest push --purge "akamizi/dasyure:${DRONE_COMMIT_SHA}"
+      - docker manifest create akamizi/dasyure:latest "akamizi/dasyure:${DRONE_COMMIT_SHA}-amd64" "akamizi/dasyure:${DRONE_COMMIT_SHA}-arm64"
+      - docker manifest push --purge akamizi/dasyure:latest
       - |
-        manifest="$(docker manifest inspect loweel/stabbypossum:latest)"
+        manifest="$(docker manifest inspect akamizi/dasyure:latest)"
         echo "$manifest" | grep -q '"architecture": "amd64"'
         echo "$manifest" | grep -q '"architecture": "arm64"'
 
@@ -226,7 +226,7 @@ steps:
       # and the deploy fails exactly when it is most needed.  Detached
       # steps do the work; the loop below is what reports the outcome.
       - docker service update --detach=true --replicas 0 xenomorph_xenomorph || echo "not replicated, skipping scale down"
-      - docker service update --detach=true --update-failure-action continue --image loweel/stabbypossum:latest xenomorph_xenomorph
+      - docker service update --detach=true --update-failure-action continue --image akamizi/dasyure:latest xenomorph_xenomorph
       - docker service update --detach=true --replicas 1 xenomorph_xenomorph || docker service update --detach=true --force xenomorph_xenomorph
       - |
         state=""
@@ -261,7 +261,7 @@ steps:
         from_secret: SMTP_TO
       recipients_only: true
       subject: >
-        [{{ build.status }}] stabbypossum ARM64 #{{ build.number }}
+        [{{ build.status }}] dasyure ARM64 #{{ build.number }}
       body: >
         Result: {{ build.status }}
 

@@ -7,8 +7,8 @@ set -eu
 
 jobs="${JOBS:-$(nproc)}"
 bin="${BIN:-bin}"
-work="$(mktemp -d "${TMPDIR:-/tmp}/stabbypossum-tests.XXXXXX")"
-export STABBYPOSSUM_ALLOW_SPOOL_SELFTEST=1
+work="$(mktemp -d "${TMPDIR:-/tmp}/dasyure-tests.XXXXXX")"
+export DASYURE_ALLOW_SPOOL_SELFTEST=1
 
 projects="application_tests groups_tests spool_v2_policy_tests
           fs_atomic_replace_tests fs_probe_tests fs_nfs_rename_tests"
@@ -45,7 +45,7 @@ echo "ok   curl_share_lock_selftest"
 for project in ${projects}; do
   for main in $(mains "${project}"); do
     case "${main}" in
-      stabbypossum_spool_v2_activation_selftest)
+      dasyure_spool_v2_activation_selftest)
         dir="$(mktemp -d "${work}/activation.XXXXXX")"
         for phase in before after; do
           if "${bin}/${main}" "${phase}" "${dir}" \
@@ -65,6 +65,6 @@ for project in ${projects}; do
   done
 done
 
-run spool-selftest "${bin}/stabbypossum" spool-selftest
+run spool-selftest "${bin}/dasyure" spool-selftest
 rm -rf "${work}"
 echo "all tests ok"

@@ -1,8 +1,8 @@
-# Stabbypossum with Docker
+# Dasyure with Docker
 
 ActivityPub server, federates with Mastodon, GoToSocial, Pleroma and the rest.
 
-`loweel/stabbypossum:latest` on Docker Hub (https://hub.docker.com/r/loweel/stabbypossum) — amd64, port `8001`,
+`akamizi/dasyure:latest` on Docker Hub (https://hub.docker.com/r/akamizi/dasyure) — amd64, port `8001`,
 runs as UID/GID `10001`.
 
 Before you start: a domain pointing at this machine (`social.example.com`
@@ -11,11 +11,11 @@ below), and a reverse proxy for TLS.
 ## 1. Create the instance
 
 ```sh
-sudo install -d -o 10001 -g 10001 -m 0750 /srv/stabbypossum
+sudo install -d -o 10001 -g 10001 -m 0750 /srv/dasyure
 
 docker run --rm -it --user 10001:10001 \
-  -v /srv/stabbypossum:/var/lib/stabbypossum \
-  loweel/stabbypossum:latest init /var/lib/stabbypossum/data
+  -v /srv/dasyure:/var/lib/dasyure \
+  akamizi/dasyure:latest init /var/lib/dasyure/data
 ```
 
 It will do some questions.
@@ -31,16 +31,16 @@ Answer:
 ## 2. Run it again, this time with no question asked.
 
 ```sh
-docker run -d --name stabbypossum --restart unless-stopped \
+docker run -d --name dasyure --restart unless-stopped \
   --read-only --user 10001:10001 --cap-drop ALL \
   --security-opt no-new-privileges --tmpfs /tmp:size=16m,mode=1777 \
   -p 8001:8001 \
-  -v /srv/stabbypossum:/var/lib/stabbypossum \
+  -v /srv/dasyure:/var/lib/dasyure \
   -e ADMIN_USER=admin \
   -e ADMIN_PASSWORD='choose-a-password' \
-  loweel/stabbypossum:latest
+  akamizi/dasyure:latest
 
-docker logs -f stabbypossum
+docker logs -f dasyure
 ```
 
 ## 3. HTTPS in front
@@ -74,10 +74,10 @@ https://social.example.com/admin/admin
 Do step 3 first: the session cookie is `Secure`, so over plain HTTP the login
 form keeps coming back.
 
-Then add `"admin_account": "admin"` to `/srv/stabbypossum/data/server.json` and:
+Then add `"admin_account": "admin"` to `/srv/dasyure/data/server.json` and:
 
 ```sh
-docker restart stabbypossum
+docker restart dasyure
 ```
 
 You are `@admin@social.example.com`.
@@ -85,19 +85,19 @@ You are `@admin@social.example.com`.
 ## Update
 
 ```sh
-docker pull loweel/stabbypossum:latest
-docker rm -f stabbypossum
+docker pull akamizi/dasyure:latest
+docker rm -f dasyure
 # same docker run as step 2
 ```
 
-Back up `/srv/stabbypossum`.
+Back up `/srv/dasyure`.
 
 On a release that changes the on-disk layout, with the container stopped:
 
 ```sh
 docker run --rm -it --user 10001:10001 \
-  -v /srv/stabbypossum:/var/lib/stabbypossum \
-  loweel/stabbypossum:latest upgrade /var/lib/stabbypossum/data
+  -v /srv/dasyure:/var/lib/dasyure \
+  akamizi/dasyure:latest upgrade /var/lib/dasyure/data
 ```
 
 ## Docker Swarm
@@ -105,43 +105,43 @@ docker run --rm -it --user 10001:10001 \
 One replica only.
 
 ```sh
-sudo install -d -o 10001 -g 10001 -m 0750 /srv/stabbypossum/data
-sudo install -d -o root  -g root  -m 0755 /srv/stabbypossum/config
-docker node update --label-add stabbypossum=true NODE_NAME
+sudo install -d -o 10001 -g 10001 -m 0750 /srv/dasyure/data
+sudo install -d -o root  -g root  -m 0755 /srv/dasyure/config
+docker node update --label-add dasyure=true NODE_NAME
 docker network create --driver overlay --attachable traefik_public
 
 docker run --rm -it --user 10001:10001 \
-  -v /srv/stabbypossum/data:/var/lib/stabbypossum \
-  loweel/stabbypossum:latest init /var/lib/stabbypossum/data
+  -v /srv/dasyure/data:/var/lib/dasyure \
+  akamizi/dasyure:latest init /var/lib/dasyure/data
 
-sudo cp /srv/stabbypossum/data/data/server.json /srv/stabbypossum/config/server.json
-sudo chmod 0644 /srv/stabbypossum/config/server.json
+sudo cp /srv/dasyure/data/data/server.json /srv/dasyure/config/server.json
+sudo chmod 0644 /srv/dasyure/config/server.json
 ```
 
-`stabbypossum.yml` — set your domain in the router rule, and the two paths at the
+`dasyure.yml` — set your domain in the router rule, and the two paths at the
 bottom:
 
 ```yaml
 version: "3.8"
 
 services:
-  stabbypossum:
-    image: loweel/stabbypossum:latest
+  dasyure:
+    image: akamizi/dasyure:latest
     environment:
-      STABBYPOSSUM_BASEDIR: /var/lib/stabbypossum/data
-      STABBYPOSSUM_CONFIG: /etc/stabbypossum/server.json
+      DASYURE_BASEDIR: /var/lib/dasyure/data
+      DASYURE_CONFIG: /etc/dasyure/server.json
       ADMIN_USER: ${ADMIN_USER:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
     volumes:
       - type: volume
-        source: stabbypossum-data
-        target: /var/lib/stabbypossum
+        source: dasyure-data
+        target: /var/lib/dasyure
       - type: volume
-        source: stabbypossum-config
-        target: /etc/stabbypossum
+        source: dasyure-config
+        target: /etc/dasyure
         read_only: true
     networks:
-      - stabbypossum
+      - dasyure
       - traefik_public
     user: "10001:10001"
     tmpfs:
@@ -152,7 +152,7 @@ services:
       - no-new-privileges:true
     stop_grace_period: 30s
     healthcheck:
-      test: ["CMD", "stabbypossum", "state", "/var/lib/stabbypossum/data"]
+      test: ["CMD", "dasyure", "state", "/var/lib/dasyure/data"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -162,13 +162,13 @@ services:
       labels:
         - "traefik.enable=true"
         - "traefik.docker.network=traefik_public"
-        - "traefik.http.routers.stabbypossum.rule=Host(`social.example.com`)"
-        - "traefik.http.routers.stabbypossum.entrypoints=web"
-        - "traefik.http.routers.stabbypossum.service=stabbypossum-svc"
-        - "traefik.http.services.stabbypossum-svc.loadbalancer.server.port=8001"
+        - "traefik.http.routers.dasyure.rule=Host(`social.example.com`)"
+        - "traefik.http.routers.dasyure.entrypoints=web"
+        - "traefik.http.routers.dasyure.service=dasyure-svc"
+        - "traefik.http.services.dasyure-svc.loadbalancer.server.port=8001"
       placement:
         constraints:
-          - node.labels.stabbypossum == true
+          - node.labels.dasyure == true
       restart_policy:
         condition: on-failure
         delay: 5s
@@ -180,33 +180,33 @@ services:
         failure_action: rollback
 
 networks:
-  stabbypossum:
+  dasyure:
     driver: overlay
   traefik_public:
     external: true
 
 volumes:
-  stabbypossum-data:
+  dasyure-data:
     driver: local
     driver_opts:
       type: none
       o: bind
-      device: /srv/stabbypossum/data
-  stabbypossum-config:
+      device: /srv/dasyure/data
+  dasyure-config:
     driver: local
     driver_opts:
       type: none
       o: bind
-      device: /srv/stabbypossum/config
+      device: /srv/dasyure/config
 ```
 
 ```sh
 export ADMIN_USER=admin
 export ADMIN_PASSWORD='choose-a-password'
 
-docker stack deploy --compose-file stabbypossum.yml --resolve-image always stabbypossum
-docker service logs -f stabbypossum_stabbypossum
-docker service update --force stabbypossum_stabbypossum   # after editing server.json
+docker stack deploy --compose-file dasyure.yml --resolve-image always dasyure
+docker service logs -f dasyure_dasyure
+docker service update --force dasyure_dasyure   # after editing server.json
 ```
 
 On NFS, mount the two exports at those paths. The data export needs working
@@ -215,25 +215,25 @@ POSIX rename, link, locking and fsync.
 ## Upgrading from a release before 1.0.0
 
 The data is read as it is: no migration, no `upgrade` run. Names outside
-the data changed: the image is `loweel/stabbypossum:latest` (https://hub.docker.com/r/loweel/stabbypossum), the variables
-are `STABBYPOSSUM_BASEDIR` and `STABBYPOSSUM_CONFIG`, the executable is
-`stabbypossum`, the default basedir is `/var/lib/stabbypossum/data`. The
+the data changed: the image is `akamizi/dasyure:latest` (https://hub.docker.com/r/akamizi/dasyure), the variables
+are `DASYURE_BASEDIR` and `DASYURE_CONFIG`, the executable is
+`dasyure`, the default basedir is `/var/lib/dasyure/data`. The
 old variable names are not read any more.
 
 An image without a command looks for the data under
-`/var/lib/stabbypossum/data`. A stack that mounts the data somewhere else
+`/var/lib/dasyure/data`. A stack that mounts the data somewhere else
 must say where, or the server finds no `server.json` and stops. The
 service, its volumes, networks and labels keep their names. In the stack,
 with `OLD` the directory the data is mounted on:
 
 ```yaml
-    image: loweel/stabbypossum:latest
+    image: akamizi/dasyure:latest
     command: ["httpd", "/var/lib/OLD/data"]
     environment:
-      STABBYPOSSUM_BASEDIR: /var/lib/OLD/data
-      STABBYPOSSUM_CONFIG: /etc/OLD/server.json
+      DASYURE_BASEDIR: /var/lib/OLD/data
+      DASYURE_CONFIG: /etc/OLD/server.json
     healthcheck:
-      test: ["CMD", "stabbypossum", "state", "/var/lib/OLD/data"]
+      test: ["CMD", "dasyure", "state", "/var/lib/OLD/data"]
 ```
 
 `docker service rollback SERVICE` goes back to the old image and settings

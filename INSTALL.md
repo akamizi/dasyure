@@ -1,6 +1,6 @@
-# Installing Stabbypossum
+# Installing Dasyure
 
-These instructions install Stabbypossum directly on a Debian 12 system. See
+These instructions install Dasyure directly on a Debian 12 system. See
 [DOCKER.md](DOCKER.md) for container and Docker Swarm deployment.
 
 ## Requirements
@@ -15,7 +15,7 @@ sudo apt install \
 ```
 
 Install [Alire](https://alire.ada.dev/) 2.1 or newer and make sure `alr` is in
-`PATH`. Stabbypossum currently depends on Ada Web Server through Alire.
+`PATH`. Dasyure currently depends on Ada Web Server through Alire.
 
 The Alire manifest sets Ada Web Server to use OpenSSL sockets. This is required
 for outbound federation calls such as WebFinger, actor fetches, and inbox
@@ -28,16 +28,16 @@ From the source directory:
 ```sh
 alr -n update
 alr -n build --release
-./bin/stabbypossum --version
+./bin/dasyure --version
 ```
 
-The executable is written to `bin/stabbypossum`. Stabbypossum also reads the
+The executable is written to `bin/dasyure`. Dasyure also reads the
 `static/` tree relative to its working directory, so install both:
 
 ```sh
-sudo install -m 0755 bin/stabbypossum /usr/local/bin/stabbypossum
-sudo install -d -m 0755 /usr/local/share/stabbypossum
-sudo cp -a static /usr/local/share/stabbypossum/
+sudo install -m 0755 bin/dasyure /usr/local/bin/dasyure
+sudo install -d -m 0755 /usr/local/share/dasyure
+sudo cp -a static /usr/local/share/dasyure/
 ```
 
 ## Create the service account
@@ -45,12 +45,12 @@ sudo cp -a static /usr/local/share/stabbypossum/
 The service does not need root privileges:
 
 ```sh
-sudo groupadd --system stabbypossum
-sudo useradd --system --gid stabbypossum \
-  --home-dir /var/lib/stabbypossum --create-home \
-  --shell /usr/sbin/nologin stabbypossum
-sudo install -d -o stabbypossum -g stabbypossum \
-  -m 0750 /var/lib/stabbypossum
+sudo groupadd --system dasyure
+sudo useradd --system --gid dasyure \
+  --home-dir /var/lib/dasyure --create-home \
+  --shell /usr/sbin/nologin dasyure
+sudo install -d -o dasyure -g dasyure \
+  -m 0750 /var/lib/dasyure
 ```
 
 ## Initialize the instance
@@ -59,8 +59,8 @@ The target basedir must not already exist. Its parent must be writable by the
 service account:
 
 ```sh
-sudo -u stabbypossum /usr/local/bin/stabbypossum \
-  init /var/lib/stabbypossum/data
+sudo -u dasyure /usr/local/bin/dasyure \
+  init /var/lib/dasyure/data
 ```
 
 The command asks for:
@@ -74,14 +74,14 @@ The command asks for:
 - `admin email`: optional.
 
 The generated configuration is
-`/var/lib/stabbypossum/data/server.json`. The complete reference configuration is
+`/var/lib/dasyure/data/server.json`. The complete reference configuration is
 available as `etc/server.json.example` in the source tree.
 
 Create the first user:
 
 ```sh
-sudo -u stabbypossum /usr/local/bin/stabbypossum \
-  adduser /var/lib/stabbypossum/data admin
+sudo -u dasyure /usr/local/bin/dasyure \
+  adduser /var/lib/dasyure/data admin
 ```
 
 The command prints the generated password once. Store it before continuing.
@@ -91,9 +91,9 @@ The command prints the generated password once. Store it before continuing.
 Static files are served from the working directory:
 
 ```sh
-cd /usr/local/share/stabbypossum
-sudo -u stabbypossum /usr/local/bin/stabbypossum \
-  httpd /var/lib/stabbypossum/data
+cd /usr/local/share/dasyure
+sudo -u dasyure /usr/local/bin/dasyure \
+  httpd /var/lib/dasyure/data
 ```
 
 The process stays in the foreground and logs to standard output.
@@ -103,22 +103,22 @@ The process stays in the foreground and logs to standard output.
 Install the supplied unit:
 
 ```sh
-sudo install -m 0644 etc/stabbypossum.service \
-  /etc/systemd/system/stabbypossum.service
+sudo install -m 0644 etc/dasyure.service \
+  /etc/systemd/system/dasyure.service
 sudo systemctl daemon-reload
-sudo systemctl enable --now stabbypossum
-sudo systemctl status stabbypossum
+sudo systemctl enable --now dasyure
+sudo systemctl status dasyure
 ```
 
 Follow its logs with:
 
 ```sh
-journalctl -u stabbypossum -f
+journalctl -u dasyure -f
 ```
 
 ## Reverse proxy
 
-Stabbypossum currently serves plain HTTP. An Internet-facing ActivityPub instance
+Dasyure currently serves plain HTTP. An Internet-facing ActivityPub instance
 must be placed behind an HTTPS reverse proxy. Forward the original `Host`
 header, and configure `host` and `protocol` in `server.json` with their public
 values. Do not set `host` to `localhost`, an IP address, or the container name.
@@ -126,7 +126,7 @@ values. Do not set `host` to `localhost`, an IP address, or the container name.
 After changing configuration, restart the service:
 
 ```sh
-sudo systemctl restart stabbypossum
+sudo systemctl restart dasyure
 ```
 
 ## Upgrade
@@ -135,16 +135,16 @@ Back up the entire basedir first, install the new executable and static files,
 then run:
 
 ```sh
-sudo -u stabbypossum /usr/local/bin/stabbypossum \
-  upgrade /var/lib/stabbypossum/data
-sudo systemctl restart stabbypossum
+sudo -u dasyure /usr/local/bin/dasyure \
+  upgrade /var/lib/dasyure/data
+sudo systemctl restart dasyure
 ```
 
 From a release before 1.0.0 the data directory is read as it is. Install
-`stabbypossum` in place of the old executable, set `STABBYPOSSUM_BASEDIR`
-and `STABBYPOSSUM_CONFIG` in the unit, and pass the data directory on the
+`dasyure` in place of the old executable, set `DASYURE_BASEDIR`
+and `DASYURE_CONFIG` in the unit, and pass the data directory on the
 command line if it stays where it was. See `DOCKER.md` for containers; the image is
-`loweel/stabbypossum:latest` on Docker Hub (https://hub.docker.com/r/loweel/stabbypossum).
+`akamizi/dasyure:latest` on Docker Hub (https://hub.docker.com/r/akamizi/dasyure).
 
 The filesystem is the database. A consistent backup of
-`/var/lib/stabbypossum/data` is therefore the instance backup.
+`/var/lib/dasyure/data` is therefore the instance backup.

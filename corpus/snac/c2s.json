@@ -8,7 +8,7 @@
    "Content-Type": "application/json",
    "Accept": "application/json",
    "Host": "snac.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "{\"client_name\": \"recorder\", \"redirect_uris\": \"urn:ietf:wg:oauth:2.0:oob\", \"scope\": \"read write follow\"}",
   "status": 200,
@@ -40,7 +40,7 @@
    "Content-Type": "application/json",
    "Accept": "application/json",
    "Host": "snac.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "{\"grant_type\": \"authorization_code\", \"code\": \"87a8a90b8ec353004ce327bb0ff9047b\", \"redirect_uri\": \"urn:ietf:wg:oauth:2.0:oob\", \"client_id\": \"53a8d60911f472cbd3207467dfc42057\", \"client_secret\": \"2511468548b2153c1664335259177e82\", \"scope\": \"read write follow\"}",
   "status": 200,
@@ -68,7 +68,7 @@
   "request_headers": {
    "Accept": "application/json",
    "Host": "snac.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -120,7 +120,7 @@
   "request_headers": {
    "Accept": "application/jrd+json",
    "Host": "snac.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -182,7 +182,7 @@
    "Content-Type": "application/activity+json",
    "Signature": "keyId=\"https://localhost.localdomain:57077/actors/alice#main-key\",algorithm=\"rsa-sha256\",headers=\"(request-target) host date digest\",signature=\"DyQ9YSoAMltrvetEXDjT9XnAC46LOp6d+yZVMnedLWTbyT7WZtGlDBc7IVwx+Fu8XqlulswpXhOqTSigWHBAjADTpQdYz4A8H7tWb7COvq+OJiz4T8kBcRWyzVVMPhPKXYsLFtP8Iq/YueGwYjyGfpI8WpkJWE/l6Nov5E440poZSBN/lLTf11gCMtvZcuHTrU2TvJoURkJDXBB7CFzSoKdsgyyaDOyIVzyrjpqub54B/+8rNppLYMblu/HdngMEEP83GY4owvSMIqDFCdeylehYTtkOCm3ihCi/Kk6nsgb9Es0nMhz9Sr+p7VAeoOwKIguuJ13e097h18nYPIn5PQ==\"",
    "Accept": "application/activity+json",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -235,7 +235,7 @@
   "request_headers": {
    "Accept": "application/json",
    "Host": "snac.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -291,7 +291,7 @@
    "Content-Type": "application/x-www-form-urlencoded",
    "Accept": "application/json",
    "Host": "snac.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "",
   "status": 200,
@@ -328,7 +328,7 @@
    "Content-Type": "application/x-www-form-urlencoded",
    "Accept": "application/json",
    "Host": "snac.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "status=hello+corpus-snac-1789474345968717528&visibility=public",
   "status": 200,
@@ -410,7 +410,7 @@
   "request_headers": {
    "Accept": "application/json",
    "Host": "snac.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -498,7 +498,7 @@
    "Content-Type": "application/x-www-form-urlencoded",
    "Accept": "application/json",
    "Host": "snac.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "",
   "status": 200,
@@ -580,7 +580,7 @@
    "Content-Type": "application/x-www-form-urlencoded",
    "Accept": "application/json",
    "Host": "snac.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "",
   "status": 200,
@@ -721,7 +721,7 @@
    "Content-Type": "application/x-www-form-urlencoded",
    "Accept": "application/json",
    "Host": "snac.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "status=reply+corpus-snac-1789474345968717528&in_reply_to_id=1789474348c2a0bb366918a2840b792d6b8fe2dd6f&visibility=public",
   "status": 200,
@@ -811,7 +811,7 @@
    "Content-Type": "application/x-www-form-urlencoded",
    "Accept": "application/json",
    "Host": "snac.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "",
   "status": 200,
@@ -952,7 +952,7 @@
    "Content-Type": "application/x-www-form-urlencoded",
    "Accept": "application/json",
    "Host": "snac.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "",
   "status": 200,
@@ -1034,7 +1034,7 @@
    "Accept": "application/json",
    "Content-Type": "application/x-www-form-urlencoded",
    "Host": "snac.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "status=edited+corpus-snac-1789474345968717528",
   "status": 200,
@@ -1116,7 +1116,7 @@
   "request_headers": {
    "Accept": "application/json",
    "Host": "snac.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -1199,7 +1199,7 @@
    "Content-Type": "application/x-www-form-urlencoded",
    "Accept": "application/json",
    "Host": "snac.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "",
   "status": 200,
@@ -1236,7 +1236,7 @@
    "Content-Type": "application/x-www-form-urlencoded",
    "Accept": "application/json",
    "Host": "snac.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "",
   "status": 200,
@@ -1273,7 +1273,7 @@
    "Content-Type": "application/x-www-form-urlencoded",
    "Accept": "application/json",
    "Host": "snac.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "",
   "status": 200,
@@ -1309,7 +1309,7 @@
   "request_headers": {
    "Accept": "application/json",
    "Host": "snac.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -1401,7 +1401,7 @@
   "request_headers": {
    "Accept": "application/json",
    "Host": "snac.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -1492,7 +1492,7 @@
   "request_headers": {
    "Accept": "application/json",
    "Host": "snac.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -1548,7 +1548,7 @@
   "request_headers": {
    "Accept": "application/json",
    "Host": "snac.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -1643,7 +1643,7 @@
   "request_headers": {
    "Accept": "application/json",
    "Host": "snac.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -1692,7 +1692,7 @@
   "request_headers": {
    "Accept": "application/json",
    "Host": "snac.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,

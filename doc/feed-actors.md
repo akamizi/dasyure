@@ -31,11 +31,11 @@ that.
   - a profile field with the site link;
   - avatar = the feed `<image>` / Atom `<logo>`/`<icon>` / `itunes:image`,
     else the site's `/favicon.ico` (a PNG inside an ICO is taken out of it),
-    else the RSS sign (`static/stabbypossum/feed-icon.png`). Downloaded
+    else the RSS sign (`static/dasyure/feed-icon.png`). Downloaded
     into the account's `static/`, never hot-linked.
   - With its own picture, the name ends with `:xeno_rss:`, the small RSS
     sign, so the account still reads as a feed.
-  - header = `static/stabbypossum/feed-header.jpg`, the same for every feed.
+  - header = `static/dasyure/feed-header.jpg`, the same for every feed.
   - The profile follows the feed at every reading that changes it, with an
     Update of the actor.
 - **Disk**: `user/<name>/user.json` with `"kind": "feed"`; `feed.json`
@@ -152,7 +152,7 @@ day-based purge of the instance still applies on top.
   stays in the file and is tried again at the next reading.
 - The posts already imported as the user stay the user's and go with the
   user's retention.
-- The per-user Feeds panel and its `/api/v1/stabbypossum/feeds` endpoints
+- The per-user Feeds panel and its `/api/v1/dasyure/feeds` endpoints
   are gone; a followed feed is in Following like any account.
 
 ## Parser

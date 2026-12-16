@@ -1,7 +1,7 @@
 project FS_Atomic_Replace_Proof is
    for Source_Dirs use ("spark");
    for Source_Files use
-     ("stabbypossum_fs_helpers.ads", "stabbypossum_fs_helpers.adb");
+     ("dasyure_fs_helpers.ads", "dasyure_fs_helpers.adb");
    for Object_Dir use "obj/fs-atomic-replace-proof";
 
    package Compiler is

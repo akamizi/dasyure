@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Regression test for the Overwrite=False durable-write rename leak in
-# src/helpers/stabbypossum_fs.adb (Write_Durable_Exact_Text_File_Under and
+# src/helpers/dasyure_fs.adb (Write_Durable_Exact_Text_File_Under and
 # Write_Durable_Exact_Storage_File_Under).
 #
 # Builds a small LD_PRELOAD shim (fault_inject_rename.c) that fails exactly
-# one rename() destination, and runs `stabbypossum spool-selftest` under it so
+# one rename() destination, and runs `dasyure spool-selftest` under it so
 # the final same-directory rename of a durable write's ".tmp" staging file
 # onto its destination fails deterministically. The spool-selftest binary
-# (src/app/stabbypossum_spool_selftest.adb, Rename_Fault_Tmp_Cleanup_Test)
+# (src/app/dasyure_spool_selftest.adb, Rename_Fault_Tmp_Cleanup_Test)
 # asserts the ".tmp" file never survives that failure. Without the fix, the
 # ".tmp" file leaks and spool-selftest reports failure; with the fix, the
 # ".tmp" file is cleaned up and spool-selftest reports success.
@@ -15,16 +15,16 @@
 # Usage:
 #   tests/run_rename_fault_selftest.sh [basedir]
 #
-# basedir defaults to a fresh directory under mktemp -d. The stabbypossum
-# binary at bin/stabbypossum (built via `alr build`) must already exist.
+# basedir defaults to a fresh directory under mktemp -d. The dasyure
+# binary at bin/dasyure (built via `alr build`) must already exist.
 
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
-if [ ! -x bin/stabbypossum ]; then
-  echo "tests/run_rename_fault_selftest.sh: bin/stabbypossum not found; run 'alr build' first" >&2
+if [ ! -x bin/dasyure ]; then
+  echo "tests/run_rename_fault_selftest.sh: bin/dasyure not found; run 'alr build' first" >&2
   exit 1
 fi
 
@@ -41,15 +41,15 @@ spool_target="$base/spool/fs-rename-fault-selftest/guarded-spool.json"
 storage_target="$base/fs-rename-fault-selftest/guarded-storage.json"
 
 echo "==> spool-selftest without fault injection (sanity check)"
-STABBYPOSSUM_ALLOW_SPOOL_SELFTEST=1 ./bin/stabbypossum spool-selftest "$base"
+DASYURE_ALLOW_SPOOL_SELFTEST=1 ./bin/dasyure spool-selftest "$base"
 
 echo "==> spool-selftest with rename() faulted for the durable-write regression targets"
 rm -rf "$base"
 mkdir -p "$base"
 LD_PRELOAD="$shim" \
-STABBYPOSSUM_FAULT_RENAME_TARGET="$spool_target:$storage_target" \
-STABBYPOSSUM_ALLOW_SPOOL_SELFTEST=1 \
-./bin/stabbypossum spool-selftest "$base"
+DASYURE_FAULT_RENAME_TARGET="$spool_target:$storage_target" \
+DASYURE_ALLOW_SPOOL_SELFTEST=1 \
+./bin/dasyure spool-selftest "$base"
 
 echo "==> tmp-leak check"
 if [ -e "$spool_target.tmp" ] || [ -e "$storage_target.tmp" ]; then

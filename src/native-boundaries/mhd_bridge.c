@@ -30,7 +30,7 @@ typedef unsigned int (*judge_fn)(void *, int, long long, unsigned long long,
                                  const char *);
 
 /* What a connection is waiting for, in the order of Ada's
- * Stabbypossum_Slow_Client_Helpers.Phase. */
+ * Dasyure_Slow_Client_Helpers.Phase. */
 enum phase { NO_CONNECTION, FIRST_REQUEST, NEXT_REQUEST, READING_HEADERS,
              AWAITING_BODY, READING_BODY, ANSWERING };
 /* After this many requests a connection is answered with Connection: close

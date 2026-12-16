@@ -1,6 +1,6 @@
 with Ada.Text_IO;
-with Stabbypossum_HTTP_Response; use Stabbypossum_HTTP_Response;
-with Stabbypossum_HTTP_Fields;
+with Dasyure_HTTP_Response; use Dasyure_HTTP_Response;
+with Dasyure_HTTP_Fields;
 procedure HTTP_Response_Selftest is
    Item : Data := Build ("application/octet-stream", "A" & ASCII.NUL & "B");
    Copy : Data;
@@ -16,7 +16,7 @@ begin
    Update_Header (Item, "Set-Cookie", "c=3", N => 2);
    pragma Assert (Header (Item, "Set-Cookie") = "a=1, c=3");
    pragma Assert (Header (Copy, "Set-Cookie") = "a=1, b=2");
-   pragma Assert (Stabbypossum_HTTP_Fields.Occurrences (Header (Item), "set-cookie") = 2);
+   pragma Assert (Dasyure_HTTP_Fields.Occurrences (Header (Item), "set-cookie") = 2);
    Set_Content_Length (Item);
    pragma Assert (Header (Item, "Content-Length") = "3");
    Set_Status_Code (Item, 303);

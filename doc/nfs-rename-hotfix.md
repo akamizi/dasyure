@@ -28,7 +28,7 @@ gcc -Wall -Wextra -Werror -shared -fPIC tests/nfs_rename_unsupported.c \
 for code in 22 38 95; do
   nfs_test_dir=$(mktemp -d /dev/shm/xeno-nfs-rename.XXXXXX)
   XENO_TEST_RENAME_ERRNO="$code" LD_PRELOAD=/tmp/xeno-nfs-unsupported.so \
-    obj/fs-nfs-rename/stabbypossum_fs_nfs_rename_selftest "$nfs_test_dir"
+    obj/fs-nfs-rename/dasyure_fs_nfs_rename_selftest "$nfs_test_dir"
 done
 ```
 

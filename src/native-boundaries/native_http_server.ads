@@ -1,13 +1,13 @@
 with Ada.Finalization;
 with System;
 with Ada.Strings.Unbounded;
-with Stabbypossum_HTTP_Request;
-with Stabbypossum_HTTP_Response;
+with Dasyure_HTTP_Request;
+with Dasyure_HTTP_Response;
 package Native_HTTP_Server is
    -- Bounded adapter shared by UI, C2S and S2S application routing.
    -- One owning task must serialize Start/Poll/Stop on each instance.
-   subtype Request is Stabbypossum_HTTP_Request.Data;
-   subtype Response is Stabbypossum_HTTP_Response.Data;
+   subtype Request is Dasyure_HTTP_Request.Data;
+   subtype Response is Dasyure_HTTP_Response.Data;
    type Handler is access function (Input : Request) return Response;
    type Server is new Ada.Finalization.Limited_Controlled with private;
    procedure Start (Item : in out Server; Success : out Boolean);

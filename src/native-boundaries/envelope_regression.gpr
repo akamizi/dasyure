@@ -8,8 +8,8 @@ project Envelope_Regression is
    for Object_Dir use "../../obj/native-envelope-regression";
    for Exec_Dir use "../../bin";
    for Main use
-     ("stabbypossum_spool_v2_envelope_selftest.adb",
-      "stabbypossum_spool_v2_envelope_boundary_selftest.adb",
+     ("dasyure_spool_v2_envelope_selftest.adb",
+      "dasyure_spool_v2_envelope_boundary_selftest.adb",
       "base64_selftest.adb");
    package Compiler is
       for Default_Switches ("Ada") use ("-gnat2022", "-gnata", "-gnatVa", "-g");

@@ -1,13 +1,13 @@
 with Ada.Text_IO;
 with Ada.Streams;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
-with Stabbypossum_HTTP_Request; use Stabbypossum_HTTP_Request;
-with Stabbypossum_HTTP_Fields;
-with Stabbypossum_HTTP_Attachments;
-with Stabbypossum_HTTP_Parameters;
+with Dasyure_HTTP_Request; use Dasyure_HTTP_Request;
+with Dasyure_HTTP_Fields;
+with Dasyure_HTTP_Attachments;
+with Dasyure_HTTP_Parameters;
 procedure HTTP_Request_Selftest is
    use type Ada.Streams.Stream_Element_Count;
-   package Fields renames Stabbypossum_HTTP_Fields;
+   package Fields renames Dasyure_HTTP_Fields;
    use type Fields.Add_Result;
    Headers : Fields.List;
    Added : Fields.Add_Result;
@@ -58,11 +58,11 @@ begin
      Body_Uploaded => False, Received_Bytes => 24);
    pragma Assert (not Is_Body_Uploaded (Item) and then Binary_Size (Item) = 24);
    declare
-      Files : Stabbypossum_HTTP_Attachments.List;
-      Form : Stabbypossum_HTTP_Parameters.List;
+      Files : Dasyure_HTTP_Attachments.List;
+      Form : Dasyure_HTTP_Parameters.List;
    begin
-      Stabbypossum_HTTP_Attachments.Add (Files, "<avatar>", "first.png", "image/png", "/tmp/first");
-      Stabbypossum_HTTP_Attachments.Add (Files, "avatar", "second.png", "image/png", "/tmp/second");
+      Dasyure_HTTP_Attachments.Add (Files, "<avatar>", "first.png", "image/png", "/tmp/first");
+      Dasyure_HTTP_Attachments.Add (Files, "avatar", "second.png", "image/png", "/tmp/second");
       Set_Uploads (Item, Files, Form);
       pragma Assert (Uploaded_Field_Name (Item, "avatar") = "first.png");
       pragma Assert (Uploaded_Field_Path (Item, "avatar") = "/tmp/first");

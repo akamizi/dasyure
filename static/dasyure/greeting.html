@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>%instance_title% · %host%</title>
+  <link rel="stylesheet" href="/static/semantic-ui/semantic.journal.min.css">
+  <link rel="stylesheet" href="/static/dasyure/ui.css?v=landing-v1">
+</head>
+<body class="xeno-landing">
+  <header class="xeno-top">
+    <div class="xeno-shell xeno-landing-topbar">
+      <a class="xeno-landing-brand" href="/">
+        <img src="/static/dasyure/emblem.png" alt="">
+        %host%
+      </a>
+      %top_action%
+    </div>
+  </header>
+
+  <main class="xeno-shell xeno-landing-main">
+    <section class="xeno-landing-hero">
+      <div class="xeno-landing-kicker">Independent Fediverse instance</div>
+      <h1>%instance_title%</h1>
+      <div class="xeno-landing-host">%host%</div>
+      <p class="xeno-landing-description">%instance_description%</p>
+      <div class="xeno-landing-actions">
+        %account_request_action%
+        %admin_profile_action%
+      </div>
+    </section>
+
+    <section class="xeno-landing-grid">
+      %account_request%
+      <article class="ui segment xeno-landing-info">
+        <i class="satellite dish icon"></i>
+        <div>
+          <h2>About this instance</h2>
+          <p>%instance_about%</p>
+        </div>
+      </article>
+    </section>
+
+    <section class="xeno-landing-users">
+      <div class="xeno-landing-section-heading">
+        <div>
+          <span>Community</span>
+          <h2>Local users</h2>
+        </div>
+      </div>
+      %userlist%
+    </section>
+  </main>
+
+  <footer class="xeno-landing-footer xeno-shell">
+    Powered by Dasyure %version% · ActivityPub
+  </footer>
+</body>
+</html>

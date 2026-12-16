@@ -1,10 +1,10 @@
 with Ada.Text_IO;
-with Stabbypossum_HTTP_Fields; use Stabbypossum_HTTP_Fields;
-with Stabbypossum_HTTP_Field_Helpers;
-with Stabbypossum_HTTP_Request_Gate;
-with Stabbypossum_HTTP_Strict_Helpers;
+with Dasyure_HTTP_Fields; use Dasyure_HTTP_Fields;
+with Dasyure_HTTP_Field_Helpers;
+with Dasyure_HTTP_Request_Gate;
+with Dasyure_HTTP_Strict_Helpers;
 procedure HTTP_Fields_Selftest is
-   use Stabbypossum_HTTP_Strict_Helpers;
+   use Dasyure_HTTP_Strict_Helpers;
    Headers : List;
    Result : Add_Result;
    procedure Add (Name, Value : String) is
@@ -46,31 +46,31 @@ begin
          Expected : constant Boolean :=
            Ch = ASCII.HT or else Ch in ' ' .. '~' or else Character'Pos (Ch) >= 128;
       begin
-         pragma Assert (Stabbypossum_HTTP_Field_Helpers.Value_Valid (Value) = Expected);
+         pragma Assert (Dasyure_HTTP_Field_Helpers.Value_Valid (Value) = Expected);
       end;
    end loop;
-   pragma Assert (not Stabbypossum_HTTP_Field_Helpers.Name_Valid (""));
-   pragma Assert (not Stabbypossum_HTTP_Field_Helpers.Name_Valid ("name:"));
-   pragma Assert (Stabbypossum_HTTP_Field_Helpers.Fits (Natural'Last, 0, 0, Natural'Last));
-   pragma Assert (not Stabbypossum_HTTP_Field_Helpers.Fits (Natural'Last, 1, 0, Natural'Last));
+   pragma Assert (not Dasyure_HTTP_Field_Helpers.Name_Valid (""));
+   pragma Assert (not Dasyure_HTTP_Field_Helpers.Name_Valid ("name:"));
+   pragma Assert (Dasyure_HTTP_Field_Helpers.Fits (Natural'Last, 0, 0, Natural'Last));
+   pragma Assert (not Dasyure_HTTP_Field_Helpers.Fits (Natural'Last, 1, 0, Natural'Last));
    Clear (Headers);
    pragma Assert (Count (Headers) = 0 and then Byte_Count (Headers) = 0);
    pragma Assert (Wire_Bytes (Headers) = 2);
    Add ("Host", "local.example");
    pragma Assert (Wire_Bytes (Headers) = 23);
-   pragma Assert (Stabbypossum_HTTP_Request_Gate.Decide ("GET", "/", Headers) = Accept_Request);
-   pragma Assert (Stabbypossum_HTTP_Request_Gate.Decide ("TRACE", "/", Headers) = Reject_Malformed);
+   pragma Assert (Dasyure_HTTP_Request_Gate.Decide ("GET", "/", Headers) = Accept_Request);
+   pragma Assert (Dasyure_HTTP_Request_Gate.Decide ("TRACE", "/", Headers) = Reject_Malformed);
    Add ("Content-Length", "0");
-   pragma Assert (Stabbypossum_HTTP_Request_Gate.Decide ("POST", "/", Headers) = Accept_Request);
+   pragma Assert (Dasyure_HTTP_Request_Gate.Decide ("POST", "/", Headers) = Accept_Request);
    Add ("content-length", "0");
-   pragma Assert (Stabbypossum_HTTP_Request_Gate.Decide ("POST", "/", Headers) = Reject_Malformed);
+   pragma Assert (Dasyure_HTTP_Request_Gate.Decide ("POST", "/", Headers) = Reject_Malformed);
    Clear (Headers);
    Add ("Host", "local.example");
    Add ("Upgrade", "WebSocket");
-   pragma Assert (Stabbypossum_HTTP_Request_Gate.Decide ("GET", "/", Headers) = Reject_Websocket);
+   pragma Assert (Dasyure_HTTP_Request_Gate.Decide ("GET", "/", Headers) = Reject_Websocket);
    Clear (Headers);
    Add ("Host", "local.example");
    Add ("X-Test", String'(1 .. Max_Header_Bytes => 'x'));
-   pragma Assert (Stabbypossum_HTTP_Request_Gate.Decide ("GET", "/", Headers) = Reject_Malformed);
+   pragma Assert (Dasyure_HTTP_Request_Gate.Decide ("GET", "/", Headers) = Reject_Malformed);
    Ada.Text_IO.Put_Line ("HTTP fields ownership, duplicates, injection and bounds PASS");
 end HTTP_Fields_Selftest;

@@ -1,0 +1,21 @@
+[Unit]
+Description=Dasyure ActivityPub server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dasyure
+Group=dasyure
+WorkingDirectory=/usr/local/share/dasyure
+ExecStart=/usr/local/bin/dasyure httpd /var/lib/dasyure/data
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/dasyure
+
+[Install]
+WantedBy=multi-user.target

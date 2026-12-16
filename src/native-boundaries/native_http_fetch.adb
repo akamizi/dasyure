@@ -1,15 +1,15 @@
 with Ada.Strings.Fixed;
-with Stabbypossum_URL_Helpers;
-with Stabbypossum_HTTP_Out_Helpers;
+with Dasyure_URL_Helpers;
+with Dasyure_HTTP_Out_Helpers;
 with HTTP_Limits;
-with Stabbypossum_Name_Resolver;
+with Dasyure_Name_Resolver;
 package body Native_HTTP_Fetch is
    --  With Pinned, Peer is the address, resolved by the caller; without,
    --  the name is resolved here.
    function Run
      (URL : String; Pinned : Boolean; Peer_Given : GNAT.Sockets.Inet_Addr_Type;
       Verb : Native_HTTP_Client.Method;
-      Headers : Stabbypossum_HTTP_Fields.List; Body_Data, Content_Type : String;
+      Headers : Dasyure_HTTP_Fields.List; Body_Data, Content_Type : String;
       Timeout_MS, Capacity : Natural; Allow_Test_Loopback : Boolean := False;
       Sink : access Native_HTTP_Client.Stream'Class := null)
       return Outcome
@@ -18,17 +18,17 @@ package body Native_HTTP_Fetch is
       use Native_HTTP_Client;
       use Ada.Strings.Unbounded;
       Answer : Outcome;
-      Response_Headers : aliased Stabbypossum_HTTP_Fields.List;
+      Response_Headers : aliased Dasyure_HTTP_Fields.List;
       Last : Natural := 0;
       Normalized_URL : constant String := URL;
    begin
-      if Normalized_URL'Length > Stabbypossum_URL_Helpers.Max_URL_Length
-        or else not Stabbypossum_HTTP_Out_Helpers.Is_Safe_Remote_URL (Normalized_URL)
+      if Normalized_URL'Length > Dasyure_URL_Helpers.Max_URL_Length
+        or else not Dasyure_HTTP_Out_Helpers.Is_Safe_Remote_URL (Normalized_URL)
       then return Answer; end if;
       declare
-         Authority : constant String := Stabbypossum_URL_Helpers.Host_Part (Normalized_URL);
-         Host : constant String := Stabbypossum_URL_Helpers.Strip_Port (Authority);
-         Raw_Target : constant String := Stabbypossum_URL_Helpers.Target_Part (Normalized_URL);
+         Authority : constant String := Dasyure_URL_Helpers.Host_Part (Normalized_URL);
+         Host : constant String := Dasyure_URL_Helpers.Strip_Port (Authority);
+         Raw_Target : constant String := Dasyure_URL_Helpers.Target_Part (Normalized_URL);
          Target : constant String := (if Raw_Target = "" then "/" else "/" & Raw_Target);
          TLS : constant Boolean := Normalized_URL (1 .. 8) = "https://";
          Colon : constant Natural := Ada.Strings.Fixed.Index (Authority, ":");
@@ -41,11 +41,11 @@ package body Native_HTTP_Fetch is
          then return Answer; end if;
          Answer.Status := Transport_Error;
          declare
-            Addresses : constant Stabbypossum_Name_Resolver.Answer :=
+            Addresses : constant Dasyure_Name_Resolver.Answer :=
               (if Pinned
                then (Count => 1, Addresses => [1 => Peer_Given, others => <>],
                      Timed_Out => False)
-               else Stabbypossum_Name_Resolver.Lookup (Host));
+               else Dasyure_Name_Resolver.Lookup (Host));
             Selected : Natural := 0;
          begin
             -- Prefer IPv4 like the former host lookup, using IPv6 for AAAA-only
@@ -95,7 +95,7 @@ package body Native_HTTP_Fetch is
 
    function Fetch
      (URL : String; Verb : Native_HTTP_Client.Method;
-      Headers : Stabbypossum_HTTP_Fields.List; Body_Data, Content_Type : String;
+      Headers : Dasyure_HTTP_Fields.List; Body_Data, Content_Type : String;
       Timeout_MS, Capacity : Natural; Allow_Test_Loopback : Boolean := False;
       Sink : access Native_HTTP_Client.Stream'Class := null)
       return Outcome
@@ -109,7 +109,7 @@ package body Native_HTTP_Fetch is
    function Fetch_Resolved
      (URL : String; Peer : GNAT.Sockets.Inet_Addr_Type;
       Verb : Native_HTTP_Client.Method;
-      Headers : Stabbypossum_HTTP_Fields.List; Body_Data, Content_Type : String;
+      Headers : Dasyure_HTTP_Fields.List; Body_Data, Content_Type : String;
       Timeout_MS, Capacity : Natural; Allow_Test_Loopback : Boolean := False;
       Sink : access Native_HTTP_Client.Stream'Class := null)
       return Outcome is

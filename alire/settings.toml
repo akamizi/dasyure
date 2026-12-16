@@ -1,4 +1,4 @@
-last_build_profile = "keystoreada=RELEASE,stabbypossum=DEVELOPMENT,utilada=RELEASE"
+last_build_profile = "keystoreada=RELEASE,dasyure=DEVELOPMENT,utilada=RELEASE"
 [toolchain]
 assistant = false
 [toolchain.external]

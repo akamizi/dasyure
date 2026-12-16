@@ -47,7 +47,7 @@ RUN alr -n --force toolchain --select gnat_external gprbuild --disable-assistant
 WORKDIR /tmp/deps
 
 # What the distribution ships only as shared libraries is built static,
-# cut to what Stabbypossum uses.  curl: HTTP and HTTPS over OpenSSL, the CA
+# cut to what Dasyure uses.  curl: HTTP and HTTPS over OpenSSL, the CA
 # bundle where the minima keeps it.
 RUN curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o curl.tar.xz \
       https://curl.se/download/curl-8.10.1.tar.xz \

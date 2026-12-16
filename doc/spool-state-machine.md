@@ -2,7 +2,7 @@
 
 Status: agreed 2026-09-21. This file says what shape the spool has and
 what it guarantees. It is not the authority: the table is, in
-`spark/stabbypossum_spool_helpers.ads` — `V2_Spool_State`,
+`spark/dasyure_spool_helpers.ads` — `V2_Spool_State`,
 `V2_Transition_Reason`, `V2_Next_State`, `V2_Can_Leave`. When the two
 disagree, the code is right and this file is stale.
 
@@ -163,7 +163,7 @@ partition" is not a folder: it was a state outside the machine with no
 transition out of it, and it is gone.
 
 **The state of a control is the folder its file is in, and nothing
-else.** Every transition is one call, `Stabbypossum_FS.Durable_Move_Spool_File_Under`:
+else.** Every transition is one call, `Dasyure_FS.Durable_Move_Spool_File_Under`:
 when the content changes it is replaced in place by one rename (the
 state does not change), then one rename that never overwrites moves the
 file. The file is in one folder at every instant. A step whose outcome
@@ -276,7 +276,7 @@ folder lands in another lane's.
 
 ## What is proved, and what is not
 
-Four lemmas in `stabbypossum_spool_helpers.ads`, proved against the table
+Four lemmas in `dasyure_spool_helpers.ads`, proved against the table
 rather than read off it. Adding a state without a way out, or removing
 the reason that was its way out, fails the build instead of stranding
 messages in a directory nobody looks at.

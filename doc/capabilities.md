@@ -10,7 +10,7 @@ Every actor here carries one:
 ```json
 "generator": {
   "type": "Application",
-  "name": "stabbypossum",
+  "name": "dasyure",
   "implements": [
     {"href": "https://datatracker.ietf.org/doc/html/rfc9421",
      "name": "RFC-9421: HTTP Message Signatures"}

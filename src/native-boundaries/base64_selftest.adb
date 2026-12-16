@@ -1,7 +1,7 @@
 with Ada.Text_IO;
-with Stabbypossum_Base64; use Stabbypossum_Base64;
+with Dasyure_Base64; use Dasyure_Base64;
 with Ada.Streams;
-with Stabbypossum_Byte_Strings;
+with Dasyure_Byte_Strings;
 procedure Base64_Selftest is
    use type Ada.Streams.Stream_Element_Offset;
    procedure Vector (Raw, Encoded : String) is
@@ -55,14 +55,14 @@ begin
         (Decode (Encode (Bytes (Bytes'First .. Bytes'First + Size - 1))) =
            Bytes (Bytes'First .. Bytes'First + Size - 1));
       pragma Assert
-        (Stabbypossum_Byte_Strings.To_String
-           (Stabbypossum_Byte_Strings.To_Bytes (Bytes (Bytes'First .. Bytes'First + Size - 1))) =
+        (Dasyure_Byte_Strings.To_String
+           (Dasyure_Byte_Strings.To_Bytes (Bytes (Bytes'First .. Bytes'First + Size - 1))) =
            Bytes (Bytes'First .. Bytes'First + Size - 1));
    end loop;
    declare
       Raw : constant Ada.Streams.Stream_Element_Array (-2 .. 0) := (65, 0, 66);
    begin
-      Vector (Stabbypossum_Byte_Strings.To_String (Raw), "QQBC");
+      Vector (Dasyure_Byte_Strings.To_String (Raw), "QQBC");
       pragma Assert (Encode (Raw) = "QQBC");
    end;
    for A in Character loop

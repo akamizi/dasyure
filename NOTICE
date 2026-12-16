@@ -1,0 +1,22 @@
+Dasyure
+=======
+
+Copyright and licence notices of the original work are retained in
+LICENSE.md and in the project history.
+
+This project is a fork of Stabbypossum, an ActivityPub server written in
+Ada/SPARK by Uriel Fanelli:
+
+    Upstream: https://git.keinpfusch.net/loweel/stabbypossum
+
+Fork date: 2026-12-16
+
+Modifications in this fork include renaming the program, packages, files,
+executable, build configuration, environment variables and deployment
+examples from Stabbypossum to Dasyure, and pointing repository and container
+references to the new project.  The original design documentation and the
+snac2 attribution remain in the repository.
+
+Licensed under the European Union Public Licence v. 1.2 (EUPL-1.2); see
+LICENSE.md.  The AI-Assisted Development Notice in LICENSE.md applies to the
+original project and is retained unchanged.

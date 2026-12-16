@@ -1,8 +1,8 @@
 project Base64_Proof is
    for Source_Dirs use ("../helpers");
    for Source_Files use
-     ("stabbypossum_base64.ads", "stabbypossum_base64.adb",
-      "stabbypossum_byte_strings.ads", "stabbypossum_byte_strings.adb");
+     ("dasyure_base64.ads", "dasyure_base64.adb",
+      "dasyure_byte_strings.ads", "dasyure_byte_strings.adb");
    for Object_Dir use "../../obj/native-base64-proof";
    package Compiler is
       for Default_Switches ("Ada") use ("-gnat2022", "-gnata");

@@ -2,7 +2,7 @@
 
 This describes the spool-v2 implementation. Release validation on 2026-09-12
 passed the production Docker build, full SPARK level-2 check, and both authentic
-three-peer federation gates (Stabbypossum/snac/GTS and Stabbypossum/snac/Honk).
+three-peer federation gates (Dasyure/snac/GTS and Dasyure/snac/Honk).
 Smoke coverage completed in phases: offline/component stages, HTTP/UI through
 the final reference component, and the remaining four original HTTP tests.
 The SNAC-only reference component passed separately with an isolated fixture.

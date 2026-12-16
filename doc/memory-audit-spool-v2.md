@@ -7,13 +7,13 @@ was identified as f268f6c; the new local-delivery code is not deployed there.
 ## Release findings
 
 1. **OpenSSL verification early returns leak allocations.**
-   `Stabbypossum_S2S_HTTP.Verify_RSA_SHA256` returns after a failed PEM read
+   `Dasyure_S2S_HTTP.Verify_RSA_SHA256` returns after a failed PEM read
    without freeing its BIO; context creation/init/update failures bypass
    cleanup of the BIO/key/context already allocated. The ordinary final
    signature rejection path does free these objects. This is distinct from
    the exception handler, which is not run on an ordinary return.
    Fixed in the working tree by a limited-controlled native resource guard
-   in `Stabbypossum_RSA_Verification`. Focused regressions passed for valid and
+   in `Dasyure_RSA_Verification`. Focused regressions passed for valid and
    invalid signatures, repeated malformed PEM, and a real Ed25519 key which
    fails RSA/SHA256 initialization. Acquisition/release counts are checked.
 

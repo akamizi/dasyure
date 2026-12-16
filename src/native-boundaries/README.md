@@ -35,9 +35,9 @@ The older iteration notes below are historical. The authoritative plan is
   lines/order, case-insensitive lookup, CR/LF rejection and bounded admission.
   The pure header arithmetic/validation helpers have all reported checks proved.
 - AWS's temporary request adapter and the MHD prototype now delegate to the
-  same `Stabbypossum_HTTP_Request_Gate` and existing SPARK classifier.
-- MHD request/response objects now use the shared Stabbypossum_HTTP_Request and
-  Stabbypossum_HTTP_Response helpers. Unit tests cover ownership, raw path/query,
+  same `Dasyure_HTTP_Request_Gate` and existing SPARK classifier.
+- MHD request/response objects now use the shared Dasyure_HTTP_Request and
+  Dasyure_HTTP_Response helpers. Unit tests cover ownership, raw path/query,
   binary NUL bodies, separate cookies and redirects; all pass.
 - MHD prototype supports bounded body collection, exact raw target including
   query/escaping, binary NUL bytes, Ada dispatch, response status/headers/body,
@@ -129,7 +129,7 @@ The prototype is independent of Alire, AWS, GNATCOLL and generated app config.
 ## HTTP prototype status
 
 `client.gpr` builds a GET/HEAD/POST client with explicit pinned IPv4 destination,
-existing Stabbypossum IP safety policy, TLS certificate/hostname verification,
+existing Dasyure IP safety policy, TLS certificate/hostname verification,
 disabled proxy/netrc/redirects, unchanged path handling, bounded response body
 and aggregate response headers, and finite connection/overall timeouts.
 All handles and header lists are private and released per request; curl global
@@ -170,7 +170,7 @@ No AWS or GNATCOLL project is imported by these prototype projects.
 
 ## First application integration
 
-`Stabbypossum_JSON` is now the sole application facade. Native_JSON and
+`Dasyure_JSON` is now the sole application facade. Native_JSON and
 Native_JSON_Values are backend units, not alternative application APIs.
 Owned immutable values, field/array access, typed defaults, normalization and
 Is_Valid_JSON are implemented. Children retain their arena after parent scope.
@@ -181,7 +181,7 @@ This is intentionally NOT GNATCOLL mutable-alias semantics: migrating callers
 must explicitly assign transformed values. Constructors and snapshot-pinned
 object iteration are available through the facade as well. Migration of old
 callers remains: the full application does NOT yet compile.
-`Stabbypossum_JSON_Boundary` uses the facade, not the backend. Raw signed bytes must
+`Dasyure_JSON_Boundary` uses the facade, not the backend. Raw signed bytes must
 never be normalized before signature verification.
 
 `boundary.gpr` compiles the actual application boundary without any AWS or
@@ -225,7 +225,7 @@ snapshot remains pinned throughout traversal. Callback exceptions propagate
 with controlled cleanup. These cases, invalid UTF-8, constructor OOM and int64
 extremes pass in the same focused fixture.
 
-`Stabbypossum_ActivityPub_Boundary.Marshal_Object` now consumes the facade value,
+`Dasyure_ActivityPub_Boundary.Marshal_Object` now consumes the facade value,
 not GNATCOLL.JSON. It calls the canonical JSON boundary to serialize an owned
 object with bounded heap output and clear failure, without serialize/reparse.
 The focused project compiles this real ActivityPub boundary and its existing
@@ -235,7 +235,7 @@ the signed-input `Marshal_Payload` path is unchanged.
 
 Valgrind on `boundary_selftest`: exit 0, 0 errors, 0 definitely/indirectly/
 possibly lost bytes; 3,552 bytes still reachable. Report:
-`/tmp/stabbypossum-native-json-values-valgrind.log`. This verifies this fixture,
+`/tmp/dasyure-native-json-values-valgrind.log`. This verifies this fixture,
 not production leak-freedom. The prototype reserves the full arena budget per
 document/transaction (25 GB cumulative allocation across this stress fixture,
 not simultaneous RAM). Allocation churn and migration scalability still need
@@ -243,8 +243,8 @@ measurement/optimization before claiming a lightweight production replacement.
 
 ## Configuration integration
 
-`Stabbypossum_Server_Config` (including HTTP_Headers and the writable public-profile
-overlay) consumes only Stabbypossum_JSON values. Saving the overlay uses
+`Dasyure_Server_Config` (including HTTP_Headers and the writable public-profile
+overlay) consumes only Dasyure_JSON values. Saving the overlay uses
 the canonical bounded object serializer; output is compact JSON, with the same
 field values and filesystem mutation helper/lock as before. The mail delivery
 helper and its test are gone with the external notification channels.
@@ -257,10 +257,10 @@ The rejection case intentionally emits one config error in the fixture.
 
 ```sh
 alr -n exec -- gprbuild -P application_tests.gpr -p \
-  stabbypossum_native_config_selftest.adb
+  dasyure_native_config_selftest.adb
 # Create an isolated tmpfs directory first; pass its exact path as argument.
-env -u LD_PRELOAD -u STABBYPOSSUM_CONFIG \
-  bin/stabbypossum_native_config_selftest /dev/shm/stabbypossum-native-config.PONfJy
+env -u LD_PRELOAD -u DASYURE_CONFIG \
+  bin/dasyure_native_config_selftest /dev/shm/dasyure-native-config.PONfJy
 ```
 
 These are non-HTTP unit/integration tests.

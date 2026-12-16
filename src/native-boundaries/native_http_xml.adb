@@ -3,7 +3,7 @@ with Ada.Unchecked_Deallocation;
 with Unicode.CES.Utf8;
 with Unicode.CES.Utf16;
 with Unicode.CES.Utf32;
-with Stabbypossum_Byte_Strings;
+with Dasyure_Byte_Strings;
 package body Native_HTTP_XML is
    procedure Free is new Ada.Unchecked_Deallocation (Buffer_State, State_Access);
    overriding procedure Finalize (Item : in out Owner) is
@@ -29,7 +29,7 @@ package body Native_HTTP_XML is
                State.Finished := True;
             else
                State.Bytes (State.Last + 1 .. State.Last + Natural (Last)) :=
-                 Stabbypossum_Byte_Strings.To_String (Chunk (1 .. Last));
+                 Dasyure_Byte_Strings.To_String (Chunk (1 .. Last));
                State.Last := State.Last + Natural (Last);
             end if;
          end;

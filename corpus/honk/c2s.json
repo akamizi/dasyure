@@ -7,7 +7,7 @@
   "request_headers": {
    "Content-Type": "application/x-www-form-urlencoded",
    "Host": "honk.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "username=carol&password=carol-smoke-password&gettoken=1",
   "status": 200,
@@ -27,7 +27,7 @@
   "request_headers": {
    "Accept": "application/jrd+json",
    "Host": "honk.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -59,7 +59,7 @@
   "request_headers": {
    "Accept": "application/activity+json",
    "Host": "honk.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": null,
   "status": 200,
@@ -105,7 +105,7 @@
   "request_headers": {
    "Content-Type": "application/x-www-form-urlencoded",
    "Host": "honk.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "token=9b0d8226baaf94ff114e6fee68d30b44&action=savehonker&url=https%3A%2F%2Flocalhost.localdomain%3A36135%2Factors%2Falice&name=alice&flavor=presub",
   "status": 200,
@@ -125,7 +125,7 @@
   "request_headers": {
    "Content-Type": "application/x-www-form-urlencoded",
    "Host": "honk.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "token=9b0d8226baaf94ff114e6fee68d30b44&action=honk&noise=hello+corpus-honk-1789474220761803307&format=markdown",
   "status": 200,
@@ -145,7 +145,7 @@
   "request_headers": {
    "Content-Type": "application/x-www-form-urlencoded",
    "Host": "honk.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "token=9b0d8226baaf94ff114e6fee68d30b44&action=honk&noise=reply+corpus-honk-1789474220761803307&format=markdown&rid=https%3A%2F%2Flocalhost.localdomain%3A36135%2Fobjects%2Fnote-1789474220820266324",
   "status": 200,
@@ -165,7 +165,7 @@
   "request_headers": {
    "Content-Type": "application/x-www-form-urlencoded",
    "Host": "honk.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "token=9b0d8226baaf94ff114e6fee68d30b44&action=zonkit&wherefore=bonk&what=https%3A%2F%2Flocalhost.localdomain%3A36135%2Fobjects%2Fnote-1789474220820266324",
   "status": 200,
@@ -184,7 +184,7 @@
   "request_headers": {
    "Content-Type": "application/x-www-form-urlencoded",
    "Host": "honk.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "token=9b0d8226baaf94ff114e6fee68d30b44&action=zonkit&wherefore=zonk&what=https%3A%2F%2Fhonk.localhost.localdomain%2Fu%2Fcarol%2Fh%2FP3Lp13XNwd6R6M628Q",
   "status": 200,
@@ -203,7 +203,7 @@
   "request_headers": {
    "Content-Type": "application/x-www-form-urlencoded",
    "Host": "honk.localhost.localdomain",
-   "User-Agent": "stabbypossum-smoke/1"
+   "User-Agent": "dasyure-smoke/1"
   },
   "request_body": "token=9b0d8226baaf94ff114e6fee68d30b44&action=gethonks&page=home&after=0",
   "status": 200,

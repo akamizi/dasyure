@@ -6,9 +6,9 @@ then reviewed by the guardian before any code.
 
 ## The problem, measured
 
-Every message that goes into a timeline (`Stabbypossum_Local_Delivery.Apply`,
+Every message that goes into a timeline (`Dasyure_Local_Delivery.Apply`,
 `Find_Entry_Key`, `Find_Entry_State`) first lists the whole Maildir
-(`Stabbypossum_Maildir.Read`: every numbered folder, every name) and scans
+(`Dasyure_Maildir.Read`: every numbered folder, every name) and scans
 it (`Newest`), to know whether the entry is there and which copy is newest.
 The cost of one insert grows with the timeline: in a 2026-11-20 run, 2,000
 notes took 43 s into an empty Home and 272 s at about 8,000 notes; past
@@ -28,7 +28,7 @@ is never read to decide something the names contradict.
 `<timeline root>/index`, one per timeline, as Dovecot's
 `dovecot.index.log`: text, one line per change, appended.
 
-    stabbypossum-timeline-index 1
+    dasyure-timeline-index 1
     A <copy file name> <state> <bucket>   a copy placed
     S <copy file name> <state> <bucket>   a copy moved (e.g. new -> cur)
     R <copy file name>                    a copy removed
