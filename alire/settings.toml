@@ -1,10 +1,10 @@
-last_build_profile = "keystoreada=RELEASE,dasyure=DEVELOPMENT,utilada=RELEASE"
+last_build_profile = "dasyure=RELEASE,keystoreada=RELEASE,utilada=RELEASE"
 [toolchain]
 assistant = false
 [toolchain.external]
-gnat = "TRUE"
-gprbuild = "TRUE"
+gnat = true
+gprbuild = false
 [toolchain.use]
-gnat = "gnat_external=12.4.0"
-gprbuild = "gprbuild=2024.1.20231009"
+gnat = "gnat_external=14.2.1"
+gprbuild = "gprbuild=26.0.1"
 

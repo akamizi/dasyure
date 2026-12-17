@@ -655,11 +655,11 @@ package body Dasyure_Followers_Sync is
       function Holds (List : Dasyure_JSON.Value) return Boolean is
       begin
          if Kind (List) = String_Value then
-            return Get (List) = Address;
+            return As_String (List) = Address;
          elsif Kind (List) = Array_Value then
             for Index in 1 .. Length (List) loop
                if Kind (Element (List, Index)) = String_Value
-                 and then Get (Element (List, Index)) = Address
+                 and then As_String (Element (List, Index)) = Address
                then
                   return True;
                end if;
