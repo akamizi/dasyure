@@ -351,4 +351,10 @@ is
       return Is_Canonical_HTTP_Path
         (Dasyure_String_Helpers.Strip_Query (URI));
    end Is_Canonical_Request_URI;
+
+   function Is_Dasyure_Static_Asset_URI (URI : String) return Boolean is
+      Prefix : constant String := "/static/dasyure/";
+   begin
+      return Dasyure_String_Helpers.Starts_With (URI, Prefix);
+   end Is_Dasyure_Static_Asset_URI;
 end Dasyure_HTTP_Helpers;

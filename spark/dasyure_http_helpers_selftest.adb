@@ -87,6 +87,41 @@ begin
    Check_Admin_UI_URI ("", False);
    Check_Admin_UI_URI ("/", False);
 
+   --  Dasyure's own static asset prefix must match regardless of the
+   --  shorter product name; the old fixed-offset check was left behind
+   --  when renaming Stabbypossum and made every UI asset return 404.
+   Check
+     ("Is_Dasyure_Static_Asset_URI (/static/dasyure/default-icon.png)",
+      Dasyure_HTTP_Helpers.Is_Dasyure_Static_Asset_URI
+        ("/static/dasyure/default-icon.png"));
+   Check
+     ("Is_Dasyure_Static_Asset_URI (/static/dasyure/ui.js?v=1)",
+      Dasyure_HTTP_Helpers.Is_Dasyure_Static_Asset_URI
+        ("/static/dasyure/ui.js?v=1"));
+   Check
+     ("Is_Dasyure_Static_Asset_URI (/static/dasyure/)",
+      Dasyure_HTTP_Helpers.Is_Dasyure_Static_Asset_URI
+        ("/static/dasyure/"));
+   Check
+     ("not Is_Dasyure_Static_Asset_URI (/static/dasyure)",
+      not Dasyure_HTTP_Helpers.Is_Dasyure_Static_Asset_URI
+        ("/static/dasyure"));
+   Check
+     ("not Is_Dasyure_Static_Asset_URI (/static/stabbypossum/x)",
+      not Dasyure_HTTP_Helpers.Is_Dasyure_Static_Asset_URI
+        ("/static/stabbypossum/x"));
+   Check
+     ("not Is_Dasyure_Static_Asset_URI (/static/xenomorph/x)",
+      not Dasyure_HTTP_Helpers.Is_Dasyure_Static_Asset_URI
+        ("/static/xenomorph/x"));
+   Check
+     ("not Is_Dasyure_Static_Asset_URI (/static/semantic-ui/x)",
+      not Dasyure_HTTP_Helpers.Is_Dasyure_Static_Asset_URI
+        ("/static/semantic-ui/x"));
+   Check
+     ("not Is_Dasyure_Static_Asset_URI (empty)",
+      not Dasyure_HTTP_Helpers.Is_Dasyure_Static_Asset_URI (""));
+
    if Failures = 0 then
       Ada.Text_IO.Put_Line ("http-helpers-selftest: all checks passed");
    else

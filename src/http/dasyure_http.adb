@@ -86,14 +86,19 @@ package body Dasyure_HTTP is
       --  its login page in bookmarks.
       function Moved_Here return String is
          use Dasyure_Legacy_Names;
+         --  Old pages and the generated greeting asked for versioned
+         --  assets such as /static/stabbypossum/ui.css?v=...; the query
+         --  is not part of the asset's identity here, so it is dropped
+         --  before the legacy path is mapped.
+         Path : constant String := Dasyure_String_Helpers.Strip_Query (URI);
 
          function Rest_After (Prefix : String) return String is
          begin
-            if URI'Length > Prefix'Length
-              and then URI (URI'First .. URI'First + Prefix'Length - 1)
+            if Path'Length > Prefix'Length
+              and then Path (Path'First .. Path'First + Prefix'Length - 1)
                 = Prefix
             then
-               return URI (URI'First + Prefix'Length .. URI'Last);
+               return Path (Path'First + Prefix'Length .. Path'Last);
             end if;
             return "";
          end Rest_After;
@@ -105,7 +110,7 @@ package body Dasyure_HTTP is
          Rest : constant String :=
            (if Legacy_Rest /= "" then Legacy_Rest else Previous_Rest);
       begin
-         if URI = Legacy_Login_Path or else URI = Previous_Login_Path then
+         if Path = Legacy_Login_Path or else Path = Previous_Login_Path then
             return "/oauth/dasyure-ui-login";
          elsif Rest = "" then
             return "";
@@ -727,9 +732,7 @@ package body Dasyure_HTTP is
         and then URI (URI'First .. URI'First + 19) = "/static/semantic-ui/"
       then
          return Finalize_Response (Dasyure_UI.Static_Asset (Request));
-      elsif URI'Length >= 21
-        and then URI (URI'First .. URI'First + 20) = "/static/dasyure/"
-      then
+      elsif Dasyure_HTTP_Helpers.Is_Dasyure_Static_Asset_URI (URI) then
          return Finalize_Response (Dasyure_UI.Static_Asset (Request));
       elsif URI'Length >= 8
         and then URI (URI'First .. URI'First + 6) = "/emoji/"

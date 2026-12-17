@@ -98,6 +98,15 @@ is
        Post =>
          (if Is_Admin_UI_URI'Result then URI'Length >= 6);
 
+   --  True for URIs under Dasyure's own static asset prefix.  Kept as a
+   --  named predicate so the route cannot drift from the prefix length
+   --  when the product name changes.
+   function Is_Dasyure_Static_Asset_URI (URI : String) return Boolean
+     with
+       Global => null,
+       Post =>
+         (if Is_Dasyure_Static_Asset_URI'Result then URI'Length >= 16);
+
    --  The policy of every page but the admin ones.  Form_Source is one
    --  more place forms may be sent to, "" for none: the OAuth login page
    --  names the app's redirect_uri there, since the browser checks the
