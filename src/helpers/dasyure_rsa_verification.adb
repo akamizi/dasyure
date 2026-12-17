@@ -209,7 +209,9 @@ package body Dasyure_RSA_Verification is
    end Verify;
 
    function Resource_Lifetime_Selftest return Boolean is
-      Data : constant String := "dasyure-rsa-resource-test";
+      --  The embedded signature was made over this exact legacy string;
+      --  changing it would invalidate the fixed test vector.
+      Data : constant String := "stabbypossum-rsa-resource-test";
       Public_Key : constant String :=
         "-----BEGIN PUBLIC KEY-----" & ASCII.LF
         & "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCcyCWYs8YCytRkpKEF7qmqbNX0"
