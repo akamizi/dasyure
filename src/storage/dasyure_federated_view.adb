@@ -22,6 +22,10 @@ package body Dasyure_Federated_View is
 
    Folder : constant String := "federated-view";
 
+   --  A ceiling on the active users remembered between passes; an
+   --  attacker naming many accounts cannot grow the map without bound.
+   Max_Active : constant := 256;
+
    --  Requests and logouts come from the HTTP tasks; the worker reads.
    protected Registry is
       procedure Touch (UID : String; Now : Ada.Calendar.Time);
@@ -33,7 +37,34 @@ package body Dasyure_Federated_View is
 
    protected body Registry is
       procedure Touch (UID : String; Now : Ada.Calendar.Time) is
+         Stale      : Key_Vectors.Vector;
+         Oldest_Pos : Time_Maps.Cursor;
       begin
+         if Seen.Contains (UID) then
+            Seen.Replace (UID, Now);
+            return;
+         end if;
+         if Natural (Seen.Length) >= Max_Active then
+            for Position in Seen.Iterate loop
+               if Now - Time_Maps.Element (Position) > Active_For then
+                  Stale.Append (Time_Maps.Key (Position));
+               end if;
+            end loop;
+            for Index in 1 .. Natural (Stale.Length) loop
+               Seen.Exclude (Stale.Element (Index));
+            end loop;
+         end if;
+         if Natural (Seen.Length) >= Max_Active then
+            Oldest_Pos := Seen.First;
+            for Position in Seen.Iterate loop
+               if Time_Maps.Element (Position)
+                 < Time_Maps.Element (Oldest_Pos)
+               then
+                  Oldest_Pos := Position;
+               end if;
+            end loop;
+            Seen.Exclude (Time_Maps.Key (Oldest_Pos));
+         end if;
          Seen.Include (UID, Now);
       end Touch;
 

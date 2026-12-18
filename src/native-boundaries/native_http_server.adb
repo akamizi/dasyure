@@ -20,6 +20,7 @@ package body Native_HTTP_Server is
    package Replies renames Dasyure_HTTP_Response;
    package Server_Pointers is new System.Address_To_Access_Conversions (Server);
    package Header_Pointers is new System.Address_To_Access_Conversions (Dasyure_HTTP_Fields.List);
+   package Size_Pointers is new System.Address_To_Access_Conversions (C.size_t);
    use Ada.Strings.Unbounded;
    use Dasyure_HTTP_Fields;
    use type System.Address;
@@ -28,8 +29,8 @@ package body Native_HTTP_Server is
    use type Replies.Data_Mode;
    use type Ada.Streams.Stream_Element_Count;
    type Admission_Callback is access function
-     (Context, Connection : System.Address; Method, Target, Version : CS.chars_ptr)
-      return C.unsigned with Convention => C;
+     (Context, Connection : System.Address; Method, Target, Version : CS.chars_ptr;
+      Limit : System.Address) return C.unsigned with Convention => C;
    type Dispatch_Callback is access function
      (Context, Connection : System.Address; Method, Target, Version, Data : CS.chars_ptr;
       Size : C.size_t) return C.int with Convention => C;
@@ -118,29 +119,48 @@ package body Native_HTTP_Server is
       when others => return 0;
    end Capture_Header;
    function Admit
-     (Context, Connection : System.Address; Method, Target, Version : CS.chars_ptr)
+     (Context, Connection : System.Address; Method, Target, Version : CS.chars_ptr;
+      Limit : System.Address)
       return C.unsigned with Convention => C;
    function Admit
-     (Context, Connection : System.Address; Method, Target, Version : CS.chars_ptr)
+     (Context, Connection : System.Address; Method, Target, Version : CS.chars_ptr;
+      Limit : System.Address)
       return C.unsigned
    is
       Headers : aliased Dasyure_HTTP_Fields.List;
       Owner : constant Server_Pointers.Object_Pointer := Server_Pointers.To_Pointer (Context);
    begin
       if Native_Headers (Connection, Capture_Header'Access, Headers'Address) = 0 then return 431; end if;
-      case Dasyure_HTTP_Request_Gate.Decide (CS.Value (Method), CS.Value (Target), Headers) is
-         when Dasyure_HTTP_Strict_Helpers.Reject_Malformed |
-              Dasyure_HTTP_Strict_Helpers.Reject_Websocket => return 400;
-         when Dasyure_HTTP_Strict_Helpers.Accept_Request => null;
-      end case;
       declare
-         Input : constant Request := Dasyure_HTTP_Request.Build
-           (CS.Value (Method), CS.Value (Target), Headers, Null_Unbounded_String,
-            Body_Uploaded => False, Version => CS.Value (Version));
+         Method_Text : constant String := CS.Value (Method);
       begin
-         if Dasyure_HTTP_Request.Content_Length (Input) >
-           Ada.Streams.Stream_Element_Count (Owner.Max_Body)
-         then return 413; end if;
+         case Dasyure_HTTP_Request_Gate.Decide (Method_Text, CS.Value (Target), Headers) is
+            when Dasyure_HTTP_Strict_Helpers.Reject_Malformed |
+                 Dasyure_HTTP_Strict_Helpers.Reject_Websocket => return 400;
+            when Dasyure_HTTP_Strict_Helpers.Accept_Request => null;
+         end case;
+         declare
+            Input : constant Request := Dasyure_HTTP_Request.Build
+              (Method_Text, CS.Value (Target), Headers, Null_Unbounded_String,
+               Body_Uploaded => False, Version => CS.Value (Version));
+            Policy_Limit : constant Natural :=
+              Dasyure_HTTP_In_Helpers.Request_Body_Limit
+                (Method_Text, CS.Value (Target),
+                 Dasyure_HTTP_Request.Content_Type (Input),
+                 To_String (Owner.Prefix));
+            Limit_Bytes : constant Natural :=
+              Natural'Min (Policy_Limit, Owner.Max_Body);
+         begin
+            if Policy_Limit = 0 then
+               return 415;
+            end if;
+            if Limit /= System.Null_Address then
+               Size_Pointers.To_Pointer (Limit).all := C.size_t (Limit_Bytes);
+            end if;
+            if Dasyure_HTTP_Request.Content_Length (Input) >
+              Ada.Streams.Stream_Element_Count (Limit_Bytes)
+            then return 413; end if;
+         end;
       end;
       return 0;
    exception
@@ -375,7 +395,8 @@ package body Native_HTTP_Server is
      (Item : in out Server; Process : Handler; Success : out Boolean;
       Max_Body_Bytes : Positive := 262_144; Upload_Root : String := "";
       Address : String := "127.0.0.1"; Listen_Port : Natural := 0;
-      Shared_Listener : Integer := -1; Connection_Limit : Positive := 16)
+      Shared_Listener : Integer := -1; Connection_Limit : Positive := 16;
+      Prefix : String := "")
    is
       Bound_Port : C.unsigned_short;
       Host : aliased C.char_array := C.To_C (Address);
@@ -388,6 +409,7 @@ package body Native_HTTP_Server is
       end loop;
       Item.Process := Process;
       Item.Upload_Root := To_Unbounded_String (Upload_Root);
+      Item.Prefix := To_Unbounded_String (Prefix);
       Item.Max_Body := Max_Body_Bytes;
       Item.Handle := Native_Start
         (Bound_Port, Dispatch'Access, Admit'Access, Judge'Access, Item'Address,

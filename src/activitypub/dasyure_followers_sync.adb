@@ -541,9 +541,12 @@ package body Dasyure_Followers_Sync is
    --  The ids of a user's followers, one a line, as of the followers
    --  folder's mtime.  A folder changed within the last two seconds is
    --  not kept: a second change in the same second would not show.
+   Max_Cached_Followers : constant := 64;
+
    type Followers_Entry is record
-      Stamp : Ada.Calendar.Time;
-      IDs   : Unbounded_String;
+      Stamp     : Ada.Calendar.Time;
+      IDs       : Unbounded_String;
+      Last_Used : Ada.Calendar.Time;
    end record;
 
    package Follower_Maps is new Ada.Containers.Indefinite_Hashed_Maps
@@ -574,13 +577,40 @@ package body Dasyure_Followers_Sync is
       begin
          Found := Follower_Maps.Has_Element (Position)
            and then Follower_Maps.Element (Position).Stamp = Stamp;
-         IDs := (if Found then Follower_Maps.Element (Position).IDs
-                 else Null_Unbounded_String);
+         if Found then
+            --  Touch the entry so the least recently used is evicted first.
+            Map.Replace_Element
+              (Position,
+               (Stamp     => Follower_Maps.Element (Position).Stamp,
+                IDs       => Follower_Maps.Element (Position).IDs,
+                Last_Used => Ada.Calendar.Clock));
+            IDs := Follower_Maps.Element (Position).IDs;
+         else
+            IDs := Null_Unbounded_String;
+         end if;
       end Get;
 
       procedure Put (UID : String; Item : Followers_Entry) is
+         Oldest_Pos : Follower_Maps.Cursor;
       begin
-         Map.Include (UID, Item);
+         if not Map.Contains (UID)
+           and then Natural (Map.Length) >= Max_Cached_Followers
+         then
+            Oldest_Pos := Map.First;
+            for Position in Map.Iterate loop
+               if Follower_Maps.Element (Position).Last_Used
+                 < Follower_Maps.Element (Oldest_Pos).Last_Used
+               then
+                  Oldest_Pos := Position;
+               end if;
+            end loop;
+            Map.Delete (Oldest_Pos);
+         end if;
+         Map.Include
+           (UID,
+            (Stamp     => Item.Stamp,
+             IDs       => Item.IDs,
+             Last_Used => Ada.Calendar.Clock));
       end Put;
    end Followers_Cache;
 
@@ -622,7 +652,9 @@ package body Dasyure_Followers_Sync is
          return "";
       end if;
       if Ada.Calendar.Clock - Stamp > 2.0 then
-         Followers_Cache.Put (To_String (User.UID), (Stamp, IDs));
+         Followers_Cache.Put
+           (To_String (User.UID),
+            (Stamp => Stamp, IDs => IDs, Last_Used => Ada.Calendar.Clock));
       end if;
       return To_String (IDs);
    exception

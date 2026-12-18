@@ -12,7 +12,7 @@ with Native_JSON_Values;
 with Dasyure_FS;
 with Dasyure_JSON;
 with Dasyure_Local_Delivery;
-with Dasyure_Local_Delivery_Purge;
+with Dasyure_Local_Purge_Publisher;
 with Dasyure_Log;
 with Dasyure_Queue_Publisher;
 with Dasyure_Storage;
@@ -24,7 +24,6 @@ package body Dasyure_Timeline_Consistency is
    use type Native_JSON_Values.Value_Kind;
    use type Dasyure_Local_Delivery.Timeline_Kind;
    use type Dasyure_Local_Delivery.Window_Status;
-   use type Dasyure_Local_Delivery_Purge.Delete_Preparation_Status;
 
    package String_Sets is new Ada.Containers.Indefinite_Hashed_Sets
      (Element_Type => String, Hash => Ada.Strings.Hash,
@@ -184,36 +183,34 @@ package body Dasyure_Timeline_Consistency is
             end if;
          end Ask_Actor;
 
-         --  Remove an entry the way the purge does: the newest mutation key
-         --  for it, then a delete through the same publisher.
+         --  Remove an entry the way the purge does: a delete through the
+         --  same publisher; the local worker finds the copy and its key.
          procedure Remove (Entry_ID : String; Why : String) is
-            Entry_Key    : Unbounded_String;
-            Mutation_Key : Unbounded_String;
-            Prepared     : Dasyure_Local_Delivery_Purge.Delete_Preparation_Status;
+            Candidate : constant String :=
+              Dasyure_Local_Purge_Publisher.Candidate_Order_Key;
          begin
-            Dasyure_Local_Delivery_Purge.Prepare_Delete
-              (Target, Entry_ID, Entry_Key, Mutation_Key, Prepared);
-            if Prepared = Dasyure_Local_Delivery_Purge.Delete_Not_Found then
+            if Entry_ID = "" then
                return;
-            elsif Prepared = Dasyure_Local_Delivery_Purge.Delete_Ready
-              and then Dasyure_Queue_Publisher.Publish_Local_Delivery
-                (Base            => Base,
-                 UID             => Owner,
-                 Parent_Job_ID   =>
-                   "consistency:" & Tag & ":" & GNAT.MD5.Digest (Entry_ID)
-                   & ":" & To_String (Mutation_Key),
-                 Timeline        => Timeline,
-                 Operation       => Dasyure_Local_Delivery.Delete_Operation,
-                 Entry_Key       => To_String (Entry_Key),
-                 Mutation_Key    => To_String (Mutation_Key),
-                 Entry_ID        => Entry_ID,
-                 Object_ID       => Entry_ID,
-                 Revision        => "",
-                 Projection_Type =>
-                   (if Timeline = Dasyure_Local_Delivery.Notifications_Timeline
-                    then Dasyure_Local_Delivery.Notification_Projection
-                    else Dasyure_Local_Delivery.Status_Projection),
-                 Projection      => Dasyure_JSON.Create_Object)
+            end if;
+            if Dasyure_Queue_Publisher.Publish_Local_Delivery
+              (Base            => Base,
+               UID             => Owner,
+               Parent_Job_ID   =>
+                 "consistency:" & Tag & ":" & GNAT.MD5.Digest (Entry_ID)
+                 & ":" & Candidate,
+               Timeline        => Timeline,
+               Operation       => Dasyure_Local_Delivery.Delete_Operation,
+               Entry_Key       => Candidate,
+               Mutation_Key    => Candidate,
+               Entry_ID        => Entry_ID,
+               Object_ID       => Entry_ID,
+               Revision        => "",
+               Projection_Type =>
+                 (if Timeline = Dasyure_Local_Delivery.Notifications_Timeline
+                  then Dasyure_Local_Delivery.Notification_Projection
+                  else Dasyure_Local_Delivery.Status_Projection),
+               Projection      => Dasyure_JSON.Create_Object,
+               Resolution      => Dasyure_Local_Delivery.Existing_Resolution)
             then
                Total.Removed := Total.Removed + 1;
                Dasyure_Log.Warn_XULF
@@ -232,9 +229,7 @@ package body Dasyure_Timeline_Consistency is
                Dasyure_Log.Error_XULF
                  (Context => "timeline.consistency",
                   Event   => "entry-not-removed",
-                  Reason  =>
-                    Dasyure_Local_Delivery_Purge.Delete_Preparation_Status'Image
-                      (Prepared),
+                  Reason  => "delete-not-published",
                   File    => "src/storage/dasyure_timeline_consistency.adb",
                   Line    => 1,
                   Extra   =>

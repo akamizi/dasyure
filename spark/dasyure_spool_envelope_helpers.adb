@@ -43,6 +43,8 @@ is
          return Local_Delivery_Job;
       elsif Name = "account_import" then
          return Account_Import_Job;
+      elsif Name = "local_action" then
+         return Local_Action_Job;
       else
          return Unknown_Job;
       end if;
@@ -72,6 +74,7 @@ is
          when Ntfy_Job             => return "ntfy";
          when Local_Delivery_Job   => return "local_delivery";
          when Account_Import_Job   => return "account_import";
+         when Local_Action_Job     => return "local_action";
       end case;
    end Kind_Name;
 
@@ -112,7 +115,8 @@ is
                  | Fsck_Job
                  | Email_Job
                  | Ntfy_Job
-                 | Local_Delivery_Job)
+                 | Local_Delivery_Job
+                 | Local_Action_Job)
         or else
           (Scope = User_Scope
            and then
@@ -127,7 +131,8 @@ is
                    | Close_Question_Job
                    | Scheduled_Job
                    | Local_Delivery_Job
-                   | Account_Import_Job);
+                   | Account_Import_Job
+                   | Local_Action_Job);
    end Scope_Allows_Kind;
 
    function Requires_User_Reference
@@ -528,7 +533,8 @@ is
          when ActivityPub_Derived_Source =>
             return Kind in Input_Job | Message_Job;
          when Legacy_Import_Source =>
-            return Kind not in Unknown_Job | Local_Delivery_Job;
+            return Kind not in Unknown_Job | Local_Delivery_Job
+              | Local_Action_Job;
          when Internal_Source =>
             return Kind /= Unknown_Job;
       end case;

@@ -1336,7 +1336,8 @@ package body Dasyure_ActivityPub is
          & "<html lang=""en""><head><meta charset=""utf-8"">"
          & "<meta name=""viewport"" content=""width=device-width,"
          & " initial-scale=1"">"
-         & "<title>Confirm</title></head><body>"
+         & "<title>Confirm</title>" & Dasyure_UI.PWA_Head
+         & "</head><body>"
          & "<h1>Confirm this action</h1>"
          & "<p>You are about to <strong>"
          & Dasyure_Escaping_Helpers.HTML_Encode (Verb)
@@ -1487,6 +1488,10 @@ package body Dasyure_ActivityPub is
                 (Dasyure_HTTP_Messages.S303, Target, "text/html; charset=utf-8");
          begin
             Dasyure_HTTP_Response.Set_Location (Result, Target);
+            Dasyure_HTTP_Response.Update_Header
+              (Result, "Cache-Control", "no-store");
+            Dasyure_HTTP_Response.Add_Header
+              (Result, "Clear-Site-Data", """cache""");
             --  Only the user's own session ends the federated view's
             --  work for them; anybody can open this address.
             if Dasyure_Auth.UI_Session_UID
@@ -2902,7 +2907,9 @@ package body Dasyure_ActivityPub is
                      Required_Fields =>
                        "action,request-path,request-host,activity-type,"
                        & "activity-id,response,retry");
-                  return Problem (Dasyure_HTTP_Messages.S422, "no applicable destination", "no-applicable-addressees");
+                  return Problem
+           (Dasyure_HTTP_Messages.S422, "no applicable destination",
+            "no-applicable-addressees");
                else
                   declare
                      Published : Dasyure_Queue_Publisher
@@ -3085,7 +3092,9 @@ package body Dasyure_ActivityPub is
          --  Written to User as to a follower: a follow lost on our side.
          Dasyure_Graph_Repair.Count_Stranger
            (Config, User, Message, To_String (Verified_Key_ID));
-         return Problem (Dasyure_HTTP_Messages.S422, "no applicable destination", "no-applicable-addressees");
+         return Problem
+           (Dasyure_HTTP_Messages.S422, "no applicable destination",
+            "no-applicable-addressees");
       else
          Times.Spool_Start := Ada.Calendar.Clock;
          Dasyure_Queue_Publisher.Publish_Verified_Input

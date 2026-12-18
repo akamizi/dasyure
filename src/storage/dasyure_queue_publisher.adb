@@ -2,6 +2,7 @@ with Ada.Strings.Unbounded;
 with Ada.Calendar;
 with Ada.Calendar.Formatting;
 with Ada.Exceptions;
+with Ada.Strings.Fixed;
 
 with GNAT.SHA256;
 
@@ -62,7 +63,9 @@ package body Dasyure_Queue_Publisher is
          Data          : Dasyure_JSON.Value;
          Logical_ID    : String;
          Due_Us        : Dasyure_Spool_Helpers.V2_Timestamp;
-         Status        : out V2_Publication_Status);
+         Status        : out V2_Publication_Status;
+         Kind          : Dasyure_Spool_Envelope_Helpers.Job_Kind :=
+           Dasyure_Spool_Envelope_Helpers.Local_Delivery_Job);
    end V2_Runtime;
 
    package body V2_Runtime is
@@ -126,7 +129,9 @@ package body Dasyure_Queue_Publisher is
          Data          : Dasyure_JSON.Value;
          Logical_ID    : String;
          Due_Us        : Dasyure_Spool_Helpers.V2_Timestamp;
-         Status        : out V2_Publication_Status)
+         Status        : out V2_Publication_Status;
+         Kind          : Dasyure_Spool_Envelope_Helpers.Job_Kind :=
+           Dasyure_Spool_Envelope_Helpers.Local_Delivery_Job)
       is
          Queue : Dasyure_Durable_Spool.V2.Queue_Handle;
          Open_Result : Dasyure_Durable_Spool.V2.Open_Status;
@@ -146,8 +151,7 @@ package body Dasyure_Queue_Publisher is
          end if;
          Dasyure_Durable_Spool.V2.Publish_Canonical
            (Queue         => Queue,
-            Kind          =>
-              Dasyure_Spool_Envelope_Helpers.Local_Delivery_Job,
+            Kind          => Kind,
             Principal_UID => Queue_UID,
             Data          => Data,
             Logical_ID    => Logical_ID,
@@ -522,6 +526,120 @@ package body Dasyure_Queue_Publisher is
       return Published_OK (Status);
    end Publish_Account_Import;
 
+   function Retention_Locality_Name
+     (Locality : Retention_Locality) return String
+   is
+   begin
+      case Locality is
+         when Retain_All    => return "all";
+         when Retain_Local  => return "local";
+         when Retain_Remote => return "remote";
+      end case;
+   end Retention_Locality_Name;
+
+   function Timeline_To_V2
+     (Timeline : Dasyure_Local_Delivery_Helpers.Timeline_Kind)
+      return Dasyure_Spool_Helpers.V2_Local_Timeline
+   is
+   begin
+      case Timeline is
+         when Dasyure_Local_Delivery_Helpers.Federated_Timeline =>
+            return Dasyure_Spool_Helpers.V2_Local_Federated;
+         when Dasyure_Local_Delivery_Helpers.Home_Timeline =>
+            return Dasyure_Spool_Helpers.V2_Local_Home;
+         when Dasyure_Local_Delivery_Helpers.Notifications_Timeline =>
+            return Dasyure_Spool_Helpers.V2_Local_Notifications;
+         when Dasyure_Local_Delivery_Helpers.Groups_Timeline =>
+            return Dasyure_Spool_Helpers.V2_Local_Groups;
+         when Dasyure_Local_Delivery_Helpers.Authored_Timeline =>
+            return Dasyure_Spool_Helpers.V2_Local_Authored;
+      end case;
+   end Timeline_To_V2;
+
+   function Publish_Local_Action
+     (Base       : String;
+      Queue_UID  : String;
+      Timeline   : Dasyure_Local_Delivery_Helpers.Timeline_Kind;
+      Data       : Dasyure_JSON.Value;
+      Logical_ID : String) return Boolean
+   is
+      Status : V2_Publication_Status :=
+        Dasyure_Durable_Spool.V2.IO_Failure;
+      Attempt : Natural := 0;
+   begin
+      loop
+         V2_Runtime.Publish_Local
+           (Base       => Base,
+            Queue_UID  => Queue_UID,
+            Timeline   => Timeline_To_V2 (Timeline),
+            Data       => Data,
+            Logical_ID => Logical_ID,
+            Due_Us     => V2_Due_After (0),
+            Status     => Status,
+            Kind       => Dasyure_Spool_Envelope_Helpers.Local_Action_Job);
+         exit when Status /= Dasyure_Durable_Spool.V2.Try_Again;
+         Attempt := Attempt + 1;
+         exit when Attempt >= 5;
+         delay 0.02;
+      end loop;
+      return Published_OK (Status);
+   exception
+      when others =>
+         return False;
+   end Publish_Local_Action;
+
+   function Publish_Clear_Notifications
+     (Base : String;
+      UID  : String) return Boolean
+   is
+      use Dasyure_Local_Delivery_Helpers;
+      Data : Dasyure_JSON.Value := Create_Object;
+      Digest : constant GNAT.SHA256.Message_Digest :=
+        GNAT.SHA256.Digest
+          ("local_action" & ASCII.NUL & "clear_notifications" & ASCII.NUL
+           & UID);
+   begin
+      if not Valid_Owner (Notifications_Timeline, UID) then
+         return False;
+      end if;
+      Dasyure_JSON.Set_Field (Data, "action", "clear_notifications");
+      Dasyure_JSON.Set_Field (Data, "timeline", "notifications");
+      return Publish_Local_Action
+        (Base, UID, Notifications_Timeline, Data, String (Digest));
+   end Publish_Clear_Notifications;
+
+   function Publish_Local_Retention
+     (Base     : String;
+      UID      : String;
+      Timeline : Dasyure_Local_Delivery_Helpers.Timeline_Kind;
+      Days     : Positive;
+      Locality : Retention_Locality) return Boolean
+   is
+      use Dasyure_Local_Delivery_Helpers;
+      use type Dasyure_Local_Delivery_Helpers.Timeline_Kind;
+      Federated : constant Boolean := Timeline = Federated_Timeline;
+      Owner : constant String := (if Federated then "" else UID);
+      Days_Text : constant String :=
+        Ada.Strings.Fixed.Trim (Positive'Image (Days), Ada.Strings.Left);
+      Locality_Text : constant String := Retention_Locality_Name (Locality);
+      Data : Dasyure_JSON.Value := Create_Object;
+      Digest : constant GNAT.SHA256.Message_Digest :=
+        GNAT.SHA256.Digest
+          ("local_action" & ASCII.NUL & "retention" & ASCII.NUL & Owner
+           & ASCII.NUL & Timeline_Name (Timeline) & ASCII.NUL & Days_Text
+           & ASCII.NUL & Locality_Text);
+   begin
+      if not Valid_Owner (Timeline, Owner) then
+         return False;
+      end if;
+      Dasyure_JSON.Set_Field (Data, "action", "retention");
+      Dasyure_JSON.Set_Field (Data, "timeline", Timeline_Name (Timeline));
+      Dasyure_JSON.Set_Field (Data, "days", Days_Text);
+      Dasyure_JSON.Set_Field (Data, "locality", Locality_Text);
+      return Publish_Local_Action
+        (Base, Owner, Timeline, Data, String (Digest));
+   end Publish_Local_Retention;
+
    function Publish_Local_Delivery
      (Base            : String;
       UID             : String;
@@ -537,10 +655,13 @@ package body Dasyure_Queue_Publisher is
       Projection      : Dasyure_JSON.Value;
       Counter_Kind    : Dasyure_Local_Delivery_Helpers.Counter_Delta_Kind :=
         Dasyure_Local_Delivery_Helpers.No_Counter;
-      Counter_Value   : String := "") return Boolean
+      Counter_Value   : String := "";
+      Resolution      : Dasyure_Local_Delivery_Helpers.Resolution_Mode :=
+        Dasyure_Local_Delivery_Helpers.Explicit_Resolution) return Boolean
    is
       use type Dasyure_Local_Delivery_Helpers.Timeline_Kind;
       use type Dasyure_Local_Delivery_Helpers.Counter_Delta_Kind;
+      use type Dasyure_Local_Delivery_Helpers.Resolution_Mode;
       Item : Dasyure_JSON.Value := Create_Object;
       Status : V2_Publication_Status;
       Scope : constant Dasyure_Spool_Envelope_Helpers.Queue_Scope :=
@@ -662,7 +783,8 @@ package body Dasyure_Queue_Publisher is
              and then Field_Count (Projection) = 0,
            Projection_Bytes     => Projection_Text'Length,
            Counter_Kind         => Counter_Kind,
-           Counter_Value_Length => Counter_Value'Length)
+           Counter_Value_Length => Counter_Value'Length,
+           Resolution           => Resolution)
       then
          Log_Rejected ("invalid-mutation-shape");
          return False;
@@ -690,6 +812,11 @@ package body Dasyure_Queue_Publisher is
             Dasyure_JSON.Set_Field (Counter, "value", Counter_Value);
             Dasyure_JSON.Set_Field (Item, "counter", Counter);
          end;
+      end if;
+      if Resolution /= Dasyure_Local_Delivery_Helpers.Explicit_Resolution then
+         Dasyure_JSON.Set_Field
+           (Item, "resolution",
+            Dasyure_Local_Delivery_Helpers.Resolution_Name (Resolution));
       end if;
 
       V2_Runtime.Publish_Local

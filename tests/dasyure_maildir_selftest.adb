@@ -25,6 +25,7 @@ with Dasyure_Maildir;
 with Dasyure_Maildir_Names;
 with Dasyure_Server_Config;
 with Dasyure_Storage;
+with Dasyure_Timeline_Index;
 
 procedure Dasyure_Maildir_Selftest is
    use type Ada.Calendar.Time;
@@ -323,7 +324,17 @@ begin
             Text : constant String :=
               Dasyure_Maildir.Content (To_String (Alice.Basedir), Root_Of (Alice, "home"),
                                             Old, Found);
+            Marked : Boolean := False;
          begin
+            --  A crash leaves the index dirty when a file is placed before
+            --  its index line; the next use rebuilds from the listing.
+            --  Drop the live cache first, as a restart would.
+            Dasyure_Timeline_Index.Set_Memory_Cap (1);
+            Dasyure_Timeline_Index.Set_Memory_Cap
+              (Dasyure_Timeline_Index.Default_Memory_Cap);
+            Dasyure_Timeline_Index.Begin_Mutation
+              (To_String (Alice.Basedir), Root_Of (Alice, "home"), Marked);
+            Check (Marked, "the stale copy's timeline is marked dirty");
             Check (Found and then Dasyure_Maildir.Place
                      (To_String (Alice.Basedir), Root_Of (Alice, "home"),
                       Dasyure_Maildir.New_State, "0001", Stale_Name, Text),

@@ -15,7 +15,8 @@ package Native_HTTP_Server is
      (Item : in out Server; Process : Handler; Success : out Boolean;
       Max_Body_Bytes : Positive := 262_144; Upload_Root : String := "";
       Address : String := "127.0.0.1"; Listen_Port : Natural := 0;
-      Shared_Listener : Integer := -1; Connection_Limit : Positive := 16);
+      Shared_Listener : Integer := -1; Connection_Limit : Positive := 16;
+      Prefix : String := "");
    procedure Poll (Item : in out Server; Success : out Boolean; Wait_MS : Natural := 0);
    function Listener (Item : Server) return Integer;
    --  The read end of the service's wake pipe: with no connection, Poll
@@ -34,6 +35,7 @@ private
       Bound_Port : Natural := 0;
       Process : Handler := null;
       Upload_Root : Ada.Strings.Unbounded.Unbounded_String;
+      Prefix : Ada.Strings.Unbounded.Unbounded_String;
       Max_Body : Positive := 262_144;
    end record;
    overriding procedure Finalize (Item : in out Server);

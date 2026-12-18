@@ -124,8 +124,8 @@ package body Dasyure_Stats_Report is
       else Green);
 
    --  Failures that all went to one host are that host's trouble, not
-   --  ours (none named: no telling, so not excused): at most yellow (a night hour of 12 deliveries, 11 to one slow
-   --  server, showed red).
+   --  ours (none named: no telling, so not excused): at most yellow (a
+   --  night hour of 12 deliveries, 11 to one slow server, showed red).
    function Outbound_Light
      (Delivered, Failed : Natural; Failing_Hosts : Natural) return Light
    is

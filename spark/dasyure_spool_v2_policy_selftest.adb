@@ -939,13 +939,16 @@ begin
      (E.V2_State_For_Kind (E.Output_Job, 6) = Q.V2_Egress_6);
    pragma Assert
      (E.V2_State_For_Kind (E.Local_Delivery_Job, 6) = Q.V2_Local);
+   pragma Assert
+     (E.V2_State_For_Kind (E.Local_Action_Job, 6) = Q.V2_Local);
    for K in E.Job_Kind loop
       pragma Assert
         (E.V2_State_For_Kind (K, 1)
            in Q.V2_Egress_1 | Q.V2_Local | Q.V2_Terminal);
       pragma Assert
         ((E.V2_State_For_Kind (K, 1) = Q.V2_Terminal) =
-           (K not in E.Output_Job | E.Local_Delivery_Job));
+           (K not in E.Output_Job | E.Local_Delivery_Job
+                  | E.Local_Action_Job));
    end loop;
    --  The tarpit.  A host nobody has reacted to scores at the base rate
    --  and is never delayed, which is also what every caller that has

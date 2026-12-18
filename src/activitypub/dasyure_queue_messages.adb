@@ -32,111 +32,6 @@ separate (Dasyure_Queue)
       Recipients : constant String_Vectors.Vector :=
         Fanout_Recipients (Config, User, Message);
 
-      function Resolve_Entry_Key
-        (Target   : Dasyure_Local_Delivery.Delivery_Target;
-         ID       : String;
-         For_New  : Boolean;
-         Key      : out Unbounded_String) return Boolean
-      is
-         Lookup : Dasyure_Local_Delivery.Entry_Key_Lookup_Status;
-         Reservation : Dasyure_Local_Delivery.Entry_Key_Reservation_Status;
-         Records : Natural := 0;
-         Recovery : Dasyure_Local_Delivery.Journal_Recovery_Status;
-
-         procedure Report (Failure : Boolean; Event, Reason, Detail : String) is
-            Extra : constant String :=
-              Dasyure_Log.Field ("uid", To_String (User.UID))
-              & Dasyure_Log.Field ("parent-job-id", Parent_Job_ID)
-              & Dasyure_Log.Field ("entry-id", ID)
-              & Dasyure_Log.Field
-                ("for-new", (if For_New then "true" else "false"))
-              & Dasyure_Log.Field ("status", Detail)
-              & Dasyure_Log.Field
-                ("retry", (if Failure then "true" else "false"));
-            Required : constant String :=
-              "uid,parent-job-id,entry-id,for-new,status,retry";
-         begin
-            if Failure then
-               Dasyure_Log.Error_XULF
-                 (Context => "local-delivery.publisher",
-                  Event   => Event,
-                  Reason  => Reason,
-                  File    => "src/activitypub/dasyure_queue_messages.adb",
-                  Line    => 1,
-                  Site    => "xulf-4d7a9c2e-1b6f-4e83-a2c5-9e0b7f3d6a58",
-                  Extra   => Extra,
-                  Required_Fields => Required);
-            else
-               Dasyure_Log.Info_XULF
-                 (Context => "local-delivery.publisher",
-                  Event   => Event,
-                  Reason  => Reason,
-                  File    => "src/activitypub/dasyure_queue_messages.adb",
-                  Line    => 1,
-                  Site    => "xulf-0a5c8e13-6d2b-4f97-8b41-c3e9d7a2f605",
-                  Extra   => Extra,
-                  Required_Fields => Required);
-            end if;
-         end Report;
-      begin
-         Key := Null_Unbounded_String;
-         Dasyure_Local_Delivery.Find_Entry_Key
-           (Target, ID, ID, Key, Lookup);
-         if Lookup =
-           Dasyure_Local_Delivery.Entry_Key_Journal_Not_Recovered
-         then
-            Dasyure_Local_Delivery.Recover_Journal
-              (Target, Records, Recovery);
-            Report
-              (Recovery not in
-                 Dasyure_Local_Delivery.Journal_Recovery_Ready
-                 | Dasyure_Local_Delivery.Journal_Recovery_Empty,
-               "journal-recovery",
-               "entry-key-lookup-found-journal-not-recovered",
-               Dasyure_Local_Delivery.Journal_Recovery_Status'Image
-                 (Recovery));
-            if Recovery not in
-              Dasyure_Local_Delivery.Journal_Recovery_Ready
-              | Dasyure_Local_Delivery.Journal_Recovery_Empty
-            then
-               return False;
-            end if;
-            Dasyure_Local_Delivery.Find_Entry_Key
-              (Target, ID, ID, Key, Lookup);
-         end if;
-
-         if Lookup = Dasyure_Local_Delivery.Entry_Key_Found then
-            return True;
-         elsif Lookup = Dasyure_Local_Delivery.Entry_Key_Not_Found then
-            if For_New then
-               Dasyure_Local_Delivery.Reserve_Entry_Key
-                 (Target        => Target,
-                  Entry_ID      => ID,
-                  Object_ID     => ID,
-                  Suggested_Key => Parent_Order_Key,
-                  Entry_Key     => Key,
-                  Status        => Reservation);
-               if Reservation not in
-                 Dasyure_Local_Delivery.Entry_Key_Reserved
-                 | Dasyure_Local_Delivery.Entry_Key_Reservation_Reused
-               then
-                  Report
-                    (True, "resolve-entry-key-failed",
-                     "entry-key-reservation-rejected",
-                     Dasyure_Local_Delivery.Entry_Key_Reservation_Status'Image
-                       (Reservation));
-                  return False;
-               end if;
-            end if;
-            return True;
-         else
-            Report
-              (True, "resolve-entry-key-failed", "entry-key-lookup-failed",
-               Dasyure_Local_Delivery.Entry_Key_Lookup_Status'Image (Lookup));
-            return False;
-         end if;
-      end Resolve_Entry_Key;
-
       function Publish_Authored_Mutation return Boolean is
          Activity : constant String := String_Field (Message, "type");
          Object : constant Dasyure_JSON.Value := Object_Field (Message, "object");
@@ -151,10 +46,6 @@ separate (Dasyure_Queue)
            (if Is_Delete
             then Is_Message_Mine (User, ID)
             else Attributed_To (Object) = To_String (User.Actor));
-         Target : constant Dasyure_Local_Delivery.Delivery_Target :=
-           Dasyure_Local_Delivery.User_Target
-             (User, Dasyure_Local_Delivery.Authored_Timeline);
-         Entry_Key : Unbounded_String;
          Action : constant
            Dasyure_Local_Delivery_Emission_Helpers.Authored_Mutation_Action :=
              Dasyure_Local_Delivery_Emission_Helpers.Decide_Authored
@@ -177,20 +68,11 @@ separate (Dasyure_Queue)
             return True;
          end if;
 
-         if not Resolve_Entry_Key
-           (Target,
-            ID,
-            --  A Delete is also a first-class negative mutation.  If it
-            --  reaches this FIFO before an older authored upsert child, its
-            --  durable journal identity must still exist so that the delayed
-            --  child is acknowledged as stale instead of resurrecting the
-            --  public account-status view.
-            For_New => True,
-            Key => Entry_Key)
-         then
-            return False;
-         end if;
-
+         --  A Delete is also a first-class negative mutation.  If it reaches
+         --  the parent order before an older authored upsert child, the
+         --  parent order still names the entry, so the delayed child is
+         --  acknowledged as stale instead of resurrecting the public
+         --  account-status view.
          if Action =
            Dasyure_Local_Delivery_Emission_Helpers.Delete_Authored
          then
@@ -204,7 +86,7 @@ separate (Dasyure_Queue)
                   Timeline        =>
                     Dasyure_Local_Delivery.Authored_Timeline,
                   Operation       => Dasyure_Local_Delivery.Delete_Operation,
-                  Entry_Key       => To_String (Entry_Key),
+                  Entry_Key       => Parent_Order_Key,
                   Mutation_Key    => Parent_Order_Key,
                   Entry_ID        => ID,
                   Object_ID       => ID,
@@ -229,7 +111,7 @@ separate (Dasyure_Queue)
                   Timeline        =>
                     Dasyure_Local_Delivery.Authored_Timeline,
                   Operation       => Dasyure_Local_Delivery.Upsert_Operation,
-                  Entry_Key       => To_String (Entry_Key),
+                  Entry_Key       => Parent_Order_Key,
                   Mutation_Key    => Parent_Order_Key,
                   Entry_ID        => ID,
                   Object_ID       => ID,
@@ -247,7 +129,6 @@ separate (Dasyure_Queue)
       function Publish_Delete_Tombstone
         (Target_UID : String;
          Timeline   : Dasyure_Local_Delivery.Timeline_Kind;
-         Target     : Dasyure_Local_Delivery.Delivery_Target;
          ID         : String) return Boolean;
 
       function Publish_Local_Status_Upserts return Boolean is
@@ -305,23 +186,18 @@ separate (Dasyure_Queue)
          function Publish_One
            (Target_UID  : String;
             Timeline    : Dasyure_Local_Delivery.Timeline_Kind;
-            Target      : Dasyure_Local_Delivery.Delivery_Target;
             Entry_ID    : String := ID;
             Stored_ID   : String := ID)
             return Boolean
          is
-            Entry_Key : Unbounded_String;
          begin
-            if not Resolve_Entry_Key (Target, Entry_ID, True, Entry_Key) then
-               return False;
-            end if;
             return Dasyure_Queue_Publisher.Publish_Local_Delivery
               (Base            => To_String (Config.Basedir),
                UID             => Target_UID,
                Parent_Job_ID   => Parent_Job_ID,
                Timeline        => Timeline,
                Operation       => Dasyure_Local_Delivery.Upsert_Operation,
-               Entry_Key       => To_String (Entry_Key),
+               Entry_Key       => Parent_Order_Key,
                Mutation_Key    => Parent_Order_Key,
                Entry_ID        => Entry_ID,
                Object_ID       => Stored_ID,
@@ -378,12 +254,9 @@ separate (Dasyure_Queue)
             return Publish_Delete_Tombstone
               (To_String (User.UID),
                Dasyure_Local_Delivery.Home_Timeline,
-               Dasyure_Local_Delivery.User_Target
-                 (User, Dasyure_Local_Delivery.Home_Timeline),
                Boost_Activity_ID)
               and then Publish_Delete_Tombstone
                 ("", Dasyure_Local_Delivery.Federated_Timeline,
-                 Dasyure_Local_Delivery.Federated_Target (Config),
                  Boost_Activity_ID);
          elsif Boost_Action =
            Dasyure_Local_Delivery_Emission_Helpers.Upsert_Boost
@@ -396,13 +269,10 @@ separate (Dasyure_Queue)
             return Publish_One
               (To_String (User.UID),
                Dasyure_Local_Delivery.Home_Timeline,
-               Dasyure_Local_Delivery.User_Target
-                 (User, Dasyure_Local_Delivery.Home_Timeline),
                Boost_Activity_ID,
                Boost_Activity_ID)
               and then Publish_One
                 ("", Dasyure_Local_Delivery.Federated_Timeline,
-                 Dasyure_Local_Delivery.Federated_Target (Config),
                  Boost_Activity_ID,
                  Boost_Activity_ID);
          end if;
@@ -437,9 +307,7 @@ separate (Dasyure_Queue)
                Required_Fields => "uid,community,object-id,retry");
          elsif not Publish_One
            (To_String (User.UID),
-            Dasyure_Local_Delivery.Home_Timeline,
-            Dasyure_Local_Delivery.User_Target
-              (User, Dasyure_Local_Delivery.Home_Timeline))
+            Dasyure_Local_Delivery.Home_Timeline)
          then
             return False;
          end if;
@@ -448,8 +316,7 @@ separate (Dasyure_Queue)
              (Object_Is_Public   => Is_Public_To (Object),
               Account_Is_Private => Account_Is_Private)
            and then not Publish_One
-             ("", Dasyure_Local_Delivery.Federated_Timeline,
-              Dasyure_Local_Delivery.Federated_Target (Config))
+             ("", Dasyure_Local_Delivery.Federated_Timeline)
          then
             return False;
          end if;
@@ -463,9 +330,7 @@ separate (Dasyure_Queue)
                  and then Dasyure_Storage.Open_User
                    (Config, UID, Target_User)
                  and then not Publish_One
-                   (UID, Dasyure_Local_Delivery.Home_Timeline,
-                    Dasyure_Local_Delivery.User_Target
-                      (Target_User, Dasyure_Local_Delivery.Home_Timeline))
+                   (UID, Dasyure_Local_Delivery.Home_Timeline)
                then
                   return False;
                end if;
@@ -477,24 +342,17 @@ separate (Dasyure_Queue)
       function Publish_Delete_Tombstone
         (Target_UID : String;
          Timeline   : Dasyure_Local_Delivery.Timeline_Kind;
-         Target     : Dasyure_Local_Delivery.Delivery_Target;
          ID         : String) return Boolean
       is
-         Entry_Key : Unbounded_String;
          Empty_Projection : constant Dasyure_JSON.Value := Create_Object;
       begin
-         if not Resolve_Entry_Key
-           (Target, ID, For_New => True, Key => Entry_Key)
-         then
-            return False;
-         end if;
          return Dasyure_Queue_Publisher.Publish_Local_Delivery
            (Base            => To_String (Config.Basedir),
             UID             => Target_UID,
             Parent_Job_ID   => Parent_Job_ID,
             Timeline        => Timeline,
             Operation       => Dasyure_Local_Delivery.Delete_Operation,
-            Entry_Key       => To_String (Entry_Key),
+            Entry_Key       => Parent_Order_Key,
             Mutation_Key    => Parent_Order_Key,
             Entry_ID        => ID,
             Object_ID       => ID,
@@ -534,16 +392,11 @@ separate (Dasyure_Queue)
          --  timeline (a community relays the author's post back) can each
          --  contain the same canonical status under independent stable keys.
          if not Publish_Delete_Tombstone
-           (To_String (User.UID), Dasyure_Local_Delivery.Home_Timeline,
-            Dasyure_Local_Delivery.User_Target
-              (User, Dasyure_Local_Delivery.Home_Timeline), ID)
+           (To_String (User.UID), Dasyure_Local_Delivery.Home_Timeline, ID)
            or else not Publish_Delete_Tombstone
-             ("", Dasyure_Local_Delivery.Federated_Timeline,
-              Dasyure_Local_Delivery.Federated_Target (Config), ID)
+             ("", Dasyure_Local_Delivery.Federated_Timeline, ID)
            or else not Publish_Delete_Tombstone
-             (To_String (User.UID), Dasyure_Local_Delivery.Groups_Timeline,
-              Dasyure_Local_Delivery.User_Target
-                (User, Dasyure_Local_Delivery.Groups_Timeline), ID)
+             (To_String (User.UID), Dasyure_Local_Delivery.Groups_Timeline, ID)
          then
             return False;
          end if;
@@ -558,9 +411,7 @@ separate (Dasyure_Queue)
                  and then UID /= To_String (User.UID)
                  and then Dasyure_Storage.Open_User (Config, UID, Target_User)
                  and then not Publish_Delete_Tombstone
-                   (UID, Dasyure_Local_Delivery.Home_Timeline,
-                    Dasyure_Local_Delivery.User_Target
-                      (Target_User, Dasyure_Local_Delivery.Home_Timeline), ID)
+                   (UID, Dasyure_Local_Delivery.Home_Timeline, ID)
                then
                   return False;
                end if;

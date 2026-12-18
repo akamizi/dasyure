@@ -298,7 +298,12 @@ package body Dasyure_Spool_Envelope.V2 is
                  or else Name = "revision"
                  or else Name = "projection_kind"
                  or else Name = "projection"
-                 or else Name = "counter";
+                 or else Name = "counter"
+                 or else Name = "resolution";
+            when 9 =>
+               Name_OK :=
+                 Name = "action" or else Name = "timeline"
+                 or else Name = "days" or else Name = "locality";
             when others =>
                Name_OK := False;
          end case;
@@ -475,11 +480,16 @@ package body Dasyure_Spool_Envelope.V2 is
                  or else Name = "revision"
                  or else Name = "projection_kind"
                  or else Name = "projection"
-                 or else Name = "counter";
+                 or else Name = "counter"
+                 or else Name = "resolution";
             when Dasyure_Spool_Envelope_Helpers.Account_Import_Job =>
                Name_OK :=
                  Name = "operation" or else Name = "account"
                  or else Name = "batch";
+            when Dasyure_Spool_Envelope_Helpers.Local_Action_Job =>
+               Name_OK :=
+                 Name = "action" or else Name = "timeline"
+                 or else Name = "days" or else Name = "locality";
             when Dasyure_Spool_Envelope_Helpers.Unknown_Job =>
                Name_OK := False;
          end case;
@@ -525,10 +535,15 @@ package body Dasyure_Spool_Envelope.V2 is
          when Dasyure_Spool_Envelope_Helpers.Ntfy_Job =>
             return Count = 2;
          when Dasyure_Spool_Envelope_Helpers.Local_Delivery_Job =>
-            --  Nine fields, plus "counter" for a counter delta.
-            return Count in 9 .. 10;
+            --  Nine fields, plus "counter" for a counter delta and
+            --  "resolution" for a deferred lookup.
+            return Count in 9 .. 11;
          when Dasyure_Spool_Envelope_Helpers.Account_Import_Job =>
             return Count = 3;
+         when Dasyure_Spool_Envelope_Helpers.Local_Action_Job =>
+            --  A clear names its action and timeline; a retention its
+            --  action, timeline, days and locality.
+            return Count in 2 | 4;
          when Dasyure_Spool_Envelope_Helpers.Unknown_Job =>
             return False;
       end case;
@@ -551,13 +566,37 @@ package body Dasyure_Spool_Envelope.V2 is
       Projection_Text : Unbounded_String;
       Is_Empty : Boolean;
       Has_Counter : constant Boolean := Has_Field (Data, "counter");
+      Has_Resolution : constant Boolean := Has_Field (Data, "resolution");
       Counter_Kind : Dasyure_Local_Delivery_Helpers.Counter_Delta_Kind :=
         Dasyure_Local_Delivery_Helpers.No_Counter;
       Counter_Value : Unbounded_String;
+      Resolution : Dasyure_Local_Delivery_Helpers.Resolution_Mode :=
+        Dasyure_Local_Delivery_Helpers.Explicit_Resolution;
    begin
-      --  A counter delta carries the optional tenth field "counter".
-      if not Object_Fields_Allowed (Data, (if Has_Counter then 10 else 9), 8) then
+      --  A counter delta carries the optional tenth field "counter"; a
+      --  deferred lookup carries the optional field "resolution".
+      if not Object_Fields_Allowed
+        (Data,
+         9 + (if Has_Counter then 1 else 0)
+           + (if Has_Resolution then 1 else 0),
+         8)
+      then
          return False;
+      end if;
+      if Has_Resolution then
+         if not Is_String_Field (Data, "resolution") then
+            return False;
+         end if;
+         declare
+            Name : constant String := String_Field (Data, "resolution");
+         begin
+            if not Dasyure_Local_Delivery_Helpers.Valid_Resolution_Name (Name)
+            then
+               return False;
+            end if;
+            Resolution :=
+              Dasyure_Local_Delivery_Helpers.Resolution_From_Name (Name);
+         end;
       end if;
       if Has_Counter then
          declare
@@ -658,7 +697,8 @@ package body Dasyure_Spool_Envelope.V2 is
          Projection_Is_Empty  => Is_Empty,
          Projection_Bytes     => Length (Projection_Text),
          Counter_Kind         => Counter_Kind,
-         Counter_Value_Length => Length (Counter_Value))
+         Counter_Value_Length => Length (Counter_Value),
+         Resolution           => Resolution)
       then
          return False;
       end if;
@@ -677,6 +717,88 @@ package body Dasyure_Spool_Envelope.V2 is
       when others =>
          return False;
    end Local_Delivery_Data_Valid;
+
+   function Valid_Retention_Days (Value : String) return Boolean is
+      Number : Natural := 0;
+   begin
+      if Value'Length = 0 or else Value'Length > 5
+        or else Value (Value'First) = '0'
+      then
+         return False;
+      end if;
+      for Ch of Value loop
+         if Ch not in '0' .. '9' then
+            return False;
+         end if;
+         Number := Number * 10 + (Character'Pos (Ch) - Character'Pos ('0'));
+         if Number > 36_500 then
+            return False;
+         end if;
+      end loop;
+      return Number >= 1;
+   end Valid_Retention_Days;
+
+   function Local_Action_Data_Valid
+     (Data  : Dasyure_JSON.Value;
+      Scope : Dasyure_Spool_Envelope_Helpers.Queue_Scope;
+      UID   : String) return Boolean
+   is
+      Action   : Unbounded_String;
+      Timeline : Unbounded_String;
+      Local    : Boolean := False;
+   begin
+      if not Is_String_Field (Data, "action")
+        or else not Is_String_Field (Data, "timeline")
+      then
+         return False;
+      end if;
+      Action := To_Unbounded_String (String_Field (Data, "action"));
+      Timeline := To_Unbounded_String (String_Field (Data, "timeline"));
+
+      if To_String (Action) = "clear_notifications" then
+         if not Object_Fields_Allowed (Data, 2, 9) then
+            return False;
+         end if;
+         return To_String (Timeline) = "notifications"
+           and then Scope = Dasyure_Spool_Envelope_Helpers.User_Scope
+           and then UID /= "";
+      elsif To_String (Action) = "retention" then
+         if not Object_Fields_Allowed (Data, 4, 9)
+           or else not Is_String_Field (Data, "days")
+           or else not Is_String_Field (Data, "locality")
+         then
+            return False;
+         end if;
+         if To_String (Timeline) = "federated" then
+            if Scope /= Dasyure_Spool_Envelope_Helpers.Global_Scope
+              or else UID /= ""
+            then
+               return False;
+            end if;
+         elsif To_String (Timeline) in
+           "home" | "notifications" | "groups" | "authored"
+         then
+            if Scope /= Dasyure_Spool_Envelope_Helpers.User_Scope
+              or else UID = ""
+            then
+               return False;
+            end if;
+         else
+            return False;
+         end if;
+         Local := String_Field (Data, "locality") in
+           "all" | "local" | "remote";
+         return Local
+           and then Valid_Retention_Days (String_Field (Data, "days"));
+      else
+         return False;
+      end if;
+   exception
+      when Storage_Error =>
+         raise;
+      when others =>
+         return False;
+   end Local_Action_Data_Valid;
 
    function Job_Data_Valid
      (Data  : Dasyure_JSON.Value;
@@ -796,6 +918,8 @@ package body Dasyure_Spool_Envelope.V2 is
               and then Is_String_Field (Data, "account")
               and then Dasyure_Account_Import_Helpers.Valid_Account
                 (String_Field (Data, "account"));
+         when Dasyure_Spool_Envelope_Helpers.Local_Action_Job =>
+            return Local_Action_Data_Valid (Data, Scope, UID);
          when Dasyure_Spool_Envelope_Helpers.Unknown_Job =>
             return False;
       end case;
@@ -871,7 +995,8 @@ package body Dasyure_Spool_Envelope.V2 is
          when Dasyure_Spool_Envelope_Helpers.Instance_Policy_Probe_Job =>
             return Invalid_Host;
          when Dasyure_Spool_Envelope_Helpers.Local_Delivery_Job
-            | Dasyure_Spool_Envelope_Helpers.Account_Import_Job =>
+            | Dasyure_Spool_Envelope_Helpers.Account_Import_Job
+            | Dasyure_Spool_Envelope_Helpers.Local_Action_Job =>
             return Invalid_Job_Data;
          when Dasyure_Spool_Envelope_Helpers.Verify_Links_Job
             | Dasyure_Spool_Envelope_Helpers.RSS_Hashtag_Poll_Job
@@ -942,6 +1067,124 @@ package body Dasyure_Spool_Envelope.V2 is
       end if;
       return Envelope_OK;
    end Envelope_Semantics_Status;
+
+   --  The metadata checks both boundaries share: Decode from untrusted
+   --  bytes, the encoders from the values they were given.  Keeping one
+   --  rule here is what lets an encoder validate its result without
+   --  serialising it and decoding it back again.
+   function Envelope_Metadata_Status
+     (State                      : Dasyure_Spool_Helpers.V2_Spool_State;
+      Form                       : Dasyure_Spool_Envelope_Helpers.Envelope_Form;
+      Physical_ID                : String;
+      Expected_Queue_ID          : String;
+      Logical_ID                 : String;
+      Scope                      :
+        Dasyure_Spool_Envelope_Helpers.Queue_Scope;
+      Kind                       : Dasyure_Spool_Envelope_Helpers.Job_Kind;
+      UID                        : String;
+      Source                     :
+        Dasyure_Spool_Envelope_Helpers.Envelope_Source;
+      Verified_Key_ID            : String;
+      Created_Value              : Interfaces.Integer_64;
+      Due_Value                  : Interfaces.Integer_64;
+      Retry_Value                : Interfaces.Integer_64;
+      Sanitization_Schema_Value  : Interfaces.Integer_64;
+      Sanitization_Attempts_Value : Interfaces.Integer_64;
+      Last_Result_Name           : String) return Envelope_Status
+   is
+      Physical_Meta : constant
+        Dasyure_Spool_Helpers.V2_Queue_ID_Metadata :=
+          Dasyure_Spool_Helpers.Parse_V2_Queue_ID (Physical_ID);
+   begin
+      if not Physical_Meta.Valid
+        or else
+          (Expected_Queue_ID /= ""
+           and then
+             (not Dasyure_Spool_Helpers.Valid_V2_Queue_ID
+                (Expected_Queue_ID)
+              or else Expected_Queue_ID /= Physical_ID))
+      then
+         return Invalid_Queue_ID;
+      elsif not Dasyure_Spool_Helpers.Valid_V2_Logical_ID (Logical_ID) then
+         return Invalid_Logical_ID;
+      elsif Scope = Dasyure_Spool_Envelope_Helpers.Unknown_Scope then
+         return Invalid_Scope;
+      elsif Kind = Dasyure_Spool_Envelope_Helpers.Unknown_Job then
+         return Unknown_Kind;
+      elsif Source = Dasyure_Spool_Envelope_Helpers.Unknown_Source then
+         return Invalid_Source;
+      elsif Created_Value not in 0 ..
+        Interfaces.Integer_64 (Dasyure_Spool_Helpers.V2_Timestamp_Max)
+        or else Due_Value not in 0 ..
+          Interfaces.Integer_64 (Dasyure_Spool_Helpers.V2_Timestamp_Max)
+        or else Created_Value /=
+          Interfaces.Integer_64 (Physical_Meta.Timestamp_Us)
+      then
+         return Invalid_Timestamp;
+      elsif Retry_Value < 0
+        or else Retry_Value >
+          Interfaces.Integer_64 (Dasyure_Spool_Helpers.Max_Retry_Count)
+      then
+         return Invalid_Retry_Count;
+      elsif Sanitization_Schema_Value < 0
+        or else Sanitization_Schema_Value >
+          Interfaces.Integer_64 (Natural'Last)
+        or else Sanitization_Attempts_Value < 0
+        or else Sanitization_Attempts_Value >
+          Interfaces.Integer_64 (Natural'Last)
+      then
+         return Invalid_Sanitization_Metadata;
+      elsif not Dasyure_Sanitization_Helpers.Valid_Last_Result_Name
+        (Last_Result_Name)
+      then
+         return Invalid_Last_Result;
+      end if;
+
+      declare
+         Retries : constant Natural := Natural (Retry_Value);
+         Schema : constant Natural := Natural (Sanitization_Schema_Value);
+         Attempts : constant Natural :=
+           Natural (Sanitization_Attempts_Value);
+         Status : Envelope_Status;
+      begin
+         Status := Envelope_Semantics_Status
+           (State                 => State,
+            Form                  => Form,
+            Source                => Source,
+            Scope                 => Scope,
+            Kind                  => Kind,
+            UID_Length            => UID'Length,
+            Verified_Key_Length   => Verified_Key_ID'Length,
+            Logical_ID            => Logical_ID,
+            Sanitization_Schema   => Schema,
+            Sanitization_Attempts => Attempts);
+         if Status /= Envelope_OK then
+            return Status;
+         --  Waiting carries no retry invariant of its own.  It used
+         --  to be two states with opposite ones -- scheduled was a
+         --  job that had never run, so its count had to be zero,
+         --  and deferred was one backing off, so its count had to
+         --  be above zero.  Merging them into waiting left both
+         --  tests behind, and "count is zero or count is not zero"
+         --  refuses every envelope there is.  The reason for
+         --  waiting lives in the transition reason now, which is
+         --  what the merge said it would.
+         elsif Form = Dasyure_Spool_Envelope_Helpers.Acquired_Form
+           and then Retries /= 0
+         then
+            return Invalid_Retry_Count;
+         elsif UID /= ""
+           and then not Dasyure_Spool_Helpers.Valid_V2_UID_Bytes (UID)
+         then
+            return Invalid_User_Reference;
+         elsif Verified_Key_ID /= ""
+           and then not Safe_Verified_Key_ID (Verified_Key_ID)
+         then
+            return Invalid_Auth_Context;
+         end if;
+      end;
+      return Envelope_OK;
+   end Envelope_Metadata_Status;
 
    function Lexical_Status
      (Status : Dasyure_JSON_Lexical_Boundary.Scan_Status)
@@ -1091,9 +1334,6 @@ package body Dasyure_Spool_Envelope.V2 is
 
          declare
             Physical : constant String := String_Field (Root, "queue_id");
-            Physical_Meta : constant
-              Dasyure_Spool_Helpers.V2_Queue_ID_Metadata :=
-                Dasyure_Spool_Helpers.Parse_V2_Queue_ID (Physical);
             Semantic : constant String := String_Field (Root, "logical_id");
             Parsed_Scope : constant
               Dasyure_Spool_Envelope_Helpers.Queue_Scope :=
@@ -1121,57 +1361,24 @@ package body Dasyure_Spool_Envelope.V2 is
               Integer_64_Field (Root, "sanitization_attempts");
             Result_Name : constant String := String_Field (Root, "last_result");
          begin
-            if not Physical_Meta.Valid
-              or else
-                (Expected_Queue_ID /= ""
-                 and then
-                   (not Dasyure_Spool_Helpers.Valid_V2_Queue_ID
-                      (Expected_Queue_ID)
-                    or else Expected_Queue_ID /= Physical))
-            then
-               Status := Invalid_Queue_ID;
-               return;
-            elsif not Dasyure_Spool_Helpers.Valid_V2_Logical_ID (Semantic)
-            then
-               Status := Invalid_Logical_ID;
-               return;
-            elsif Parsed_Scope = Dasyure_Spool_Envelope_Helpers.Unknown_Scope
-            then
-               Status := Invalid_Scope;
-               return;
-            elsif Parsed_Kind = Dasyure_Spool_Envelope_Helpers.Unknown_Job then
-               Status := Unknown_Kind;
-               return;
-            elsif Parsed_Source =
-              Dasyure_Spool_Envelope_Helpers.Unknown_Source
-            then
-               Status := Invalid_Source;
-               return;
-            elsif Created_Value not in 0 ..
-              Interfaces.Integer_64 (Dasyure_Spool_Helpers.V2_Timestamp_Max)
-              or else Due_Value not in 0 ..
-                Interfaces.Integer_64 (Dasyure_Spool_Helpers.V2_Timestamp_Max)
-              or else Created_Value /= Interfaces.Integer_64 (Physical_Meta.Timestamp_Us)
-            then
-               Status := Invalid_Timestamp;
-               return;
-            elsif Retry_Value < 0
-              or else Retry_Value >
-                Interfaces.Integer_64 (Dasyure_Spool_Helpers.Max_Retry_Count)
-            then
-               Status := Invalid_Retry_Count;
-               return;
-            elsif Schema_Value < 0
-              or else Schema_Value > Interfaces.Integer_64 (Natural'Last)
-              or else Attempts_Value < 0
-              or else Attempts_Value > Interfaces.Integer_64 (Natural'Last)
-            then
-               Status := Invalid_Sanitization_Metadata;
-               return;
-            elsif not Dasyure_Sanitization_Helpers.Valid_Last_Result_Name
-              (Result_Name)
-            then
-               Status := Invalid_Last_Result;
+            Status := Envelope_Metadata_Status
+              (State                       => State,
+               Form                        => Parsed_Form,
+               Physical_ID                 => Physical,
+               Expected_Queue_ID           => Expected_Queue_ID,
+               Logical_ID                  => Semantic,
+               Scope                       => Parsed_Scope,
+               Kind                        => Parsed_Kind,
+               UID                         => User_ID,
+               Source                      => Parsed_Source,
+               Verified_Key_ID             => Verified,
+               Created_Value               => Created_Value,
+               Due_Value                   => Due_Value,
+               Retry_Value                 => Retry_Value,
+               Sanitization_Schema_Value   => Schema_Value,
+               Sanitization_Attempts_Value => Attempts_Value,
+               Last_Result_Name            => Result_Name);
+            if Status /= Envelope_OK then
                return;
             end if;
 
@@ -1181,7 +1388,6 @@ package body Dasyure_Spool_Envelope.V2 is
                Due : constant Dasyure_Spool_Helpers.V2_Timestamp :=
                  Dasyure_Spool_Helpers.V2_Timestamp (Due_Value);
                Retries : constant Natural := Natural (Retry_Value);
-               Sanitization_Schema : constant Natural := Natural (Schema_Value);
                Attempts : constant Natural := Natural (Attempts_Value);
                Parsed_Result : constant Dasyure_Sanitization_Helpers.Last_Result :=
                  Dasyure_Sanitization_Helpers.Parse_Last_Result (Result_Name);
@@ -1189,44 +1395,6 @@ package body Dasyure_Spool_Envelope.V2 is
                Canonical : Dasyure_JSON.Value := Create_Null;
                Decoded_Body : Unbounded_String;
             begin
-               Status := Envelope_Semantics_Status
-                 (State                 => State,
-                  Form                  => Parsed_Form,
-                  Source                => Parsed_Source,
-                  Scope                 => Parsed_Scope,
-                  Kind                  => Parsed_Kind,
-                  UID_Length            => User_ID'Length,
-                  Verified_Key_Length   => Verified'Length,
-                  Logical_ID            => Semantic,
-                  Sanitization_Schema   => Sanitization_Schema,
-                  Sanitization_Attempts => Attempts);
-               if Status /= Envelope_OK then
-                  return;
-               --  Waiting carries no retry invariant of its own.  It used
-               --  to be two states with opposite ones -- scheduled was a
-               --  job that had never run, so its count had to be zero,
-               --  and deferred was one backing off, so its count had to
-               --  be above zero.  Merging them into waiting left both
-               --  tests behind, and "count is zero or count is not zero"
-               --  refuses every envelope there is.  The reason for
-               --  waiting lives in the transition reason now, which is
-               --  what the merge said it would.
-               elsif Acquired and then Retries /= 0 then
-                  Status := Invalid_Retry_Count;
-                  return;
-               elsif User_ID /= ""
-                 and then not Dasyure_Spool_Helpers.Valid_V2_UID_Bytes
-                   (User_ID)
-               then
-                  Status := Invalid_User_Reference;
-                  return;
-               elsif Verified /= ""
-                 and then not Safe_Verified_Key_ID (Verified)
-               then
-                  Status := Invalid_Auth_Context;
-                  return;
-               end if;
-
                if Acquired then
                   if Dasyure_JSON.Kind (Field (Root, "raw")) /= Object_Value
                     or else Dasyure_JSON.Kind (Field (Root, "data")) /= Null_Value
@@ -1355,7 +1523,6 @@ package body Dasyure_Spool_Envelope.V2 is
       Root : Dasyure_JSON.Value := Create_Object;
       Raw  : Dasyure_JSON.Value := Create_Object;
       Candidate : Unbounded_String;
-      Checked   : Decoded_Envelope;
    begin
       Payload := Null_Unbounded_String;
       if Raw_Body'Length = 0 then
@@ -1389,11 +1556,59 @@ package body Dasyure_Spool_Envelope.V2 is
          Status := Control_Too_Large;
          return;
       end if;
-      Decode
-        (To_String (Candidate), State, Queue_ID, Checked, Status);
-      if Status = Envelope_OK then
-         Payload := Candidate;
+      declare
+         Candidate_Scan : constant
+           Dasyure_JSON_Lexical_Boundary.Scan_Report :=
+             Dasyure_JSON_Lexical_Boundary.Scan_Object
+               (To_String (Candidate),
+                Dasyure_JSON_Lexical_Boundary.Spool_Control);
+      begin
+         if Candidate_Scan.Status /=
+           Dasyure_JSON_Lexical_Boundary.Scan_OK
+         then
+            Status := Lexical_Status (Candidate_Scan.Status);
+            return;
+         end if;
+      end;
+      Status := Envelope_Metadata_Status
+        (State                       => State,
+         Form                        =>
+           Dasyure_Spool_Envelope_Helpers.Acquired_Form,
+         Physical_ID                 => Queue_ID,
+         Expected_Queue_ID           => Queue_ID,
+         Logical_ID                  => Logical_ID,
+         Scope                       => Scope,
+         Kind                        =>
+           Dasyure_Spool_Envelope_Helpers.Input_Job,
+         UID                         => UID,
+         Source                      => Source,
+         Verified_Key_ID             => Verified_Key_ID,
+         Created_Value               => Interfaces.Integer_64 (Created_Us),
+         Due_Value                   => Interfaces.Integer_64 (Due_Us),
+         Retry_Value                 => 0,
+         Sanitization_Schema_Value   => 0,
+         Sanitization_Attempts_Value =>
+           Interfaces.Integer_64 (Sanitization_Attempts),
+         Last_Result_Name            =>
+           Dasyure_Sanitization_Helpers.Last_Result_Name (Last_Result));
+      if Status /= Envelope_OK then
+         return;
       end if;
+      declare
+         Body_Scan : constant
+           Dasyure_JSON_Lexical_Boundary.Scan_Report :=
+             Dasyure_JSON_Lexical_Boundary.Scan_Object
+               (Raw_Body,
+                Dasyure_JSON_Lexical_Boundary.ActivityPub_Document);
+      begin
+         if Body_Scan.Status /=
+           Dasyure_JSON_Lexical_Boundary.Scan_OK
+         then
+            Status := Lexical_Status (Body_Scan.Status);
+            return;
+         end if;
+      end;
+      Payload := Candidate;
    exception
       when others =>
          Payload := Null_Unbounded_String;
@@ -1421,7 +1636,6 @@ package body Dasyure_Spool_Envelope.V2 is
    is
       Root : Dasyure_JSON.Value := Create_Object;
       Candidate : Unbounded_String;
-      Checked   : Decoded_Envelope;
    begin
       Payload := Null_Unbounded_String;
       Status := Job_Data_Status (Data, Kind, Scope, UID);
@@ -1445,11 +1659,46 @@ package body Dasyure_Spool_Envelope.V2 is
          Status := Control_Too_Large;
          return;
       end if;
-      Decode
-        (To_String (Candidate), State, Queue_ID, Checked, Status);
-      if Status = Envelope_OK then
-         Payload := Candidate;
+      declare
+         Candidate_Scan : constant
+           Dasyure_JSON_Lexical_Boundary.Scan_Report :=
+             Dasyure_JSON_Lexical_Boundary.Scan_Object
+               (To_String (Candidate),
+                Dasyure_JSON_Lexical_Boundary.Spool_Control);
+      begin
+         if Candidate_Scan.Status /=
+           Dasyure_JSON_Lexical_Boundary.Scan_OK
+         then
+            Status := Lexical_Status (Candidate_Scan.Status);
+            return;
+         end if;
+      end;
+      Status := Envelope_Metadata_Status
+        (State                       => State,
+         Form                        =>
+           Dasyure_Spool_Envelope_Helpers.Canonical_Form,
+         Physical_ID                 => Queue_ID,
+         Expected_Queue_ID           => Queue_ID,
+         Logical_ID                  => Logical_ID,
+         Scope                       => Scope,
+         Kind                        => Kind,
+         UID                         => UID,
+         Source                      => Source,
+         Verified_Key_ID             => Verified_Key_ID,
+         Created_Value               => Interfaces.Integer_64 (Created_Us),
+         Due_Value                   => Interfaces.Integer_64 (Due_Us),
+         Retry_Value                 => Interfaces.Integer_64 (Retry_Count),
+         Sanitization_Schema_Value   =>
+           Interfaces.Integer_64
+             (Dasyure_Spool_Envelope_Helpers.Current_Sanitization_Schema),
+         Sanitization_Attempts_Value =>
+           Interfaces.Integer_64 (Sanitization_Attempts),
+         Last_Result_Name            =>
+           Dasyure_Sanitization_Helpers.Last_Result_Name (Last_Result));
+      if Status /= Envelope_OK then
+         return;
       end if;
+      Payload := Candidate;
    exception
       when others =>
          Payload := Null_Unbounded_String;

@@ -231,6 +231,7 @@ package body Dasyure_Spool_Journal is
          Holds  : Boolean;
          Ticket : out Seq);
       entry Take (Batch : out Pending_Vectors.Vector);
+      entry Collect (Batch : in out Pending_Vectors.Vector);
       --  Every ticket up to Upto is settled: on the disk, but for the
       --  refused ranges.
       procedure Mark_Durable (Upto : Seq);
@@ -277,6 +278,17 @@ package body Dasyure_Spool_Journal is
          Bytes := 0;
          Waiting_Cell := 0;
       end Take;
+
+      entry Collect (Batch : in out Pending_Vectors.Vector)
+        when not Lines.Is_Empty is
+      begin
+         for Item of Lines loop
+            Batch.Append (Item);
+         end loop;
+         Lines.Clear;
+         Bytes := 0;
+         Waiting_Cell := 0;
+      end Collect;
 
       procedure Mark_Durable (Upto : Seq) is
       begin
@@ -487,39 +499,127 @@ package body Dasyure_Spool_Journal is
       & (if Line'Length > 2 then "," else "")
       & Line (Line'First + 1 .. Line'Last) & ASCII.LF);
 
-   procedure Write_Checkpoint
+   --  Flush Buffer once it reaches this size, so a segment of any size
+   --  is written with a bounded amount of memory.
+   Checkpoint_Flush_Bytes : constant := 64 * 1024;
+
+   procedure Close_Checkpoint_FD (Handle : in out Checkpoint) is
+   begin
+      if Handle.FD >= 0 then
+         declare
+            Ignored : constant C.int := C_Close (C.int (Handle.FD));
+         begin
+            Handle.FD := -1;
+            Handle.Opened := False;
+         end;
+      end if;
+   end Close_Checkpoint_FD;
+
+   procedure Abort_Checkpoint (Handle : in out Checkpoint) is
+      Was_Open : constant Boolean := Handle.Opened;
+      Path : constant String := To_String (Handle.Path);
+   begin
+      Close_Checkpoint_FD (Handle);
+      Handle.Buffer := Null_Unbounded_String;
+      Handle.Failed := False;
+      if Was_Open and then not Unlink (Path) then
+         Log_Error ("checkpoint-failed", "unlink-partial", Path,
+                    "next-start");
+      end if;
+   end Abort_Checkpoint;
+
+   procedure Begin_Checkpoint
      (Base         : String;
       Last_Segment : Natural;
       First_Seq    : Seq;
-      Lines        : Line_Vectors.Vector;
-      Segment      : out Positive;
+      Handle       : out Checkpoint;
       Success      : out Boolean)
    is
       Dir : constant String := Directory (Base);
       Path : constant String :=
-        Ada.Directories.Compose (Dir, Segment_Name (Last_Segment + 1));
-      --  Open while it is not -1: the handler closes it and removes the
-      --  partial checkpoint.
-      FD : C.int := -1;
-      Text : Unbounded_String;
-      Ticket : Seq := First_Seq;
-      Written : Boolean;
+        Ada.Directories.Compose
+          (Dir, Segment_Name (Positive (Last_Segment + 1)));
    begin
-      Segment := Last_Segment + 1;
+      Handle.Base := To_Unbounded_String (Base);
+      Handle.Dir := To_Unbounded_String (Dir);
+      Handle.Path := To_Unbounded_String (Path);
+      Handle.Buffer := Null_Unbounded_String;
+      Handle.FD := -1;
+      Handle.Ticket := First_Seq;
+      Handle.Line_Count := 0;
+      Handle.Last_Segment := Last_Segment;
+      Handle.Opened := False;
+      Handle.Failed := False;
       Success := False;
       Ada.Directories.Create_Path (Staging_Directory (Base));
-      for Line of Lines loop
-         Append (Text, Numbered (Ticket, Line));
-         Ticket := Ticket + 1;
-      end loop;
-      FD := Open_Path (Path, O_WRONLY + O_CREAT + O_EXCL);
-      if FD < 0 then
+      Handle.FD :=
+        Integer (Open_Path (Path, O_WRONLY + O_CREAT + O_EXCL));
+      if Handle.FD < 0 then
          Log_Error ("checkpoint-failed", "open", Path, "next-attempt");
          return;
       end if;
-      Written := Write_All (FD, To_String (Text)) and then C_Fsync (FD) = 0;
-      Written := (C_Close (FD) = 0) and then Written;
-      FD := -1;
+      Handle.Opened := True;
+      Success := True;
+   exception
+      when Error : others =>
+         Success := False;
+         Log_Error ("checkpoint-failed", Ada.Exceptions.Exception_Name (Error),
+                    Path, "next-attempt");
+         Abort_Checkpoint (Handle);
+   end Begin_Checkpoint;
+
+   procedure Write_Checkpoint_Line
+     (Handle  : in out Checkpoint;
+      Line    : String;
+      Success : in out Boolean)
+   is
+   begin
+      if not Success or else not Handle.Opened or else Handle.Failed then
+         Success := False;
+         return;
+      end if;
+      Append (Handle.Buffer, Numbered (Handle.Ticket, Line));
+      Handle.Ticket := Handle.Ticket + 1;
+      Handle.Line_Count := Handle.Line_Count + 1;
+      if Length (Handle.Buffer) >= Checkpoint_Flush_Bytes then
+         if not Write_All (C.int (Handle.FD), To_String (Handle.Buffer)) then
+            Handle.Failed := True;
+            Success := False;
+            return;
+         end if;
+         Handle.Buffer := Null_Unbounded_String;
+      end if;
+   exception
+      when Error : others =>
+         Handle.Failed := True;
+         Success := False;
+         Log_Error ("checkpoint-failed",
+                    Ada.Exceptions.Exception_Name (Error),
+                    To_String (Handle.Path), "next-attempt");
+   end Write_Checkpoint_Line;
+
+   procedure Finish_Checkpoint
+     (Handle  : in out Checkpoint;
+      Segment : out Positive;
+      Success : out Boolean)
+   is
+      Dir : constant String := To_String (Handle.Dir);
+      Path : constant String := To_String (Handle.Path);
+      Written : Boolean;
+   begin
+      Segment := Positive (Handle.Last_Segment + 1);
+      Success := False;
+      if not Handle.Opened or else Handle.Failed then
+         Abort_Checkpoint (Handle);
+         return;
+      end if;
+      Written :=
+        Write_All (C.int (Handle.FD), To_String (Handle.Buffer))
+        and then C_Fsync (C.int (Handle.FD)) = 0;
+      Written := (C_Close (C.int (Handle.FD)) = 0) and then Written;
+      Handle.FD := -1;
+      Handle.Opened := False;
+      Handle.Buffer := Null_Unbounded_String;
       if not Written or else not Sync_Directory (Dir) then
          Log_Error ("checkpoint-failed", "write-or-sync", Path, "next-attempt");
          if not Unlink (Path) then
@@ -532,11 +632,13 @@ package body Dasyure_Spool_Journal is
       --  and changes nothing, since every line in it is older.
       declare
          Listed : Boolean;
-         Found : constant Number_Sets.Set := Segments (Base, Listed);
+         Found : constant Number_Sets.Set :=
+           Segments (To_String (Handle.Base), Listed);
       begin
          for Number of Found loop
             exit when Number >= Segment;
-            if not Unlink (Ada.Directories.Compose (Dir, Segment_Name (Number)))
+            if not Unlink (Ada.Directories.Compose
+                             (Dir, Segment_Name (Number)))
             then
                Log_Error ("segment-not-removed", "unlink",
                           Segment_Name (Number), "next-start");
@@ -553,18 +655,15 @@ package body Dasyure_Spool_Journal is
          Success := False;
          Log_Error ("checkpoint-failed", Ada.Exceptions.Exception_Name (Error),
                     Path, "next-attempt");
-         if FD >= 0 then
-            declare
-               Ignored : constant C.int := C_Close (FD);
-            begin
-               null;
-            end;
+         if Handle.Opened then
+            Close_Checkpoint_FD (Handle);
             if not Unlink (Path) then
                Log_Error ("checkpoint-failed", "unlink-partial", Path,
                           "next-start");
             end if;
          end if;
-   end Write_Checkpoint;
+         Handle.Buffer := Null_Unbounded_String;
+   end Finish_Checkpoint;
 
    ---------------------------------------------------------------------
    --  The writer.
@@ -840,6 +939,15 @@ package body Dasyure_Spool_Journal is
                end select;
             end if;
             if not Batch.Is_Empty then
+               --  Give the rest of a burst a moment to arrive: lines
+               --  handed while a worker goes on to its next transition
+               --  share this write and this fsync.
+               select
+                  Hand_Off.Collect (Batch);
+               or
+                  delay Group_Linger;
+                  null;
+               end select;
                G.Set_Backlog (G.G_Journal, Natural (Batch.Length));
                Busy_Since_Cell := Monotonic_Us;
                Write_Batch (Outcome_Of_Batch);

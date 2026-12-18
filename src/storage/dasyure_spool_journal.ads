@@ -1,8 +1,9 @@
 --  The journal of the spool's memory states (doc/spool-memory.md): one
 --  append-only record, written by one task, read only at start-up.
 --
---  A worker hands a line to the writer and goes on; the writer gathers
---  what was handed while it wrote the last batch and writes it with one
+--  A worker hands a line to the writer and goes on; the writer waits a
+--  few milliseconds for the lines of a burst to gather, and gathers what
+--  was handed while it wrote the last batch, then writes them with one
 --  write and one fsync.  A worker that must know its line is on the disk
 --  -- because the next thing it does removes the other copy of the
 --  message -- waits for it, a bounded wait at a time.
@@ -17,6 +18,7 @@
 --  only to hand it lines and wait for them to be durable.
 
 with Ada.Containers.Indefinite_Vectors;
+with Ada.Strings.Unbounded;
 
 package Dasyure_Spool_Journal is
 
@@ -32,6 +34,11 @@ package Dasyure_Spool_Journal is
    --  A segment with lines is closed after this long, so the lines of
    --  ended messages leave the disk soon after (a purge relies on it).
    Rotate_After : constant Duration := 5.0;
+
+   --  How long the writer waits after the first line of a batch for the
+   --  rest of a burst to arrive, so many quick transitions share one
+   --  write and one fsync.
+   Group_Linger : constant Duration := 0.002;
 
    --  Segments kept at most; past it the last one keeps growing and the
    --  writer says so.
@@ -79,17 +86,35 @@ package Dasyure_Spool_Journal is
       Last_Segment : out Natural;
       Success      : out Boolean);
 
-   --  Writes Lines as the new segment Last_Segment + 1, numbered from
-   --  First_Seq, makes it durable, then removes every older segment.
-   --  On success the journal is that one segment, and the writer will
-   --  append to it.
-   procedure Write_Checkpoint
+   --  A checkpoint written a line at a time: the replay hands over each
+   --  live message as it finds it instead of holding a second copy of
+   --  every payload until the whole segment is built.
+   type Checkpoint is limited private;
+
+   --  Opens the new segment Last_Segment + 1; lines are numbered from
+   --  First_Seq and buffered in bounded chunks.  On failure nothing is
+   --  left on the disk and Success is False.
+   procedure Begin_Checkpoint
      (Base         : String;
       Last_Segment : Natural;
       First_Seq    : Seq;
-      Lines        : Line_Vectors.Vector;
-      Segment      : out Positive;
+      Handle       : out Checkpoint;
       Success      : out Boolean);
+
+   procedure Write_Checkpoint_Line
+     (Handle  : in out Checkpoint;
+      Line    : String;
+      Success : in out Boolean);
+
+   --  Makes the segment durable and removes every older segment.  On
+   --  failure the partial segment is removed and Success is False.
+   procedure Finish_Checkpoint
+     (Handle  : in out Checkpoint;
+      Segment : out Positive;
+      Success : out Boolean);
+
+   --  Closes and removes a checkpoint that will not be finished.
+   procedure Abort_Checkpoint (Handle : in out Checkpoint);
 
    --  For the stats page and the gauge line, atomic cells read without
    --  any lock (each written by one owner: the writer task, or Hand_Off
@@ -117,5 +142,20 @@ package Dasyure_Spool_Journal is
          Next_Seq : Seq;
          Holding  : Natural);
    end Writer;
+
+private
+
+   type Checkpoint is limited record
+      Base         : Ada.Strings.Unbounded.Unbounded_String;
+      Dir          : Ada.Strings.Unbounded.Unbounded_String;
+      Path         : Ada.Strings.Unbounded.Unbounded_String;
+      Buffer       : Ada.Strings.Unbounded.Unbounded_String;
+      FD           : Integer := -1;
+      Ticket       : Seq := 0;
+      Line_Count   : Natural := 0;
+      Last_Segment : Natural := 0;
+      Opened       : Boolean := False;
+      Failed       : Boolean := False;
+   end record;
 
 end Dasyure_Spool_Journal;

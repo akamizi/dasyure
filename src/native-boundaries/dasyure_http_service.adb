@@ -54,7 +54,7 @@ package body Dasyure_HTTP_Service is
       select
          accept Launch
            (Process : Native_HTTP_Server.Handler;
-            Address, Upload_Root : Unbounded_String;
+            Address, Upload_Root, Prefix : Unbounded_String;
             Port : in out Natural; Socket : in out Integer;
             Max_Body_Bytes : Positive; Watch : Health_Access; Wake : Integer;
             Success : out Boolean)
@@ -64,7 +64,8 @@ package body Dasyure_HTTP_Service is
                Native_HTTP_Server.Start (Server, Process, Running,
                  Max_Body_Bytes => Max_Body_Bytes, Upload_Root => To_String (Upload_Root),
                  Address => To_String (Address), Listen_Port => Port,
-                 Shared_Listener => Socket, Connection_Limit => 1);
+                 Shared_Listener => Socket, Connection_Limit => 1,
+                 Prefix => To_String (Prefix));
                if Running then
                   Port := Native_HTTP_Server.Port (Server);
                   Socket := Native_HTTP_Server.Listener (Server);
@@ -110,7 +111,8 @@ package body Dasyure_HTTP_Service is
    procedure Start
      (Item : in out Service; Process : Native_HTTP_Server.Handler;
       Address : String; Port : Natural; Upload_Root : String;
-      Max_Body_Bytes : Positive; Success : out Boolean)
+      Max_Body_Bytes : Positive; Success : out Boolean;
+      Prefix : String := "")
    is
       Socket : Integer := -1;
       OK : Boolean;
@@ -143,6 +145,7 @@ package body Dasyure_HTTP_Service is
          Item.State.Workers (Index) := new Worker;
          Item.State.Workers (Index).Launch
            (Process, To_Unbounded_String (Address), To_Unbounded_String (Upload_Root),
+            To_Unbounded_String (Prefix),
             Item.State.Port, Socket, Max_Body_Bytes, Item.State.Status'Access,
             Item.State.Wake_Read, OK);
          if not OK then Stop (Item); return; end if;

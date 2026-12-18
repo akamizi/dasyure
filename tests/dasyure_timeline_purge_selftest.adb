@@ -17,7 +17,13 @@ with GNAT.SHA256;
 
 with Dasyure_JSON; use Dasyure_JSON;
 with Dasyure_Local_Delivery; use Dasyure_Local_Delivery;
+with Dasyure_Durable_Spool.V2;
+with Dasyure_Queue;
+with Dasyure_Sanitizer_Session;
 with Dasyure_Server_Config;
+with Dasyure_Spool_Helpers;
+with Dasyure_Spool_Validator;
+with Dasyure_Spool_V2_Runtime;
 with Dasyure_Storage;
 
 procedure Dasyure_Timeline_Purge_Selftest is
@@ -92,7 +98,7 @@ procedure Dasyure_Timeline_Purge_Selftest is
       Check (Applied = Mutation_Applied, "apply " & ID & " " & Apply_Status'Image (Applied));
    end Put;
 
-   function Deletes_Published (Base : String) return Natural is
+   function Count_Json (Base : String; Needle : String) return Natural is
       Count : Natural := 0;
       procedure Walk (Path : String) is
          Search : Ada.Directories.Search_Type;
@@ -118,7 +124,7 @@ procedure Dasyure_Timeline_Purge_Selftest is
                            Append (Line, Ada.Text_IO.Get_Line (F));
                         end loop;
                         Ada.Text_IO.Close (F);
-                        if Ada.Strings.Fixed.Index (To_String (Line), """delete""") > 0 then
+                        if Ada.Strings.Fixed.Index (To_String (Line), Needle) > 0 then
                            Count := Count + 1;
                         end if;
                      end;
@@ -134,7 +140,64 @@ procedure Dasyure_Timeline_Purge_Selftest is
          Walk (Spool);
       end if;
       return Count;
+   end Count_Json;
+
+   function Deletes_Published (Base : String) return Natural is
+   begin
+      return Count_Json (Base, """delete""");
    end Deletes_Published;
+
+   use type Dasyure_Local_Delivery.Live_Count_Status;
+   use type Dasyure_Sanitizer_Session.Cycle_Status;
+
+   --  Move every control waiting in tmp to the folder its envelope names.
+   procedure Route_All
+     (Router : in out Dasyure_Sanitizer_Session.Session;
+      Config : Dasyure_Server_Config.Server_Config)
+   is
+      Cycle : Dasyure_Sanitizer_Session.Cycle_Status;
+   begin
+      for Pass in 1 .. 2000 loop
+         Dasyure_Sanitizer_Session.Route_One
+           (Router, Config,
+            Dasyure_Durable_Spool.V2.Current_Unix_Microseconds, Cycle);
+         exit when Cycle = Dasyure_Sanitizer_Session.Sanitizer_Idle;
+      end loop;
+   end Route_All;
+
+   --  Validation judges every control that tmp routed to it and moves
+   --  the accepted ones to the folder their form and hour name.
+   procedure Validate_All
+     (Router : in out Dasyure_Sanitizer_Session.Session;
+      Config : Dasyure_Server_Config.Server_Config)
+   is
+      Cycle  : Dasyure_Sanitizer_Session.Cycle_Status;
+      Result : Dasyure_Spool_Validator.Validator_Result;
+   begin
+      for Pass in 1 .. 2000 loop
+         Dasyure_Sanitizer_Session.Validate_One
+           (Router, Config,
+            Dasyure_Durable_Spool.V2.Current_Unix_Microseconds, Cycle, Result);
+         exit when Cycle = Dasyure_Sanitizer_Session.Sanitizer_Idle;
+      end loop;
+   end Validate_All;
+
+   --  Ready hands every due control to the lane or door its kind names.
+   procedure Drain_Ready (Config : Dasyure_Server_Config.Server_Config) is
+   begin
+      for Pass in 1 .. 200 loop
+         declare
+            Users_Work  : constant Natural :=
+              Dasyure_Queue.Process_Users
+                (Config, Dasyure_Spool_Helpers.V2_Ready);
+            Global_Work : constant Natural :=
+              Dasyure_Queue.Process_Global
+                (Config, Dasyure_Spool_Helpers.V2_Ready);
+         begin
+            exit when Users_Work = 0 and then Global_Work = 0;
+         end;
+      end loop;
+   end Drain_Ready;
 
    Base : constant String := Ada.Command_Line.Argument (1);
 begin
@@ -188,9 +251,48 @@ begin
    end;
 
    Check (Dasyure_Storage.Purge_All (Config), "purge completes");
+   --  The purge only asks the local worker for a retention scan.
+   Check (Count_Json (Base, """kind"":""local_action""") >= 1,
+          "the purge queues a local retention action:"
+          & Natural'Image
+              (Count_Json (Base, """kind"":""local_action""")));
+   --  The folders' threads in turn: tmp routes, ready hands the action to
+   --  its local door, and the local worker runs it and the deletes it
+   --  publishes.
+   declare
+      Router : Dasyure_Sanitizer_Session.Session;
+   begin
+      Dasyure_Sanitizer_Session.Open
+        (Router, Base, Dasyure_Spool_V2_Runtime.Generation);
+      for Pass in 1 .. 200 loop
+         Route_All (Router, Config);
+         Validate_All (Router, Config);
+         Drain_Ready (Config);
+         declare
+            Users_Work  : constant Natural :=
+              Dasyure_Queue.Process_Users
+                (Config, Dasyure_Spool_Helpers.V2_Local);
+            Global_Work : constant Natural :=
+              Dasyure_Queue.Process_Global
+                (Config, Dasyure_Spool_Helpers.V2_Local);
+         begin
+            exit when Users_Work = 0 and then Global_Work = 0;
+         end;
+      end loop;
+   end;
    Check (Deletes_Published (Base) = 2,
           "the old entry and the old post are taken out, the new one kept:"
           & Natural'Image (Deletes_Published (Base)));
+   declare
+      Home  : constant Delivery_Target := User_Target (User, Home_Timeline);
+      Count : Natural;
+      Status : Live_Count_Status;
+   begin
+      Live_Count (Home, Count, Status);
+      Check (Status = Live_Count_Read and then Count = 1,
+             "only the new entry remains live:"
+             & Natural'Image (Count));
+   end;
 
    if Failures = 0 then
       Ada.Text_IO.Put_Line ("timeline purge selftest ok");

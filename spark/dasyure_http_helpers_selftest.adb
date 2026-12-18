@@ -28,6 +28,7 @@ with Ada.Text_IO;
 with Ada.Command_Line;
 
 with Dasyure_HTTP_Helpers;
+with Dasyure_HTTP_In_Helpers;
 
 procedure Dasyure_HTTP_Helpers_Selftest is
    Failures : Natural := 0;
@@ -121,6 +122,91 @@ begin
    Check
      ("not Is_Dasyure_Static_Asset_URI (empty)",
       not Dasyure_HTTP_Helpers.Is_Dasyure_Static_Asset_URI (""));
+
+   --  The body cap applied before libmicrohttpd buffers a request.
+   declare
+      package In_Helpers renames Dasyure_HTTP_In_Helpers;
+
+      procedure Check_Limit
+        (Label : String; Method, Target, Content_Type, Prefix : String;
+         Expected : Natural)
+      is
+         Actual : constant Natural :=
+           In_Helpers.Request_Body_Limit
+             (Method, Target, Content_Type, Prefix);
+      begin
+         Check
+           (Label & " (got" & Natural'Image (Actual)
+            & ", expected" & Natural'Image (Expected) & ")",
+            Actual = Expected);
+      end Check_Limit;
+
+      JSON : constant String := "application/json";
+      Activity : constant String :=
+        "application/activity+json; charset=utf-8";
+      Form : constant String :=
+        "application/x-www-form-urlencoded; charset=utf-8";
+      Multipart : constant String :=
+        "multipart/form-data; boundary=------------------------xyz";
+   begin
+      --  ActivityPub inboxes are capped at the ActivityPub message size
+      --  whatever the declared type; JSON, form and text get their own.
+      Check_Limit ("inbox activity JSON", "POST", "/inbox", Activity, "",
+                   In_Helpers.Max_Activity_JSON_Length);
+      Check_Limit ("shared inbox JSON", "POST", "/shared-inbox", JSON, "",
+                   In_Helpers.Max_Activity_JSON_Length);
+      Check_Limit ("user inbox form", "POST", "/users/alice/inbox", Form, "",
+                   In_Helpers.Max_Activity_JSON_Length);
+      Check_Limit ("generic JSON statuses", "POST", "/api/v1/statuses",
+                   JSON, "", In_Helpers.Max_Generic_JSON_Length);
+      Check_Limit ("form login", "POST", "/oauth/token", Form, "",
+                   In_Helpers.Max_Form_Length);
+      Check_Limit ("text body", "POST", "/webmention-hook", "text/plain",
+                   "", In_Helpers.Max_Text_Length);
+      Check_Limit ("unknown type falls back", "POST", "/somewhere",
+                   "application/octet-stream", "",
+                   In_Helpers.Max_Generic_JSON_Length);
+
+      --  Multipart is for the endpoints that consume uploaded files.
+      Check_Limit ("media upload v1", "POST", "/api/v1/media", Multipart,
+                   "", In_Helpers.Max_Multipart_Length);
+      Check_Limit ("media upload v2 with query", "POST",
+                   "/api/v2/media?foo=1", Multipart, "",
+                   In_Helpers.Max_Multipart_Length);
+      Check_Limit ("update credentials", "PATCH",
+                   "/api/v1/accounts/update_credentials", Multipart, "",
+                   In_Helpers.Max_Multipart_Length);
+      Check_Limit ("UI settings upload", "POST",
+                   "/alice/admin/settings/profile", Multipart, "",
+                   In_Helpers.Max_Multipart_Length);
+      Check_Limit ("UI users-path account list upload", "POST",
+                   "/users/alice/admin/settings/account_lists/following",
+                   Multipart, "", In_Helpers.Max_Multipart_Length);
+      Check_Limit ("UI resettle key upload", "POST",
+                   "/alice/admin/user-setup/advanced/resettle/key",
+                   Multipart, "", In_Helpers.Max_Multipart_Length);
+      Check_Limit ("statuses refuse multipart", "POST",
+                   "/api/v1/statuses", Multipart, "", 0);
+      Check_Limit ("inbox refuses multipart", "POST", "/inbox",
+                   Multipart, "", 0);
+      Check_Limit ("admin setup refuses multipart", "POST",
+                   "/alice/admin/instance-setup", Multipart, "", 0);
+      Check_Limit ("wrong method refuses multipart", "PUT",
+                   "/api/v1/media", Multipart, "", 0);
+
+      --  A configured URL prefix is stripped before matching, as the
+      --  router does; without it a prefixed upload is not recognised.
+      Check_Limit ("prefixed media upload", "POST",
+                   "/sub/api/v1/media", Multipart, "/sub",
+                   In_Helpers.Max_Multipart_Length);
+      Check_Limit ("prefixed UI upload", "POST",
+                   "/sub/users/alice/admin/settings/profile", Multipart,
+                   "/sub", In_Helpers.Max_Multipart_Length);
+      Check_Limit ("prefixed inbox", "POST", "/sub/inbox", Activity,
+                   "/sub", In_Helpers.Max_Activity_JSON_Length);
+      Check_Limit ("unprefixed upload refused", "POST",
+                   "/api/v1/media", Multipart, "/sub", 0);
+   end;
 
    if Failures = 0 then
       Ada.Text_IO.Put_Line ("http-helpers-selftest: all checks passed");

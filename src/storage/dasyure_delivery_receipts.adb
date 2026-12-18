@@ -340,6 +340,36 @@ package body Dasyure_Delivery_Receipts is
       end if;
    end Note;
 
+   --  Most controls are not deliveries.  Every encoded envelope puts its
+   --  kind among the first fields, before any raw body: look only there
+   --  rather than scanning megabytes of base64 to learn a control is an
+   --  input job.  A payload without the field in that prefix is checked
+   --  the old way, whole, so an unusual order is not misread.
+   function May_Be_Output (Payload : String) return Boolean is
+      Field : constant String := """kind"":";
+      Limit : constant Natural := 1_024;
+      Last  : constant Positive :=
+        Positive'Min (Payload'Last, Payload'First + Limit - 1);
+      Found_At : constant Natural :=
+        Ada.Strings.Fixed.Index (Payload (Payload'First .. Last), Field);
+   begin
+      if Found_At /= 0 then
+         declare
+            Start : Natural := Found_At + Field'Length;
+         begin
+            while Start <= Last
+              and then Payload (Start) in
+                ' ' | ASCII.HT | ASCII.LF | ASCII.CR
+            loop
+               Start := Start + 1;
+            end loop;
+            return Start + 7 <= Last
+              and then Payload (Start .. Start + 7) = """output""";
+         end;
+      end if;
+      return Ada.Strings.Fixed.Index (Payload, """output""") /= 0;
+   end May_Be_Output;
+
    procedure Follow
      (Base     : String;
       Folder   : Dasyure_Spool_Helpers.V2_Spool_State;
@@ -350,9 +380,7 @@ package body Dasyure_Delivery_Receipts is
       Decoded : V2.Decoded_Envelope;
       Status  : V2.Envelope_Status;
    begin
-      --  Most controls are not deliveries: they are told apart by a look
-      --  at the text before anything is decoded.
-      if Ada.Strings.Fixed.Index (Payload, """output""") = 0 then
+      if not May_Be_Output (Payload) then
          return;
       end if;
       V2.Decode (Payload, Folder, Queue_ID, Decoded, Status);

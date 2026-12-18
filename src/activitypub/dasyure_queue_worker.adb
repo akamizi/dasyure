@@ -1,5 +1,9 @@
 with Native_HTTP_Client;
+with Ada.Calendar;
+with Ada.Containers.Indefinite_Ordered_Maps;
+with Ada.Containers.Indefinite_Ordered_Sets;
 with Ada.Real_Time;
+with Dasyure_Local_Purge_Publisher;
 with Dasyure_Actor;
 with Dasyure_Legacy_Fields;
 with Dasyure_Account_Lists;
@@ -137,49 +141,8 @@ separate (Dasyure_Queue)
             Upsert_Action : Dasyure_Delete_Evidence_Helpers.Upsert_Action;
 
             function Publish_Federated return Boolean is
-               Target : constant Dasyure_Local_Delivery.Delivery_Target :=
-                 Dasyure_Local_Delivery.Federated_Target (Config);
-               Entry_Key : Unbounded_String;
-               Lookup : Dasyure_Local_Delivery.Entry_Key_Lookup_Status;
-               Reservation :
-                 Dasyure_Local_Delivery.Entry_Key_Reservation_Status;
-               Records : Natural := 0;
-               Recovery : Dasyure_Local_Delivery.Journal_Recovery_Status;
                Projection : Dasyure_JSON.Value := Dasyure_JSON.Create_Null;
             begin
-               Dasyure_Local_Delivery.Find_Entry_Key
-                 (Target, ID, ID, Entry_Key, Lookup);
-               if Lookup =
-                 Dasyure_Local_Delivery.Entry_Key_Journal_Not_Recovered
-               then
-                  Dasyure_Local_Delivery.Recover_Journal
-                    (Target, Records, Recovery);
-                  if Recovery not in
-                    Dasyure_Local_Delivery.Journal_Recovery_Ready
-                    | Dasyure_Local_Delivery.Journal_Recovery_Empty
-                  then
-                     return False;
-                  end if;
-                  Dasyure_Local_Delivery.Find_Entry_Key
-                    (Target, ID, ID, Entry_Key, Lookup);
-               end if;
-               if Lookup = Dasyure_Local_Delivery.Entry_Key_Not_Found then
-                  Dasyure_Local_Delivery.Reserve_Entry_Key
-                    (Target        => Target,
-                     Entry_ID      => ID,
-                     Object_ID     => ID,
-                     Suggested_Key => Parent_Order_Key,
-                     Entry_Key     => Entry_Key,
-                     Status        => Reservation);
-                  if Reservation not in
-                    Dasyure_Local_Delivery.Entry_Key_Reserved
-                    | Dasyure_Local_Delivery.Entry_Key_Reservation_Reused
-                  then
-                     return False;
-                  end if;
-               elsif Lookup /= Dasyure_Local_Delivery.Entry_Key_Found then
-                  return False;
-               end if;
                Projection := Dasyure_Status_Projection.Timeline.For_Timeline
                  (Config, Nobody, Stored_Object, Announcer);
                if Dasyure_JSON.Kind (Projection) /= Dasyure_JSON.Object_Value then
@@ -191,7 +154,7 @@ separate (Dasyure_Queue)
                   Parent_Job_ID   => Parent_Job_ID,
                   Timeline        => Dasyure_Local_Delivery.Federated_Timeline,
                   Operation       => Dasyure_Local_Delivery.Upsert_Operation,
-                  Entry_Key       => To_String (Entry_Key),
+                  Entry_Key       => Parent_Order_Key,
                   Mutation_Key    => Parent_Order_Key,
                   Entry_ID        => ID,
                   Object_ID       => ID,
@@ -309,14 +272,6 @@ separate (Dasyure_Queue)
          end Store_Content;
 
          function Delete_Content (ID : String) return Federated_Store_Result is
-            Target : constant Dasyure_Local_Delivery.Delivery_Target :=
-              Dasyure_Local_Delivery.Federated_Target (Config);
-            Entry_Key : Unbounded_String;
-            Lookup : Dasyure_Local_Delivery.Entry_Key_Lookup_Status;
-            Reservation :
-              Dasyure_Local_Delivery.Entry_Key_Reservation_Status;
-            Records : Natural := 0;
-            Recovery : Dasyure_Local_Delivery.Journal_Recovery_Status;
             Empty : constant Dasyure_JSON.Value := Create_Object;
             Existing : Dasyure_JSON.Value := Dasyure_JSON.Create_Null;
             Evidence : Dasyure_Delete_Evidence.Evidence_State;
@@ -357,46 +312,13 @@ separate (Dasyure_Queue)
             if not Publish_Delete_View then
                return Federated_Applied;
             end if;
-            Dasyure_Local_Delivery.Find_Entry_Key
-              (Target, ID, ID, Entry_Key, Lookup);
-            if Lookup =
-              Dasyure_Local_Delivery.Entry_Key_Journal_Not_Recovered
-            then
-               Dasyure_Local_Delivery.Recover_Journal
-                 (Target, Records, Recovery);
-               if Recovery not in
-                 Dasyure_Local_Delivery.Journal_Recovery_Ready
-                 | Dasyure_Local_Delivery.Journal_Recovery_Empty
-               then
-                  return Federated_Retry;
-               end if;
-               Dasyure_Local_Delivery.Find_Entry_Key
-                 (Target, ID, ID, Entry_Key, Lookup);
-            end if;
-            if Lookup = Dasyure_Local_Delivery.Entry_Key_Not_Found then
-               Dasyure_Local_Delivery.Reserve_Entry_Key
-                 (Target        => Target,
-                  Entry_ID      => ID,
-                  Object_ID     => ID,
-                  Suggested_Key => Parent_Order_Key,
-                  Entry_Key     => Entry_Key,
-                  Status        => Reservation);
-               if Reservation not in
-                 Dasyure_Local_Delivery.Entry_Key_Reserved
-                 | Dasyure_Local_Delivery.Entry_Key_Reservation_Reused
-               then
-                  return Federated_Retry;
-               end if;
-            elsif Lookup /= Dasyure_Local_Delivery.Entry_Key_Found then
-               return Federated_Retry;
-            end if;
             if Dasyure_Queue_Publisher.Publish_Local_Delivery
               (Base            => To_String (Config.Basedir),
                UID             => "",
                Parent_Job_ID   => Parent_Job_ID,
                Timeline        => Dasyure_Local_Delivery.Federated_Timeline,
                Operation       => Dasyure_Local_Delivery.Delete_Operation,
-               Entry_Key       => To_String (Entry_Key),
+               Entry_Key       => Parent_Order_Key,
                Mutation_Key    => Parent_Order_Key,
                Entry_ID        => ID,
                Object_ID       => ID,
@@ -577,6 +499,7 @@ separate (Dasyure_Queue)
             Copy_Field ("projection_kind");
             Copy_Field ("projection");
             Copy_Field ("counter");
+            Copy_Field ("resolution");
             --  A mute is one reader's preference, so it is honoured
             --  where the reader is known and nowhere earlier: the
             --  payload arrives, is validated, and is simply not written
@@ -700,6 +623,349 @@ separate (Dasyure_Queue)
                      Required_Fields => Required);
                end if;
             end;
+         end;
+
+         Count := Count + 1;
+         return;
+      elsif Type_Name = "local_action" then
+         declare
+            Action_Name : constant String := String_Field (Item, "action");
+            Timeline_Name : constant String := String_Field (Item, "timeline");
+            Locality_Name : constant String := String_Field (Item, "locality");
+            Days_Text : constant String := String_Field (Item, "days");
+            UID_Text : constant String :=
+              (if Has_User then To_String (User.UID) else "");
+            Site : constant String :=
+              "xulf-3b7a0e52-7d4c-4a96-9f21-8e6c1d5a2b70";
+            package Entry_Maps is new
+              Ada.Containers.Indefinite_Ordered_Maps (String, String);
+            package ID_Sets is new
+              Ada.Containers.Indefinite_Ordered_Sets (String);
+            use type Dasyure_Local_Delivery.Notification_Clear_Status;
+            use type Dasyure_Local_Delivery.Timeline_Kind;
+
+            procedure Log_Result
+              (Action, Reason : String; Retry, Error : Boolean)
+            is
+               Extra : constant String :=
+                 Dasyure_Log.Field
+                   ("action", (if Action = "" then "n/a" else Action))
+                 & Dasyure_Log.Field
+                   ("timeline",
+                    (if Timeline_Name = "" then "n/a" else Timeline_Name))
+                 & Dasyure_Log.Field
+                   ("uid", (if UID_Text = "" then "n/a" else UID_Text))
+                 & Dasyure_Log.Field
+                   ("retry", (if Retry then "true" else "false"));
+            begin
+               if Error then
+                  Dasyure_Log.Error_XULF
+                    (Context => "local-action.worker",
+                     Event   => "action-result",
+                     Reason  => Reason,
+                     File    => "src/activitypub/dasyure_queue_worker.adb",
+                     Line    => 1,
+                     Site    => Site,
+                     Extra   => Extra,
+                     Required_Fields =>
+                       "action,timeline,uid,retry");
+               elsif Retry then
+                  Dasyure_Log.Warn_XULF
+                    (Context => "local-action.worker",
+                     Event   => "action-result",
+                     Reason  => Reason,
+                     File    => "src/activitypub/dasyure_queue_worker.adb",
+                     Line    => 1,
+                     Site    => Site,
+                     Extra   => Extra,
+                     Required_Fields =>
+                       "action,timeline,uid,retry");
+               else
+                  Dasyure_Log.Debug_XULF
+                    (Context => "local-action.worker",
+                     Event   => "action-result",
+                     Reason  => Reason,
+                     File    => "src/activitypub/dasyure_queue_worker.adb",
+                     Line    => 1,
+                     Site    => Site,
+                     Extra   => Extra,
+                     Required_Fields =>
+                       "action,timeline,uid,retry");
+               end if;
+            end Log_Result;
+
+            function Parse_Days
+              (Text : String; Value : out Positive) return Boolean
+            is
+               Total : Natural := 0;
+            begin
+               Value := 1;
+               if Text'Length not in 1 .. 5
+                 or else Text (Text'First) = '0'
+               then
+                  return False;
+               end if;
+               for Ch of Text loop
+                  if Ch not in '0' .. '9' then
+                     return False;
+                  end if;
+                  Total := Total * 10
+                    + (Character'Pos (Ch) - Character'Pos ('0'));
+               end loop;
+               if Total not in 1 .. 36_500 then
+                  return False;
+               end if;
+               Value := Positive (Total);
+               return True;
+            end Parse_Days;
+
+            function Parse_Timeline
+              (Name     : String;
+               Timeline : out Dasyure_Local_Delivery.Timeline_Kind)
+               return Boolean
+            is
+            begin
+               if Name = "federated" then
+                  Timeline := Dasyure_Local_Delivery.Federated_Timeline;
+               elsif Name = "home" then
+                  Timeline := Dasyure_Local_Delivery.Home_Timeline;
+               elsif Name = "notifications" then
+                  Timeline := Dasyure_Local_Delivery.Notifications_Timeline;
+               elsif Name = "groups" then
+                  Timeline := Dasyure_Local_Delivery.Groups_Timeline;
+               elsif Name = "authored" then
+                  Timeline := Dasyure_Local_Delivery.Authored_Timeline;
+               else
+                  Timeline := Dasyure_Local_Delivery.Federated_Timeline;
+                  return False;
+               end if;
+               return True;
+            end Parse_Timeline;
+
+            function Resolve_Target
+              (Timeline : Dasyure_Local_Delivery.Timeline_Kind;
+               Target   : out Dasyure_Local_Delivery.Delivery_Target)
+               return Boolean
+            is
+               use type Dasyure_Local_Delivery.Timeline_Kind;
+            begin
+               if Timeline = Dasyure_Local_Delivery.Federated_Timeline then
+                  Target := Dasyure_Local_Delivery.Federated_Target (Config);
+               elsif not Has_User then
+                  return False;
+               else
+                  Target := Dasyure_Local_Delivery.User_Target
+                    (User, Timeline);
+               end if;
+               return Dasyure_Local_Delivery.Is_Valid (Target);
+            end Resolve_Target;
+         begin
+            if Action_Name = "clear_notifications" then
+               if Timeline_Name /= "notifications" or else not Has_User then
+                  Outcome := Dasyure_Spool_Helpers.Invalid_Job;
+                  Log_Result (Action_Name, "invalid-clear-target", False, True);
+               else
+                  declare
+                     Target : constant Dasyure_Local_Delivery.Delivery_Target :=
+                       Dasyure_Local_Delivery.User_Target
+                         (User, Dasyure_Local_Delivery.Notifications_Timeline);
+                     Status : Dasyure_Local_Delivery.Notification_Clear_Status;
+                  begin
+                     Dasyure_Local_Delivery.Clear_Notifications (Target, Status);
+                     case Status is
+                        when Dasyure_Local_Delivery.Notifications_Cleared =>
+                           Outcome := Dasyure_Spool_Helpers.Job_Succeeded;
+                           Log_Result (Action_Name, "cleared", False, False);
+                        when Dasyure_Local_Delivery.Notifications_Already_Clear =>
+                           Outcome := Dasyure_Spool_Helpers.Job_Succeeded;
+                           Log_Result (Action_Name, "already-clear", False, False);
+                        when Dasyure_Local_Delivery.Notifications_Empty =>
+                           Outcome := Dasyure_Spool_Helpers.Job_Succeeded;
+                           Log_Result (Action_Name, "empty", False, False);
+                        when Dasyure_Local_Delivery.Clear_Invalid_Target
+                           | Dasyure_Local_Delivery.Clear_Corrupt =>
+                           Outcome := Dasyure_Spool_Helpers.Invalid_Job;
+                           Log_Result
+                             (Action_Name,
+                              (if Status =
+                                 Dasyure_Local_Delivery.Clear_Invalid_Target
+                               then "invalid-target"
+                               else "timeline-corrupt"),
+                              False, True);
+                        when Dasyure_Local_Delivery.Clear_IO_Error =>
+                           Outcome := Dasyure_Spool_Helpers.Transient_Error;
+                           Log_Result (Action_Name, "io-error", True, False);
+                     end case;
+                  end;
+               end if;
+            elsif Action_Name = "retention" then
+               declare
+                  type Locality_Choice is
+                    (Locality_All, Locality_Local, Locality_Remote);
+                  Locality : Locality_Choice;
+                  Timeline : Dasyure_Local_Delivery.Timeline_Kind;
+                  Days     : Positive;
+                  Target   : Dasyure_Local_Delivery.Delivery_Target;
+                  Valid_Action : Boolean := True;
+                  Expired : Entry_Maps.Map;
+                  Objects : ID_Sets.Set;
+                  Retry   : Boolean := False;
+                  Scanned : Boolean := False;
+               begin
+                  if Locality_Name = "all" then
+                     Locality := Locality_All;
+                  elsif Locality_Name = "local" then
+                     Locality := Locality_Local;
+                  elsif Locality_Name = "remote" then
+                     Locality := Locality_Remote;
+                  else
+                     Locality := Locality_All;
+                     Valid_Action := False;
+                  end if;
+                  if Valid_Action
+                    and then not Parse_Timeline (Timeline_Name, Timeline)
+                  then
+                     Valid_Action := False;
+                  end if;
+                  if Valid_Action
+                    and then not Parse_Days (Days_Text, Days)
+                  then
+                     Valid_Action := False;
+                  end if;
+                  if Valid_Action
+                    and then not Resolve_Target (Timeline, Target)
+                  then
+                     Valid_Action := False;
+                  end if;
+
+                  if not Valid_Action then
+                     Outcome := Dasyure_Spool_Helpers.Invalid_Job;
+                     Log_Result
+                       (Action_Name, "invalid-retention-action", False, True);
+                  else
+                     --  An expired entry, as its name says: the earlier of
+                     --  its post's date and its arrival is before the cutoff.
+                     --  The scan owns the timeline, so it is done here and
+                     --  not by the caller that asked for it.
+                     declare
+                        Cutoff : constant Ada.Calendar.Time :=
+                          Ada.Calendar.Clock
+                          - Duration (Days) * 86_400.0;
+
+                        procedure Consider
+                          (Entry_ID, Object_ID : String)
+                        is
+                           Is_Local : constant Boolean :=
+                             Dasyure_Local_Purge_Publisher.Is_Config_Local_ID
+                               (Config, Object_ID);
+                           Match : constant Boolean :=
+                             Object_ID /= ""
+                             and then (case Locality is
+                               when Locality_All => True,
+                               when Locality_Local => Is_Local,
+                               when Locality_Remote => not Is_Local);
+                        begin
+                           if Match then
+                              Expired.Include
+                                ((if Entry_ID = "" then Object_ID else Entry_ID),
+                                 Object_ID);
+                           end if;
+                        end Consider;
+                     begin
+                        Dasyure_Local_Delivery.Scan_Expired
+                          (Target, Cutoff, Consider'Access, Scanned);
+                     exception
+                        when others =>
+                           Scanned := False;
+                     end;
+                     if not Scanned then
+                        Retry := True;
+                     end if;
+
+                     for Position in Expired.Iterate loop
+                        declare
+                           Entry_ID  : constant String :=
+                             Entry_Maps.Key (Position);
+                           Object_ID : constant String :=
+                             Entry_Maps.Element (Position);
+                        begin
+                           if Dasyure_Local_Purge_Publisher.Publish_Purge_Delete
+                             (Config, UID_Text, Timeline, Object_ID, Entry_ID)
+                           then
+                              if Timeline =
+                                Dasyure_Local_Delivery.Authored_Timeline
+                                and then Object_ID /= ""
+                              then
+                                 Objects.Include (Object_ID);
+                              end if;
+                           else
+                              Retry := True;
+                           end if;
+                        end;
+                     end loop;
+
+                     --  A locally-authored status is represented in several
+                     --  views: the deletes for it go to the federated view,
+                     --  Home and Groups too.
+                     if Timeline =
+                       Dasyure_Local_Delivery.Authored_Timeline
+                       and then Has_User
+                     then
+                        for Object_ID of Objects loop
+                           declare
+                              procedure Propagate
+                                (To_Timeline :
+                                   Dasyure_Local_Delivery.Timeline_Kind;
+                                 Target :
+                                   Dasyure_Local_Delivery.Delivery_Target)
+                              is
+                              begin
+                                 if not Dasyure_Local_Purge_Publisher
+                                   .Publish_Purge_Delete
+                                     (Config, UID_Text, To_Timeline,
+                                      Object_ID)
+                                 then
+                                    Retry := True;
+                                 end if;
+                              end Propagate;
+                           begin
+                              Propagate
+                                (Dasyure_Local_Delivery.Home_Timeline,
+                                 Dasyure_Local_Delivery.User_Target
+                                   (User,
+                                    Dasyure_Local_Delivery.Home_Timeline));
+                              Propagate
+                                (Dasyure_Local_Delivery.Groups_Timeline,
+                                 Dasyure_Local_Delivery.User_Target
+                                   (User,
+                                    Dasyure_Local_Delivery.Groups_Timeline));
+                              Propagate
+                                (Dasyure_Local_Delivery.Federated_Timeline,
+                                 Dasyure_Local_Delivery.Federated_Target
+                                   (Config));
+                           end;
+                        end loop;
+                     end if;
+
+                     if Retry then
+                        Outcome := Dasyure_Spool_Helpers.Transient_Error;
+                        Log_Result
+                          (Action_Name,
+                           (if not Scanned
+                            then "retention-scan-incomplete"
+                            else "retention-publish-failed"),
+                           True, False);
+                     else
+                        Outcome := Dasyure_Spool_Helpers.Job_Succeeded;
+                        Log_Result
+                          (Action_Name, "retention-complete", False, False);
+                     end if;
+                  end if;
+               end;
+            else
+               Outcome := Dasyure_Spool_Helpers.Invalid_Job;
+               Log_Result (Action_Name, "unknown-action", False, True);
+            end if;
          end;
 
          Count := Count + 1;
@@ -1048,8 +1314,9 @@ separate (Dasyure_Queue)
                      --  A server that refuses to show us the actor, or does
                      --  not answer, is asked again by the next refresh --
                      --  the next key fetch, or the actor grown stale (36
-                     --  hours after the touch below) -- so this one stops.  Retried, an unreachable host was asked
-                     --  eleven times in five hours and ended in quarantine
+                     --  hours after the touch below) -- so this one stops.
+                     --  Retried, an unreachable host was asked eleven times
+                     --  in five hours and ended in quarantine
                      --  at ERR, for a peer that was simply down.
                      Outcome := Dasyure_Spool_Helpers.Permanent_Error;
                      declare
@@ -1099,15 +1366,6 @@ separate (Dasyure_Queue)
                Valid : constant Boolean := Content_Is_Valid;
                Projection : Dasyure_JSON.Value := Dasyure_JSON.Create_Null;
                Action : Policy.Delivery_Action;
-               Home : constant Dasyure_Local_Delivery.Delivery_Target :=
-                 Dasyure_Local_Delivery.User_Target
-                   (User, Dasyure_Local_Delivery.Home_Timeline);
-               Key : Unbounded_String;
-               Lookup : Dasyure_Local_Delivery.Entry_Key_Lookup_Status;
-               Reservation :
-                 Dasyure_Local_Delivery.Entry_Key_Reservation_Status;
-               Records : Natural := 0;
-               Recovery : Dasyure_Local_Delivery.Journal_Recovery_Status;
             begin
                if Deliver_Home and then Valid then
                   Projection := Dasyure_Status_Projection.Timeline.For_Timeline
@@ -1165,42 +1423,12 @@ separate (Dasyure_Queue)
                      return Dasyure_Spool_Helpers.Invalid_Job;
                   end if;
                end;
-               Dasyure_Local_Delivery.Find_Entry_Key
-                 (Home, Target, Target, Key, Lookup);
-               if Lookup = Dasyure_Local_Delivery.Entry_Key_Journal_Not_Recovered then
-                  Dasyure_Local_Delivery.Recover_Journal
-                    (Home, Records, Recovery);
-                  if Recovery not in Dasyure_Local_Delivery.Journal_Recovery_Ready
-                    | Dasyure_Local_Delivery.Journal_Recovery_Empty
-                  then
-                     return Dasyure_Spool_Helpers.Transient_Error;
-                  end if;
-                  Dasyure_Local_Delivery.Find_Entry_Key
-                    (Home, Target, Target, Key, Lookup);
-               end if;
-               if Lookup = Dasyure_Local_Delivery.Entry_Key_Not_Found then
-                  Dasyure_Local_Delivery.Reserve_Entry_Key
-                    (Target        => Home,
-                     Entry_ID      => Target,
-                     Object_ID     => Target,
-                     Suggested_Key => Parent_Order_Key,
-                     Entry_Key     => Key,
-                     Status        => Reservation);
-                  if Reservation not in
-                    Dasyure_Local_Delivery.Entry_Key_Reserved
-                    | Dasyure_Local_Delivery.Entry_Key_Reservation_Reused
-                  then
-                     return Dasyure_Spool_Helpers.Transient_Error;
-                  end if;
-               elsif Lookup /= Dasyure_Local_Delivery.Entry_Key_Found then
-                  return Dasyure_Spool_Helpers.Transient_Error;
-               end if;
                if Dasyure_Queue_Publisher.Publish_Local_Delivery
                  (Base => To_String (Config.Basedir), UID => To_String (User.UID),
                   Parent_Job_ID => Parent_Job_ID,
                   Timeline => Dasyure_Local_Delivery.Home_Timeline,
                   Operation => Dasyure_Local_Delivery.Upsert_Operation,
-                  Entry_Key => To_String (Key), Mutation_Key => Parent_Order_Key,
+                  Entry_Key => Parent_Order_Key, Mutation_Key => Parent_Order_Key,
                   Entry_ID => Target, Object_ID => Target,
                   Revision => Dasyure_Status_Projection.Revision (Projection),
                   Projection_Type => Dasyure_Local_Delivery.Status_Projection,

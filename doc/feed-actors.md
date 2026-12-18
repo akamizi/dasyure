@@ -65,6 +65,9 @@ that.
 - The Feeds page also sets how often every feed is read (15 minutes to a
   day) and how many new entries one reading may post per feed (1 to 20);
   it lists the feeds with their NSFW switch and when each was last read.
+- Each feed on the Feeds page has a Follow (or Unfollow) button for the
+  administrator reading it: the follow of the API, from the page where the
+  feeds are, so a new feed need not be looked up to be followed.
 - To the administrator feed accounts are also local users, listed on the
   Users page with a feed mark; that is where one is deleted.
 - Everybody, the administrator too, follows or not like any local

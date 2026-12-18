@@ -45,9 +45,10 @@ what is under them changes.
 
 `new`, `cur` and `tmp` mean what they mean in Maildir. A copy is
 delivered to `tmp`, then renamed into `new`. Clearing notifications
-renames them from `new` to `cur`. Deleting a copy renames its tombstone
-into `gone`, which Maildir lacks: a tombstone stops a late or stale
-delivery of the same post from bringing it back.
+renames them from `new` to `cur` (asynchronously, through the local
+worker). Deleting a copy renames its tombstone into `gone`, which Maildir
+lacks: a tombstone stops a late or stale delivery of the same post from
+bringing it back.
 
 Each state folder is split into numbered folders, `0001`, `0002`, …,
 holding at most 1,000 files each. A new copy goes to the lowest-numbered
@@ -83,9 +84,11 @@ result, these can be done by listing names, without opening a file:
 
 ## Operations
 
-All writes to one timeline are made by the local-delivery job of that
-timeline, in spool order. Notifications cleared from the API are the
-one exception, and they only rename.
+All writes to one timeline are made by the local worker in spool order:
+deliveries, counter deltas and deletes are local-delivery jobs, while
+clearing notifications and the retention purge are local action jobs. The
+HTTP request and the maintenance task only publish the job and answer
+without listing or changing the timeline themselves.
 
 **Deliver (upsert).** Look for a copy with the same entry md5 in `new`,
 `cur` or `gone`.
@@ -117,18 +120,19 @@ the files the window returns. The cursor is the arrival key of the last
 item, signed as before. The ETag digests the names returned, so an edit
 or a counter changes it.
 
-**Clear notifications.** Rename every file in `new` into the
-same-numbered folder in `cur`.
+**Clear notifications.** The request enqueues a local action job; the
+worker renames every file in `new` into the same-numbered folder in `cur`.
 
 **Dismiss one notification.** Unchanged: it publishes a delete through
 the spool.
 
-**Purge.** List the names of `new` and `cur`. An entry whose earlier
-date, posted or arrival, is older than the user's days is expired. Only
-the expired files are opened, to learn their object, and a delete is
-published for each through the spool. The purge itself writes nothing
-in the timeline. Tombstones in `gone` older than 7 days are removed
-directly, as their own names show.
+**Purge.** The maintenance task enqueues one local action job per
+timeline. The worker lists the names of `new` and `cur`; an entry whose
+earlier date, posted or arrival, is older than the user's days is
+expired. Only the expired files are opened, to learn their object, and a
+delete is published for each through the spool. The purge itself writes
+nothing in the timeline. Tombstones in `gone` older than 7 days are
+removed directly, as their own names show.
 
 **A crash.** A file left in `tmp` is incomplete and is removed at
 start-up. A crash between renaming a new version in and removing the

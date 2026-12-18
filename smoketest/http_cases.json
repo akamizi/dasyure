@@ -65,7 +65,7 @@
   "test_greeting_page_not_empty": [
     {"path": "/", "accept": "text/html", "status": 200,
      "headers_contain": ["text/html"],
-     "body_contains": ["<!DOCTYPE html>", "${__P(canonical_host)}", "@dasyure@", "Smoke Dasyure", "Smoke nodeinfo description", "href=\"/static/semantic-ui/semantic.journal.min.css\"", "href=\"/static/dasyure/ui.css?v=landing-v1\"", "class=\"xeno-top\"", "href=\"mailto:accounts@smoke.example\"", "To request an account", "href=\"/oauth/dasyure-ui-login\"", ">Administrator</a>"],
+     "body_contains": ["<!DOCTYPE html>", "${__P(canonical_host)}", "@dasyure@", "Smoke Dasyure", "Smoke nodeinfo description", "href=\"/static/semantic-ui/semantic.journal.min.css\"", "href=\"/static/dasyure/ui.css?v=", "class=\"xeno-top\"", "href=\"mailto:accounts@smoke.example\"", "To request an account", "href=\"/oauth/dasyure-ui-login\"", ">Administrator</a>"],
      "body_excludes": ["%instance_"]}
   ],
   "test_host_meta": [

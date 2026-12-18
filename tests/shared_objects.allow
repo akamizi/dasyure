@@ -28,6 +28,11 @@
 #                     not taken by any spool transition, so a hang under
 #                     it stops the jobs of the states that reach it, not
 #                     the moves of the others.  Listed so it stays seen.
+#   [timeline-index]  the maildir timeline index cache: every timeline
+#                     operation is serialized through this one protected
+#                     object, including the index file work it guards;
+#                     a filesystem stall on one timeline holds the others
+#                     until it returns.  Listed so it stays seen.
 
 # --- the spool ---------------------------------------------------------
 src/storage/dasyure_spool_queues.adb:Tmp_Queue  # [spool-channel] tmp: its producers (HTTP handlers, jobs, the queue loop) and its one worker
@@ -72,6 +77,9 @@ src/helpers/dasyure_fault_hang.adb:Ended_Count  # [test-only] atomic
 src/helpers/dasyure_fs_test_hooks.adb:Any_Armed  # [test-only] atomic flag
 src/helpers/dasyure_fs_test_hooks.adb:Controller  # [test-only] entered only once Any_Armed
 src/helpers/dasyure_fs_test_hooks.adb:Stalls  # [test-only] entered only once Any_Armed
+
+# --- the maildir timeline index ---------------------------------------
+src/storage/dasyure_timeline_index.adb:Cache  # [timeline-index] the live timeline states, their 32 MB cap, and the index file work guarded by that gate
 
 # --- the filesystem layer ----------------------------------------------
 src/helpers/dasyure_fs.adb:Path_Locks  # [no-io] the table of held storage paths (1.4.30); touched to take or give back one path, never across I/O; spool primitives do not use it

@@ -76,125 +76,6 @@ separate (Dasyure_Queue)
             Required_Fields => "point,uid,actor,type,activity-id,retry");
       end Deferred;
 
-      --  Object_ID is the object the entry must be bound to; "" accepts the
-      --  one the record holds and returns it in Bound_Object.
-      function Resolve_Bound_Key
-        (Target       : Dasyure_Local_Delivery.Delivery_Target;
-         Identity     : String;
-         Object_ID    : String;
-         For_New      : Boolean;
-         Key          : out Unbounded_String;
-         Bound_Object : out Unbounded_String) return Boolean
-      is
-         Lookup : Dasyure_Local_Delivery.Entry_Key_Lookup_Status;
-         Reservation : Dasyure_Local_Delivery.Entry_Key_Reservation_Status;
-         Records : Natural := 0;
-         Recovery : Dasyure_Local_Delivery.Journal_Recovery_Status;
-
-         procedure Report (Failure : Boolean; Event, Reason, Detail : String) is
-            Extra : constant String :=
-              Dasyure_Log.Field ("uid", To_String (User.UID))
-              & Dasyure_Log.Field ("parent-job-id", Parent_Job_ID)
-              & Dasyure_Log.Field ("entry-id", Identity)
-              & Dasyure_Log.Field
-                ("for-new", (if For_New then "true" else "false"))
-              & Dasyure_Log.Field ("status", Detail)
-              & Dasyure_Log.Field
-                ("retry", (if Failure then "true" else "false"));
-            Required : constant String :=
-              "uid,parent-job-id,entry-id,for-new,status,retry";
-         begin
-            if Failure then
-               Dasyure_Log.Error_XULF
-                 (Context => "local-delivery.inbound",
-                  Event   => Event,
-                  Reason  => Reason,
-                  File    => "src/activitypub/dasyure_queue_inbound.adb",
-                  Line    => 1,
-                  Site    => "xulf-b3e17d9a-2c48-4f60-9d5b-7a1e8c4f2d93",
-                  Extra   => Extra,
-                  Required_Fields => Required);
-            else
-               Dasyure_Log.Info_XULF
-                 (Context => "local-delivery.inbound",
-                  Event   => Event,
-                  Reason  => Reason,
-                  File    => "src/activitypub/dasyure_queue_inbound.adb",
-                  Line    => 1,
-                  Site    => "xulf-6f2a0c85-9e3d-41b7-a4c6-d8b5e1f7a320",
-                  Extra   => Extra,
-                  Required_Fields => Required);
-            end if;
-         end Report;
-      begin
-         Key := Null_Unbounded_String;
-         Bound_Object := Null_Unbounded_String;
-         Dasyure_Local_Delivery.Find_Entry_Key
-           (Target, Identity, Object_ID, Key, Bound_Object, Lookup);
-         if Lookup = Dasyure_Local_Delivery.Entry_Key_Journal_Not_Recovered
-         then
-            Dasyure_Local_Delivery.Recover_Journal
-              (Target, Records, Recovery);
-            Report
-              (Recovery not in
-                 Dasyure_Local_Delivery.Journal_Recovery_Ready
-                 | Dasyure_Local_Delivery.Journal_Recovery_Empty,
-               "journal-recovery",
-               "entry-key-lookup-found-journal-not-recovered",
-               Dasyure_Local_Delivery.Journal_Recovery_Status'Image
-                 (Recovery));
-            if Recovery not in
-              Dasyure_Local_Delivery.Journal_Recovery_Ready
-              | Dasyure_Local_Delivery.Journal_Recovery_Empty
-            then
-               return False;
-            end if;
-            Dasyure_Local_Delivery.Find_Entry_Key
-              (Target, Identity, Object_ID, Key, Bound_Object, Lookup);
-         end if;
-         if Lookup = Dasyure_Local_Delivery.Entry_Key_Found then
-            return True;
-         elsif Lookup = Dasyure_Local_Delivery.Entry_Key_Not_Found then
-            if For_New then
-               Dasyure_Local_Delivery.Reserve_Entry_Key
-                 (Target        => Target,
-                  Entry_ID      => Identity,
-                  Object_ID     => Identity,
-                  Suggested_Key => Parent_Order_Key,
-                  Entry_Key     => Key,
-                  Status        => Reservation);
-               if Reservation not in
-                 Dasyure_Local_Delivery.Entry_Key_Reserved
-                 | Dasyure_Local_Delivery.Entry_Key_Reservation_Reused
-               then
-                  Report
-                    (True, "resolve-local-key-failed",
-                     "entry-key-reservation-rejected",
-                     Dasyure_Local_Delivery.Entry_Key_Reservation_Status'Image
-                       (Reservation));
-                  return False;
-               end if;
-            end if;
-            return True;
-         end if;
-         Report
-           (True, "resolve-local-key-failed", "entry-key-lookup-failed",
-            Dasyure_Local_Delivery.Entry_Key_Lookup_Status'Image (Lookup));
-         return False;
-      end Resolve_Bound_Key;
-
-      function Resolve_Local_Key
-        (Target  : Dasyure_Local_Delivery.Delivery_Target;
-         Identity : String;
-         For_New : Boolean;
-         Key     : out Unbounded_String) return Boolean
-      is
-         Bound_Object : Unbounded_String;
-      begin
-         return Resolve_Bound_Key
-           (Target, Identity, Identity, For_New, Key, Bound_Object);
-      end Resolve_Local_Key;
-
       --  One counter delta for every timeline holding Object; the member is
       --  the acting remote actor's handle, or a reply id for reply counters.
       function Deliver_Counter
@@ -215,15 +96,10 @@ separate (Dasyure_Queue)
          Announcer     : String) return Boolean
       is
          ID : constant String := Object_ID (Status_Object);
-         Target : constant Dasyure_Local_Delivery.Delivery_Target :=
-           Dasyure_Local_Delivery.User_Target (User, Timeline);
-         Entry_Key : Unbounded_String;
          Projection : Dasyure_JSON.Value := Dasyure_JSON.Create_Null;
       begin
          if not Has_User or else ID = "" then
             return True;
-         elsif not Resolve_Local_Key (Target, ID, True, Entry_Key) then
-            return False;
          end if;
          Projection := Dasyure_Status_Projection.Timeline.For_Timeline
            (Config, User, Status_Object, Announcer);
@@ -236,7 +112,7 @@ separate (Dasyure_Queue)
             Parent_Job_ID   => Parent_Job_ID,
             Timeline        => Timeline,
             Operation       => Dasyure_Local_Delivery.Upsert_Operation,
-            Entry_Key       => To_String (Entry_Key),
+            Entry_Key       => Parent_Order_Key,
             Mutation_Key    => Parent_Order_Key,
             Entry_ID        => ID,
             Object_ID       => ID,
@@ -254,16 +130,10 @@ separate (Dasyure_Queue)
          Status_Object : Dasyure_JSON.Value) return Boolean
       is
          ID : constant String := String_Field (Announce, "id");
-         Target : constant Dasyure_Local_Delivery.Delivery_Target :=
-           Dasyure_Local_Delivery.User_Target
-             (User, Dasyure_Local_Delivery.Home_Timeline);
-         Entry_Key : Unbounded_String;
          Projection : Dasyure_JSON.Value;
       begin
          if not Has_User or else ID = "" then
             return True;
-         elsif not Resolve_Local_Key (Target, ID, True, Entry_Key) then
-            return False;
          end if;
          Projection := Dasyure_Status_Projection.Build_Remote_Reblog
            (Config, Announce,
@@ -278,7 +148,7 @@ separate (Dasyure_Queue)
             Parent_Job_ID   => Parent_Job_ID,
             Timeline        => Dasyure_Local_Delivery.Home_Timeline,
             Operation       => Dasyure_Local_Delivery.Upsert_Operation,
-            Entry_Key       => To_String (Entry_Key),
+            Entry_Key       => Parent_Order_Key,
             Mutation_Key    => Parent_Order_Key,
             Entry_ID        => ID,
             Object_ID       => ID,
@@ -404,16 +274,9 @@ separate (Dasyure_Queue)
          For_New     : Boolean;
          Timeline    : Dasyure_Local_Delivery.Timeline_Kind) return Boolean
       is
-         Target : constant Dasyure_Local_Delivery.Delivery_Target :=
-           Dasyure_Local_Delivery.User_Target (Target_User, Timeline);
-         Entry_Key : Unbounded_String;
          Empty : constant Dasyure_JSON.Value := Create_Object;
       begin
          if not Has_User or else ID = "" then
-            return True;
-         elsif not Resolve_Local_Key (Target, ID, For_New, Entry_Key) then
-            return False;
-         elsif Entry_Key = Null_Unbounded_String then
             return True;
          end if;
          return Dasyure_Queue_Publisher.Publish_Local_Delivery
@@ -422,13 +285,17 @@ separate (Dasyure_Queue)
             Parent_Job_ID   => Parent_Job_ID,
             Timeline        => Timeline,
             Operation       => Dasyure_Local_Delivery.Delete_Operation,
-            Entry_Key       => To_String (Entry_Key),
+            Entry_Key       => Parent_Order_Key,
             Mutation_Key    => Parent_Order_Key,
             Entry_ID        => ID,
             Object_ID       => ID,
             Revision        => "",
             Projection_Type => Dasyure_Local_Delivery.Status_Projection,
-            Projection      => Empty);
+            Projection      => Empty,
+            Resolution      =>
+              (if For_New
+               then Dasyure_Local_Delivery.Explicit_Resolution
+               else Dasyure_Local_Delivery.Existing_Resolution));
       end Publish_Timeline_Delete;
 
       --  A status a reader may hold is in Home or in the groups timeline;
@@ -486,15 +353,10 @@ separate (Dasyure_Queue)
       end Publish_Other_Home_Deletes;
 
       function Publish_Federated_Delete (ID : String) return Boolean is
-         Target : constant Dasyure_Local_Delivery.Delivery_Target :=
-           Dasyure_Local_Delivery.Federated_Target (Config);
-         Entry_Key : Unbounded_String;
          Empty : constant Dasyure_JSON.Value := Create_Object;
       begin
          if ID = "" then
             return True;
-         elsif not Resolve_Local_Key (Target, ID, True, Entry_Key) then
-            return False;
          end if;
          return Dasyure_Queue_Publisher.Publish_Local_Delivery
            (Base            => To_String (Config.Basedir),
@@ -502,7 +364,7 @@ separate (Dasyure_Queue)
             Parent_Job_ID   => Parent_Job_ID,
             Timeline        => Dasyure_Local_Delivery.Federated_Timeline,
             Operation       => Dasyure_Local_Delivery.Delete_Operation,
-            Entry_Key       => To_String (Entry_Key),
+            Entry_Key       => Parent_Order_Key,
             Mutation_Key    => Parent_Order_Key,
             Entry_ID        => ID,
             Object_ID       => ID,
@@ -520,35 +382,27 @@ separate (Dasyure_Queue)
         (Target_User : Dasyure_Storage.User;
          Identity    : String) return Boolean
       is
-         Target : constant Dasyure_Local_Delivery.Delivery_Target :=
-           Dasyure_Local_Delivery.User_Target
-             (Target_User, Dasyure_Local_Delivery.Notifications_Timeline);
-         Entry_Key : Unbounded_String;
-         Bound_Object : Unbounded_String;
          Empty : constant Dasyure_JSON.Value := Create_Object;
       begin
          if Identity = "" then
             return True;
-         elsif not Resolve_Bound_Key
-           (Target, Identity, "", False, Entry_Key, Bound_Object)
-         then
-            return False;
-         elsif Entry_Key = Null_Unbounded_String then
-            return True;
          end if;
+         --  The notification entry names its own object; Existing resolution
+         --  finds the copy and skips when it is absent or already deleted.
          return Dasyure_Queue_Publisher.Publish_Local_Delivery
            (Base            => To_String (Config.Basedir),
             UID             => To_String (Target_User.UID),
             Parent_Job_ID   => Parent_Job_ID,
             Timeline        => Dasyure_Local_Delivery.Notifications_Timeline,
             Operation       => Dasyure_Local_Delivery.Delete_Operation,
-            Entry_Key       => To_String (Entry_Key),
+            Entry_Key       => Parent_Order_Key,
             Mutation_Key    => Parent_Order_Key,
             Entry_ID        => Identity,
-            Object_ID       => To_String (Bound_Object),
+            Object_ID       => Identity,
             Revision        => "",
             Projection_Type => Dasyure_Local_Delivery.Notification_Projection,
-            Projection      => Empty);
+            Projection      => Empty,
+            Resolution      => Dasyure_Local_Delivery.Existing_Resolution);
       end Publish_Notification_Delete;
 
       function Publish_Notification_Deletes (ID : String) return Boolean is
@@ -717,10 +571,6 @@ separate (Dasyure_Queue)
             then Activity_ID
             else To_String (Notify_Actor) & "#" & To_String (Notify_Objid)
                  & "#" & Kind);
-         Target : constant Dasyure_Local_Delivery.Delivery_Target :=
-           Dasyure_Local_Delivery.User_Target
-             (User, Dasyure_Local_Delivery.Notifications_Timeline);
-         Entry_Key : Unbounded_String;
          Projection : Dasyure_JSON.Value := Create_Object;
          Account : Dasyure_JSON.Value := Dasyure_JSON.Create_Null;
          Status_Object : Dasyure_JSON.Value := Dasyure_JSON.Create_Null;
@@ -732,8 +582,6 @@ separate (Dasyure_Queue)
            or else User.Feed
          then
             return True;
-         elsif not Resolve_Local_Key (Target, Identity, True, Entry_Key) then
-            return False;
          end if;
          Account := Dasyure_Status_Projection.Build_Remote_Account
            (Config, To_String (Notify_Actor));
@@ -853,7 +701,7 @@ separate (Dasyure_Queue)
             Parent_Job_ID   => Parent_Job_ID,
             Timeline        => Dasyure_Local_Delivery.Notifications_Timeline,
             Operation       => Dasyure_Local_Delivery.Upsert_Operation,
-            Entry_Key       => To_String (Entry_Key),
+            Entry_Key       => Parent_Order_Key,
             Mutation_Key    => Parent_Order_Key,
             Entry_ID        => Identity,
             --  A notification is about one activity: that is its durable

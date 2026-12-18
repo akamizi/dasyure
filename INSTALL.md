@@ -10,16 +10,20 @@ Install the compiler, build tools, and native libraries:
 ```sh
 sudo apt update
 sudo apt install \
-  build-essential ca-certificates curl git gnat gprbuild \
-  libssl-dev unzip zlib1g-dev
+  build-essential ca-certificates curl git gnat gprbuild unzip \
+  libssl-dev zlib1g-dev libjansson-dev libmicrohttpd-dev \
+  libcurl4-openssl-dev libxml2-dev libcmark-gfm-dev \
+  libcmark-gfm-extensions-dev libmagickwand-6.q16-dev
 ```
 
 Install [Alire](https://alire.ada.dev/) 2.1 or newer and make sure `alr` is in
-`PATH`. Dasyure currently depends on Ada Web Server through Alire.
+`PATH`. Dasyure depends on `keystoreada` and `utilada` through Alire; the
+native libraries above provide TLS, HTTP, XML, Jansson JSON, Markdown
+rendering and image probing.
 
-The Alire manifest sets Ada Web Server to use OpenSSL sockets. This is required
-for outbound federation calls such as WebFinger, actor fetches, and inbox
-delivery to HTTPS endpoints.
+`dasyure.gpr` defaults to the ImageMagick 6 Q16 library names; set
+`MAGICK_WAND_LINK`/`MAGICK_CORE_LINK` when only ImageMagick 7 is installed,
+and `MHD_LIB` when libmicrohttpd is in a non-default directory.
 
 ## Build
 

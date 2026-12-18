@@ -46,6 +46,29 @@ is
       end case;
    end Operation_Name;
 
+   function Resolution_Name (Mode : Resolution_Mode) return String is
+   begin
+      case Mode is
+         when Explicit_Resolution => return "explicit";
+         when Existing_Resolution => return "existing";
+         when Object_Resolution   => return "object";
+      end case;
+   end Resolution_Name;
+
+   function Valid_Resolution_Name (Name : String) return Boolean is
+     (Name = "existing" or else Name = "object");
+
+   function Resolution_From_Name (Name : String) return Resolution_Mode is
+   begin
+      if Name = "existing" then
+         return Existing_Resolution;
+      elsif Name = "object" then
+         return Object_Resolution;
+      else
+         return Explicit_Resolution;
+      end if;
+   end Resolution_From_Name;
+
    function Counter_Name (Kind : Counter_Delta_Kind) return String is
    begin
       case Kind is
@@ -260,7 +283,8 @@ is
       Projection_Is_Empty : Boolean;
       Projection_Bytes    : Natural;
       Counter_Kind        : Counter_Delta_Kind := No_Counter;
-      Counter_Value_Length : Natural := 0) return Boolean
+      Counter_Value_Length : Natural := 0;
+      Resolution          : Resolution_Mode := Explicit_Resolution) return Boolean
    is
    begin
       if not Valid_Order_Key (Entry_Key)
@@ -270,6 +294,10 @@ is
         or else not Projection_Is_Object
         or else Projection_Bytes > Max_Projection_Bytes
         or else not Timeline_Allows_Projection (Timeline, Projection)
+        or else (Resolution = Existing_Resolution
+                 and then Operation /= Delete_Operation)
+        or else (Resolution = Object_Resolution
+                 and then Counter_Kind = No_Counter)
       then
          return False;
       end if;
@@ -283,7 +311,8 @@ is
            and then Projection = Status_Projection
            and then (Revision'Length = 0 or else Valid_Revision (Revision))
            and then Projection_Is_Empty
-           and then Counter_Value_Length in 1 .. Max_Identity_Bytes;
+           and then Counter_Value_Length in 1 .. Max_Identity_Bytes
+           and then Resolution /= Existing_Resolution;
       end if;
 
       case Operation is

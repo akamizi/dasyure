@@ -98,6 +98,31 @@ package Dasyure_Queue_Publisher is
       Account   : String;
       Batch     : String) return Boolean;
 
+   --  Retention locality: which copies of an expired entry leave a
+   --  timeline.  An object is local when its id starts with this server's
+   --  Baseurl.
+   type Retention_Locality is
+     (Retain_All,
+      Retain_Local,
+      Retain_Remote);
+
+   --  Ask the local worker of a user's notifications timeline to move every
+   --  unread copy out of new/.  The request is durable; this returns once it
+   --  is queued, not once it has run.
+   function Publish_Clear_Notifications
+     (Base : String;
+      UID  : String) return Boolean;
+
+   --  Ask the local worker of a timeline to scan it for entries older than
+   --  Days and publish the deletes that remove them.  One job per timeline;
+   --  a request already queued is coalesced.
+   function Publish_Local_Retention
+     (Base     : String;
+      UID      : String;
+      Timeline : Dasyure_Local_Delivery_Helpers.Timeline_Kind;
+      Days     : Positive;
+      Locality : Retention_Locality) return Boolean;
+
    function Publish_Local_Delivery
      (Base            : String;
       UID             : String;
@@ -113,7 +138,9 @@ package Dasyure_Queue_Publisher is
       Projection      : Dasyure_JSON.Value;
       Counter_Kind    : Dasyure_Local_Delivery_Helpers.Counter_Delta_Kind :=
         Dasyure_Local_Delivery_Helpers.No_Counter;
-      Counter_Value   : String := "") return Boolean;
+      Counter_Value   : String := "";
+      Resolution      : Dasyure_Local_Delivery_Helpers.Resolution_Mode :=
+        Dasyure_Local_Delivery_Helpers.Explicit_Resolution) return Boolean;
    --  Publishes one idempotent semantic child. Parent_Job_ID is the parent's
    --  stable logical_id and is part of the child logical identity; a physical
    --  queue_id must never be supplied here. The target timeline and owner

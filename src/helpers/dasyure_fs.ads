@@ -247,6 +247,19 @@ package Dasyure_FS is
      (Root  : String;
       Path  : String;
       Value : String) return Boolean;
+   --  Append one line to an existing ordinary storage file without
+   --  rewriting it or syncing it.  Used by the timeline index, which is
+   --  derived state and can be rebuilt if a crash loses its tail.
+   function Append_Storage_Line_Under
+     (Root  : String;
+      Path  : String;
+      Value : String) return Boolean;
+   --  Visit every line of an ordinary storage file one at a time.
+   procedure For_Each_Line_Under
+     (Root, Path : String;
+      Process    : not null access procedure
+        (Line : String; Continue : out Boolean);
+      Complete   : out Boolean);
    function Delete_Line_Under
      (Root  : String;
       Path  : String;
@@ -271,6 +284,11 @@ package Dasyure_FS is
    --  timeline Maildir moves a copy from tmp/ into its state folder, or
    --  from one state folder into another, by this one step.
    function Durable_Rename_Storage_Under
+     (Root, Source, Target : String) return Boolean;
+   --  Atomic durable replacement of Target by an already written Source
+   --  file, both in ordinary storage.  Used by the timeline index to put
+   --  index.new over index without a window in which index is missing.
+   function Durable_Replace_Storage_File_Under
      (Root, Source, Target : String) return Boolean;
    function Create_Path_Under (Root, Path : String) return Boolean;
    function Durable_Create_Path_Under

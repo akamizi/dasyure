@@ -66,6 +66,7 @@ with Dasyure_Spool_Wakeup;
 with Dasyure_Spool_V2_Runtime;
 with Dasyure_Spool_Retention;
 with Dasyure_Spool_Helpers;
+with Dasyure_Timeline_Index;
 with Dasyure_Spool_IO.V2;
 with Dasyure_Spool_Gauges;
 with Dasyure_Spool_Journal;
@@ -2330,6 +2331,7 @@ procedure Dasyure is
                   Address => Ada.Strings.Unbounded.To_String (Config.Address),
                   Port => Port, Upload_Root => Upload_Dir,
                   Max_Body_Bytes => Dasyure_HTTP_In_Helpers.Max_Multipart_Length,
+                  Prefix => Ada.Strings.Unbounded.To_String (Config.Prefix),
                   Success => Server_Ready);
                if not Server_Ready then
                   Dasyure_Log.Error_XULF
@@ -2463,6 +2465,9 @@ procedure Dasyure is
          abort Group_Refresh_Worker;
          abort Federated_View_Worker;
          abort Stats_Flusher;
+         --  The local worker has stopped: the timeline index can now
+         --  fsync what is open and mark each one clean.
+         Dasyure_Timeline_Index.Checkpoint_All;
          Dasyure_Log.Info_XULF
            (Context => "app.server",
             Event   => "workers-aborted",
@@ -2497,6 +2502,7 @@ procedure Dasyure is
          abort Group_Refresh_Worker;
          abort Federated_View_Worker;
          abort Stats_Flusher;
+            Dasyure_Timeline_Index.Checkpoint_All;
             raise;
       end;
       Dasyure_Log.Info_XULF

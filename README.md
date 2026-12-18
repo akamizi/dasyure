@@ -37,7 +37,7 @@ Also, it is fun.
 
 ## Current Status
 
-Current version: `Dasyure/1.4.33+shiv`.
+Current version: `Dasyure/1.4.34+tracker`.
 
 Dasyure runs live instances and is the software behind the author's own.
 
@@ -61,6 +61,10 @@ The implemented list is intentionally conservative. It should only describe what
 - Web login and a Semantic UI client for home, federated and hashtag
   timelines, notifications, conversations, profiles, people, follow requests,
   bookmarks, pinned posts, followed hashtags, lists, and search.
+- Installable progressive-web-app shell with a root-scoped manifest, icons
+  and service worker. The service worker caches only static assets;
+  authenticated HTML and API responses stay network-only, and logout clears
+  the cache.
 - The Web UI uses locally vendored Atkinson Hyperlegible Mono by default.
 - Web composer and status controls for replies, media, content warnings,
   polls, scheduling, visibility, language, likes, reposts, bookmarks, pins,

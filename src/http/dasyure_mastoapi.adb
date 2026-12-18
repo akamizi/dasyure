@@ -34,7 +34,7 @@ with Dasyure_Image_Optimizer;
 with Dasyure_JSON_Helpers;
 with Dasyure_Keystore;
 with Dasyure_Local_Delivery;
-with Dasyure_Local_Delivery_Purge;
+with Dasyure_Local_Purge_Publisher;
 with Dasyure_Queue_Publisher;
 with Dasyure_Local_Timeline_Query;
 with Dasyure_Log;
@@ -82,7 +82,6 @@ package body Dasyure_MastoAPI is
    use type Dasyure_Image_Optimizer.Optimization_Status;
    use type Dasyure_Local_Delivery.Cursor_Status;
    use type Dasyure_Local_Delivery.Live_Count_Status;
-   use type Dasyure_Local_Delivery.Notification_Clear_Status;
    use type Dasyure_Local_Delivery.Timeline_Kind;
    use type Dasyure_Local_Delivery.Window_Status;
    subtype Inbound_Check_Result is
@@ -4213,8 +4212,9 @@ package body Dasyure_MastoAPI is
       Reader_Actor  : Unbounded_String;
 
       --  A post written in a language the "only" list does not take is
-      --  left out: its own language, or a boosted post's.  "de" takes de-AT too, "de_AT" only de-AT.  A post that
-      --  names no language stays, and so does one the reader wrote,
+      --  left out: its own language, or a boosted post's.  "de" takes
+      --  de-AT too, "de_AT" only de-AT.  A post that names no language
+      --  stays, and so does one the reader wrote,
       --  boosted, or is named in, or a direct one.
       function Language_Excluded (Item : Dasyure_JSON.Value) return Boolean is
          Boosted : constant Boolean :=
@@ -4848,22 +4848,17 @@ package body Dasyure_MastoAPI is
      (Config : Dasyure_Server_Config.Server_Config;
       UID    : String) return Boolean
    is
-      User   : Dasyure_Storage.User;
-      Target : Dasyure_Local_Delivery.Delivery_Target;
-      Status : Dasyure_Local_Delivery.Notification_Clear_Status;
+      User : Dasyure_Storage.User;
    begin
       if UID = "" or else not Dasyure_Storage.Open_User (Config, UID, User)
       then
          return False;
       end if;
 
-      Target := Dasyure_Local_Delivery.User_Target
-        (User, Dasyure_Local_Delivery.Notifications_Timeline);
-      Dasyure_Local_Delivery.Clear_Notifications (Target, Status);
-      return Status in
-        Dasyure_Local_Delivery.Notifications_Cleared
-          | Dasyure_Local_Delivery.Notifications_Already_Clear
-          | Dasyure_Local_Delivery.Notifications_Empty;
+      --  The local worker owns the notifications timeline; the request
+      --  is durable and this returns once it is queued, not once it ran.
+      return Dasyure_Queue_Publisher.Publish_Clear_Notifications
+        (To_String (Config.Basedir), UID);
    exception
       when others =>
          return False;
@@ -4877,13 +4872,12 @@ package body Dasyure_MastoAPI is
       UID    : String;
       ID     : String) return Dasyure_HTTP_Response.Data
    is
-      User         : Dasyure_Storage.User;
-      Target       : Dasyure_Local_Delivery.Delivery_Target;
-      Identity     : Unbounded_String;
-      Found        : Dasyure_Local_Delivery.Window_Status;
-      Entry_Key    : Unbounded_String;
-      Mutation_Key : Unbounded_String;
-      Prepared     : Dasyure_Local_Delivery_Purge.Delete_Preparation_Status;
+      User      : Dasyure_Storage.User;
+      Target    : Dasyure_Local_Delivery.Delivery_Target;
+      Identity  : Unbounded_String;
+      Found     : Dasyure_Local_Delivery.Window_Status;
+      Candidate : constant String :=
+        Dasyure_Local_Purge_Publisher.Candidate_Order_Key;
 
       function Failed (Reason : String) return Dasyure_HTTP_Response.Data is
       begin
@@ -4925,34 +4919,22 @@ package body Dasyure_MastoAPI is
               (Dasyure_Local_Delivery.Window_Status'Image (Found));
       end case;
 
-      Dasyure_Local_Delivery_Purge.Prepare_Delete
-        (Target, To_String (Identity), Entry_Key, Mutation_Key, Prepared);
-      case Prepared is
-         when Dasyure_Local_Delivery_Purge.Delete_Ready =>
-            null;
-         when Dasyure_Local_Delivery_Purge.Delete_Not_Found =>
-            return Not_Found;
-         when others =>
-            return Failed
-              (Dasyure_Local_Delivery_Purge.Delete_Preparation_Status'Image
-                 (Prepared));
-      end case;
-
       if not Dasyure_Queue_Publisher.Publish_Local_Delivery
         (Base            => To_String (Config.Basedir),
          UID             => UID,
          Parent_Job_ID   =>
            "dismiss:" & GNAT.MD5.Digest (To_String (Identity))
-           & ":" & To_String (Mutation_Key),
+           & ":" & Candidate,
          Timeline        => Dasyure_Local_Delivery.Notifications_Timeline,
          Operation       => Dasyure_Local_Delivery.Delete_Operation,
-         Entry_Key       => To_String (Entry_Key),
-         Mutation_Key    => To_String (Mutation_Key),
+         Entry_Key       => Candidate,
+         Mutation_Key    => Candidate,
          Entry_ID        => To_String (Identity),
          Object_ID       => To_String (Identity),
          Revision        => "",
          Projection_Type => Dasyure_Local_Delivery.Notification_Projection,
-         Projection      => Dasyure_JSON.Create_Object)
+         Projection      => Dasyure_JSON.Create_Object,
+         Resolution      => Dasyure_Local_Delivery.Existing_Resolution)
       then
          return Failed ("delete-not-published");
       end if;

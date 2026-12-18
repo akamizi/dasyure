@@ -221,6 +221,126 @@ is
       end case;
    end Max_Body_Length;
 
+   function Strip_Prefix (Path, Prefix : String) return String is
+   begin
+      if Prefix = "" then
+         return Path;
+      end if;
+
+      if Prefix = "/" then
+         return Path;
+      end if;
+
+      if Path'Length <= Prefix'Length
+        or else not Dasyure_String_Helpers.Starts_With (Path, Prefix)
+        or else Path (Path'First + Prefix'Length) /= '/'
+      then
+         return "";
+      end if;
+
+      return Path (Path'First + Prefix'Length .. Path'Last);
+   end Strip_Prefix;
+
+   --  The path after the leading user segment, with or without /users/.
+   --  Empty when the path has no segment after the user.
+   function User_Relative (Path : String) return String is
+      Start : Positive;
+      Slash : Natural := 0;
+   begin
+      if Path'Length < 2 or else Path (Path'First) /= '/' then
+         return "";
+      end if;
+
+      if Path'Length >= 8
+        and then Path (Path'First .. Path'First + 6) = "/users/"
+      then
+         Start := Path'First + 7;
+      else
+         Start := Path'First + 1;
+      end if;
+
+      if Start > Path'Last then
+         return "";
+      end if;
+
+      for Index in Start .. Path'Last loop
+         if Path (Index) = '/' then
+            Slash := Index;
+            exit;
+         end if;
+      end loop;
+
+      if Slash = 0 or else Slash = Path'Last then
+         return "";
+      end if;
+
+      return Path (Slash + 1 .. Path'Last);
+   end User_Relative;
+
+   function Is_Inbox_Path (Path : String) return Boolean is
+   begin
+      return Path = "/inbox"
+        or else Path = "/shared-inbox"
+        or else User_Relative (Path) = "inbox";
+   end Is_Inbox_Path;
+
+   function Is_UI_Upload_Path (Path : String) return Boolean is
+      Relative : constant String := User_Relative (Path);
+   begin
+      return Dasyure_String_Helpers.Starts_With
+          (Relative, "admin/settings/")
+        or else Relative = "admin/user-setup/advanced/resettle/key";
+   end Is_UI_Upload_Path;
+
+   function Multipart_Allowed (Method, Path : String) return Boolean is
+   begin
+      if Method = "POST"
+        and then (Path = "/api/v1/media" or else Path = "/api/v2/media")
+      then
+         return True;
+      elsif Method = "PATCH"
+        and then Dasyure_String_Helpers.Starts_With
+          (Path, "/api/v1/accounts/update_credentials")
+      then
+         return True;
+      elsif Method = "POST" and then Is_UI_Upload_Path (Path) then
+         return True;
+      end if;
+
+      return False;
+   end Multipart_Allowed;
+
+   function Request_Body_Limit
+     (Method       : String;
+      Target       : String;
+      Content_Type : String;
+      Prefix       : String := "") return Natural
+   is
+      Path : constant String :=
+        Strip_Prefix (Dasyure_String_Helpers.Strip_Query (Target), Prefix);
+   begin
+      if Is_Multipart_Content_Type (Content_Type) then
+         if Multipart_Allowed (Method, Path) then
+            return Max_Multipart_Length;
+         end if;
+         return 0;
+      end if;
+
+      if Is_Inbox_Path (Path) then
+         return Max_Activity_JSON_Length;
+      elsif Is_Activity_JSON_Content_Type (Content_Type) then
+         return Max_Activity_JSON_Length;
+      elsif Is_JSON_Content_Type (Content_Type) then
+         return Max_Generic_JSON_Length;
+      elsif Is_Form_Content_Type (Content_Type) then
+         return Max_Form_Length;
+      elsif Is_Text_Content_Type (Content_Type) then
+         return Max_Text_Length;
+      end if;
+
+      return Max_Generic_JSON_Length;
+   end Request_Body_Limit;
+
    function Check_Inbound_Body
      (Content_Type : String;
       Body_Length  : Natural;

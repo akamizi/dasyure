@@ -6,7 +6,8 @@ package Dasyure_HTTP_Service is
    procedure Start
      (Item : in out Service; Process : Native_HTTP_Server.Handler;
       Address : String; Port : Natural; Upload_Root : String;
-      Max_Body_Bytes : Positive; Success : out Boolean);
+      Max_Body_Bytes : Positive; Success : out Boolean;
+      Prefix : String := "");
    function Bound_Port (Item : Service) return Natural;
    function Healthy (Item : Service) return Boolean;
    procedure Wait (Item : Service);
@@ -22,7 +23,8 @@ private
    task type Worker is
       entry Launch
         (Process : Native_HTTP_Server.Handler;
-         Address, Upload_Root : Ada.Strings.Unbounded.Unbounded_String;
+         Address, Upload_Root, Prefix :
+           Ada.Strings.Unbounded.Unbounded_String;
          Port : in out Natural; Socket : in out Integer;
          Max_Body_Bytes : Positive; Watch : Health_Access; Wake : Integer;
          Success : out Boolean);

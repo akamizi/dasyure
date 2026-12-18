@@ -17,6 +17,7 @@ with Dasyure_JSON_Lexical_Boundary;
 with Dasyure_Log;
 with Dasyure_Maildir;
 with Dasyure_Maildir_Names;
+with Dasyure_Timeline_Index;
 
 --  A timeline is a Maildir (doc/timeline-maildir.md): one file per copy,
 --  its state the folder it is in, all else in its name.  No file here is
@@ -29,6 +30,7 @@ package body Dasyure_Local_Delivery is
    use type Dasyure_Local_Delivery_Helpers.Mutation_Decision;
    use type Dasyure_Local_Delivery_Helpers.Mutation_Operation;
    use type Dasyure_Local_Delivery_Helpers.Counter_Delta_Kind;
+   use type Dasyure_Local_Delivery_Helpers.Resolution_Mode;
    use type Dasyure_Local_Delivery_Helpers.Merge_Action;
    use type Dasyure_Local_Delivery_Helpers.Projection_Kind;
    use type Dasyure_Local_Delivery_Helpers.Timeline_Kind;
@@ -62,6 +64,7 @@ package body Dasyure_Local_Delivery is
        Projection      => Dasyure_JSON.Create_Null,
        Counter_Kind    => No_Counter,
        Counter_Value   => Null_Unbounded_String,
+       Resolution      => Explicit_Resolution,
        Valid           => False));
 
    function Null_Cursor return Timeline_Cursor is
@@ -149,16 +152,18 @@ package body Dasyure_Local_Delivery is
          if Name not in
            "operation" | "timeline" | "entry_key" | "mutation_key" |
            "entry_id" | "object_id" | "revision" | "projection_kind" |
-           "projection" | "counter"
+           "projection" | "counter" | "resolution"
          then
             Valid := False;
          end if;
       end Check_Field;
    begin
-      --  "counter" is the optional tenth field of a counter delta.
+      --  "counter" and "resolution" are the optional extra fields.
       if Dasyure_JSON.Kind (Data) /= Dasyure_JSON.Object_Value
         or else Field_Count (Data) /=
-          (if Dasyure_JSON.Has_Field (Data, "counter") then 10 else 9)
+          9
+          + (if Dasyure_JSON.Has_Field (Data, "counter") then 1 else 0)
+          + (if Dasyure_JSON.Has_Field (Data, "resolution") then 1 else 0)
       then
          return False;
       end if;
@@ -447,7 +452,8 @@ package body Dasyure_Local_Delivery is
       Result          : out Timeline_Mutation;
       Status          : out Decode_Status;
       Counter_Kind    : Counter_Delta_Kind := No_Counter;
-      Counter_Value   : String := "")
+      Counter_Value   : String := "";
+      Resolution      : Resolution_Mode := Explicit_Resolution)
    is
       Projection_Text : Unbounded_String;
       Projection_Copy : Dasyure_JSON.Value := Dasyure_JSON.Create_Null;
@@ -497,7 +503,8 @@ package body Dasyure_Local_Delivery is
          Projection_Is_Empty  => Empty,
          Projection_Bytes     => Length (Projection_Text),
          Counter_Kind         => Counter_Kind,
-         Counter_Value_Length => Counter_Value'Length)
+         Counter_Value_Length => Counter_Value'Length,
+         Resolution           => Resolution)
       then
          Status := Invalid_Mutation_Shape;
          return;
@@ -522,6 +529,7 @@ package body Dasyure_Local_Delivery is
          Projection      => Projection_Copy,
          Counter_Kind    => Counter_Kind,
          Counter_Value   => To_Unbounded_String (Counter_Value),
+         Resolution      => Resolution,
          Valid           => True);
       Status := Decode_OK;
    exception
@@ -540,6 +548,7 @@ package body Dasyure_Local_Delivery is
       Projection : Projection_Kind := Status_Projection;
       Counter_Kind  : Counter_Delta_Kind := No_Counter;
       Counter_Value : Unbounded_String := Null_Unbounded_String;
+      Resolution    : Resolution_Mode := Explicit_Resolution;
    begin
       Result := Null_Mutation;
       if not Is_Valid (Target) then
@@ -605,6 +614,22 @@ package body Dasyure_Local_Delivery is
          end;
       end if;
 
+      if Dasyure_JSON.Has_Field (Data, "resolution") then
+         if Dasyure_JSON.Kind (Dasyure_JSON.Field (Data, "resolution")) /=
+           Dasyure_JSON.String_Value
+         then
+            Status := Invalid_Field_Type;
+            return;
+         elsif not Dasyure_Local_Delivery_Helpers.Valid_Resolution_Name
+           (String_Field (Data, "resolution"))
+         then
+            Status := Invalid_Mutation_Shape;
+            return;
+         end if;
+         Resolution := Dasyure_Local_Delivery_Helpers.Resolution_From_Name
+           (String_Field (Data, "resolution"));
+      end if;
+
       Create_Mutation
         (Target          => Target,
          Operation       => Operation,
@@ -618,7 +643,8 @@ package body Dasyure_Local_Delivery is
          Result          => Result,
          Status          => Status,
          Counter_Kind    => Counter_Kind,
-         Counter_Value   => To_String (Counter_Value));
+         Counter_Value   => To_String (Counter_Value),
+         Resolution      => Resolution);
    exception
       when others =>
          Result := Null_Mutation;
@@ -902,6 +928,87 @@ package body Dasyure_Local_Delivery is
       return Maildir.Read (Storage_Root (Target), Maildir_Root (Target), Include_Gone);
    end Read_Listing;
 
+   --  The timeline index (doc/timeline-index.md) is prepared on first use.
+   --  An index without its clean marker is rebuilt from one listing.
+   function Ensure_Index (Target : Delivery_Target) return Boolean is
+      Storage : constant String := Storage_Root (Target);
+      Root    : constant String := Maildir_Root (Target);
+      Status  : Dasyure_Timeline_Index.Prepare_Status;
+   begin
+      Dasyure_Timeline_Index.Prepare (Storage, Root, Status);
+      case Status is
+         when Dasyure_Timeline_Index.Prepare_Ready =>
+            return True;
+         when Dasyure_Timeline_Index.Prepare_Needs_Rebuild =>
+            declare
+               List : constant Maildir.Listing := Read_Listing (Target);
+               Ok   : Boolean;
+            begin
+               if not List.Complete then
+                  return False;
+               end if;
+               Dasyure_Timeline_Index.Rebuild (Storage, Root, List, Ok);
+               return Ok;
+            end;
+         when Dasyure_Timeline_Index.Prepare_IO_Error =>
+            return False;
+      end case;
+   exception
+      when others =>
+         return False;
+   end Ensure_Index;
+
+   procedure Ensure_Index_And_List
+     (Target : Delivery_Target;
+      List   : out Maildir.Listing;
+      Ready  : out Boolean)
+   is
+      Storage : constant String := Storage_Root (Target);
+      Root    : constant String := Maildir_Root (Target);
+      Status  : Dasyure_Timeline_Index.Prepare_Status;
+   begin
+      List := (others => <>);
+      Ready := False;
+      Dasyure_Timeline_Index.Prepare (Storage, Root, Status);
+      case Status is
+         when Dasyure_Timeline_Index.Prepare_Ready =>
+            List := Read_Listing (Target);
+            Ready := List.Complete;
+         when Dasyure_Timeline_Index.Prepare_Needs_Rebuild =>
+            List := Read_Listing (Target);
+            if not List.Complete then
+               return;
+            end if;
+            declare
+               Ok : Boolean;
+            begin
+               Dasyure_Timeline_Index.Rebuild (Storage, Root, List, Ok);
+               Ready := Ok;
+            end;
+         when Dasyure_Timeline_Index.Prepare_IO_Error =>
+            null;
+      end case;
+   exception
+      when others =>
+         Ready := False;
+   end Ensure_Index_And_List;
+
+   function Rebuild_Index (Target : Delivery_Target) return Boolean is
+      Storage : constant String := Storage_Root (Target);
+      Root    : constant String := Maildir_Root (Target);
+      List    : constant Maildir.Listing := Read_Listing (Target);
+      Ok      : Boolean;
+   begin
+      if not List.Complete then
+         return False;
+      end if;
+      Dasyure_Timeline_Index.Rebuild (Storage, Root, List, Ok);
+      return Ok;
+   exception
+      when others =>
+         return False;
+   end Rebuild_Index;
+
    function Name_Of (Item : Dasyure_JSON.Value) return Names.Copy_Name
    is
       Projection : constant Dasyure_JSON.Value :=
@@ -983,6 +1090,40 @@ package body Dasyure_Local_Delivery is
       return Best;
    end Newest;
 
+   --  The newest copy of one entry among indexed copies.  Live_First
+   --  prefers a live copy over a tombstone.
+   function Newest_In
+     (Copies     : Maildir.Copy_Vectors.Vector;
+      Live_First : Boolean := False) return Natural
+   is
+      Best : Natural := 0;
+   begin
+      for Index in 1 .. Natural (Copies.Length) loop
+         declare
+            C : constant Maildir.Copy := Copies (Index);
+         begin
+            if Best = 0 then
+               Best := Index;
+            else
+               declare
+                  B : constant Maildir.Copy := Copies (Best);
+                  C_Live : constant Boolean := C.State /= Maildir.Gone_State;
+                  B_Live : constant Boolean := B.State /= Maildir.Gone_State;
+               begin
+                  if Live_First and then C_Live /= B_Live then
+                     if C_Live then
+                        Best := Index;
+                     end if;
+                  elsif Later (C.Name.Version, B.Name.Version) then
+                     Best := Index;
+                  end if;
+               end;
+            end if;
+         end;
+      end loop;
+      return Best;
+   end Newest_In;
+
    function Item_Of
      (Target : Delivery_Target;
       Item   : Maildir.Copy;
@@ -1028,38 +1169,91 @@ package body Dasyure_Local_Delivery is
 
    --  Write Item as a copy in State, then remove every other copy of the
    --  same entry: the older version it replaces, and any a crash left.
+   --  The file is changed first, then the index line is appended; the clean
+   --  marker is removed before the change, so a stop in between rebuilds.
    function Settle
-     (Target : Delivery_Target;
-      List   : Maildir.Listing;
-      Item   : Dasyure_JSON.Value;
-      State  : Maildir.Copy_State) return Boolean
+     (Target        : Delivery_Target;
+      Existing      : Maildir.Copy_Vectors.Vector;
+      Item          : Dasyure_JSON.Value;
+      State         : Maildir.Copy_State) return Boolean
    is
-      Name : constant Names.Copy_Name := Name_Of (Item);
+      Name    : constant Names.Copy_Name := Name_Of (Item);
+      File_S  : constant String := (if Name.Valid then Names.Image (Name) else "");
+      Storage : constant String := Storage_Root (Target);
+      Root    : constant String := Maildir_Root (Target);
+      Bucket  : Unbounded_String;
+      Ok      : Boolean := False;
+      Same_Present : Boolean := False;
    begin
       if not Name.Valid then
          Log_Store_Failure (Target, "copy-not-written", "name-invalid",
                             String_Field (Item, "entry_key"));
          return False;
-      elsif not Maildir.Place
-        (Storage_Root (Target), Maildir_Root (Target), State,
-         Maildir.Free_Bucket (List, State), Name, Write (Item))
-      then
-         Log_Store_Failure (Target, "copy-not-written", "place-failed",
-                            Names.Image (Name));
+      end if;
+      Dasyure_Timeline_Index.Next_Bucket
+        (Storage, Root, State, Bucket, Ok);
+      if not Ok then
+         Log_Store_Failure (Target, "copy-not-written", "bucket-unavailable",
+                            File_S);
          return False;
       end if;
-      for C of List.Copies loop
-         if C.Name.Entry_MD5 = Name.Entry_MD5
-           and then To_String (C.File) /= Names.Image (Name)
-           and then not Maildir.Remove
-             (Storage_Root (Target), Maildir_Root (Target), C)
-         then
-            Log_Store_Failure (Target, "copy-not-removed", "remove-failed",
-                               To_String (C.File));
-            return False;
+      for C of Existing loop
+         if To_String (C.File) = File_S then
+            Same_Present := True;
+            exit;
          end if;
       end loop;
+      Dasyure_Timeline_Index.Begin_Mutation (Storage, Root, Ok);
+      if not Ok then
+         Log_Store_Failure (Target, "copy-not-written", "marker-not-removed",
+                            File_S);
+         return False;
+      end if;
+      if not Same_Present then
+         if not Maildir.Place
+           (Storage, Root, State, To_String (Bucket), Name, Write (Item))
+         then
+            Log_Store_Failure (Target, "copy-not-written", "place-failed",
+                               File_S);
+            return False;
+         end if;
+         Dasyure_Timeline_Index.Record_Place
+           (Storage, Root, State, To_String (Bucket), Name, Ok);
+         if not Ok then
+            Log_Store_Failure (Target, "copy-not-written", "index-failed",
+                               File_S);
+            return False;
+         end if;
+      end if;
+      for C of Existing loop
+         if C.Name.Entry_MD5 = Name.Entry_MD5
+           and then To_String (C.File) /= File_S
+         then
+            if not Maildir.Remove (Storage, Root, C) then
+               Log_Store_Failure (Target, "copy-not-removed", "remove-failed",
+                                  To_String (C.File));
+               return False;
+            end if;
+            Dasyure_Timeline_Index.Record_Remove (Storage, Root, C, Ok);
+            if not Ok then
+               Log_Store_Failure (Target, "copy-not-removed", "index-failed",
+                                  To_String (C.File));
+               return False;
+            end if;
+         end if;
+      end loop;
+      Dasyure_Timeline_Index.Finish_Mutation (Storage, Root, Ok);
+      if not Ok then
+         Log_Store_Failure (Target, "copy-not-written", "index-finish-failed",
+                            File_S);
+         return False;
+      end if;
       return True;
+   exception
+      when others =>
+         Log_Store_Failure (Target, "copy-not-written", "exception",
+                            File_S);
+         return False;
    end Settle;
 
    ---------------------------------------------------------------------------
@@ -1072,10 +1266,19 @@ package body Dasyure_Local_Delivery is
       Status   : out Apply_Status)
    is
       Is_Delta : constant Boolean := Mutation.Counter_Kind /= No_Counter;
-      Entry_MD5 : constant String := Names.MD5 (To_String (Mutation.Entry_ID));
-      Object_MD5 : constant String := Names.MD5 (To_String (Mutation.Object_ID));
-      List : Maildir.Listing;
-      Found : Natural;
+      Is_Existing : constant Boolean :=
+        Mutation.Resolution = Existing_Resolution;
+      Is_Object : constant Boolean :=
+        Mutation.Resolution = Object_Resolution;
+      Lookup_Entry : constant String :=
+        (if Is_Object then "" else Names.MD5 (To_String (Mutation.Entry_ID)));
+      Object_MD5 : constant String :=
+        Names.MD5 (To_String (Mutation.Object_ID));
+      Storage : constant String := Storage_Root (Target);
+      Root    : constant String := Maildir_Root (Target);
+      Copies  : Maildir.Copy_Vectors.Vector;
+      Found   : Natural := 0;
+      Complete : Boolean := False;
    begin
       if not Is_Valid (Target) then
          Status := Apply_Invalid_Target;
@@ -1090,29 +1293,47 @@ package body Dasyure_Local_Delivery is
          Status := Journal_Not_Recovered;
          return;
       end if;
-      List := Read_Listing (Target);
-      if not List.Complete then
+      if not Ensure_Index (Target) then
          Status := Timeline_IO_Error;
          return;
       end if;
-      Found := Newest (List, Entry_MD5 => Entry_MD5);
+      Dasyure_Timeline_Index.Find_Copies
+        (Storage, Root, Lookup_Entry,
+         (if Is_Object then Object_MD5 else ""), Copies, Complete);
+      if not Complete then
+         Status := Timeline_IO_Error;
+         return;
+      end if;
+      Found := Newest_In (Copies, Live_First => Is_Object);
 
       if Found = 0 then
-         if Is_Delta then
+         if Is_Object or else Is_Delta then
             Log_Counter (Target, Mutation, "counter-skipped", "entry-absent", 0, 0);
+            Status := Mutation_Stale;
+            return;
+         elsif Is_Existing then
+            --  Maintenance delete of an entry that is not there.
             Status := Mutation_Stale;
             return;
          end if;
          --  One arrival cannot hold two entries.
-         for C of List.Copies loop
-            if To_String (C.Name.Arrival) = To_String (Mutation.Entry_Key) then
+         declare
+            Exists : Boolean;
+         begin
+            Dasyure_Timeline_Index.Arrival_Exists
+              (Storage, Root, To_String (Mutation.Entry_Key), Exists, Complete);
+            if not Complete then
+               Status := Timeline_IO_Error;
+               return;
+            end if;
+            if Exists then
                Status := Mutation_Conflict;
                return;
             end if;
-         end loop;
+         end;
          Status :=
            (if Settle
-              (Target, List, Make_Item (Mutation),
+              (Target, Copies, Make_Item (Mutation),
                (if Mutation.Operation = Delete_Operation
                 then Maildir.Gone_State else Maildir.New_State))
             then Mutation_Applied else Timeline_IO_Error);
@@ -1120,7 +1341,7 @@ package body Dasyure_Local_Delivery is
       end if;
 
       declare
-         Current : constant Maildir.Copy := List.Copies (Found);
+         Current : constant Maildir.Copy := Copies (Found);
          Was_Gone : constant Boolean := Current.State = Maildir.Gone_State;
          Opened : Boolean;
          Existing : constant Dasyure_JSON.Value :=
@@ -1128,11 +1349,16 @@ package body Dasyure_Local_Delivery is
          --  A second delivery keeps the arrival of the first.
          Placed : Timeline_Mutation := Mutation;
       begin
-         if To_String (Current.Name.Object_MD5) /= Object_MD5 then
+         if Mutation.Resolution = Explicit_Resolution
+           and then To_String (Current.Name.Object_MD5) /= Object_MD5
+         then
             Status := Mutation_Conflict;
             return;
          elsif Is_Delta and then Was_Gone then
             Log_Counter (Target, Mutation, "counter-skipped", "entry-deleted", 0, 0);
+            Status := Mutation_Stale;
+            return;
+         elsif Is_Existing and then Was_Gone then
             Status := Mutation_Stale;
             return;
          elsif not Opened then
@@ -1142,6 +1368,39 @@ package body Dasyure_Local_Delivery is
             return;
          end if;
          Placed.Entry_Key := Current.Name.Arrival;
+         if Is_Existing then
+            if Dasyure_Local_Delivery_Helpers.Order_Key_Is_Later
+              (To_String (Mutation.Mutation_Key),
+               To_String (Current.Name.Version))
+            then
+               Placed.Mutation_Key := Mutation.Mutation_Key;
+            else
+               declare
+                  Successor : constant String :=
+                    Dasyure_Local_Delivery_Helpers.Successor_Order_Key
+                      (To_String (Current.Name.Version));
+               begin
+                  if Successor = "" then
+                     Status := Mutation_Conflict;
+                     return;
+                  end if;
+                  Placed.Mutation_Key := To_Unbounded_String (Successor);
+               end;
+            end if;
+         end if;
+         if Mutation.Resolution /= Explicit_Resolution then
+            declare
+               Stored_Entry  : constant String := String_Field (Existing, "entry_id");
+               Stored_Object : constant String := String_Field (Existing, "object_id");
+            begin
+               if Is_Object and then Stored_Entry /= "" then
+                  Placed.Entry_ID := To_Unbounded_String (Stored_Entry);
+               end if;
+               if Stored_Object /= "" then
+                  Placed.Object_ID := To_Unbounded_String (Stored_Object);
+               end if;
+            end;
+         end if;
 
          declare
             Existing_Revision : constant String :=
@@ -1154,11 +1413,11 @@ package body Dasyure_Local_Delivery is
                      (if Was_Gone then Delete_Operation else Upsert_Operation),
                    Existing_Key       => To_String (Current.Name.Version),
                    Existing_Revision  => Existing_Revision,
-                   Incoming_Operation => Mutation.Operation,
-                   Incoming_Key       => To_String (Mutation.Mutation_Key),
+                   Incoming_Operation => Placed.Operation,
+                   Incoming_Key       => To_String (Placed.Mutation_Key),
                    Incoming_Revision  =>
                      (if Is_Delta then Existing_Revision
-                      else To_String (Mutation.Revision)));
+                      else To_String (Placed.Revision)));
          begin
             case Decision is
                when Dasyure_Local_Delivery_Helpers.Acknowledge_Replay =>
@@ -1168,9 +1427,9 @@ package body Dasyure_Local_Delivery is
                when Dasyure_Local_Delivery_Helpers.Reject_Conflict =>
                   Status := Mutation_Conflict;
                when Dasyure_Local_Delivery_Helpers.Apply_Mutation =>
-                  if Mutation.Operation = Delete_Operation then
+                  if Placed.Operation = Delete_Operation then
                      Status :=
-                       (if Settle (Target, List, Make_Item (Placed),
+                       (if Settle (Target, Copies, Make_Item (Placed),
                                    Maildir.Gone_State)
                         then Mutation_Applied else Timeline_IO_Error);
                   else
@@ -1183,16 +1442,16 @@ package body Dasyure_Local_Delivery is
                         if Is_Delta and then not Changed then
                            Status := Mutation_Applied;
                         elsif Settle
-                          (Target, List, Replacement,
+                          (Target, Copies, Replacement,
                            (if Was_Gone then Maildir.New_State
                             else Current.State))
                         then
                            Status := Mutation_Applied;
                            if Is_Delta then
                               Log_Counter
-                                (Target, Mutation, "counter-applied",
+                                (Target, Placed, "counter-applied",
                                  Dasyure_Local_Delivery_Helpers.Counter_Name
-                                   (Mutation.Counter_Kind),
+                                   (Placed.Counter_Kind),
                                  Before, After);
                            end if;
                         else
@@ -1461,7 +1720,12 @@ package body Dasyure_Local_Delivery is
       Status : out Notification_Clear_Status)
    is
       List  : Maildir.Listing;
+      Ready : Boolean;
       Moved : Natural := 0;
+      Ok    : Boolean := False;
+      Changed : Boolean := False;
+      Storage : constant String := Storage_Root (Target);
+      Root    : constant String := Maildir_Root (Target);
    begin
       if not Is_Valid (Target)
         or else Target.Timeline /= Notifications_Timeline
@@ -1469,8 +1733,8 @@ package body Dasyure_Local_Delivery is
          Status := Clear_Invalid_Target;
          return;
       end if;
-      List := Read_Listing (Target, Include_Gone => False);
-      if not List.Complete then
+      Ensure_Index_And_List (Target, List, Ready);
+      if not Ready then
          Status := Clear_IO_Error;
          return;
       elsif List.Copies.Is_Empty then
@@ -1479,15 +1743,34 @@ package body Dasyure_Local_Delivery is
       end if;
       for C of List.Copies loop
          if C.State = Maildir.New_State then
-            if not Maildir.Move
-              (Storage_Root (Target), Maildir_Root (Target), C, Maildir.Cur_State)
-            then
+            if not Changed then
+               Dasyure_Timeline_Index.Begin_Mutation (Storage, Root, Ok);
+               if not Ok then
+                  Status := Clear_IO_Error;
+                  return;
+               end if;
+               Changed := True;
+            end if;
+            if not Maildir.Move (Storage, Root, C, Maildir.Cur_State) then
+               Status := Clear_IO_Error;
+               return;
+            end if;
+            Dasyure_Timeline_Index.Record_Move
+              (Storage, Root, C, Maildir.Cur_State, To_String (C.Bucket), Ok);
+            if not Ok then
                Status := Clear_IO_Error;
                return;
             end if;
             Moved := Moved + 1;
          end if;
       end loop;
+      if Changed then
+         Dasyure_Timeline_Index.Finish_Mutation (Storage, Root, Ok);
+         if not Ok then
+            Status := Clear_IO_Error;
+            return;
+         end if;
+      end if;
       Status :=
         (if Moved = 0 then Notifications_Already_Clear else Notifications_Cleared);
    exception
@@ -1522,19 +1805,62 @@ package body Dasyure_Local_Delivery is
    --  copy is unreadable for real.
    Listing_Attempts : constant := 3;
 
-   --  The copy Entry_ID or, without one, Object_ID names; its index in
-   --  List, 0 when there is none.  Status is set unless found.
-   procedure Locate
-     (Target    : Delivery_Target;
-      Entry_ID  : String;
-      Object_ID : String;
-      List      : out Maildir.Listing;
-      Position  : out Natural;
-      Status    : out Entry_Key_Lookup_Status)
+   function Entry_Exists_Without_Index
+     (Target   : Delivery_Target;
+      Identity : String) return Boolean
    is
+      List : Maildir.Listing;
    begin
-      Position := 0;
-      List := (others => <>);
+      if not Is_Valid (Target)
+        or else Identity = ""
+        or else Identity'Length >
+          Dasyure_Local_Delivery_Helpers.Max_Identity_Bytes
+        or else not Ready (Target)
+      then
+         return False;
+      end if;
+      List := Read_Listing (Target);
+      if not List.Complete then
+         return False;
+      end if;
+      declare
+         Digest : constant String := Names.MD5 (Identity);
+      begin
+         for C of List.Copies loop
+            if To_String (C.Name.Entry_MD5) = Digest
+              and then To_String (C.Name.Object_MD5) = Digest
+            then
+               return True;
+            end if;
+         end loop;
+      end;
+      return False;
+   exception
+      when others =>
+         return False;
+   end Entry_Exists_Without_Index;
+
+   --  The copy Entry_ID or, without one, Object_ID names, looked up in
+   --  the timeline index.  Status is set unless found.
+   procedure Locate
+     (Target     : Delivery_Target;
+      Entry_ID   : String;
+      Object_ID  : String;
+      Found_Copy : out Maildir.Copy;
+      Found      : out Boolean;
+      Status     : out Entry_Key_Lookup_Status)
+   is
+      Storage : constant String := Storage_Root (Target);
+      Root    : constant String := Maildir_Root (Target);
+      Copies  : Maildir.Copy_Vectors.Vector;
+      Complete : Boolean := False;
+      Position : Natural := 0;
+   begin
+      Found := False;
+      Found_Copy := (State  => Maildir.New_State,
+                     Bucket => Null_Unbounded_String,
+                     File   => Null_Unbounded_String,
+                     Name   => Names.Parse (""));
       if not Is_Valid (Target) then
          Status := Entry_Key_Invalid_Target;
          return;
@@ -1549,30 +1875,50 @@ package body Dasyure_Local_Delivery is
       elsif not Ready (Target) then
          Status := Entry_Key_Journal_Not_Recovered;
          return;
-      end if;
-      List := Read_Listing (Target);
-      if not List.Complete then
+      elsif not Ensure_Index (Target) then
          Status := Entry_Key_Journal_IO_Error;
          return;
       end if;
       if Entry_ID /= "" then
-         Position := Newest (List, Entry_MD5 => Names.MD5 (Entry_ID));
+         Dasyure_Timeline_Index.Find_Copies
+           (Storage, Root,
+            Entry_MD5  => Names.MD5 (Entry_ID),
+            Object_MD5 => "",
+            Copies     => Copies,
+            Complete   => Complete);
+         if not Complete then
+            Status := Entry_Key_Journal_IO_Error;
+            return;
+         end if;
+         Position := Newest_In (Copies);
          if Position /= 0 and then Object_ID /= ""
-           and then To_String (List.Copies (Position).Name.Object_MD5)
+           and then To_String (Copies (Position).Name.Object_MD5)
              /= Names.MD5 (Object_ID)
          then
-            Position := 0;
             Status := Entry_Key_Identity_Mismatch;
             return;
          end if;
       else
-         Position := Newest
-           (List, Object_MD5 => Names.MD5 (Object_ID), Live_First => True);
+         Dasyure_Timeline_Index.Find_Copies
+           (Storage, Root,
+            Entry_MD5  => "",
+            Object_MD5 => Names.MD5 (Object_ID),
+            Copies     => Copies,
+            Complete   => Complete);
+         if not Complete then
+            Status := Entry_Key_Journal_IO_Error;
+            return;
+         end if;
+         Position := Newest_In (Copies, Live_First => True);
       end if;
-      Status := (if Position = 0 then Entry_Key_Not_Found else Entry_Key_Found);
+      if Position /= 0 then
+         Found := True;
+         Found_Copy := Copies (Position);
+      end if;
+      Status := (if Found then Entry_Key_Found else Entry_Key_Not_Found);
    exception
       when others =>
-         Position := 0;
+         Found := False;
          Status := Entry_Key_Journal_IO_Error;
    end Locate;
 
@@ -1619,18 +1965,17 @@ package body Dasyure_Local_Delivery is
       Bound_Object : out Unbounded_String;
       Status       : out Entry_Key_Lookup_Status)
    is
-      List     : Maildir.Listing;
-      Position : Natural;
+      C      : Maildir.Copy;
+      Found  : Boolean;
    begin
       Entry_Key := Null_Unbounded_String;
       Bound_Object := Null_Unbounded_String;
       for Attempt in 1 .. Listing_Attempts loop
-         Locate (Target, Entry_ID, Object_ID, List, Position, Status);
+         Locate (Target, Entry_ID, Object_ID, C, Found, Status);
          exit when Status /= Entry_Key_Found
            and then Status /= Entry_Key_Journal_IO_Error;
-         if Status = Entry_Key_Found then
+         if Status = Entry_Key_Found and then Found then
             declare
-               C : constant Maildir.Copy := List.Copies (Position);
                Opened : Boolean;
                Item : constant Dasyure_JSON.Value := Item_Of (Target, C, Opened);
             begin
@@ -1652,13 +1997,13 @@ package body Dasyure_Local_Delivery is
       Entry_Key : out Unbounded_String;
       Status    : out Entry_Key_Lookup_Status)
    is
-      List     : Maildir.Listing;
-      Position : Natural;
+      C     : Maildir.Copy;
+      Found : Boolean;
    begin
       Entry_Key := Null_Unbounded_String;
-      Locate (Target, Entry_ID, Object_ID, List, Position, Status);
-      if Status = Entry_Key_Found then
-         Entry_Key := List.Copies (Position).Name.Arrival;
+      Locate (Target, Entry_ID, Object_ID, C, Found, Status);
+      if Status = Entry_Key_Found and then Found then
+         Entry_Key := C.Name.Arrival;
       end if;
    end Find_Entry_Key;
 
@@ -1673,9 +2018,9 @@ package body Dasyure_Local_Delivery is
       Entry_Key     : out Unbounded_String;
       Status        : out Entry_Key_Reservation_Status)
    is
-      List     : Maildir.Listing;
-      Position : Natural;
-      Lookup   : Entry_Key_Lookup_Status;
+      C      : Maildir.Copy;
+      Found  : Boolean;
+      Lookup : Entry_Key_Lookup_Status;
    begin
       Entry_Key := Null_Unbounded_String;
       if Entry_ID = "" or else Object_ID = ""
@@ -1685,15 +2030,15 @@ package body Dasyure_Local_Delivery is
          Status := Entry_Key_Reservation_Invalid_Identity;
          return;
       end if;
-      Locate (Target, Entry_ID, "", List, Position, Lookup);
+      Locate (Target, Entry_ID, "", C, Found, Lookup);
       case Lookup is
          when Entry_Key_Found =>
-            if To_String (List.Copies (Position).Name.Object_MD5)
-              /= Names.MD5 (Object_ID)
+            if not Found
+              or else To_String (C.Name.Object_MD5) /= Names.MD5 (Object_ID)
             then
                Status := Entry_Key_Reservation_Invalid_Identity;
             else
-               Entry_Key := List.Copies (Position).Name.Arrival;
+               Entry_Key := C.Name.Arrival;
                Status := Entry_Key_Reservation_Reused;
             end if;
          when Entry_Key_Not_Found =>
@@ -1736,23 +2081,19 @@ package body Dasyure_Local_Delivery is
       Last_Operation    : out Mutation_Operation;
       Status            : out Entry_Key_Lookup_Status)
    is
-      List     : Maildir.Listing;
-      Position : Natural;
+      C     : Maildir.Copy;
+      Found : Boolean;
    begin
       Entry_Key := Null_Unbounded_String;
       Last_Mutation_Key := Null_Unbounded_String;
       Last_Operation := Delete_Operation;
-      Locate (Target, Entry_ID, Object_ID, List, Position, Status);
-      if Status = Entry_Key_Found then
-         declare
-            C : constant Maildir.Copy := List.Copies (Position);
-         begin
-            Entry_Key := C.Name.Arrival;
-            Last_Mutation_Key := C.Name.Version;
-            Last_Operation :=
-              (if C.State = Maildir.Gone_State
-               then Delete_Operation else Upsert_Operation);
-         end;
+      Locate (Target, Entry_ID, Object_ID, C, Found, Status);
+      if Status = Entry_Key_Found and then Found then
+         Entry_Key := C.Name.Arrival;
+         Last_Mutation_Key := C.Name.Version;
+         Last_Operation :=
+           (if C.State = Maildir.Gone_State
+            then Delete_Operation else Upsert_Operation);
       end if;
    end Find_Entry_State;
 
@@ -1764,8 +2105,8 @@ package body Dasyure_Local_Delivery is
       Live      : out Boolean;
       Status    : out Entry_Key_Lookup_Status)
    is
-      List     : Maildir.Listing;
-      Position : Natural;
+      C     : Maildir.Copy;
+      Found : Boolean;
    begin
       Entry_ID := Null_Unbounded_String;
       Entry_Key := Null_Unbounded_String;
@@ -1779,12 +2120,11 @@ package body Dasyure_Local_Delivery is
          return;
       end if;
       for Attempt in 1 .. Listing_Attempts loop
-         Locate (Target, "", Object_ID, List, Position, Status);
+         Locate (Target, "", Object_ID, C, Found, Status);
          exit when Status /= Entry_Key_Found
            and then Status /= Entry_Key_Journal_IO_Error;
-         if Status = Entry_Key_Found then
+         if Status = Entry_Key_Found and then Found then
             declare
-               C : constant Maildir.Copy := List.Copies (Position);
                Opened : Boolean;
                Item : constant Dasyure_JSON.Value := Item_Of (Target, C, Opened);
             begin
@@ -1868,6 +2208,11 @@ package body Dasyure_Local_Delivery is
       Complete : out Boolean)
    is
       List : Maildir.Listing;
+      Index_Ready : Boolean;
+      Storage : constant String := Storage_Root (Target);
+      Root    : constant String := Maildir_Root (Target);
+      Started : Boolean := False;
+      Ok      : Boolean := False;
       Tombstone_Cutoff : constant Ada.Calendar.Time :=
         Ada.Calendar.Clock - Duration (Tombstone_Days * 86_400);
    begin
@@ -1875,8 +2220,8 @@ package body Dasyure_Local_Delivery is
       if not Is_Valid (Target) or else not Ready (Target) then
          return;
       end if;
-      List := Read_Listing (Target);
-      if not List.Complete then
+      Ensure_Index_And_List (Target, List, Index_Ready);
+      if not Index_Ready then
          return;
       end if;
       Complete := True;
@@ -1920,15 +2265,34 @@ package body Dasyure_Local_Delivery is
                Deleted : constant Ada.Calendar.Time :=
                  Names.Reference_Time (Version, Known);
             begin
-               if Known and then Deleted < Tombstone_Cutoff
-                 and then not Maildir.Remove
-                   (Storage_Root (Target), Maildir_Root (Target), C)
-               then
-                  Complete := False;
+               if Known and then Deleted < Tombstone_Cutoff then
+                  if not Started then
+                     Dasyure_Timeline_Index.Begin_Mutation (Storage, Root, Ok);
+                     if not Ok then
+                        Complete := False;
+                        return;
+                     end if;
+                     Started := True;
+                  end if;
+                  if not Maildir.Remove (Storage, Root, C) then
+                     Complete := False;
+                  else
+                     Dasyure_Timeline_Index.Record_Remove (Storage, Root, C, Ok);
+                     if not Ok then
+                        Complete := False;
+                        return;
+                     end if;
+                  end if;
                end if;
             end;
          end if;
       end loop;
+      if Started then
+         Dasyure_Timeline_Index.Finish_Mutation (Storage, Root, Ok);
+         if not Ok then
+            Complete := False;
+         end if;
+      end if;
    exception
       when others =>
          Complete := False;
@@ -2366,7 +2730,12 @@ package body Dasyure_Local_Delivery is
          Log_Migration (Target, "stopped", "marker-not-removed", Copies, True);
       else
          Log_Migration (Target, "finished", "timeline-ready", Copies);
-         Complete := Retire_Legacy (Target);
+         declare
+            Index_Built : constant Boolean := Rebuild_Index (Target);
+            pragma Unreferenced (Index_Built);
+         begin
+            Complete := Retire_Legacy (Target);
+         end;
       end if;
    exception
       when Error : others =>

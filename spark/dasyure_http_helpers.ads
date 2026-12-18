@@ -115,7 +115,9 @@ is
      (Form_Source : String) return String
    is
      ("default-src 'none'; "
-      & "script-src 'none'; "
+      & "script-src 'self'; "
+      & "manifest-src 'self'; "
+      & "worker-src 'self'; "
       & "style-src 'self' 'unsafe-inline'; "
       & "font-src 'self' data:; "
       & "img-src 'self' https: data:; "

@@ -82,6 +82,8 @@ is
    begin
       if Contains_Literal (Path, ".css") then
          return "text/css";
+      elsif Contains_Literal (Path, ".webmanifest") then
+         return "application/manifest+json";
       elsif Contains_Literal (Path, ".js") then
          return "application/javascript";
       elsif Contains_Literal (Path, ".woff2") then

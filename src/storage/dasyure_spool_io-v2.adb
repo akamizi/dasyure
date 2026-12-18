@@ -275,52 +275,59 @@ package body Dasyure_Spool_IO.V2 is
       case Kind is
          when Dasyure_Spool_Helpers.V2_Global_Work_Partition =>
             return Scope = Dasyure_Spool_Envelope_Helpers.Global_Scope
-              and then Job_Kind /=
-                Dasyure_Spool_Envelope_Helpers.Local_Delivery_Job;
+              and then Job_Kind not in
+                Dasyure_Spool_Envelope_Helpers.Local_Delivery_Job
+                | Dasyure_Spool_Envelope_Helpers.Local_Action_Job;
          when Dasyure_Spool_Helpers.V2_User_Work_Partition =>
             return Scope = Dasyure_Spool_Envelope_Helpers.User_Scope
-              and then Job_Kind /=
+              and then Job_Kind not in
                 Dasyure_Spool_Envelope_Helpers.Local_Delivery_Job
+                | Dasyure_Spool_Envelope_Helpers.Local_Action_Job
               and then Dasyure_Spool_Envelope.V2.UID (Envelope) =
                 Dasyure_Spool_Helpers.V2_Partition_UID
                   (To_String (Partition.Name));
          when Dasyure_Spool_Helpers.V2_Local_Federated_Partition =>
             return Scope = Dasyure_Spool_Envelope_Helpers.Global_Scope
               and then Dasyure_Spool_Envelope.V2.UID (Envelope) = ""
-              and then Job_Kind =
+              and then Job_Kind in
                 Dasyure_Spool_Envelope_Helpers.Local_Delivery_Job
+                | Dasyure_Spool_Envelope_Helpers.Local_Action_Job
               and then Timeline_Is ("federated");
          when Dasyure_Spool_Helpers.V2_Local_Home_Partition =>
             return Scope = Dasyure_Spool_Envelope_Helpers.User_Scope
               and then Dasyure_Spool_Envelope.V2.UID (Envelope) =
                 Dasyure_Spool_Helpers.V2_Partition_UID
                   (To_String (Partition.Name))
-              and then Job_Kind =
+              and then Job_Kind in
                 Dasyure_Spool_Envelope_Helpers.Local_Delivery_Job
+                | Dasyure_Spool_Envelope_Helpers.Local_Action_Job
               and then Timeline_Is ("home");
          when Dasyure_Spool_Helpers.V2_Local_Notifications_Partition =>
             return Scope = Dasyure_Spool_Envelope_Helpers.User_Scope
               and then Dasyure_Spool_Envelope.V2.UID (Envelope) =
                 Dasyure_Spool_Helpers.V2_Partition_UID
                   (To_String (Partition.Name))
-              and then Job_Kind =
+              and then Job_Kind in
                 Dasyure_Spool_Envelope_Helpers.Local_Delivery_Job
+                | Dasyure_Spool_Envelope_Helpers.Local_Action_Job
               and then Timeline_Is ("notifications");
          when Dasyure_Spool_Helpers.V2_Local_Groups_Partition =>
             return Scope = Dasyure_Spool_Envelope_Helpers.User_Scope
               and then Dasyure_Spool_Envelope.V2.UID (Envelope) =
                 Dasyure_Spool_Helpers.V2_Partition_UID
                   (To_String (Partition.Name))
-              and then Job_Kind =
+              and then Job_Kind in
                 Dasyure_Spool_Envelope_Helpers.Local_Delivery_Job
+                | Dasyure_Spool_Envelope_Helpers.Local_Action_Job
               and then Timeline_Is ("groups");
          when Dasyure_Spool_Helpers.V2_Local_Authored_Partition =>
             return Scope = Dasyure_Spool_Envelope_Helpers.User_Scope
               and then Dasyure_Spool_Envelope.V2.UID (Envelope) =
                 Dasyure_Spool_Helpers.V2_Partition_UID
                   (To_String (Partition.Name))
-              and then Job_Kind =
+              and then Job_Kind in
                 Dasyure_Spool_Envelope_Helpers.Local_Delivery_Job
+                | Dasyure_Spool_Envelope_Helpers.Local_Action_Job
               and then Timeline_Is ("authored");
          when Dasyure_Spool_Helpers.V2_Invalid_Partition =>
             return False;
@@ -1175,6 +1182,17 @@ package body Dasyure_Spool_IO.V2 is
             --  of a message that ended.
             return Dasyure_Spool_Helpers.V2_Logical_Live;
          end if;
+         --  Only a terminal control needs to be read: the others say
+         --  by their folder alone whether the identity is still held.
+         --  Reading and decoding every control here cost a full envelope
+         --  parse for each duplicate that asked.
+         if State /= Dasyure_Spool_Helpers.V2_Terminal then
+            return
+              (if State in V2_Worker_Folder
+                 and then Dasyure_Spool_Helpers.V2_Is_Schedulable (State)
+               then Dasyure_Spool_Helpers.V2_Logical_Live
+               else Dasyure_Spool_Helpers.V2_Logical_Absent);
+         end if;
          Dasyure_FS.Read_Exact_File_Under
            (To_String (Partition.Base), To_String (Path),
             Dasyure_Sanitization_Helpers.Max_Durable_Control_Bytes,
@@ -1187,10 +1205,7 @@ package body Dasyure_Spool_IO.V2 is
          Dasyure_Spool_Envelope.V2.Decode
            (To_String (Value), State, Content, Envelope, Decoded);
          if Decoded /= Dasyure_Spool_Envelope.V2.Envelope_OK then
-            return
-              (if State = Dasyure_Spool_Helpers.V2_Terminal
-               then Dasyure_Spool_Helpers.V2_Logical_Absent
-               else Dasyure_Spool_Helpers.V2_Logical_Live);
+            return Dasyure_Spool_Helpers.V2_Logical_Absent;
          end if;
          return Presence_Of (State, Envelope);
       end;
@@ -1254,20 +1269,25 @@ package body Dasyure_Spool_IO.V2 is
          Decision := Dasyure_Spool_Helpers.V2_No_Logical_Identity;
          return;
       end if;
-      Decision := Dasyure_Spool_Helpers.Decide_V2_Logical_Identity
-        (Logical_ID, Logical_Presence (Partition, Logical_ID));
-      if Decision /= Dasyure_Spool_Helpers.V2_Logical_Available then
-         return;
-      end if;
-      if not Ensure_Directory (Base, Logical_Root (Partition)) then
-         Decision := Dasyure_Spool_Helpers.V2_Invalid_Logical_Identity;
-         return;
-      end if;
+      --  One read of the marker tells both whether the identity is free
+      --  and whether a stale marker is there to be moved away.
       declare
          Exists : Boolean;
-         Old : constant String := Read_Marker (Partition, Logical_ID, Exists);
-         pragma Unreferenced (Old);
+         Value : constant String := Read_Marker (Partition, Logical_ID, Exists);
+         Presence : constant Dasyure_Spool_Helpers.V2_Logical_Presence :=
+           (if Exists
+            then Marker_Presence (Partition, Value)
+            else Dasyure_Spool_Helpers.V2_Logical_Absent);
       begin
+         Decision := Dasyure_Spool_Helpers.Decide_V2_Logical_Identity
+           (Logical_ID, Presence);
+         if Decision /= Dasyure_Spool_Helpers.V2_Logical_Available then
+            return;
+         end if;
+         if not Ensure_Directory (Base, Logical_Root (Partition)) then
+            Decision := Dasyure_Spool_Helpers.V2_Invalid_Logical_Identity;
+            return;
+         end if;
          if Exists then
             Dasyure_FS.Durable_Rename_No_Replace_Under
               (Base, Marker,
@@ -1280,28 +1300,31 @@ package body Dasyure_Spool_IO.V2 is
                   Mutation);
             end if;
          end if;
-      end;
-      Dasyure_FS.Write_Durable_New_Spool_File_Under
-        (Base, Marker, Pending, Mutation);
-      if Mutation /= Dasyure_FS.Mutation_Succeeded then
-         --  The disk says whose the identity is.  A marker holding this
-         --  publication's own reservation is this publication's -- an
-         --  unconfirmed write that was done; any other content is another
-         --  publisher's, which took it first.
-         declare
-            Exists : Boolean;
-            Content : constant String :=
-              Read_Marker (Partition, Logical_ID, Exists);
-         begin
-            if not (Exists and then Content = Pending) then
-               Decision := Dasyure_Spool_Helpers.Decide_V2_Logical_Identity
-                 (Logical_ID, Logical_Presence (Partition, Logical_ID));
-               if Decision = Dasyure_Spool_Helpers.V2_Logical_Available then
-                  Decision := Dasyure_Spool_Helpers.V2_Already_Present;
+         Dasyure_FS.Write_Durable_New_Spool_File_Under
+           (Base, Marker, Pending, Mutation);
+         if Mutation /= Dasyure_FS.Mutation_Succeeded then
+            --  The disk says whose the identity is.  A marker holding this
+            --  publication's own reservation is this publication's -- an
+            --  unconfirmed write that was done; any other content is
+            --  another publisher's, which took it first.
+            declare
+               Still_There : Boolean;
+               Current : constant String :=
+                 Read_Marker (Partition, Logical_ID, Still_There);
+            begin
+               if not (Still_There and then Current = Pending) then
+                  Decision := Dasyure_Spool_Helpers.Decide_V2_Logical_Identity
+                    (Logical_ID,
+                     (if Still_There
+                      then Marker_Presence (Partition, Current)
+                      else Dasyure_Spool_Helpers.V2_Logical_Absent));
+                  if Decision = Dasyure_Spool_Helpers.V2_Logical_Available then
+                     Decision := Dasyure_Spool_Helpers.V2_Already_Present;
+                  end if;
                end if;
-            end if;
-         end;
-      end if;
+            end;
+         end if;
+      end;
    end Reserve_Logical_Publication;
 
    --  Live: the marker now names the control.  Absent: the marker goes,
@@ -2661,7 +2684,8 @@ package body Dasyure_Spool_IO.V2 is
       Last_Segment : Natural;
       Read_OK : Boolean;
       Live : Live_Vectors.Vector;
-      Lines : Journal.Line_Vectors.Vector;
+      Checkpoint : Journal.Checkpoint;
+      Live_Count : Natural := 0;
       Segment : Positive;
       Written : Boolean;
       Over_Capacity : Natural := 0;
@@ -2820,20 +2844,33 @@ package body Dasyure_Spool_IO.V2 is
       --  duplicate of a message that ended: the safe side.
 
       --  The live messages, in the order their records were written, as
-      --  one new segment.
+      --  one new segment.  Each line is handed to the journal as it is
+      --  built, so no second copy of every payload waits in memory.
       Live_Sorting.Sort (Live);
+      Journal.Begin_Checkpoint
+        (Base, Last_Segment, Max_Seq + 1, Checkpoint, Written);
+      if not Written then
+         return;
+      end if;
       for Item of Live loop
          declare
             R : constant Replayed := Book.Element (To_String (Item.Queue_ID));
          begin
-            Lines.Append
-              (Line ("checkpoint", To_String (Item.Queue_ID),
+            Journal.Write_Checkpoint_Line
+              (Checkpoint,
+               Line ("checkpoint", To_String (Item.Queue_ID),
                      To_String (R.Partition), R.Slot.State, R.Slot.State,
-                     "CHECKPOINT", R.Due_Us, To_String (R.Payload)));
+                     "CHECKPOINT", R.Due_Us, To_String (R.Payload)),
+               Written);
+            exit when not Written;
+            Live_Count := Live_Count + 1;
          end;
       end loop;
-      Journal.Write_Checkpoint
-        (Base, Last_Segment, Max_Seq + 1, Lines, Segment, Written);
+      if not Written then
+         Journal.Abort_Checkpoint (Checkpoint);
+         return;
+      end if;
+      Journal.Finish_Checkpoint (Checkpoint, Segment, Written);
       if not Written then
          return;
       end if;
@@ -2909,6 +2946,10 @@ package body Dasyure_Spool_IO.V2 is
                    Record_Seq => Ticket,
                    Bytes      => Bytes,
                    Settle_Pending => False));
+               --  Once queued the replay's copy is no longer needed: let
+               --  it go before the next payload is copied, so the replay
+               --  and the queues do not both hold every message at once.
+               Book.Delete (To_String (Item.Queue_ID));
                Ticket := Ticket + 1;
             end;
          end loop;
@@ -2917,8 +2958,8 @@ package body Dasyure_Spool_IO.V2 is
       Writer :=
         (Segment  => Segment,
          First    => Max_Seq + 1,
-         Next_Seq => Max_Seq + 1 + Long_Long_Integer (Lines.Length),
-         Holding  => Natural (Lines.Length));
+         Next_Seq => Max_Seq + 1 + Long_Long_Integer (Live_Count),
+         Holding  => Live_Count);
       Active := True;
       Success := True;
       Dasyure_Log.Info_XULF
@@ -2927,7 +2968,7 @@ package body Dasyure_Spool_IO.V2 is
          File => "src/storage/dasyure_spool_io-v2.adb", Line => 8,
          Site => "xulf-6f2a8d15-3c9e-4b70-a1d6-5e8b0c4f2a37",
          Extra => Dasyure_Log.Field ("lines", Lines_Read)
-           & Dasyure_Log.Field ("live", Natural (Lines.Length))
+           & Dasyure_Log.Field ("live", Live_Count)
            & Dasyure_Log.Field ("refused", Refused)
            & Dasyure_Log.Field ("torn", Torn)
            & Dasyure_Log.Field ("segment", Segment)
@@ -2945,6 +2986,7 @@ package body Dasyure_Spool_IO.V2 is
       end if;
    exception
       when Error : others =>
+         Journal.Abort_Checkpoint (Checkpoint);
          Active := False;
          Success := False;
          Dasyure_Log.Error_XULF

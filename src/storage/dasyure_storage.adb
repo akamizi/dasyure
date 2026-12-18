@@ -4824,50 +4824,16 @@ package body Dasyure_Storage is
      (User : Dasyure_Storage.User;
       ID   : String) return Boolean
    is
-      use type Dasyure_Local_Delivery.Entry_Key_Lookup_Status;
-      use type Dasyure_Local_Delivery.Journal_Recovery_Status;
-      Entry_Key : Unbounded_String;
-      Status : Dasyure_Local_Delivery.Entry_Key_Lookup_Status;
-      Records : Natural := 0;
-      Recovery : Dasyure_Local_Delivery.Journal_Recovery_Status;
    begin
       if ID = "" then
          return False;
       end if;
-
-      --  The durable journal index is the authoritative O(1) membership
-      --  view.  A bounded page scan could incorrectly hide a parent older
-      --  than the current UI window.
-      Dasyure_Local_Delivery.Find_Entry_Key
-        (Target    => Dasyure_Local_Delivery.User_Target
+      --  This is a membership question from outside the local worker, so it
+      --  lists the Home Maildir instead of touching the timeline index.
+      return Dasyure_Local_Delivery.Entry_Exists_Without_Index
+        (Dasyure_Local_Delivery.User_Target
            (User, Dasyure_Local_Delivery.Home_Timeline),
-         Entry_ID  => ID,
-         Object_ID => ID,
-         Entry_Key => Entry_Key,
-         Status    => Status);
-      if Status =
-        Dasyure_Local_Delivery.Entry_Key_Journal_Not_Recovered
-      then
-         Dasyure_Local_Delivery.Recover_Journal
-           (Dasyure_Local_Delivery.User_Target
-              (User, Dasyure_Local_Delivery.Home_Timeline),
-            Records,
-            Recovery);
-         if Recovery not in
-           Dasyure_Local_Delivery.Journal_Recovery_Ready
-             | Dasyure_Local_Delivery.Journal_Recovery_Empty
-         then
-            return False;
-         end if;
-         Dasyure_Local_Delivery.Find_Entry_Key
-           (Target    => Dasyure_Local_Delivery.User_Target
-              (User, Dasyure_Local_Delivery.Home_Timeline),
-            Entry_ID  => ID,
-            Object_ID => ID,
-            Entry_Key => Entry_Key,
-            Status    => Status);
-      end if;
-      return Status in Dasyure_Local_Delivery.Entry_Key_Found;
+         ID);
    exception
       when others =>
          return False;
@@ -6308,110 +6274,6 @@ package body Dasyure_Storage is
    type Purge_Locality is (Purge_All_Objects, Purge_Local_Only,
                            Purge_Remote_Only);
 
-   function Local_Delivery_Timeline_Name
-     (Timeline : Dasyure_Local_Delivery.Timeline_Kind) return String
-   is
-   begin
-      case Timeline is
-         when Dasyure_Local_Delivery.Federated_Timeline =>
-            return "federated";
-         when Dasyure_Local_Delivery.Home_Timeline =>
-            return "home";
-         when Dasyure_Local_Delivery.Notifications_Timeline =>
-            return "notifications";
-         when Dasyure_Local_Delivery.Groups_Timeline =>
-            return "groups";
-         when Dasyure_Local_Delivery.Authored_Timeline =>
-            return "authored";
-      end case;
-   end Local_Delivery_Timeline_Name;
-
-   function Is_Config_Local_ID
-     (Config : Dasyure_Server_Config.Server_Config;
-      ID     : String) return Boolean
-   is
-      Base : constant String := To_String (Config.Baseurl);
-   begin
-      return Base /= ""
-        and then ID'Length > Base'Length
-        and then ID (ID'First .. ID'First + Base'Length - 1) = Base
-        and then ID (ID'First + Base'Length) = '/';
-   exception
-      when others =>
-         return False;
-   end Is_Config_Local_ID;
-
-   function Publish_Purge_Delete
-     (Config   : Dasyure_Server_Config.Server_Config;
-      Target   : Dasyure_Local_Delivery.Delivery_Target;
-      UID      : String;
-      Timeline : Dasyure_Local_Delivery.Timeline_Kind;
-      ID       : String;
-      Entry_ID : String := "") return Boolean
-   is
-      use type Dasyure_Local_Delivery_Purge.Delete_Preparation_Status;
-      use type Dasyure_Local_Delivery.Timeline_Kind;
-      --  ID is the object.  The entry is the same unless the stored
-      --  entry says otherwise (a notification: the activity).
-      Entry_Name : constant String := (if Entry_ID = "" then ID else Entry_ID);
-      Entry_Key : Unbounded_String;
-      Mutation_Key : Unbounded_String;
-      Prepared : Dasyure_Local_Delivery_Purge.Delete_Preparation_Status;
-      Empty_Projection : constant Dasyure_JSON.Value :=
-        Dasyure_JSON.Create_Object;
-   begin
-      Dasyure_Local_Delivery_Purge.Prepare_Delete
-        (Target, ID, Entry_Key, Mutation_Key, Prepared, Entry_ID => Entry_ID);
-      if Prepared = Dasyure_Local_Delivery_Purge.Delete_Not_Found then
-         return True;
-      elsif Prepared /= Dasyure_Local_Delivery_Purge.Delete_Ready then
-         Dasyure_Log.Error_XULF
-           (Context => "storage.purge.local-delivery",
-            Event   => "delete-not-published",
-            Reason  =>
-              (if Prepared =
-                    Dasyure_Local_Delivery_Purge.Delete_Order_Exhausted
-               then "mutation-order-exhausted"
-               else "entry-state-indeterminate"),
-            File    => "src/storage/dasyure_storage.adb",
-            Line    => 1,
-            Extra   =>
-              Dasyure_Log.Field
-                ("timeline", Local_Delivery_Timeline_Name (Timeline))
-              & Dasyure_Log.Field ("uid", UID)
-              & Dasyure_Log.Field ("object-id", ID)
-              & Dasyure_Log.Field
-                ("prepare-status",
-                 Dasyure_Local_Delivery_Purge.Delete_Preparation_Status'Image
-                   (Prepared))
-              & Dasyure_Log.Field ("retry", "true"),
-            Required_Fields =>
-              "timeline,uid,object-id,prepare-status,retry");
-         return False;
-      end if;
-
-      return Dasyure_Queue_Publisher.Publish_Local_Delivery
-        (Base            => To_String (Config.Basedir),
-         UID             => UID,
-         Parent_Job_ID   =>
-           "purge:" & Local_Delivery_Timeline_Name (Timeline) & ":"
-           & UID & ":" & MD5_Hex (Entry_Name) & ":" & To_String (Mutation_Key),
-         Timeline        => Timeline,
-         Operation       => Dasyure_Local_Delivery.Delete_Operation,
-         Entry_Key       => To_String (Entry_Key),
-         Mutation_Key    => To_String (Mutation_Key),
-         Entry_ID        => Entry_Name,
-         Object_ID       => ID,
-         Revision        => "",
-         Projection_Type =>
-           (if Timeline = Dasyure_Local_Delivery.Notifications_Timeline
-            then Dasyure_Local_Delivery.Notification_Projection
-            else Dasyure_Local_Delivery.Status_Projection),
-         Projection      => Empty_Projection);
-   exception
-      when others =>
-         return False;
-   end Publish_Purge_Delete;
 
    procedure Purge_Local_Delivery_Target
      (Config   : Dasyure_Server_Config.Server_Config;
@@ -6423,89 +6285,86 @@ package body Dasyure_Storage is
       Deleted  : out Dasyure_JSON.Value;
       Complete : out Boolean)
    is
-      use Dasyure_JSON;
-      package ID_Sets is new Ada.Containers.Indefinite_Ordered_Sets (String);
-      package Entry_Maps is new Ada.Containers.Indefinite_Ordered_Maps
-        (Key_Type => String, Element_Type => String);
-      --  Entry -> object: a delete names both, and one post can have
-      --  several entries (notifications about it).
-      Expired : Entry_Maps.Map;
-      Listed  : ID_Sets.Set;
-      Scanned : Boolean;
-      Cutoff  : Ada.Calendar.Time;
+      use type Dasyure_Queue_Publisher.Retention_Locality;
+      use type Dasyure_Local_Delivery.Timeline_Kind;
 
-      procedure Log_Failure (Reason, ID : String) is
+      function Publish_Locality
+        return Dasyure_Queue_Publisher.Retention_Locality
+      is
       begin
-         Dasyure_Log.Error_XULF
-           (Context => "storage.purge.local-delivery",
-            Event   => "target-incomplete",
-            Reason  => Reason,
-            File    => "src/storage/dasyure_storage.adb",
-            Line    => 1,
-            Extra   =>
-              Dasyure_Log.Field
-                ("timeline", Local_Delivery_Timeline_Name (Timeline))
-              & Dasyure_Log.Field ("uid", UID)
-              & Dasyure_Log.Field ("object-id", ID)
-              & Dasyure_Log.Field ("retry", "true"),
-            Required_Fields => "timeline,uid,object-id,retry");
-      end Log_Failure;
+         case Locality is
+            when Purge_All_Objects =>
+               return Dasyure_Queue_Publisher.Retain_All;
+            when Purge_Local_Only =>
+               return Dasyure_Queue_Publisher.Retain_Local;
+            when Purge_Remote_Only =>
+               return Dasyure_Queue_Publisher.Retain_Remote;
+         end case;
+      end Publish_Locality;
 
-      --  An expired entry, as its name says: the earlier of its post's
-      --  date and its arrival is before the cutoff.
-      procedure Consider (Entry_ID, Object_ID : String) is
-         Is_Local : constant Boolean := Is_Config_Local_ID (Config, Object_ID);
+      function Timeline_Name return String is
       begin
-         if Object_ID /= ""
-           and then (case Locality is
-                       when Purge_All_Objects => True,
-                       when Purge_Local_Only => Is_Local,
-                       when Purge_Remote_Only => not Is_Local)
-         then
-            Expired.Include
-              ((if Entry_ID = "" then Object_ID else Entry_ID), Object_ID);
-         end if;
-      end Consider;
+         case Timeline is
+            when Dasyure_Local_Delivery.Federated_Timeline =>
+               return "federated";
+            when Dasyure_Local_Delivery.Home_Timeline =>
+               return "home";
+            when Dasyure_Local_Delivery.Notifications_Timeline =>
+               return "notifications";
+            when Dasyure_Local_Delivery.Groups_Timeline =>
+               return "groups";
+            when Dasyure_Local_Delivery.Authored_Timeline =>
+               return "authored";
+         end case;
+      end Timeline_Name;
    begin
       Deleted := Dasyure_JSON.Create_Array;
       Complete := True;
       if Days = 0 then
          return;
       end if;
-      Cutoff := Ada.Calendar.Clock - Duration (Days * 24 * 3600);
-
-      Dasyure_Local_Delivery.Scan_Expired
-        (Target, Cutoff, Consider'Access, Scanned);
-      if not Scanned then
-         --  What was read is still purged: an unreadable record does not
-         --  keep the readable ones past their days.
+      if not Dasyure_Local_Delivery.Is_Valid (Target) then
          Complete := False;
-         Log_Failure ("state-scan-incomplete", "n/a");
+         Dasyure_Log.Error_XULF
+           (Context => "storage.purge.local-delivery",
+            Event   => "target-incomplete",
+            Reason  => "invalid-target",
+            File    => "src/storage/dasyure_storage.adb",
+            Line    => 1,
+            Extra   =>
+              Dasyure_Log.Field ("timeline", Timeline_Name)
+              & Dasyure_Log.Field ("uid", UID)
+              & Dasyure_Log.Field ("retry", "false"),
+            Required_Fields => "timeline,uid,retry");
+         return;
       end if;
-
-      for Position in Expired.Iterate loop
-         declare
-            Entry_ID  : constant String := Entry_Maps.Key (Position);
-            Object_ID : constant String := Entry_Maps.Element (Position);
-         begin
-            if Publish_Purge_Delete
-                 (Config, Target, UID, Timeline, Object_ID, Entry_ID)
-            then
-               --  Deleted lists objects, once each.
-               if not Listed.Contains (Object_ID) then
-                  Listed.Include (Object_ID);
-                  Append (Deleted, Create (Object_ID));
-               end if;
-            else
-               Complete := False;
-               Log_Failure ("delete-publication-failed", Object_ID);
-            end if;
-         end;
-      end loop;
+      --  The scan and the deletes belong to the local worker that owns
+      --  the timeline.  This only publishes the request, once per
+      --  timeline; a request already waiting is coalesced.
+      if not Dasyure_Queue_Publisher.Publish_Local_Retention
+        (Base     => To_String (Config.Basedir),
+         UID      => UID,
+         Timeline => Timeline,
+         Days     => Positive (Days),
+         Locality => Publish_Locality)
+      then
+         Complete := False;
+         Dasyure_Log.Error_XULF
+           (Context => "storage.purge.local-delivery",
+            Event   => "target-incomplete",
+            Reason  => "retention-publication-failed",
+            File    => "src/storage/dasyure_storage.adb",
+            Line    => 1,
+            Extra   =>
+              Dasyure_Log.Field ("timeline", Timeline_Name)
+              & Dasyure_Log.Field ("uid", UID)
+              & Dasyure_Log.Field ("retry", "true"),
+            Required_Fields => "timeline,uid,retry");
+      end if;
    exception
       when others =>
          Complete := False;
-         Log_Failure ("target-purge-exception", "n/a");
+         Deleted := Dasyure_JSON.Create_Array;
    end Purge_Local_Delivery_Target;
 
    function File_Older_Than (Path : String; Days : Natural) return Boolean is
@@ -7472,56 +7331,6 @@ package body Dasyure_Storage is
          Dasyure_Delivery_Receipts.Expire
            (To_String (Config.Basedir), To_String (User.UID), Pub_Days);
       end if;
-
-      --  A locally-authored status is one semantic object represented in
-      --  several views.  Once local retention expires, publish tombstones
-      --  for every possible status view before raw cache/object GC runs.
-      for Index in 1 .. Dasyure_JSON.Length (Authored_Deleted) loop
-         declare
-            Item : constant Dasyure_JSON.Value :=
-              Dasyure_JSON.Get (Authored_Deleted, Index);
-            ID : constant String :=
-              (if Dasyure_JSON.Kind (Item) = Dasyure_JSON.String_Value
-               then String'(Dasyure_JSON.Get (Item)) else "");
-         begin
-            if ID = "" then
-               Complete := False;
-            else
-               declare
-                  Published : constant Boolean := Publish_Purge_Delete
-                    (Config,
-                     Dasyure_Local_Delivery.User_Target
-                       (User, Dasyure_Local_Delivery.Home_Timeline),
-                     To_String (User.UID),
-                     Dasyure_Local_Delivery.Home_Timeline,
-                     ID);
-               begin
-                  Complete := Published and then Complete;
-               end;
-               declare
-                  Published : constant Boolean := Publish_Purge_Delete
-                    (Config,
-                     Dasyure_Local_Delivery.User_Target
-                       (User, Dasyure_Local_Delivery.Groups_Timeline),
-                     To_String (User.UID),
-                     Dasyure_Local_Delivery.Groups_Timeline,
-                     ID);
-               begin
-                  Complete := Published and then Complete;
-               end;
-               declare
-                  Published : constant Boolean := Publish_Purge_Delete
-                    (Config,
-                     Dasyure_Local_Delivery.Federated_Target (Config),
-                     "",
-                     Dasyure_Local_Delivery.Federated_Timeline,
-                     ID);
-               begin
-                  Complete := Published and then Complete;
-               end;
-            end if;
-         end;
-      end loop;
 
       Purge_Dir
         (Ada.Directories.Compose (To_String (User.Basedir), "hidden"),

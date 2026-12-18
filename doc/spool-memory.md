@@ -123,13 +123,16 @@ ingress + validation, from the gauges) and is answered as before.
 Before any spool thread runs: read every segment, fold each message's
 lines through Step (spark/dasyure_spool_memory_helpers.ads, which
 applies a line only when V2_Transition_Allowed allows its move), settle
-the cut crossings as above, write the live messages as one new segment
-(`checkpoint` lines), remove the old segments, queue the live messages.
-Every spool thread waits for this: Spool_Starter runs it, and on failure
-says so at ERROR and tries again every five seconds, for as long as it
-takes.  The memory states are never served from their folders instead.
-The HTTP server does not wait: what comes in is written, durable, into
-tmp, and waits there.
+the cut crossings as above, then stream the live messages into one new
+segment (`checkpoint` lines through a bounded 64 KiB handle, fsynced and
+finished before the old segments are removed), queue the live messages,
+and drop each replayed payload from the book as soon as its queue copy is
+made.  Replay holds no full journal text and no full list of checkpoint
+lines in memory.  Every spool thread waits for this: Spool_Starter runs
+it, and on failure says so at ERROR and tries again every five seconds,
+for as long as it takes.  The memory states are never served from their
+folders instead.  The HTTP server does not wait: what comes in is
+written, durable, into tmp, and waits there.
 
 ## Watching
 

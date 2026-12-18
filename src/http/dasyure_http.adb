@@ -44,6 +44,8 @@ package body Dasyure_HTTP is
    Admin_Content_Security_Policy : constant String :=
      "default-src 'none'; "
      & "script-src 'self'; "
+     & "manifest-src 'self'; "
+     & "worker-src 'self'; "
      & "style-src 'self' 'unsafe-inline'; "
      & "font-src 'self' data:; "
      & "img-src 'self' https: data:; "
@@ -728,6 +730,8 @@ package body Dasyure_HTTP is
       then
          return Finalize_Response
            (Dasyure_MastoAPI.Handle_Get (Request, Server_Config));
+      elsif URI = "/manifest.webmanifest" or else URI = "/sw.js" then
+         return Finalize_Response (Dasyure_UI.Static_Asset (Request));
       elsif URI'Length >= 20
         and then URI (URI'First .. URI'First + 19) = "/static/semantic-ui/"
       then

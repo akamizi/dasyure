@@ -2686,9 +2686,26 @@ def feed_accounts(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     status, found = xeno.api("GET", f"/api/v1/accounts/lookup?acct={feed}", token)
     if status != 200:
         raise AssertionError(f"feeds: lookup {feed}: {status}")
-    status, _ = xeno.api("POST", f"/api/v1/accounts/{found['id']}/follow", token)
-    if status != 200:
-        raise AssertionError(f"feeds: follow: {status}")
+    #  Followed from the Feeds page, by the administrator reading it.
+    def following() -> bool:
+        status, rel = xeno.api("GET", f"/api/v1/accounts/relationships?id={found['id']}", token)
+        return status == 200 and bool(rel) and bool(rel[0].get("following"))
+
+    def feed_row(page: str) -> str:
+        at = page.find(f'name="uid" value="{feed}"')
+        return page[max(0, at - 300):at] if at >= 0 else ""
+
+    code, _, body = http_json(
+        "GET", f"{xeno.base}/{UID}/admin/settings/feeds",
+        {"Host": xeno.host, "Cookie": xeno.guard,
+         "Authorization": "Basic " + base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()})
+    if code != 200 or 'value="follow"' not in feed_row(body.decode("utf-8", "replace")):
+        raise AssertionError(f"feeds: the Feeds page offers no Follow for {feed}: {code}")
+    answer = admin("feeds", {"action": "follow", "uid": feed})
+    if f"Following @{feed}" not in answer or 'value="unfollow"' not in feed_row(answer):
+        raise AssertionError(f"feeds: follow from the Feeds page: {answer[-400:]}")
+    if not following():
+        raise AssertionError("feeds: followed from the Feeds page, not following")
 
     def posts() -> dict:
         status, items = xeno.api("GET", "/api/v1/timelines/home?limit=40", token)
@@ -2753,6 +2770,18 @@ def feed_accounts(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     pictures = list((xeno.data / "user" / feed / "static").glob("media-*"))
     if pictures:
         raise AssertionError(f"feeds: the picture of a removed post stayed: {pictures}")
+
+    #  Unfollowed from the Feeds page too.
+    answer = admin("feeds", {"action": "unfollow", "uid": feed})
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline and following():
+        time.sleep(1)
+    if f"No longer following @{feed}" not in answer or following():
+        raise AssertionError(f"feeds: unfollow from the Feeds page: {answer[-400:]}")
+    #  And followed again: the deletion below is checked on a follower's Home.
+    answer = admin("feeds", {"action": "follow", "uid": feed})
+    if f"Following @{feed}" not in answer or not following():
+        raise AssertionError(f"feeds: follow again from the Feeds page: {answer[-400:]}")
 
     #  A feeds.json of before: a feed account its user follows.
     old_path = f"/old-{stamp}.xml"

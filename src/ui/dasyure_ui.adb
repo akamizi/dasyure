@@ -100,6 +100,15 @@ package body Dasyure_UI is
    function Dasyure_UI_CSS return String is (Asset ("ui.css"));
    function Dasyure_Emoji_JS return String is (Asset ("emoji.js"));
 
+   function PWA_Head return String is
+     ("<link rel=""manifest"" href=""/manifest.webmanifest"">"
+      & "<meta name=""theme-color"" content=""#000000"">"
+      & "<link rel=""icon"" type=""image/png"" sizes=""192x192"" href="""
+      & Asset ("icons/icon-192.png") & """>"
+      & "<link rel=""apple-touch-icon"" href="""
+      & Asset ("icons/apple-touch-icon.png") & """>"
+      & "<script defer src=""" & Asset ("pwa.js") & """></script>");
+
    function Read_File (Path : String) return String;
    procedure Write_File (Path, Data : String);
    function User_Config (User : Dasyure_Storage.User)
@@ -535,6 +544,7 @@ package body Dasyure_UI is
            & "<link rel=""stylesheet"" href=""/static/semantic-ui/"
            & "semantic.journal.min.css"">"
            & "<link rel=""stylesheet"" href=""" & Dasyure_UI_CSS & """>"
+           & PWA_Head
            & "</head><body class=""xeno-landing"">"
            & "<header class=""xeno-top""><div class=""xeno-shell "
            & "xeno-landing-topbar""><a class=""xeno-landing-brand"" "
@@ -580,8 +590,9 @@ package body Dasyure_UI is
             return "";
       end Safe_Read_Template;
 
-      function Render_Greeting_Template
-        (Source                 : String;
+      procedure Append_Greeting_Template
+        (Page                   : in out Dasyure_Page.Page;
+         Source                 : String;
          Host                   : String;
          Title                  : String;
          Description            : String;
@@ -591,15 +602,16 @@ package body Dasyure_UI is
          Top_Action             : String;
          Account_Request        : String;
          Admin_Email            : String;
-         User_List              : String;
-         Version                : String) return String
+         Users                  : Unbounded_String;
+         Version                : String)
       is
-         Result : Unbounded_String;
          Cursor : Integer := Source'First;
+         Has_Manifest : constant Boolean :=
+           Ada.Strings.Fixed.Index (Source, "rel=""manifest""") /= 0;
 
          procedure Consume (Token, Value : String) is
          begin
-            Append (Result, Value);
+            Dasyure_Page.Add (Page, Value);
             Cursor := Cursor + Token'Length;
          end Consume;
       begin
@@ -645,20 +657,36 @@ package body Dasyure_UI is
                elsif Dasyure_String_Helpers.Starts_With
                  (Tail, "%userlist%")
                then
-                  Consume ("%userlist%", User_List);
+                  if Length (Users) = 0 then
+                     Dasyure_Page.Add
+                       (Page,
+                        "<div class=""ui message"">No local users are "
+                        & "published by this instance.</div>");
+                  else
+                     Dasyure_Page.Add
+                       (Page,
+                        "<div class=""ui two stackable cards "
+                        & "xeno-landing-user-list"">" & ASCII.LF);
+                     Dasyure_Page.Add (Page, Users);
+                     Dasyure_Page.Add (Page, "</div>");
+                  end if;
+                  Cursor := Cursor + 10;
                elsif Dasyure_String_Helpers.Starts_With
                  (Tail, "%version%")
                then
                   Consume ("%version%", Version);
+               elsif not Has_Manifest
+                 and then Dasyure_String_Helpers.Starts_With (Tail, "</head>")
+               then
+                  Dasyure_Page.Add (Page, PWA_Head);
+                  Consume ("</head>", "</head>");
                else
-                  Append (Result, Source (Cursor));
+                  Dasyure_Page.Add (Page, Source (Cursor .. Cursor));
                   Cursor := Cursor + 1;
                end if;
             end;
          end loop;
-
-         return To_String (Result);
-      end Render_Greeting_Template;
+      end Append_Greeting_Template;
    begin
       if Dasyure_FS.Exists (Basedir_Template_Path) then
          Template :=
@@ -826,26 +854,7 @@ package body Dasyure_UI is
                 & "write to <a href=""mailto:" & Admin_Email & """>"
                 & Admin_Email & "</a>.</p>")
            & "</div></article>";
-         User_List : constant String :=
-           (if Length (Users) = 0
-            then "<div class=""ui message"">No local users are published "
-              & "by this instance.</div>"
-            else "<div class=""ui two stackable cards xeno-landing-user-list"">"
-              & ASCII.LF & To_String (Users) & "</div>");
-         Final_Page : constant String :=
-           Render_Greeting_Template
-             (Source                 => To_String (Template),
-              Host                   => Host,
-              Title                  => Title,
-              Description            => Description,
-              About                  => About,
-              Account_Request_Action => Account_Request_Action,
-              Admin_Profile_Action   => Admin_Profile_Action,
-              Top_Action             => Top_Action,
-              Account_Request        => Account_Request,
-              Admin_Email            => Admin_Email,
-              User_List              => User_List,
-              Version                => HTML_String (Dasyure_Version.Full_Version));
+         Page : Dasyure_Page.Page;
       begin
          if not Description_OK then
             Dasyure_Log.Debug_XULF
@@ -866,7 +875,21 @@ package body Dasyure_UI is
                Required_Fields => "description-bytes,max-bytes,retry");
          end if;
 
-         return Dasyure_HTTP_Response.Build ("text/html; charset=utf-8", Final_Page);
+         Append_Greeting_Template
+           (Page                   => Page,
+            Source                 => To_String (Template),
+            Host                   => Host,
+            Title                  => Title,
+            Description            => Description,
+            About                  => About,
+            Account_Request_Action => Account_Request_Action,
+            Admin_Profile_Action   => Admin_Profile_Action,
+            Top_Action             => Top_Action,
+            Account_Request        => Account_Request,
+            Admin_Email            => Admin_Email,
+            Users                  => Users,
+            Version                => HTML_String (Dasyure_Version.Full_Version));
+         return Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
       end;
    exception
       when Error : others =>
@@ -922,6 +945,7 @@ package body Dasyure_UI is
             & "@media(prefers-color-scheme:dark){body.xeno-oauth{"
             & "background:#181a1f}.xeno-oauth-uri{color:#a5a8ad}}"
             & "</style>" & ASCII.LF
+            & PWA_Head & ASCII.LF
             & "</head>" & ASCII.LF);
 
    function Authorize_Interaction_Page
@@ -972,11 +996,13 @@ package body Dasyure_UI is
 
       declare
          Escaped_URI : constant String := HTML_String (Raw_URI);
+         Page : Dasyure_Page.Page;
       begin
-         return Dasyure_HTTP_Response.Build
-           ("text/html; charset=utf-8",
-            Visitor_Page_Head (Host, "authorize interaction")
-            & "<body class=""xeno-oauth""><main class=""xeno-oauth-box"">"
+         Dasyure_Page.Add
+           (Page, Visitor_Page_Head (Host, "authorize interaction"));
+         Dasyure_Page.Add
+           (Page,
+            "<body class=""xeno-oauth""><main class=""xeno-oauth-box"">"
             & "<h1 class=""ui header xeno-oauth-title"">"
             & Host
             & " authorize interaction</h1>" & ASCII.LF
@@ -984,13 +1010,15 @@ package body Dasyure_UI is
             & " accept-charset=""UTF-8"" action="""
             & Proto & "://" & Host & "/auth-int-bridge"">" & ASCII.LF
             & "<div class=""field""><label>Action</label>"
-            & "<select name=""action"" class=""ui fluid dropdown"">"
-            & Option ("View", "Open")
-            & Option ("Follow", "Follow")
-            & Option ("Like", "Like")
-            & Option ("Boost", "Boost")
-            & Option ("Dislike", "Dislike")
-            & "</select></div>" & ASCII.LF
+            & "<select name=""action"" class=""ui fluid dropdown"">");
+         Dasyure_Page.Add (Page, Option ("View", "Open"));
+         Dasyure_Page.Add (Page, Option ("Follow", "Follow"));
+         Dasyure_Page.Add (Page, Option ("Like", "Like"));
+         Dasyure_Page.Add (Page, Option ("Boost", "Boost"));
+         Dasyure_Page.Add (Page, Option ("Dislike", "Dislike"));
+         Dasyure_Page.Add
+           (Page,
+            "</select></div>" & ASCII.LF
             & "<input type=""hidden"" name=""on-success"" value="""
             & HTML_String (On_Success) & """>"
             & "<input type=""hidden"" name=""on-cancel"" value="""
@@ -1005,6 +1033,7 @@ package body Dasyure_UI is
             & "<button class=""ui primary fluid button xeno-oauth-submit"""
             & " type=""submit"">OK</button>" & ASCII.LF
             & "</form></main></body></html>" & ASCII.LF);
+         return Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
       end;
    end Authorize_Interaction_Page;
 
@@ -1033,12 +1062,19 @@ package body Dasyure_UI is
       --  Never a redirect: a link elsewhere is shown, and the visitor
       --  follows it or not, so this host cannot be made to send people
       --  to a page they did not see named.
-      return Dasyure_HTTP_Response.Build
-        ("text/html; charset=utf-8",
-         Visitor_Page_Head (Host, "done")
-         & "<body class=""xeno-oauth""><main class=""xeno-oauth-box"">"
-         & "<div class=""ui form xeno-oauth-form"">" & Body_HTML
-         & "</div></main></body></html>" & ASCII.LF);
+      declare
+         Page : Dasyure_Page.Page;
+      begin
+         Dasyure_Page.Add (Page, Visitor_Page_Head (Host, "done"));
+         Dasyure_Page.Add
+           (Page,
+            "<body class=""xeno-oauth""><main class=""xeno-oauth-box"">"
+            & "<div class=""ui form xeno-oauth-form"">");
+         Dasyure_Page.Add (Page, Body_HTML);
+         Dasyure_Page.Add
+           (Page, "</div></main></body></html>" & ASCII.LF);
+         return Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
+      end;
    end Leave_Page;
 
    function Share_Page
@@ -1094,28 +1130,37 @@ package body Dasyure_UI is
          end;
       end if;
 
-      return Dasyure_HTTP_Response.Build
-        ("text/html; charset=utf-8",
-         Visitor_Page_Head (Host, "share")
-         & "<body class=""xeno-oauth""><main class=""xeno-oauth-box"">"
-         & "<h1 class=""ui header xeno-oauth-title"">"
-         & Host & " share</h1>" & ASCII.LF
-         & "<form method=""get"" class=""ui form xeno-oauth-form"""
-         & " accept-charset=""UTF-8"" action="""
-         & Proto & "://" & Host & "/share"">" & ASCII.LF
-         & "<p class=""xeno-oauth-uri"">" & HTML_String (Text) & "</p>"
-         & ASCII.LF
-         & "<input type=""hidden"" name=""text"" value="""
-         & HTML_String (Text) & """>"
-         & Hidden ("inReplyTo") & Hidden ("on-success") & Hidden ("on-cancel")
-         & ASCII.LF
-         & "<div class=""field""><label>Login</label>"
-         & "<input type=""text"" name=""login"""
-         & " autocapitalize=""none"" autocorrect=""off"""
-         & " spellcheck=""false"" required=""required""></div>" & ASCII.LF
-         & "<button class=""ui primary fluid button xeno-oauth-submit"""
-         & " type=""submit"">OK</button>" & ASCII.LF
-         & "</form></main></body></html>" & ASCII.LF);
+      declare
+         Page : Dasyure_Page.Page;
+      begin
+         Dasyure_Page.Add (Page, Visitor_Page_Head (Host, "share"));
+         Dasyure_Page.Add
+           (Page,
+            "<body class=""xeno-oauth""><main class=""xeno-oauth-box"">"
+            & "<h1 class=""ui header xeno-oauth-title"">"
+            & Host & " share</h1>" & ASCII.LF
+            & "<form method=""get"" class=""ui form xeno-oauth-form"""
+            & " accept-charset=""UTF-8"" action="""
+            & Proto & "://" & Host & "/share"">" & ASCII.LF
+            & "<p class=""xeno-oauth-uri"">" & HTML_String (Text) & "</p>"
+            & ASCII.LF
+            & "<input type=""hidden"" name=""text"" value="""
+            & HTML_String (Text) & """>");
+         Dasyure_Page.Add (Page, Hidden ("inReplyTo"));
+         Dasyure_Page.Add (Page, Hidden ("on-success"));
+         Dasyure_Page.Add (Page, Hidden ("on-cancel"));
+         Dasyure_Page.Add
+           (Page,
+            ASCII.LF
+            & "<div class=""field""><label>Login</label>"
+            & "<input type=""text"" name=""login"""
+            & " autocapitalize=""none"" autocorrect=""off"""
+            & " spellcheck=""false"" required=""required""></div>" & ASCII.LF
+            & "<button class=""ui primary fluid button xeno-oauth-submit"""
+            & " type=""submit"">OK</button>" & ASCII.LF
+            & "</form></main></body></html>" & ASCII.LF);
+         return Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
+      end;
    end Share_Page;
 
    function Auth_Interaction_Bridge
@@ -1321,6 +1366,7 @@ package body Dasyure_UI is
        & "<link rel=""stylesheet"" type=""text/css"""
        & " href=""" & Dasyure_UI_CSS & """>"
        & "<script defer src=""" & Asset ("settings.js") & """></script>"
+       & PWA_Head
        & Admin_Styles);
    --  The bar across the top, rendered once.  There used to be two of
    --  these, one here and one inside the settings page, and they had
@@ -1458,54 +1504,65 @@ package body Dasyure_UI is
       end if;
 
       declare
-         Result : Dasyure_HTTP_Response.Data := Dasyure_HTTP_Response.Build
-           ("text/html; charset=utf-8",
-         "<!doctype html>"
-         & "<html lang=""en"">"
-         & "<head>"
-         & "<meta charset=""utf-8"">"
-         & "<meta name=""viewport"""
-         & " content=""width=device-width, initial-scale=1"">"
-         & "<meta name=""generator"" content=""dasyure"">"
-         & "<title>" & Title & " - @" & UID & "@" & Host & "</title>"
-         & "<link rel=""stylesheet"" type=""text/css"""
-         & " href=""/static/semantic-ui/semantic.journal.min.css"">"
-         & "<link rel=""stylesheet"" type=""text/css"""
-         & " href=""" & Dasyure_UI_CSS & """>"
-         & "<script defer src=""" & Dasyure_Emoji_JS & """></script>"
-         & "<script defer src=""" & Asset ("ui.js") & """></script>"
-         & (if In_Settings then Admin_Styles else "")
-         & "</head>"
-         & "<body>"
-         & Top_Nav (User, Config, (if In_Settings then "settings" else View))
-         & (if In_Settings
-            then "<div class=""xeno-admin-layout"">"
-              & Settings_Sidebar (User, Config, Sidebar_Panel)
-            else "")
-         & (if In_Settings then ""
-            else "<div id=""xeno-self-profile"" class=""xeno-shell"""
-              & " aria-live=""polite""></div>")
-         & "<main id=""xeno-app"" class=""xeno-shell xeno-main"""
-         & " data-view=""" & Page_View & """"
-         & " data-resource=""" & Page_Resource & """"
-         & " data-actor=""" & Actor & """"
-         & " data-uid=""" & UID & """"
-         & " data-host=""" & Host & """"
-         & " data-can-limit=""" & (if Can_Limit then "true" else "false")
-         & """>"
-         & "<div class=""ui active centered inline loader""></div>"
-         & "</main>"
-         & (if In_Settings then "</div>" else "")
-         & (if View = "people" then
-              "<section id=""xeno-people-blocklists"""
-              & " class=""xeno-shell xeno-people-blocklists"""
-              & " aria-label=""Followed groups"">"
-              & Followed_Groups_Card (Config, User)
-              & "</section>"
-            else "")
-         & "</body>"
-         & "</html>");
+         Page   : Dasyure_Page.Page;
+         Result : Dasyure_HTTP_Response.Data;
       begin
+         Dasyure_Page.Add (Page, "<!doctype html><html lang=""en""><head>");
+         Dasyure_Page.Add
+           (Page, "<meta charset=""utf-8"">"
+            & "<meta name=""viewport"""
+            & " content=""width=device-width, initial-scale=1"">"
+            & "<meta name=""generator"" content=""dasyure"">"
+            & "<title>" & Title & " - @" & UID & "@" & Host & "</title>"
+            & "<link rel=""stylesheet"" type=""text/css"""
+            & " href=""/static/semantic-ui/semantic.journal.min.css"">"
+            & "<link rel=""stylesheet"" type=""text/css"""
+            & " href=""" & Dasyure_UI_CSS & """>"
+            & "<script defer src=""" & Dasyure_Emoji_JS & """></script>"
+            & "<script defer src=""" & Asset ("ui.js") & """></script>"
+            & PWA_Head);
+         if In_Settings then
+            Dasyure_Page.Add (Page, Admin_Styles);
+         end if;
+         Dasyure_Page.Add (Page, "</head><body>");
+         Dasyure_Page.Add
+           (Page, Top_Nav (User, Config, (if In_Settings then "settings" else View)));
+         if In_Settings then
+            Dasyure_Page.Add (Page, "<div class=""xeno-admin-layout"">");
+            Dasyure_Page.Add
+              (Page, Settings_Sidebar (User, Config, Sidebar_Panel));
+         else
+            Dasyure_Page.Add
+              (Page,
+               "<div id=""xeno-self-profile"" class=""xeno-shell"""
+               & " aria-live=""polite""></div>");
+         end if;
+         Dasyure_Page.Add
+           (Page,
+            "<main id=""xeno-app"" class=""xeno-shell xeno-main"""
+            & " data-view=""" & Page_View & """"
+            & " data-resource=""" & Page_Resource & """"
+            & " data-actor=""" & Actor & """"
+            & " data-uid=""" & UID & """"
+            & " data-host=""" & Host & """"
+            & " data-can-limit=""" & (if Can_Limit then "true" else "false")
+            & """>"
+            & "<div class=""ui active centered inline loader""></div>"
+            & "</main>");
+         if In_Settings then
+            Dasyure_Page.Add (Page, "</div>");
+         end if;
+         if View = "people" then
+            Dasyure_Page.Add
+              (Page,
+               "<section id=""xeno-people-blocklists"""
+               & " class=""xeno-shell xeno-people-blocklists"""
+               & " aria-label=""Followed groups"">");
+            Dasyure_Page.Add (Page, Followed_Groups_Card (Config, User));
+            Dasyure_Page.Add (Page, "</section>");
+         end if;
+         Dasyure_Page.Add (Page, "</body></html>");
+         Result := Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
          Dasyure_Auth.Set_UI_Session (Result, User, Config);
          return Result;
       end;
@@ -1977,32 +2034,40 @@ package body Dasyure_UI is
          end if;
       end;
 
-      return Dasyure_HTTP_Response.Build
-        ("text/html; charset=utf-8",
-         "<!doctype html><html lang=""en""><head><meta charset=""utf-8"">"
-         & "<meta name=""viewport"""
-         & " content=""width=device-width, initial-scale=1"">"
-         & "<meta name=""generator"" content=""dasyure"">"
-         & "<title>Post - @" & UID & "@" & Host & "</title>"
-         & "<link rel=""stylesheet"" type=""text/css"""
-         & " href=""/static/semantic-ui/semantic.journal.min.css"">"
-         & "<link rel=""stylesheet"" type=""text/css"" href="""
-         & Dasyure_UI_CSS & """></head><body>"
-         & "<header class=""xeno-top""><nav class=""ui inverted secondary"
-         & " menu xeno-shell""><a class=""item xeno-user-item"" href="""
-         & Actor & """><img class=""ui avatar image xeno-nav-avatar"""
-         & " alt="""" src=""" & Navigation_Avatar (User) & """>Home"
-         & "</a><div class=""right menu""><a class=""item"""
-         & " href=""/"
-         & (if Viewer_UID = "" then UID else HTML_String (Viewer_UID))
-         & "/admin"">"
-         & (if Viewer_UID = "" then "Login" else "Home")
-         & "</a></div></nav></header>"
-         & "<main class=""xeno-shell xeno-main xeno-public-post"">"
-         & Public_Profile_Card_HTML (User, Config, Viewer_UID)
-         & "<section class=""xeno-feed xeno-public-post-feed"">"
-         & To_String (Main)
-         & "</section></main></body></html>");
+      declare
+         Page : Dasyure_Page.Page;
+      begin
+         Dasyure_Page.Add
+           (Page,
+            "<!doctype html><html lang=""en""><head><meta charset=""utf-8"">"
+            & "<meta name=""viewport"""
+            & " content=""width=device-width, initial-scale=1"">"
+            & "<meta name=""generator"" content=""dasyure"">"
+            & "<title>Post - @" & UID & "@" & Host & "</title>"
+            & "<link rel=""stylesheet"" type=""text/css"""
+            & " href=""/static/semantic-ui/semantic.journal.min.css"">"
+            & "<link rel=""stylesheet"" type=""text/css"" href="""
+            & Dasyure_UI_CSS & """>" & PWA_Head & "</head><body>"
+            & "<header class=""xeno-top""><nav class=""ui inverted secondary"
+            & " menu xeno-shell""><a class=""item xeno-user-item"" href="""
+            & Actor & """><img class=""ui avatar image xeno-nav-avatar"""
+            & " alt="""" src=""" & Navigation_Avatar (User) & """>Home"
+            & "</a><div class=""right menu""><a class=""item"""
+            & " href=""/"
+            & (if Viewer_UID = "" then UID else HTML_String (Viewer_UID))
+            & "/admin"">"
+            & (if Viewer_UID = "" then "Login" else "Home")
+            & "</a></div></nav></header>"
+            & "<main class=""xeno-shell xeno-main xeno-public-post"">");
+         Dasyure_Page.Add
+           (Page, Public_Profile_Card_HTML (User, Config, Viewer_UID));
+         Dasyure_Page.Add
+           (Page, "<section class=""xeno-feed xeno-public-post-feed"">");
+         Dasyure_Page.Add (Page, Main);
+         Dasyure_Page.Add
+           (Page, "</section></main></body></html>");
+         return Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
+      end;
    exception
       when others =>
          return Dasyure_HTTP_Response.Acknowledge
@@ -2105,105 +2170,124 @@ package body Dasyure_UI is
            & "visible_statuses_count,avatar_present,header_present,"
            & "bio_present,metadata_present,posts_rendered");
 
-      return Dasyure_HTTP_Response.Build
-        ("text/html; charset=utf-8",
-         "<!doctype html><html lang=""en""><head>"
-         & "<meta charset=""utf-8""><meta name=""viewport"""
-         & " content=""width=device-width, initial-scale=1"">"
-         & "<meta name=""generator"" content=""dasyure"">"
-         & "<link rel=""alternate"" type=""application/activity+json"" href="""
-         & Actor & """>"
-         & "<title>" & Name & " - @" & UID & "@" & Host & "</title>"
-         & "<link rel=""stylesheet"" type=""text/css"""
-         & " href=""/static/semantic-ui/semantic.journal.min.css"">"
-         & "<link rel=""stylesheet"" type=""text/css"""
-         & " href=""" & Dasyure_UI_CSS & """>"
-         & "<style>"
-         & "body{margin:0;background:#fff;color:#111;}"
-         & ".xeno-top{background:#000;color:#fff;}"
-         & ".xeno-top .item{color:#fff!important;font-weight:700!important;}"
-         & ".xeno-user-item{display:flex!important;align-items:center;}"
-         & ".xeno-shell{max-width:980px;margin:0 auto;padding:1rem;}"
-         & ".xeno-main{padding-top:1.5rem;padding-bottom:3rem;}"
-         & ".xeno-profile-card{max-width:720px;margin:0 auto;border:1px solid"
-         & " #d9d9d9;border-radius:.65rem;overflow:hidden;background:#fff;}"
-         & ".xeno-profile-header{height:15rem;background:linear-gradient(135deg,"
-         & "#303030,#777);background-position:center;background-size:cover;}"
-         & ".xeno-profile-body{position:relative;padding:4.6rem 2rem 1.6rem;}"
-         & ".xeno-avatar{position:absolute;top:-4rem;left:2rem;width:8rem;"
-         & "height:8rem;object-fit:cover;border-radius:50%;background:#eee;"
-         & "border:.35rem solid #fff;}"
-         & ".xeno-profile-name{margin:0!important;}"
-         & ".xeno-profile-handle{color:#666;margin-top:.2rem;}"
-         & ".xeno-profile-bio{white-space:pre-wrap;margin:1.35rem 0;}"
-         & ".xeno-public-profile-fields{display:grid;grid-template-columns:"
-         & "minmax(8rem,.35fr) minmax(0,1fr);margin:1.2rem 0 0;"
-         & "border-top:1px solid #eee;}"
-         & ".xeno-public-profile-fields dt,.xeno-public-profile-fields dd{"
-         & "margin:0;padding:.65rem 0;border-bottom:1px solid #eee;"
-         & "overflow-wrap:anywhere;}"
-         & ".xeno-public-profile-fields dt{font-weight:700;padding-right:1rem;}"
-         & ".xeno-profile-stats{display:grid!important;grid-template-columns:"
-         & "repeat(3,minmax(0,1fr));gap:.25rem;margin:0!important;"
-         & "padding:.75rem .5rem;border-top:1px solid #ddd!important;}"
-         & ".xeno-profile-stats .statistic{display:block!important;"
-         & "min-width:0!important;width:auto!important;margin:0!important;}"
-         & ".xeno-profile-stats .value{font-size:1rem!important;"
-         & "line-height:1.1!important;white-space:nowrap;}"
-         & ".xeno-profile-stats .label{font-size:.68rem!important;"
-         & "line-height:1.2!important;white-space:nowrap;}"
-         & "@media(max-width:600px){.xeno-profile-header{height:10rem;}"
-         & ".xeno-profile-body{padding:4rem 1.2rem 1.3rem;}"
-         & ".xeno-avatar{left:1.2rem;width:7rem;height:7rem;top:-3.5rem;}"
-         & ".xeno-public-profile-fields{grid-template-columns:1fr;}"
-         & ".xeno-public-profile-fields dt{padding-bottom:.15rem;"
-         & "border-bottom:0;}"
-         & ".xeno-public-profile-fields dd{padding-top:.15rem;}}"
-         & "</style></head><body>"
-         & "<header class=""xeno-top""><nav class=""ui inverted secondary"
-         & " menu xeno-shell"">"
-         & "<a class=""active item xeno-user-item"" href=""" & Actor & """>"
-         & "<img class=""ui avatar image xeno-nav-avatar"" alt="""""
-         & " src=""" & Navigation_Avatar (User) & """>Home</a>"
-         & "<div class=""right menu""><a class=""item"" href=""/"
-         & (if Viewer_UID = "" then UID else HTML_String (Viewer_UID))
-         & "/admin"">" & (if Viewer_UID = "" then "Login" else "Home")
-         & "</a></div>"
-         & "</nav></header>"
-         & "<main class=""xeno-shell xeno-main"">"
-         & "<article class=""xeno-profile-card"""
-         & " aria-label=""Public profile"">"
-         & "<div class=""xeno-profile-header"""
-         & (if Header /= ""
-            then " style=""background-image:url(&quot;" & Header
-              & "&quot;)"""
-            else "")
-         & "></div>"
-         & "<div class=""xeno-profile-body"">"
-         & "<img class=""xeno-avatar"" alt="""" src=""" & Avatar & """>"
-         & "<h1 class=""ui header xeno-profile-name"">" & Name & "</h1>"
-         & "<div class=""xeno-profile-handle"">@" & UID & "@" & Host
-         & "</div>"
-         & (if Bio /= ""
-            then "<div class=""xeno-profile-bio"">" & Bio & "</div>"
-            else "")
-         & (if Metadata /= ""
-            then "<dl class=""xeno-profile-fields"
-              & " xeno-public-profile-fields"">" & Metadata & "</dl>"
-            else "")
-         & "</div>"
-         & "<div class=""ui three mini statistics xeno-profile-stats"">"
-         & "<div class=""statistic""><div class=""value"""
-         & " data-profile-count=""posts"">" & Posts_Image
-         & "</div><div class=""label"">Posts</div></div>"
-         & "<div class=""statistic""><div class=""value"""
-         & " data-profile-count=""followers"">" & Followers_Image
-         & "</div><div class=""label"">Followers</div></div>"
-         & "<div class=""statistic""><div class=""value"""
-         & " data-profile-count=""following"">" & Following_Image
-         & "</div><div class=""label"">Following</div></div>"
-         & "</div></article>"
-         & "</main></body></html>");
+      declare
+         Page : Dasyure_Page.Page;
+      begin
+         Dasyure_Page.Add
+           (Page,
+            "<!doctype html><html lang=""en""><head>"
+            & "<meta charset=""utf-8""><meta name=""viewport"""
+            & " content=""width=device-width, initial-scale=1"">"
+            & "<meta name=""generator"" content=""dasyure"">"
+            & "<link rel=""alternate"" type=""application/activity+json"""
+            & " href=""" & Actor & """>"
+            & "<title>" & Name & " - @" & UID & "@" & Host & "</title>"
+            & "<link rel=""stylesheet"" type=""text/css"""
+            & " href=""/static/semantic-ui/semantic.journal.min.css"">"
+            & "<link rel=""stylesheet"" type=""text/css"""
+            & " href=""" & Dasyure_UI_CSS & """>"
+            & "<style>"
+            & "body{margin:0;background:#fff;color:#111;}"
+            & ".xeno-top{background:#000;color:#fff;}"
+            & ".xeno-top .item{color:#fff!important;font-weight:700!important;}"
+            & ".xeno-user-item{display:flex!important;align-items:center;}"
+            & ".xeno-shell{max-width:980px;margin:0 auto;padding:1rem;}"
+            & ".xeno-main{padding-top:1.5rem;padding-bottom:3rem;}"
+            & ".xeno-profile-card{max-width:720px;margin:0 auto;"
+            & "border:1px solid #d9d9d9;border-radius:.65rem;"
+            & "overflow:hidden;background:#fff;}"
+            & ".xeno-profile-header{height:15rem;"
+            & "background:linear-gradient(135deg,#303030,#777);"
+            & "background-position:center;background-size:cover;}"
+            & ".xeno-profile-body{position:relative;padding:4.6rem 2rem 1.6rem;}"
+            & ".xeno-avatar{position:absolute;top:-4rem;left:2rem;width:8rem;"
+            & "height:8rem;object-fit:cover;border-radius:50%;background:#eee;"
+            & "border:.35rem solid #fff;}"
+            & ".xeno-profile-name{margin:0!important;}"
+            & ".xeno-profile-handle{color:#666;margin-top:.2rem;}"
+            & ".xeno-profile-bio{white-space:pre-wrap;margin:1.35rem 0;}"
+            & ".xeno-public-profile-fields{display:grid;"
+            & "grid-template-columns:minmax(8rem,.35fr) minmax(0,1fr);"
+            & "margin:1.2rem 0 0;border-top:1px solid #eee;}"
+            & ".xeno-public-profile-fields dt,.xeno-public-profile-fields dd{"
+            & "margin:0;padding:.65rem 0;border-bottom:1px solid #eee;"
+            & "overflow-wrap:anywhere;}"
+            & ".xeno-public-profile-fields dt{font-weight:700;"
+            & "padding-right:1rem;}"
+            & ".xeno-profile-stats{display:grid!important;"
+            & "grid-template-columns:repeat(3,minmax(0,1fr));gap:.25rem;"
+            & "margin:0!important;padding:.75rem .5rem;"
+            & "border-top:1px solid #ddd!important;}"
+            & ".xeno-profile-stats .statistic{display:block!important;"
+            & "min-width:0!important;width:auto!important;margin:0!important;}"
+            & ".xeno-profile-stats .value{font-size:1rem!important;"
+            & "line-height:1.1!important;white-space:nowrap;}"
+            & ".xeno-profile-stats .label{font-size:.68rem!important;"
+            & "line-height:1.2!important;white-space:nowrap;}"
+            & "@media(max-width:600px){.xeno-profile-header{height:10rem;}"
+            & ".xeno-profile-body{padding:4rem 1.2rem 1.3rem;}"
+            & ".xeno-avatar{left:1.2rem;width:7rem;height:7rem;top:-3.5rem;}"
+            & ".xeno-public-profile-fields{grid-template-columns:1fr;}"
+            & ".xeno-public-profile-fields dt{padding-bottom:.15rem;"
+            & "border-bottom:0;}"
+            & ".xeno-public-profile-fields dd{padding-top:.15rem;}}"
+            & "</style>" & PWA_Head & "</head><body>"
+            & "<header class=""xeno-top""><nav class=""ui inverted secondary"
+            & " menu xeno-shell"">"
+            & "<a class=""active item xeno-user-item"" href=""" & Actor & """>"
+            & "<img class=""ui avatar image xeno-nav-avatar"" alt="""""
+            & " src=""" & Navigation_Avatar (User) & """>Home</a>"
+            & "<div class=""right menu""><a class=""item"" href=""/"
+            & (if Viewer_UID = "" then UID else HTML_String (Viewer_UID))
+            & "/admin"">" & (if Viewer_UID = "" then "Login" else "Home")
+            & "</a></div>"
+            & "</nav></header>"
+            & "<main class=""xeno-shell xeno-main"">"
+            & "<article class=""xeno-profile-card"""
+            & " aria-label=""Public profile"">"
+            & "<div class=""xeno-profile-header""");
+         if Header /= "" then
+            Dasyure_Page.Add
+              (Page,
+               " style=""background-image:url(&quot;" & Header & "&quot;)""");
+         end if;
+         Dasyure_Page.Add
+           (Page,
+            "></div>"
+            & "<div class=""xeno-profile-body"">"
+            & "<img class=""xeno-avatar"" alt="""" src=""" & Avatar & """>"
+            & "<h1 class=""ui header xeno-profile-name"">" & Name & "</h1>"
+            & "<div class=""xeno-profile-handle"">@" & UID & "@" & Host
+            & "</div>");
+         if Bio /= "" then
+            Dasyure_Page.Add
+              (Page, "<div class=""xeno-profile-bio"">" & Bio & "</div>");
+         end if;
+         if Metadata /= "" then
+            Dasyure_Page.Add
+              (Page,
+               "<dl class=""xeno-profile-fields"
+               & " xeno-public-profile-fields"">");
+            Dasyure_Page.Add (Page, Metadata);
+            Dasyure_Page.Add (Page, "</dl>");
+         end if;
+         Dasyure_Page.Add
+           (Page,
+            "</div>"
+            & "<div class=""ui three mini statistics xeno-profile-stats"">"
+            & "<div class=""statistic""><div class=""value"""
+            & " data-profile-count=""posts"">" & Posts_Image
+            & "</div><div class=""label"">Posts</div></div>"
+            & "<div class=""statistic""><div class=""value"""
+            & " data-profile-count=""followers"">" & Followers_Image
+            & "</div><div class=""label"">Followers</div></div>"
+            & "<div class=""statistic""><div class=""value"""
+            & " data-profile-count=""following"">" & Following_Image
+            & "</div><div class=""label"">Following</div></div>"
+            & "</div></article>"
+            & "</main></body></html>");
+         return Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
+      end;
    end Public_Page;
 
    function Stats_Page
@@ -2329,56 +2413,67 @@ package body Dasyure_UI is
       Dasyure_Storage.For_Each_Local_User (Config, Row'Access);
 
       declare
-         Result : Dasyure_HTTP_Response.Data :=
-           Dasyure_HTTP_Response.Build
-             ("text/html; charset=utf-8",
-              Admin_Head ("Users - @" & UID & "@" & Host)
-              & "</head><body>"
-              & Top_Nav (User, Config, "settings")
-              & "<div class=""xeno-admin-layout"">"
-              & Settings_Sidebar (User, Config, Dasyure_UI_Panels.Users)
-              & "<main class=""xeno-shell xeno-main"">"
-              & "<section class=""ui basic segment xeno-settings"">"
-              & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
-              & "<i class=""users icon""></i><span class=""content"">Users"
-              & "<div class=""sub header"">" & Host & "</div></span></h2>"
-              & "</div>"
-              & (if Notice = "" then ""
-                 else "<div class=""ui message"">" & HTML_String (Notice)
-                   & "</div>")
-              & "<div class=""xeno-settings-panel"">"
-              & "<h3 class=""ui dividing header"">"
-              & "<i class=""user plus icon""></i>"
-              & "<span class=""content"">Add an account</span></h3>"
-              & "<form method=""post"" class=""ui form"" action=""" & Actor
-              & "/admin/settings/users"">"
-              & "<input type=""hidden"" name=""action"" value=""create"">"
-              & "<div class=""fields"">"
-              & "<div class=""twelve wide field"">"
-              & "<input type=""text"" name=""uid"" placeholder=""username"""
-              & " required autocomplete=""off""></div>"
-              & "<div class=""four wide field"">"
-              & "<button class=""ui primary fluid button"" type=""submit"">"
-              & "Create</button></div></div>"
-              & "<p class=""hint"">The password is generated here and "
-              & "shown once.  It is not stored in a form that can be read "
-              & "back, so if it is lost it has to be reset.</p>"
-              & "</form>"
-              & "</div>"
-              & "<div class=""xeno-settings-panel"">"
-              & "<h3 class=""ui dividing header"">"
-              & "<i class=""users icon""></i>"
-              & "<span class=""content"">Accounts</span></h3>"
-              & "<div class=""ui relaxed divided list"">"
-              & To_String (Rows) & "</div>"
-              & "<p class=""hint"">Deleting an account tells every "
-              & "instance it followed, writes a headstone that keeps the "
-              & "name from being reused, and then removes the files.  "
-              & "There is no undo and no archive: an account that cannot "
-              & "be erased is an account nobody can leave.</p>"
-              & "</div>"
-              & "</section></main></div></body></html>");
+         Page   : Dasyure_Page.Page;
+         Result : Dasyure_HTTP_Response.Data;
       begin
+         Dasyure_Page.Add
+           (Page, Admin_Head ("Users - @" & UID & "@" & Host)
+            & "</head><body>");
+         Dasyure_Page.Add (Page, Top_Nav (User, Config, "settings"));
+         Dasyure_Page.Add (Page, "<div class=""xeno-admin-layout"">");
+         Dasyure_Page.Add
+           (Page, Settings_Sidebar (User, Config, Dasyure_UI_Panels.Users));
+         Dasyure_Page.Add
+           (Page,
+            "<main class=""xeno-shell xeno-main"">"
+            & "<section class=""ui basic segment xeno-settings"">"
+            & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
+            & "<i class=""users icon""></i><span class=""content"">Users"
+            & "<div class=""sub header"">" & Host & "</div></span></h2>"
+            & "</div>");
+         if Notice /= "" then
+            Dasyure_Page.Add
+              (Page,
+               "<div class=""ui message"">" & HTML_String (Notice) & "</div>");
+         end if;
+         Dasyure_Page.Add
+           (Page,
+            "<div class=""xeno-settings-panel"">"
+            & "<h3 class=""ui dividing header"">"
+            & "<i class=""user plus icon""></i>"
+            & "<span class=""content"">Add an account</span></h3>"
+            & "<form method=""post"" class=""ui form"" action=""" & Actor
+            & "/admin/settings/users"">"
+            & "<input type=""hidden"" name=""action"" value=""create"">"
+            & "<div class=""fields"">"
+            & "<div class=""twelve wide field"">"
+            & "<input type=""text"" name=""uid"" placeholder=""username"""
+            & " required autocomplete=""off""></div>"
+            & "<div class=""four wide field"">"
+            & "<button class=""ui primary fluid button"" type=""submit"">"
+            & "Create</button></div></div>"
+            & "<p class=""hint"">The password is generated here and "
+            & "shown once.  It is not stored in a form that can be read "
+            & "back, so if it is lost it has to be reset.</p>"
+            & "</form>"
+            & "</div>"
+            & "<div class=""xeno-settings-panel"">"
+            & "<h3 class=""ui dividing header"">"
+            & "<i class=""users icon""></i>"
+            & "<span class=""content"">Accounts</span></h3>"
+            & "<div class=""ui relaxed divided list"">");
+         Dasyure_Page.Add (Page, Rows);
+         Dasyure_Page.Add
+           (Page,
+            "</div>"
+            & "<p class=""hint"">Deleting an account tells every "
+            & "instance it followed, writes a headstone that keeps the "
+            & "name from being reused, and then removes the files.  "
+            & "There is no undo and no archive: an account that cannot "
+            & "be erased is an account nobody can leave.</p>"
+            & "</div>"
+            & "</section></main></div></body></html>");
+         Result := Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
          Dasyure_Auth.Set_UI_Session (Result, User, Config);
          return Result;
       end;
@@ -2536,11 +2631,24 @@ package body Dasyure_UI is
             NSFW    : constant Boolean := Boolean_Field (Info, "nsfw");
             Failing : constant Natural := Natural_Field (Info, "failing_since");
             Read_At : constant Natural := Natural_Field (Info, "last_read");
+            --  Whether the administrator reading the page follows it: a
+            --  feed reaches Home only for those who follow it.
+            Followed : constant Boolean :=
+              Dasyure_Storage.Is_Following (User, To_String (Feed.Actor));
          begin
             Append
               (Rows,
                "<div class=""item""><div class=""right floated content"">"
-               & "<form method=""post"" action=""" & Action & """>"
+               & "<form method=""post"" action=""" & Action & """"
+               & " style=""display:inline-block"">"
+               & "<input type=""hidden"" name=""action"" value="""
+               & (if Followed then "unfollow" else "follow") & """>"
+               & "<input type=""hidden"" name=""uid"" value=""" & Safe & """>"
+               & "<button class=""ui small " & (if Followed then "" else "primary ")
+               & "button"" type=""submit"">"
+               & (if Followed then "Unfollow" else "Follow") & "</button></form> "
+               & "<form method=""post"" action=""" & Action & """"
+               & " style=""display:inline-block"">"
                & "<input type=""hidden"" name=""action"" value=""nsfw"">"
                & "<input type=""hidden"" name=""uid"" value=""" & Safe & """>"
                & "<input type=""hidden"" name=""nsfw"" value="""
@@ -2576,87 +2684,98 @@ package body Dasyure_UI is
       Dasyure_Storage.For_Each_Local_User (Config, Row'Access);
 
       declare
-         Result : Dasyure_HTTP_Response.Data :=
-           Dasyure_HTTP_Response.Build
-             ("text/html; charset=utf-8",
-              Admin_Head ("Feeds - " & Host)
-              & "</head><body>"
-              & Top_Nav (User, Config, "settings")
-              & "<div class=""xeno-admin-layout"">"
-              & Settings_Sidebar (User, Config, Dasyure_UI_Panels.Feeds)
-              & "<main class=""xeno-shell xeno-main"">"
-              & "<section class=""ui basic segment xeno-settings"">"
-              & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
-              & "<i class=""rss icon""></i><span class=""content"">Feeds"
-              & "<div class=""sub header"">" & Host & "</div></span></h2>"
-              & "</div>"
-              & (if Notice = "" then ""
-                 else "<div class=""ui message"">" & HTML_String (Notice)
-                   & "</div>")
-
-              & "<div class=""xeno-settings-panel"">"
-              & "<h3 class=""ui dividing header""><i class=""clock icon""></i>"
-              & "<span class=""content"">Reading</span></h3>"
-              & "<form method=""post"" class=""ui form"" action=""" & Action & """>"
-              & "<input type=""hidden"" name=""action"" value=""settings"">"
-              & "<div class=""two fields"">"
-              & "<div class=""field""><label>Read every feed every (minutes)</label>"
-              & "<input type=""number"" name=""minutes"" min="""
-              & Number (Dasyure_Feeds.Min_Poll_Minutes) & """ max="""
-              & Number (Dasyure_Feeds.Max_Poll_Minutes) & """ value="""
-              & Number (Now_Settings.Poll_Minutes) & """></div>"
-              & "<div class=""field""><label>New entries one reading may post, "
-              & "per feed</label>"
-              & "<input type=""number"" name=""entries"" min="""
-              & Number (Dasyure_Feeds.Min_New_Entries) & """ max="""
-              & Number (Dasyure_Feeds.Max_New_Entries) & """ value="""
-              & Number (Now_Settings.New_Entries) & """></div></div>"
-              & "<p class=""hint"">A fast feed may have more new entries than "
-              & "this at one reading: the newest are posted, the older ones "
-              & "are passed over.</p>"
-              & "<button class=""ui primary button"" type=""submit"">Save</button>"
-              & "</form>"
-              & "<form method=""post"" class=""ui form"" action=""" & Action & """>"
-              & "<input type=""hidden"" name=""action"" value=""read"">"
-              & "<button class=""ui button"" type=""submit"">"
-              & "<i class=""sync icon""></i>Read every feed now</button>"
-              & "</form></div>"
-
-              & "<div class=""xeno-settings-panel"">"
-              & "<h3 class=""ui dividing header""><i class=""plus icon""></i>"
-              & "<span class=""content"">Add a feed</span></h3>"
-              & "<form method=""post"" class=""ui form"" action=""" & Action & """>"
-              & "<input type=""hidden"" name=""action"" value=""add"">"
-              & "<div class=""fields"">"
-              & "<div class=""twelve wide field"">"
-              & "<input type=""url"" name=""url"" placeholder=""https://..."""
-              & " required autocomplete=""off""></div>"
-              & "<div class=""four wide field"">"
-              & "<button class=""ui primary fluid button"" type=""submit"">"
-              & "Add</button></div></div>"
-              & "<div class=""field""><div class=""ui checkbox"">"
-              & "<input type=""checkbox"" name=""nsfw"" id=""feed-nsfw"">"
-              & "<label for=""feed-nsfw"">NSFW: its posts are marked sensitive"
-              & "</label></div></div>"
-              & "<p class=""hint"">The address of the feed, or of a page that "
-              & "names one.  The feed becomes an account here that anybody "
-              & "may follow, here or elsewhere; its posts are the feed's "
-              & "entries, the last " & Number (Dasyure_Feeds.Max_Posts)
-              & " kept.  What is in the feed already is not posted.</p>"
-              & "</form></div>"
-
-              & "<div class=""xeno-settings-panel"">"
-              & "<h3 class=""ui dividing header""><i class=""rss icon""></i>"
-              & "<span class=""content"">Feeds here</span></h3>"
-              & (if Count = 0 then "<p>None yet.</p>"
-                 else "<div class=""ui relaxed divided list"">"
-                   & To_String (Rows) & "</div>")
-              & "<p class=""hint"">A feed is deleted on the Users page, like "
-              & "any account: its posts go with it, and whoever follows it "
-              & "is let go.</p>"
-              & "</div>"
-              & "</section></main></div></body></html>");
+         Page   : Dasyure_Page.Page;
+         Result : Dasyure_HTTP_Response.Data;
       begin
+         Dasyure_Page.Add
+           (Page, Admin_Head ("Feeds - " & Host) & "</head><body>");
+         Dasyure_Page.Add (Page, Top_Nav (User, Config, "settings"));
+         Dasyure_Page.Add (Page, "<div class=""xeno-admin-layout"">");
+         Dasyure_Page.Add
+           (Page, Settings_Sidebar (User, Config, Dasyure_UI_Panels.Feeds));
+         Dasyure_Page.Add
+           (Page,
+            "<main class=""xeno-shell xeno-main"">"
+            & "<section class=""ui basic segment xeno-settings"">"
+            & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
+            & "<i class=""rss icon""></i><span class=""content"">Feeds"
+            & "<div class=""sub header"">" & Host & "</div></span></h2>"
+            & "</div>");
+         if Notice /= "" then
+            Dasyure_Page.Add
+              (Page,
+               "<div class=""ui message"">" & HTML_String (Notice) & "</div>");
+         end if;
+         Dasyure_Page.Add
+           (Page,
+            "<div class=""xeno-settings-panel"">"
+            & "<h3 class=""ui dividing header""><i class=""clock icon""></i>"
+            & "<span class=""content"">Reading</span></h3>"
+            & "<form method=""post"" class=""ui form"" action=""" & Action & """>"
+            & "<input type=""hidden"" name=""action"" value=""settings"">"
+            & "<div class=""two fields"">"
+            & "<div class=""field""><label>Read every feed every (minutes)</label>"
+            & "<input type=""number"" name=""minutes"" min="""
+            & Number (Dasyure_Feeds.Min_Poll_Minutes) & """ max="""
+            & Number (Dasyure_Feeds.Max_Poll_Minutes) & """ value="""
+            & Number (Now_Settings.Poll_Minutes) & """></div>"
+            & "<div class=""field""><label>New entries one reading may post, "
+            & "per feed</label>"
+            & "<input type=""number"" name=""entries"" min="""
+            & Number (Dasyure_Feeds.Min_New_Entries) & """ max="""
+            & Number (Dasyure_Feeds.Max_New_Entries) & """ value="""
+            & Number (Now_Settings.New_Entries) & """></div></div>"
+            & "<p class=""hint"">A fast feed may have more new entries than "
+            & "this at one reading: the newest are posted, the older ones "
+            & "are passed over.</p>"
+            & "<button class=""ui primary button"" type=""submit"">Save</button>"
+            & "</form>"
+            & "<form method=""post"" class=""ui form"" action=""" & Action & """>"
+            & "<input type=""hidden"" name=""action"" value=""read"">"
+            & "<button class=""ui button"" type=""submit"">"
+            & "<i class=""sync icon""></i>Read every feed now</button>"
+            & "</form></div>"
+            & "<div class=""xeno-settings-panel"">"
+            & "<h3 class=""ui dividing header""><i class=""plus icon""></i>"
+            & "<span class=""content"">Add a feed</span></h3>"
+            & "<form method=""post"" class=""ui form"" action=""" & Action & """>"
+            & "<input type=""hidden"" name=""action"" value=""add"">"
+            & "<div class=""fields"">"
+            & "<div class=""twelve wide field"">"
+            & "<input type=""url"" name=""url"" placeholder=""https://..."""
+            & " required autocomplete=""off""></div>"
+            & "<div class=""four wide field"">"
+            & "<button class=""ui primary fluid button"" type=""submit"">"
+            & "Add</button></div></div>"
+            & "<div class=""field""><div class=""ui checkbox"">"
+            & "<input type=""checkbox"" name=""nsfw"" id=""feed-nsfw"">"
+            & "<label for=""feed-nsfw"">NSFW: its posts are marked sensitive"
+            & "</label></div></div>"
+            & "<p class=""hint"">The address of the feed, or of a page that "
+            & "names one.  The feed becomes an account here that anybody "
+            & "may follow, here or elsewhere; its posts are the feed's "
+            & "entries, the last " & Number (Dasyure_Feeds.Max_Posts)
+            & " kept.  What is in the feed already is not posted.</p>"
+            & "</form></div>"
+            & "<div class=""xeno-settings-panel"">"
+            & "<h3 class=""ui dividing header""><i class=""rss icon""></i>"
+            & "<span class=""content"">Feeds here</span></h3>");
+         if Count = 0 then
+            Dasyure_Page.Add (Page, "<p>None yet.</p>");
+         else
+            Dasyure_Page.Add
+              (Page, "<div class=""ui relaxed divided list"">");
+            Dasyure_Page.Add (Page, Rows);
+            Dasyure_Page.Add (Page, "</div>");
+         end if;
+         Dasyure_Page.Add
+           (Page,
+            "<p class=""hint"">A feed is deleted on the Users page, like "
+            & "any account: its posts go with it, and whoever follows it "
+            & "is let go.</p>"
+            & "</div>"
+            & "</section></main></div></body></html>");
+         Result := Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
          Dasyure_Auth.Set_UI_Session (Result, User, Config);
          return Result;
       end;
@@ -2727,6 +2846,35 @@ package body Dasyure_UI is
             return Feeds_Page (User, Config, "Saved.");
          end if;
          return Feeds_Page (User, Config, "Not saved; the log says why.");
+      elsif Action in "follow" | "unfollow" then
+         --  The administrator's own follow, by the path every follow takes.
+         declare
+            Feed : Dasyure_Storage.User;
+         begin
+            if not Dasyure_Storage.Open_User
+                 (Config, Dasyure_HTTP_Parameters.Get (P, "uid"), Feed)
+              or else not Feed.Feed
+            then
+               return Feeds_Page (User, Config, "No such feed.");
+            elsif Action = "follow"
+              and then Dasyure_Queue.Follow_Actor
+                (Config, User, To_String (Feed.Actor))
+            then
+               return Feeds_Page
+                 (User, Config,
+                  "Following @" & To_String (Feed.UID)
+                  & ": its new posts come to your Home.");
+            elsif Action = "unfollow"
+              and then Dasyure_Storage.Is_Following
+                (User, To_String (Feed.Actor))
+              and then Dasyure_Queue.Unfollow_Actor
+                (Config, User, To_String (Feed.Actor))
+            then
+               return Feeds_Page
+                 (User, Config, "No longer following @" & To_String (Feed.UID) & ".");
+            end if;
+            return Feeds_Page (User, Config, "Not done; the log says why.");
+         end;
       end if;
       return Feeds_Page (User, Config, "Unknown action.");
    exception
@@ -3396,31 +3544,35 @@ package body Dasyure_UI is
             & "</tr>");
       end loop;
       declare
-         Result : Dasyure_HTTP_Response.Data :=
-           Dasyure_HTTP_Response.Build
-             ("text/html; charset=utf-8",
-              Admin_Head ("Flags - @" & UID & "@" & Host)
-              & "</head><body>"
-              & Top_Nav (User, Config, "settings")
-              & "<div class=""xeno-admin-layout"">"
-              & Settings_Sidebar (User, Config, Which)
-              & "<main class=""xeno-shell xeno-main"">"
-              & "<section class=""ui basic segment xeno-settings"">"
-              & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
-              & "<i class=""" & Dasyure_UI_Panels.Layout (Which).Icon.all
-              & " icon""></i><span class=""content"">Flags"
-              & "<div class=""sub header"">" & Host
-              & "</div></span></h2></div>"
-              & "<div class=""xeno-settings-panel"">"
-              & "<p>A row on an account or an instance carries one of these"
-              & " five; the numbers are the same for everybody.</p>"
-              & "<table class=""ui compact celled table xeno-flags"">"
-              & "<thead><tr><th>Flag</th><th>Latency</th><th>Maximum</th>"
-              & "<th>Expires after</th></tr></thead><tbody>"
-              & To_String (Lines) & "</tbody></table>"
-              & "</div>"
-              & "</section></main></div></body></html>");
+         Page   : Dasyure_Page.Page;
+         Result : Dasyure_HTTP_Response.Data;
       begin
+         Dasyure_Page.Add
+           (Page, Admin_Head ("Flags - @" & UID & "@" & Host)
+            & "</head><body>");
+         Dasyure_Page.Add (Page, Top_Nav (User, Config, "settings"));
+         Dasyure_Page.Add (Page, "<div class=""xeno-admin-layout"">");
+         Dasyure_Page.Add (Page, Settings_Sidebar (User, Config, Which));
+         Dasyure_Page.Add
+           (Page,
+            "<main class=""xeno-shell xeno-main"">"
+            & "<section class=""ui basic segment xeno-settings"">"
+            & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
+            & "<i class=""" & Dasyure_UI_Panels.Layout (Which).Icon.all
+            & " icon""></i><span class=""content"">Flags"
+            & "<div class=""sub header"">" & Host
+            & "</div></span></h2></div>"
+            & "<div class=""xeno-settings-panel"">"
+            & "<p>A row on an account or an instance carries one of these"
+            & " five; the numbers are the same for everybody.</p>"
+            & "<table class=""ui compact celled table xeno-flags"">"
+            & "<thead><tr><th>Flag</th><th>Latency</th><th>Maximum</th>"
+            & "<th>Expires after</th></tr></thead><tbody>");
+         Dasyure_Page.Add (Page, Lines);
+         Dasyure_Page.Add
+           (Page, "</tbody></table></div>"
+            & "</section></main></div></body></html>");
+         Result := Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
          Dasyure_Auth.Set_UI_Session (Result, User, Config);
          return Result;
       end;
@@ -3554,27 +3706,32 @@ package body Dasyure_UI is
       end loop;
 
       declare
-         Result : Dasyure_HTTP_Response.Data :=
-           Dasyure_HTTP_Response.Build
-             ("text/html; charset=utf-8",
-              Admin_Head ("Import / export - @" & UID & "@" & Host)
-              & "</head><body>"
-              & Top_Nav (User, Config, "settings")
-              & "<div class=""xeno-admin-layout"">"
-              & Settings_Sidebar
-                  (User, Config, Dasyure_UI_Panels.Account_Lists)
-              & "<main class=""xeno-shell xeno-main"">"
-              & "<section class=""ui basic segment xeno-settings"">"
-              & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
-              & "<i class=""exchange icon""></i>"
-              & "<span class=""content"">Import / export"
-              & "<div class=""sub header"">"
-              & "@" & UID & "@" & Host & "</div></span></h2></div>"
-              & "<div class=""xeno-settings-panel xeno-csv-stack"">"
-              & To_String (Cards)
-              & "</div>"
-              & "</section></main></div></body></html>");
+         Page   : Dasyure_Page.Page;
+         Result : Dasyure_HTTP_Response.Data;
       begin
+         Dasyure_Page.Add
+           (Page, Admin_Head ("Import / export - @" & UID & "@" & Host)
+            & "</head><body>");
+         Dasyure_Page.Add (Page, Top_Nav (User, Config, "settings"));
+         Dasyure_Page.Add (Page, "<div class=""xeno-admin-layout"">");
+         Dasyure_Page.Add
+           (Page,
+            Settings_Sidebar (User, Config, Dasyure_UI_Panels.Account_Lists));
+         Dasyure_Page.Add
+           (Page,
+            "<main class=""xeno-shell xeno-main"">"
+            & "<section class=""ui basic segment xeno-settings"">"
+            & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
+            & "<i class=""exchange icon""></i>"
+            & "<span class=""content"">Import / export"
+            & "<div class=""sub header"">"
+            & "@" & UID & "@" & Host & "</div></span></h2></div>"
+            & "<div class=""xeno-settings-panel xeno-csv-stack"">");
+         Dasyure_Page.Add (Page, Cards);
+         Dasyure_Page.Add
+           (Page, "</div>"
+            & "</section></main></div></body></html>");
+         Result := Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
          Dasyure_Auth.Set_UI_Session (Result, User, Config);
          return Result;
       end;
@@ -3653,42 +3810,56 @@ package body Dasyure_UI is
       end loop;
 
       declare
-         Result : Dasyure_HTTP_Response.Data :=
-           Dasyure_HTTP_Response.Build
-             ("text/html; charset=utf-8",
-              Admin_Head ("Groups - @" & UID & "@" & Host)
-              & "</head><body>"
-              & Top_Nav (User, Config, "settings")
-              & "<div class=""xeno-admin-layout"">"
-              & Settings_Sidebar (User, Config, Dasyure_UI_Panels.Groups)
-              & "<main class=""xeno-shell xeno-main"">"
-              & "<section class=""ui basic segment xeno-settings"">"
-              & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
-              & "<i class=""comments outline icon""></i>"
-              & "<span class=""content"">Groups"
-              & "<div class=""sub header"">"
-              & "@" & UID & "@" & Host & "</div></span></h2></div>"
-              & "<div class=""xeno-settings-panel"">"
-              & "<p class=""hint"">Lemmy communities, NodeBB categories and "
-              & "other ActivityPub groups you follow.  Replies to a group's "
-              & "posts reach the group whether or not you follow it.</p>"
-              & (if Notice /= ""
-                 then "<div class=""ui info message"">" & HTML_String (Notice)
-                      & "</div>"
-                 else "")
-              & "<form class=""ui form"" method=""post"" action="""
-              & Page_URL & "/follow"">"
-              & "<div class=""ui action input fluid"">"
-              & "<input type=""text"" name=""group"" required"
-              & " placeholder=""!community@instance"">"
-              & "<button type=""submit"" class=""ui primary button"">"
-              & "<i class=""plus icon""></i>Follow</button></div></form>"
-              & (if Count = 0
-                 then "<div class=""ui message"">You follow no groups.</div>"
-                 else "<div class=""ui relaxed divided list"">"
-                      & To_String (Rows) & "</div>")
-              & "</div></section></main></div></body></html>");
+         Page   : Dasyure_Page.Page;
+         Result : Dasyure_HTTP_Response.Data;
       begin
+         Dasyure_Page.Add
+           (Page, Admin_Head ("Groups - @" & UID & "@" & Host)
+            & "</head><body>");
+         Dasyure_Page.Add (Page, Top_Nav (User, Config, "settings"));
+         Dasyure_Page.Add (Page, "<div class=""xeno-admin-layout"">");
+         Dasyure_Page.Add
+           (Page, Settings_Sidebar (User, Config, Dasyure_UI_Panels.Groups));
+         Dasyure_Page.Add
+           (Page,
+            "<main class=""xeno-shell xeno-main"">"
+            & "<section class=""ui basic segment xeno-settings"">"
+            & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
+            & "<i class=""comments outline icon""></i>"
+            & "<span class=""content"">Groups"
+            & "<div class=""sub header"">"
+            & "@" & UID & "@" & Host & "</div></span></h2></div>"
+            & "<div class=""xeno-settings-panel"">"
+            & "<p class=""hint"">Lemmy communities, NodeBB categories and "
+            & "other ActivityPub groups you follow.  Replies to a group's "
+            & "posts reach the group whether or not you follow it.</p>");
+         if Notice /= "" then
+            Dasyure_Page.Add
+              (Page,
+               "<div class=""ui info message"">" & HTML_String (Notice)
+               & "</div>");
+         end if;
+         Dasyure_Page.Add
+           (Page,
+            "<form class=""ui form"" method=""post"" action="""
+            & Page_URL & "/follow"">"
+            & "<div class=""ui action input fluid"">"
+            & "<input type=""text"" name=""group"" required"
+            & " placeholder=""!community@instance"">"
+            & "<button type=""submit"" class=""ui primary button"">"
+            & "<i class=""plus icon""></i>Follow</button></div></form>");
+         if Count = 0 then
+            Dasyure_Page.Add
+              (Page, "<div class=""ui message"">You follow no groups.</div>");
+         else
+            Dasyure_Page.Add
+              (Page, "<div class=""ui relaxed divided list"">");
+            Dasyure_Page.Add (Page, Rows);
+            Dasyure_Page.Add (Page, "</div>");
+         end if;
+         Dasyure_Page.Add
+           (Page, "</div></section></main></div></body></html>");
+         Result := Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
          Dasyure_Auth.Set_UI_Session (Result, User, Config);
          return Result;
       end;
@@ -4108,156 +4279,6 @@ package body Dasyure_UI is
       Profile_Image_Max_MiB : constant String :=
         Dasyure_Number_Format_Helpers.Natural_Image
           (Dasyure_Form_Helpers.Max_Profile_Image_Bytes / (1_024 * 1_024));
-      Group_Profile : constant String :=
-        "<h3 class=""ui dividing header"">"
-           & "<i class=""id badge outline icon""></i>"
-           & "<span class=""content"">Profile</span></h3>"
-           & "<div class=""field""><label>Display name</label>"
-           & "<input type=""text"" name=""name"" value=""" & Name
-           & """ placeholder=""Your name""></div>"
-           & "<div class=""field""><label>Bio</label>"
-           & "<textarea name=""bio"" rows=""4"""
-           & " placeholder=""Write about yourself here..."">"
-           & Bio & "</textarea></div>"
-           & "<div class=""field""><label>Profile metadata</label>"
-           & "<textarea name=""metadata"" rows=""4"""
-           & " placeholder=""Blog=https://example.com/my-blog&#10;"
-           & "GPG Key=1FA54"">"
-           & Metadata & "</textarea>"
-           & "<div class=""hint"">One key=value pair per line.</div></div>";
-
-      Group_Media : constant String :=
-        "<h3 class=""ui dividing header"">"
-           & "<i class=""image outline icon""></i>"
-           & "<span class=""content"">Media</span></h3>"
-           & "<div class=""field""><label>Avatar URL</label>"
-           & "<input type=""url"" name=""avatar"" value=""" & Avatar
-           & """></div>"
-           & "<div class=""field""><label>Avatar image"
-           & " <small class=""xeno-upload-limit"">(maximum "
-           & Profile_Image_Max_MiB & " MiB)</small></label>"
-           & "<input type=""file"" name=""avatar_file""></div>"
-           & "<div class=""field""><div class=""ui checkbox"">"
-           & "<input type=""checkbox"" name=""avatar_delete"">"
-           & "<label>Delete current avatar</label>"
-           & "</div></div>"
-           & "<div class=""field""><label>Header image URL</label>"
-           & "<input type=""url"" name=""header"" value=""" & Header
-           & """></div>"
-           & "<div class=""field""><label>Header image"
-           & " <small class=""xeno-upload-limit"">(maximum "
-           & Profile_Image_Max_MiB & " MiB)</small></label>"
-           & "<input type=""file"" name=""header_file""></div>"
-           & "<div class=""field""><div class=""ui checkbox"">"
-           & "<input type=""checkbox"" name=""header_delete"">"
-           & "<label>Delete current header image</label>"
-           & "</div></div>";
-
-      Group_Publishing : constant String :=
-        "<h3 class=""ui dividing header""><i class=""paper plane outline icon""></i>"
-        & "<span class=""content"">Publishing</span></h3>"
-        & "<div class=""field"">"
-        & "<div class=""ui toggle checkbox"">"
-        & "<input id=""cw"" type=""checkbox"" name=""cw"""
-        & Checked (CW = "open") & ">"
-        & "<label for=""cw"">Always show sensitive content</label>"
-        & "</div></div>"
-        & "<div class=""grouped fields"">"
-        & "<div class=""field"">"
-        & "<div class=""ui toggle checkbox""><input type=""checkbox"""
-        & " name=""auto_boost"""
-        & Checked (Boolean_Field (JSON, "auto_boost")) & ">"
-        & "<label>Auto-boost all mentions to this account</label></div></div>"
-        & "<div class=""field"">"
-        & "<div class=""ui toggle checkbox""><input type=""checkbox"""
-        & " name=""repair_follows"""
-        & Checked (Boolean_Field (JSON, "repair_follows", True)) & ">"
-        & "<label>Follow again who writes to you as to a follower, and "
-        & "who stopped writing while still posting</label></div></div>";
-
-      Group_Account : constant String :=
-        "<h3 class=""ui dividing header""><i class=""user secret icon""></i>"
-        & "<span class=""content"">This account</span></h3>"
-        & "<div class=""field"">"
-        & "<div class=""ui toggle checkbox""><input type=""checkbox"""
-        & " name=""bot"""
-        & Checked (Boolean_Field (JSON, "bot")) & ">"
-        & "<label>This account is a bot</label></div></div>"
-        & "<div class=""field"">"
-        & "<div class=""ui toggle checkbox""><input type=""checkbox"""
-        & " name=""private"""
-        & Checked (Boolean_Field (JSON, "private")) & ">"
-        & "<label>This account is private</label></div></div>"
-        & "<div class=""field"">"
-        & "<div class=""ui toggle checkbox""><input type=""checkbox"""
-        & " name=""indexable"""
-        & Checked (Boolean_Field (JSON, "indexable")) & ">"
-        & "<label>Let other servers' search find my public posts</label>"
-        & "</div><div class=""hint"">Published as indexable: honoured by "
-        & "the servers that read it, not a guarantee.</div></div>";
-
-      Group_Followers_Policy : constant String :=
-        "<h3 class=""ui dividing header""><i class=""user plus icon""></i>"
-        & "<span class=""content"">Who may follow</span></h3>"
-        & "<div class=""field"">"
-        & "<div class=""ui toggle checkbox""><input type=""checkbox"""
-        & " name=""drop_dm_from_unknown"""
-        & Checked (Boolean_Field (JSON, "drop_dm_from_unknown")) & ">"
-        & "<label>Drop direct messages from people you don't follow</label>"
-        & "</div></div>"
-        & "<div class=""field"">"
-        & "<div class=""ui toggle checkbox""><input type=""checkbox"""
-        & " name=""approve_followers"""
-        & Checked (Boolean_Field (JSON, "approve_followers")) & ">"
-        & "<label>Follow requests must be approved</label></div></div>"
-        & "<div class=""field"">"
-        & "<div class=""ui toggle checkbox""><input type=""checkbox"""
-        & " name=""disable_follow_maturity_gate"""
-        & Checked (Boolean_Field (JSON, "disable_follow_maturity_gate"))
-        & ">"
-        & "<label>Allow follow requests from accounts with fewer than "
-        & "3 original posts</label></div></div>";
-
-      Group_Location : constant String :=
-        "<h3 class=""ui dividing header""><i class=""map marker alternate icon""></i>"
-        & "<span class=""content"">Location</span></h3>"
-        & "<div class=""two fields"">"
-        & "<div class=""field""><label>Latitude</label>"
-        & "<input type=""text"" name=""latitude"" value=""" & Latitude
-        & """></div>"
-        & "<div class=""field""><label>Longitude</label>"
-        & "<input type=""text"" name=""longitude"" value=""" & Longitude
-        & """></div></div>";
-
-      Group_Preview : constant String :=
-        "<h3 class=""ui dividing header""><i class=""eye icon""></i>"
-           & "<span class=""content"">Preview</span></h3>"
-           & (if Header /= ""
-              then "<img class=""xeno-settings-banner"" alt="""" src="""
-                 & Header & """>"
-              else "<div class=""ui placeholder segment"">"
-                 & "<div class=""ui icon header"">"
-                 & "<i class=""image outline icon""></i>No header</div></div>")
-           & (if Avatar /= ""
-              then "<p><img class=""xeno-settings-avatar"" alt="""" src="""
-                 & Avatar & """></p>"
-              else "")
-           & "<h4 class=""ui header"">" & Name & "<div class=""sub header"">@"
-           & UID & "@" & Host & "</div></h4>";
-
-      Group_Alias : constant String :=
-        "<h3 class=""ui dividing header""><i class=""at icon""></i>"
-           & "<span class=""content"">Alias</span></h3>"
-           & "<p class=""hint"">Let another account address resolve to this "
-           & "canonical profile. The alias domain must route WebFinger to this "
-           & "Dasyure instance.</p>"
-           & "<div class=""xeno-alias-controls""><div class=""ui input"">"
-           & "<input id=""xeno-alias-input"" type=""text"" autocomplete=""off"" "
-           & "placeholder=""@" & UID & "@example.org"" maxlength=""320""></div>"
-           & "<button type=""button"" class=""ui labeled icon button "
-           & "xeno-alias-add""><i class=""plus icon""></i>Add</button></div>"
-           & "<div class=""ui message xeno-alias-result"" hidden></div>"
-           & Webfinger_Aliases_HTML (User);
 
       --  Instance rules, the administrator's only: who stays on it.
       function Account_Expiry_Fields return String is
@@ -4298,135 +4319,344 @@ package body Dasyure_UI is
                 Dasyure_Account_Expiry.Incomplete_Profile);
       end Account_Expiry_Fields;
 
-      Group_Retention : constant String :=
-        "<h3 class=""ui dividing header"">"
-        & "<i class=""calendar alternate outline icon""></i>"
-        & "<span class=""content"">Retention</span></h3>"
-        & "<div class=""field""><label>Maximum days to keep posts</label>"
-        & "<input type=""number"" name=""purge_days"" value=""" & Purge
-        & """>"
-        & "<div class=""hint"">Counted from the post's date, or from when it "
-        & "reached this server if that came first. "
-        & "Use 0 to keep the server default.</div></div>"
-        & Account_Expiry_Fields;
-
-      Group_Languages : constant String :=
-        "<h3 class=""ui dividing header"">"
-        & "<i class=""language icon""></i>"
-        & "<span class=""content"">Languages</span></h3>"
-        & "<div class=""field""><label>Language of your posts</label>"
-        & "<input type=""text"" name=""post_langs"" value=""" & Post_Lang
-        & """ placeholder=""it en de"">"
-        & "<div class=""hint"">A post you write without choosing a language "
-        & "is marked with the first one here.</div></div>"
-        & "<div class=""field"">"
-        & "<label>Show only posts written in these languages</label>"
-        & "<input type=""text"" name=""only_langs"" value=""" & Only_Lang
-        & """ placeholder=""it en de"">"
-        & "<div class=""hint"">Home and the federated timeline leave out "
-        & "posts in any other language. Empty shows every language. "
-        & "&quot;de&quot; takes de-AT and de-CH too. Posts that name no "
-        & "language, your own, direct ones and those that name you always "
-        & "stay.</div></div>";
-
-      Group_Password : constant String :=
-        "<h3 class=""ui dividing header""><i class=""key icon""></i>"
-           & "<span class=""content"">Password</span></h3>"
-           & "<div class=""field""><label>New password</label>"
-           & "<input type=""password"" name=""passwd1"" value=""""></div>"
-           & "<div class=""field""><label>Repeat new password</label>"
-           & "<input type=""password"" name=""passwd2"" value=""""></div>";
       --  One subject per window.  The groups below are the panels the
       --  one big form used to stack together, moved rather than
       --  rewritten: every field keeps the markup it had.
-      Panel_HTML : constant String :=
-        (case Which is
-           when Dasyure_UI_Panels.Profile       =>
-             Group_Profile & Group_Media & Group_Preview,
-           when Dasyure_UI_Panels.Publishing    => Group_Publishing,
-           when Dasyure_UI_Panels.Account       => Group_Account,
-           when Dasyure_UI_Panels.Followers_Policy => Group_Followers_Policy,
-           when Dasyure_UI_Panels.Location      => Group_Location,
-           when Dasyure_UI_Panels.Retention     => Group_Retention,
-           when Dasyure_UI_Panels.Languages     => Group_Languages,
-           when Dasyure_UI_Panels.Alias         => Group_Alias,
-           when Dasyure_UI_Panels.Identity      => Group_Password);
+      procedure Add_Panel (Page : in out Dasyure_Page.Page) is
+      begin
+         case Which is
+            when Dasyure_UI_Panels.Profile =>
+               Dasyure_Page.Add
+                 (Page,
+                  "<h3 class=""ui dividing header"">"
+                  & "<i class=""id badge outline icon""></i>"
+                  & "<span class=""content"">Profile</span></h3>"
+                  & "<div class=""field""><label>Display name</label>"
+                  & "<input type=""text"" name=""name"" value=""" & Name
+                  & """ placeholder=""Your name""></div>"
+                  & "<div class=""field""><label>Bio</label>"
+                  & "<textarea name=""bio"" rows=""4"""
+                  & " placeholder=""Write about yourself here..."">");
+               Dasyure_Page.Add (Page, Bio);
+               Dasyure_Page.Add
+                 (Page,
+                  "</textarea></div>"
+                  & "<div class=""field""><label>Profile metadata</label>"
+                  & "<textarea name=""metadata"" rows=""4"""
+                  & " placeholder=""Blog=https://example.com/my-blog&#10;"
+                  & "GPG Key=1FA54"">");
+               Dasyure_Page.Add (Page, Metadata);
+               Dasyure_Page.Add
+                 (Page,
+                  "</textarea>"
+                  & "<div class=""hint"">One key=value pair per line."
+                  & "</div></div>"
+                  & "<h3 class=""ui dividing header"">"
+                  & "<i class=""image outline icon""></i>"
+                  & "<span class=""content"">Media</span></h3>"
+                  & "<div class=""field""><label>Avatar URL</label>"
+                  & "<input type=""url"" name=""avatar"" value=""" & Avatar
+                  & """></div>"
+                  & "<div class=""field""><label>Avatar image"
+                  & " <small class=""xeno-upload-limit"">(maximum "
+                  & Profile_Image_Max_MiB & " MiB)</small></label>"
+                  & "<input type=""file"" name=""avatar_file""></div>"
+                  & "<div class=""field""><div class=""ui checkbox"">"
+                  & "<input type=""checkbox"" name=""avatar_delete"">"
+                  & "<label>Delete current avatar</label>"
+                  & "</div></div>"
+                  & "<div class=""field""><label>Header image URL</label>"
+                  & "<input type=""url"" name=""header"" value=""" & Header
+                  & """></div>"
+                  & "<div class=""field""><label>Header image"
+                  & " <small class=""xeno-upload-limit"">(maximum "
+                  & Profile_Image_Max_MiB & " MiB)</small></label>"
+                  & "<input type=""file"" name=""header_file""></div>"
+                  & "<div class=""field""><div class=""ui checkbox"">"
+                  & "<input type=""checkbox"" name=""header_delete"">"
+                  & "<label>Delete current header image</label>"
+                  & "</div></div>"
+                  & "<h3 class=""ui dividing header"">"
+                  & "<i class=""eye icon""></i>"
+                  & "<span class=""content"">Preview</span></h3>");
+               if Header /= "" then
+                  Dasyure_Page.Add
+                    (Page,
+                     "<img class=""xeno-settings-banner"" alt="""" src="""
+                     & Header & """>");
+               else
+                  Dasyure_Page.Add
+                    (Page,
+                     "<div class=""ui placeholder segment"">"
+                     & "<div class=""ui icon header"">"
+                     & "<i class=""image outline icon""></i>No header"
+                     & "</div></div>");
+               end if;
+               if Avatar /= "" then
+                  Dasyure_Page.Add
+                    (Page,
+                     "<p><img class=""xeno-settings-avatar"" alt="""" src="""
+                     & Avatar & """></p>");
+               end if;
+               Dasyure_Page.Add
+                 (Page,
+                  "<h4 class=""ui header"">" & Name
+                  & "<div class=""sub header"">@" & UID & "@" & Host
+                  & "</div></h4>");
+            when Dasyure_UI_Panels.Publishing =>
+               Dasyure_Page.Add
+                 (Page,
+                  "<h3 class=""ui dividing header"">"
+                  & "<i class=""paper plane outline icon""></i>"
+                  & "<span class=""content"">Publishing</span></h3>"
+                  & "<div class=""field"">"
+                  & "<div class=""ui toggle checkbox"">"
+                  & "<input id=""cw"" type=""checkbox"" name=""cw"""
+                  & Checked (CW = "open") & ">"
+                  & "<label for=""cw"">Always show sensitive content"
+                  & "</label></div></div>"
+                  & "<div class=""grouped fields"">"
+                  & "<div class=""field"">"
+                  & "<div class=""ui toggle checkbox"">"
+                  & "<input type=""checkbox"" name=""auto_boost"""
+                  & Checked (Boolean_Field (JSON, "auto_boost")) & ">"
+                  & "<label>Auto-boost all mentions to this account"
+                  & "</label></div></div>"
+                  & "<div class=""field"">"
+                  & "<div class=""ui toggle checkbox"">"
+                  & "<input type=""checkbox"" name=""repair_follows"""
+                  & Checked (Boolean_Field (JSON, "repair_follows", True))
+                  & ">"
+                  & "<label>Follow again who writes to you as to a "
+                  & "follower, and who stopped writing while still posting"
+                  & "</label></div></div>");
+            when Dasyure_UI_Panels.Account =>
+               Dasyure_Page.Add
+                 (Page,
+                  "<h3 class=""ui dividing header"">"
+                  & "<i class=""user secret icon""></i>"
+                  & "<span class=""content"">This account</span></h3>"
+                  & "<div class=""field"">"
+                  & "<div class=""ui toggle checkbox"">"
+                  & "<input type=""checkbox"" name=""bot"""
+                  & Checked (Boolean_Field (JSON, "bot")) & ">"
+                  & "<label>This account is a bot</label></div></div>"
+                  & "<div class=""field"">"
+                  & "<div class=""ui toggle checkbox"">"
+                  & "<input type=""checkbox"" name=""private"""
+                  & Checked (Boolean_Field (JSON, "private")) & ">"
+                  & "<label>This account is private</label></div></div>"
+                  & "<div class=""field"">"
+                  & "<div class=""ui toggle checkbox"">"
+                  & "<input type=""checkbox"" name=""indexable"""
+                  & Checked (Boolean_Field (JSON, "indexable")) & ">"
+                  & "<label>Let other servers' search find my public posts"
+                  & "</label></div><div class=""hint"">Published as "
+                  & "indexable: honoured by the servers that read it, not a "
+                  & "guarantee.</div></div>");
+            when Dasyure_UI_Panels.Followers_Policy =>
+               Dasyure_Page.Add
+                 (Page,
+                  "<h3 class=""ui dividing header"">"
+                  & "<i class=""user plus icon""></i>"
+                  & "<span class=""content"">Who may follow</span></h3>"
+                  & "<div class=""field"">"
+                  & "<div class=""ui toggle checkbox"">"
+                  & "<input type=""checkbox"" name=""drop_dm_from_unknown"""
+                  & Checked (Boolean_Field (JSON, "drop_dm_from_unknown"))
+                  & ">"
+                  & "<label>Drop direct messages from people you don't "
+                  & "follow</label></div></div>"
+                  & "<div class=""field"">"
+                  & "<div class=""ui toggle checkbox"">"
+                  & "<input type=""checkbox"" name=""approve_followers"""
+                  & Checked (Boolean_Field (JSON, "approve_followers")) & ">"
+                  & "<label>Follow requests must be approved</label>"
+                  & "</div></div>"
+                  & "<div class=""field"">"
+                  & "<div class=""ui toggle checkbox"">"
+                  & "<input type=""checkbox"""
+                  & " name=""disable_follow_maturity_gate"""
+                  & Checked
+                      (Boolean_Field (JSON, "disable_follow_maturity_gate"))
+                  & ">"
+                  & "<label>Allow follow requests from accounts with fewer "
+                  & "than 3 original posts</label></div></div>");
+            when Dasyure_UI_Panels.Location =>
+               Dasyure_Page.Add
+                 (Page,
+                  "<h3 class=""ui dividing header"">"
+                  & "<i class=""map marker alternate icon""></i>"
+                  & "<span class=""content"">Location</span></h3>"
+                  & "<div class=""two fields"">"
+                  & "<div class=""field""><label>Latitude</label>"
+                  & "<input type=""text"" name=""latitude"" value="""
+                  & Latitude & """></div>"
+                  & "<div class=""field""><label>Longitude</label>"
+                  & "<input type=""text"" name=""longitude"" value="""
+                  & Longitude & """></div></div>");
+            when Dasyure_UI_Panels.Retention =>
+               Dasyure_Page.Add
+                 (Page,
+                  "<h3 class=""ui dividing header"">"
+                  & "<i class=""calendar alternate outline icon""></i>"
+                  & "<span class=""content"">Retention</span></h3>"
+                  & "<div class=""field"">"
+                  & "<label>Maximum days to keep posts</label>"
+                  & "<input type=""number"" name=""purge_days"" value="""
+                  & Purge & """>"
+                  & "<div class=""hint"">Counted from the post's date, or "
+                  & "from when it reached this server if that came first. "
+                  & "Use 0 to keep the server default.</div></div>");
+               Dasyure_Page.Add (Page, Account_Expiry_Fields);
+            when Dasyure_UI_Panels.Languages =>
+               Dasyure_Page.Add
+                 (Page,
+                  "<h3 class=""ui dividing header"">"
+                  & "<i class=""language icon""></i>"
+                  & "<span class=""content"">Languages</span></h3>"
+                  & "<div class=""field"">"
+                  & "<label>Language of your posts</label>"
+                  & "<input type=""text"" name=""post_langs"" value="""
+                  & Post_Lang & """ placeholder=""it en de"">"
+                  & "<div class=""hint"">A post you write without choosing "
+                  & "a language is marked with the first one here.</div>"
+                  & "</div>"
+                  & "<div class=""field"">"
+                  & "<label>Show only posts written in these languages"
+                  & "</label>"
+                  & "<input type=""text"" name=""only_langs"" value="""
+                  & Only_Lang & """ placeholder=""it en de"">"
+                  & "<div class=""hint"">Home and the federated timeline "
+                  & "leave out posts in any other language. Empty shows "
+                  & "every language. &quot;de&quot; takes de-AT and de-CH "
+                  & "too. Posts that name no language, your own, direct "
+                  & "ones and those that name you always stay.</div></div>");
+            when Dasyure_UI_Panels.Alias =>
+               Dasyure_Page.Add
+                 (Page,
+                  "<h3 class=""ui dividing header"">"
+                  & "<i class=""at icon""></i>"
+                  & "<span class=""content"">Alias</span></h3>"
+                  & "<p class=""hint"">Let another account address resolve "
+                  & "to this canonical profile. The alias domain must route "
+                  & "WebFinger to this Dasyure instance.</p>"
+                  & "<div class=""xeno-alias-controls"">"
+                  & "<div class=""ui input"">"
+                  & "<input id=""xeno-alias-input"" type=""text"""
+                  & " autocomplete=""off"" placeholder=""@" & UID
+                  & "@example.org"" maxlength=""320""></div>"
+                  & "<button type=""button"" class=""ui labeled icon button "
+                  & "xeno-alias-add""><i class=""plus icon""></i>Add"
+                  & "</button></div>"
+                  & "<div class=""ui message xeno-alias-result"" hidden>"
+                  & "</div>");
+               Dasyure_Page.Add (Page, Webfinger_Aliases_HTML (User));
+            when Dasyure_UI_Panels.Identity =>
+               Dasyure_Page.Add
+                 (Page,
+                  "<h3 class=""ui dividing header"">"
+                  & "<i class=""key icon""></i>"
+                  & "<span class=""content"">Password</span></h3>"
+                  & "<div class=""field""><label>New password</label>"
+                  & "<input type=""password"" name=""passwd1"" value="""">"
+                  & "</div>"
+                  & "<div class=""field"">"
+                  & "<label>Repeat new password</label>"
+                  & "<input type=""password"" name=""passwd2"" value="""">"
+                  & "</div>");
+         end case;
+      end Add_Panel;
 
    begin
       declare
-         Result : Dasyure_HTTP_Response.Data := Dasyure_HTTP_Response.Build
-           ("text/html; charset=utf-8",
-         Admin_Head ("User Settings - @" & UID & "@" & Host)
-         & "</head><body>"
-         & Top_Nav (User, Config, "settings")
-         & "<div class=""xeno-admin-layout"">"
-         & Settings_Sidebar
-             (User, Config,
-              Which)
-         & "<main class=""xeno-shell xeno-main"">"
-         & "<section class=""ui basic segment xeno-settings"">"
-         & "<form id=""xeno-settings-form"" class=""ui form"""
-         & " autocomplete=""off"" method=""post"""
-         & " enctype=""multipart/form-data"" action=""" & Action & """"
-         & " data-panel=""" & Dasyure_UI_Panels.Layout (Which).Slug.all
-         & """>"
-         & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
-         & "<i class=""sliders horizontal icon""></i><span class=""content"">"
-         & Dasyure_UI_Panels.Layout (Which).Label.all
-         & "<div class=""sub header"">@" & UID & "@"
-         & Host & "</div></span></h2>"
-         & "</div>"
-         & (if Which = Dasyure_UI_Panels.Identity then
-              "<div class=""ui tiny basic label xeno-build-info"">"
-              & "<i class=""code branch icon""></i>Version <strong>"
-              & HTML_String (Dasyure_Version.Product_Token)
-              & "</strong> &middot; commit <code>"
-              & HTML_String (Dasyure_Version.Build) & "</code></div>"
-            else "")
-         & "<div class=""xeno-settings-panel"">"
-         & Panel_HTML
-         & "</div>"
-         & "<div class=""xeno-settings-actions"">"
-         & "<div class=""ui message xeno-settings-result"" hidden></div>"
-         & "<button type=""submit"" class=""ui primary labeled icon button"">"
-         & "<i class=""save icon""></i>Save changes</button></div>"
-         & "</form>"
-         & (if Which = Dasyure_UI_Panels.Identity then
-              "<div class=""xeno-advanced-tools"">"
-              & "<section class=""xeno-csv-card"">"
-              & "<div class=""header""><i class=""people arrows icon""></i> "
-              & "Resettling</div>"
-              & "<p class=""hint"">Recover the account's previous identity, "
-              & "then announce it again to remote instances.</p>"
-              & "<div class=""xeno-resettling-grid"">"
-              & "<div class=""xeno-resettling-step"">"
-              & "<h4 class=""ui header"">Export identity</h4>"
-              & "<p>Download the private and public key pair. Keep this file "
-              & "secret: it can be used to impersonate the account.</p>"
-              & "<a class=""ui fluid labeled icon button"" href=""" & Resettle
-              & "/key""><i class=""download icon""></i>"
-              & "Download key.json</a></div>"
-              & "<div class=""xeno-resettling-step"">"
-              & "<h4 class=""ui header"">Import previous identity</h4>"
-              & "<p>Replace this account's key pair with the one exported from "
-              & "its previous installation. After validation, Dasyure "
-              & "immediately sends the usual idempotent Follow and repair to "
-              & "every contact.</p>"
-              & "<form method=""post"" enctype=""multipart/form-data"""
-              & " action=""" & Resettle & "/key"">"
-              & "<div class=""field""><label>Identity file</label>"
-              & "<input type=""file"" name=""key_json"""
-              & " accept=""application/json,.json"" required></div>"
-              & "<button type=""submit"" class=""ui orange fluid labeled "
-              & "icon button""><i class=""upload icon""></i>"
-              & "Import key and resettle</button></form></div></div>"
-              & "<p class=""hint"">Remote instances verify the restored "
-              & "identity through WebFinger and decide how to proceed.</p>"
-              & Moving_HTML
-              & "</section></section></div>"
-            else "")
-         & "</section></main></div></body></html>");
+         Page   : Dasyure_Page.Page;
+         Result : Dasyure_HTTP_Response.Data;
       begin
+         Dasyure_Page.Add
+           (Page, Admin_Head ("User Settings - @" & UID & "@" & Host)
+            & "</head><body>");
+         Dasyure_Page.Add (Page, Top_Nav (User, Config, "settings"));
+         Dasyure_Page.Add (Page, "<div class=""xeno-admin-layout"">");
+         Dasyure_Page.Add (Page, Settings_Sidebar (User, Config, Which));
+         Dasyure_Page.Add
+           (Page,
+            "<main class=""xeno-shell xeno-main"">"
+            & "<section class=""ui basic segment xeno-settings"">"
+            & "<form id=""xeno-settings-form"" class=""ui form"""
+            & " autocomplete=""off"" method=""post"""
+            & " enctype=""multipart/form-data"" action=""" & Action & """"
+            & " data-panel=""" & Dasyure_UI_Panels.Layout (Which).Slug.all
+            & """>"
+            & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
+            & "<i class=""sliders horizontal icon""></i>"
+            & "<span class=""content"">"
+            & Dasyure_UI_Panels.Layout (Which).Label.all
+            & "<div class=""sub header"">@" & UID & "@"
+            & Host & "</div></span></h2>"
+            & "</div>");
+         if Which = Dasyure_UI_Panels.Identity then
+            Dasyure_Page.Add
+              (Page,
+               "<div class=""ui tiny basic label xeno-build-info"">"
+               & "<i class=""code branch icon""></i>Version <strong>"
+               & HTML_String (Dasyure_Version.Product_Token)
+               & "</strong> &middot; commit <code>"
+               & HTML_String (Dasyure_Version.Build) & "</code></div>");
+         end if;
+         Dasyure_Page.Add (Page, "<div class=""xeno-settings-panel"">");
+         Add_Panel (Page);
+         Dasyure_Page.Add
+           (Page,
+            "</div>"
+            & "<div class=""xeno-settings-actions"">"
+            & "<div class=""ui message xeno-settings-result"" hidden>"
+            & "</div>"
+            & "<button type=""submit"" class=""ui primary labeled icon "
+            & "button""><i class=""save icon""></i>Save changes</button>"
+            & "</div>"
+            & "</form>");
+         if Which = Dasyure_UI_Panels.Identity then
+            Dasyure_Page.Add
+              (Page,
+               "<div class=""xeno-advanced-tools"">"
+               & "<section class=""xeno-csv-card"">"
+               & "<div class=""header""><i class=""people arrows icon""></i> "
+               & "Resettling</div>"
+               & "<p class=""hint"">Recover the account's previous "
+               & "identity, then announce it again to remote instances.</p>"
+               & "<div class=""xeno-resettling-grid"">"
+               & "<div class=""xeno-resettling-step"">"
+               & "<h4 class=""ui header"">Export identity</h4>"
+               & "<p>Download the private and public key pair. Keep this "
+               & "file secret: it can be used to impersonate the account."
+               & "</p>"
+               & "<a class=""ui fluid labeled icon button"" href="""
+               & Resettle & "/key""><i class=""download icon""></i>"
+               & "Download key.json</a></div>"
+               & "<div class=""xeno-resettling-step"">"
+               & "<h4 class=""ui header"">Import previous identity</h4>"
+               & "<p>Replace this account's key pair with the one exported "
+               & "from its previous installation. After validation, Dasyure "
+               & "immediately sends the usual idempotent Follow and repair "
+               & "to every contact.</p>"
+               & "<form method=""post"" enctype=""multipart/form-data"""
+               & " action=""" & Resettle & "/key"">"
+               & "<div class=""field""><label>Identity file</label>"
+               & "<input type=""file"" name=""key_json"""
+               & " accept=""application/json,.json"" required></div>"
+               & "<button type=""submit"" class=""ui orange fluid labeled "
+               & "icon button""><i class=""upload icon""></i>"
+               & "Import key and resettle</button></form></div></div>"
+               & "<p class=""hint"">Remote instances verify the restored "
+               & "identity through WebFinger and decide how to proceed."
+               & "</p>");
+            Dasyure_Page.Add (Page, Moving_HTML);
+            Dasyure_Page.Add (Page, "</section></section></div>");
+         end if;
+         Dasyure_Page.Add
+           (Page, "</section></main></div></body></html>");
+         Result := Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
          Dasyure_Auth.Set_UI_Session (Result, User, Config);
          return Result;
       end;
@@ -4479,9 +4709,11 @@ package body Dasyure_UI is
              ((if Dasyure_Form_Helpers.Is_Email_Safe (Raw_Email)
                then Raw_Email
                else ""));
-         Result : Dasyure_HTTP_Response.Data := Dasyure_HTTP_Response.Build
-           ("text/html; charset=utf-8",
-            Admin_Head ("Landing page - @" & UID & "@" & Host)
+         Page : Dasyure_Page.Page;
+         Result : Dasyure_HTTP_Response.Data;
+      begin
+         Dasyure_Page.Add
+           (Page, Admin_Head ("Landing page - @" & UID & "@" & Host)
             --  Plus the two rules this page alone needs.  Its own copy
             --  set the strip narrower than every other panel, which is
             --  why it looked like a different place.
@@ -4490,16 +4722,18 @@ package body Dasyure_UI is
             & "box-shadow:none!important;}"
             & ".xeno-actions{display:flex;gap:.75rem;flex-wrap:wrap;"
             & "align-items:center;margin-top:1.25rem;}"
-            & "</style></head><body>"
-            --  This page used to carry a bar of its own, with a back
-            --  arrow to wherever it had been reached from.  It is a
-            --  panel now and the sidebar says where it is, so it wears
-            --  the same top bar as everything else.
-            & Top_Nav (User, Config, "settings")
-             & "<div class=""xeno-admin-layout"">"
-             & Settings_Sidebar
-                 (User, Config, Dasyure_UI_Panels.Instance)
-            & "<main class=""xeno-shell xeno-main"">"
+            & "</style></head><body>");
+         --  This page used to carry a bar of its own, with a back
+         --  arrow to wherever it had been reached from.  It is a
+         --  panel now and the sidebar says where it is, so it wears
+         --  the same top bar as everything else.
+         Dasyure_Page.Add (Page, Top_Nav (User, Config, "settings"));
+         Dasyure_Page.Add (Page, "<div class=""xeno-admin-layout"">");
+         Dasyure_Page.Add
+           (Page, Settings_Sidebar (User, Config, Dasyure_UI_Panels.Instance));
+         Dasyure_Page.Add
+           (Page,
+            "<main class=""xeno-shell xeno-main"">"
             & "<section class=""ui basic segment xeno-editor"">"
             & "<h1 class=""ui header""><i class=""home icon""></i>"
             & "<span class=""content"">Landing page"
@@ -4514,7 +4748,11 @@ package body Dasyure_UI is
             & "<textarea name=""instance_about"" rows=""8"" maxlength="""
             & Dasyure_Number_Format_Helpers.Natural_Image
                 (Dasyure_Greeting_Helpers.Max_Description_Length)
-            & """ required>" & About & "</textarea>"
+            & """ required>");
+         Dasyure_Page.Add (Page, About);
+         Dasyure_Page.Add
+           (Page,
+            "</textarea>"
             & "<div class=""ui pointing basic label"">Plain text, maximum "
             & "700 characters.</div></div>"
             & "<div class=""field""><label>Public contact email</label>"
@@ -4529,7 +4767,7 @@ package body Dasyure_UI is
             & "</button><a class=""ui basic labeled icon button"" href=""/"">"
             & "<i class=""external alternate icon""></i>View public landing"
             & "</a></div></form></section></main></div></body></html>");
-      begin
+         Result := Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
          Dasyure_Auth.Set_UI_Session (Result, User, Config);
          return Result;
       end;
@@ -4862,7 +5100,10 @@ package body Dasyure_UI is
                           (Dasyure_HTTP_Messages.S400,
                            "The " & (if Upload = 1 then "avatar" else "header")
                            & " image was refused: it must be an image file"
-                           & " of at most" & Natural'Image (Dasyure_Form_Helpers.Max_Profile_Image_Bytes / (1_024 * 1_024))
+                           & " of at most"
+                           & Natural'Image
+                               (Dasyure_Form_Helpers.Max_Profile_Image_Bytes
+                                / (1_024 * 1_024))
                            & " MiB." & ASCII.LF,
                            "text/plain");
                      end if;
@@ -5410,10 +5651,27 @@ package body Dasyure_UI is
      (Request : Dasyure_HTTP_Request.Data) return Dasyure_HTTP_Response.Data
    is
       URI : constant String := Dasyure_HTTP_Request.URI (Request);
+      --  URI is the decoded path without its query; the version marker
+      --  lives in the raw target and must be read there.
+      Raw_Target : constant String :=
+        Dasyure_HTTP_Request.Request_Target (Request);
+      Path_Only : constant String := Strip_Query (URI);
+
+      function Versioned_Cache_Control return String is
+      begin
+         if Ada.Strings.Fixed.Index (Raw_Target, "?v=") /= 0
+           or else Ada.Strings.Fixed.Index (Raw_Target, "&v=") /= 0
+         then
+            return "public, max-age=31536000, immutable";
+         end if;
+         return "public, max-age=3600";
+      end Versioned_Cache_Control;
 
       function Static_Response
-        (Root     : String;
-         Relative : String) return Dasyure_HTTP_Response.Data
+        (Root           : String;
+         Relative       : String;
+         Cache_Control  : String;
+         Service_Worker : Boolean := False) return Dasyure_HTTP_Response.Data
       is
          Path : constant String := Root & "/" & Relative;
       begin
@@ -5441,20 +5699,23 @@ package body Dasyure_UI is
          end if;
 
          declare
-            --  Read into the response's own buffer: no whole copy of the
-            --  file on this task's secondary stack.
-            Data : Unbounded_String;
-            Read : Boolean;
+            --  The server sends the file from disk: no whole copy on this
+            --  task's secondary stack.
             Media_Type : constant String := Content_Type (Path);
+            Size       : constant Natural := Dasyure_FS.Served_Size (Path);
+            Result     : Dasyure_HTTP_Response.Data :=
+              Dasyure_HTTP_Response.Build_File (Media_Type, Path, Size);
          begin
-            Dasyure_FS.Read_Exact_File_Under (Root, Path, Data, Read);
-            if not Read then
-               Data := Null_Unbounded_String;
+            Dasyure_HTTP_Response.Add_Header
+              (Result, "Cache-Control", Cache_Control);
+            if Service_Worker then
+               Dasyure_HTTP_Response.Add_Header
+                 (Result, "Service-Worker-Allowed", "/");
             end if;
             Dasyure_Log.Debug_XULF
               (Context => "ui.static_asset",
                Event   => "asset-ready",
-               Reason  => "file-read-under-static-root",
+               Reason  => "file-opened-under-static-root",
                File    => "src/ui/dasyure_ui.adb",
                Line    => 1785,
                Site    => "xulf-0e71d9c4-3f62-4915-badb-e5a82c140937",
@@ -5465,18 +5726,29 @@ package body Dasyure_UI is
                  & Dasyure_Log.Field ("root", Root)
                  & Dasyure_Log.Field ("file-path", Path)
                  & Dasyure_Log.Field ("content-type", Media_Type)
-                 & Dasyure_Log.Field ("response-bytes", Length (Data))
+                 & Dasyure_Log.Field ("response-bytes", Natural'Image (Size))
                  & Dasyure_Log.Field ("exists", "true")
                  & Dasyure_Log.Field ("accepted", "true")
                  & Dasyure_Log.Field ("retry", "false"),
                Required_Fields =>
                  "action,uri,relative,root,file-path,content-type,"
                  & "response-bytes,exists,accepted,retry");
-            return Dasyure_HTTP_Response.Build (Media_Type, Data);
+            return Result;
          end;
       end Static_Response;
    begin
-      if Starts_With (URI, Semantic_Static_Prefix) then
+      if Path_Only = "/manifest.webmanifest" then
+         return Static_Response
+           (Ada.Directories.Full_Name (Dasyure_Static_Root),
+            "manifest.webmanifest",
+            "public, max-age=3600");
+      elsif Path_Only = "/sw.js" then
+         return Static_Response
+           (Ada.Directories.Full_Name (Dasyure_Static_Root),
+            "sw.js",
+            "no-cache, no-store, must-revalidate",
+            Service_Worker => True);
+      elsif Starts_With (URI, Semantic_Static_Prefix) then
          declare
             Relative_With_Query : constant String :=
               URI (URI'First + Semantic_Static_Prefix'Length .. URI'Last);
@@ -5488,7 +5760,8 @@ package body Dasyure_UI is
             end if;
 
             return Static_Response
-              (Ada.Directories.Full_Name (Semantic_Static_Root), Relative);
+              (Ada.Directories.Full_Name (Semantic_Static_Root), Relative,
+               Versioned_Cache_Control);
          end;
       elsif Starts_With (URI, Dasyure_Static_Prefix) then
          declare
@@ -5502,7 +5775,8 @@ package body Dasyure_UI is
             end if;
 
             return Static_Response
-              (Ada.Directories.Full_Name (Dasyure_Static_Root), Relative);
+              (Ada.Directories.Full_Name (Dasyure_Static_Root), Relative,
+               Versioned_Cache_Control);
          end;
       else
          return Dasyure_HTTP_Response.Acknowledge

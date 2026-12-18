@@ -26,7 +26,8 @@ is
       Email_Job,
       Ntfy_Job,
       Local_Delivery_Job,
-      Account_Import_Job);
+      Account_Import_Job,
+      Local_Action_Job);
 
    type Queue_Scope is
      (Unknown_Scope,
@@ -81,7 +82,9 @@ is
             when Local_Delivery_Job   =>
               Kind_Name'Result = "local_delivery",
             when Account_Import_Job   =>
-              Kind_Name'Result = "account_import");
+              Kind_Name'Result = "account_import",
+            when Local_Action_Job     =>
+              Kind_Name'Result = "local_action");
 
    function Parse_Scope (Name : String) return Queue_Scope
      with Global => null;
@@ -113,7 +116,8 @@ is
                      | Fsck_Job
                      | Email_Job
                      | Ntfy_Job
-                     | Local_Delivery_Job)
+                     | Local_Delivery_Job
+                     | Local_Action_Job)
             or else
               (Scope = User_Scope
                and then
@@ -128,7 +132,8 @@ is
                        | Close_Question_Job
                        | Scheduled_Job
                        | Local_Delivery_Job
-                       | Account_Import_Job));
+                       | Account_Import_Job
+                       | Local_Action_Job));
 
    --  delta(ready, sigma) for the two cases that leave ready with the
    --  payload still alive.  It is a function into the state type: every
@@ -175,7 +180,8 @@ is
      (case Kind is
         when Output_Job                =>
           Dasyure_Spool_Helpers.V2_Egress_Of (Lane),
-        when Local_Delivery_Job        => Dasyure_Spool_Helpers.V2_Local,
+        when Local_Delivery_Job | Local_Action_Job =>
+          Dasyure_Spool_Helpers.V2_Local,
         when Unknown_Job               => Dasyure_Spool_Helpers.V2_Terminal,
         when Input_Job                 => Dasyure_Spool_Helpers.V2_Terminal,
         when Message_Job               => Dasyure_Spool_Helpers.V2_Terminal,

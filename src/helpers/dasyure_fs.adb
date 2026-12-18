@@ -2565,6 +2565,86 @@ package body Dasyure_FS is
          return False;
    end Copy_File_Under;
 
+   function Append_Storage_Line_Under
+     (Root  : String;
+      Path  : String;
+      Value : String) return Boolean
+   is
+      package SIO renames Ada.Streams.Stream_IO;
+      File   : SIO.File_Type;
+      Locked : Boolean := False;
+      Line   : constant String := Value & ASCII.LF;
+   begin
+      if not Check_Path ("append-storage-line", Root, Path) then
+         return False;
+      elsif not Try_Acquire (Path, Operation => "append-storage-line") then
+         return False;
+      end if;
+      Locked := True;
+      SIO.Open (File, SIO.Append_File, Path);
+      if Line'Length > 0 then
+         declare
+            Buffer : Ada.Streams.Stream_Element_Array
+              (1 .. Ada.Streams.Stream_Element_Offset (Line'Length));
+         begin
+            for Index in Line'Range loop
+               Buffer
+                 (Ada.Streams.Stream_Element_Offset
+                    (Index - Line'First + 1)) :=
+                   Ada.Streams.Stream_Element (Character'Pos (Line (Index)));
+            end loop;
+            SIO.Write (File, Buffer);
+         end;
+      end if;
+      SIO.Close (File);
+      Release (Path);
+      Locked := False;
+      return True;
+   exception
+      when Error : others =>
+         if SIO.Is_Open (File) then
+            SIO.Close (File);
+         end if;
+         if Locked then
+            Release (Path);
+         end if;
+         Log_Retry
+           ("append-storage-line-failed", Path, 1,
+            Ada.Exceptions.Exception_Name (Error));
+         return False;
+   end Append_Storage_Line_Under;
+
+   procedure For_Each_Line_Under
+     (Root, Path : String;
+      Process    : not null access procedure
+        (Line : String; Continue : out Boolean);
+      Complete   : out Boolean)
+   is
+      File : Ada.Text_IO.File_Type;
+   begin
+      Complete := False;
+      if not Check_Path ("read-storage-lines", Root, Path) then
+         return;
+      end if;
+      Ada.Text_IO.Open (File, Ada.Text_IO.In_File, Path);
+      while not Ada.Text_IO.End_Of_File (File) loop
+         declare
+            Continue : Boolean := True;
+         begin
+            Process (Ada.Text_IO.Get_Line (File), Continue);
+            exit when not Continue;
+         end;
+      end loop;
+      Ada.Text_IO.Close (File);
+      Complete := True;
+   exception
+      when others =>
+         if Ada.Text_IO.Is_Open (File) then
+            Ada.Text_IO.Close (File);
+         end if;
+         Complete := False;
+   end For_Each_Line_Under;
+
    function Append_Line_Under
      (Root  : String;
       Path  : String;
@@ -3056,6 +3136,61 @@ package body Dasyure_FS is
             Ada.Exceptions.Exception_Name (Error));
          return False;
    end Durable_Rename_Storage_Under;
+
+
+   function Durable_Replace_Storage_File_Under
+     (Root, Source, Target : String) return Boolean
+   is
+      Source_Parent : constant String :=
+        Ada.Directories.Containing_Directory (Source);
+      Target_Parent : constant String :=
+        Ada.Directories.Containing_Directory (Target);
+      Locked : Boolean := False;
+   begin
+      if not Check_Pair ("replace-storage-durable", Root, Source, Target)
+        or else not Check_Path
+          ("replace-storage-durable-source-parent", Root, Source_Parent)
+        or else not Check_Path
+          ("replace-storage-durable-target-parent", Root, Target_Parent)
+      then
+         return False;
+      end if;
+      if not Try_Acquire_Pair (Source, Target, "replace-storage-durable")
+      then
+         return False;
+      end if;
+      Locked := True;
+      if not Atomic_Replace_Native (Source, Target) then
+         Release_Pair (Source, Target);
+         Locked := False;
+         Log_Retry ("replace-storage-durable-failed", Target, 1, "rename");
+         return False;
+      end if;
+      declare
+         Synced : constant Boolean :=
+           Sync_Native_Path (Target)
+           and then Sync_Native_Path (Source_Parent)
+           and then Sync_Native_Path (Target_Parent);
+      begin
+         Release_Pair (Source, Target);
+         Locked := False;
+         if not Synced then
+            Log_Retry
+              ("replace-storage-durable-sync-failed", Target, 1, "fsync");
+            return False;
+         end if;
+         return True;
+      end;
+   exception
+      when Error : others =>
+         if Locked then
+            Release_Pair (Source, Target);
+         end if;
+         Log_Retry
+           ("replace-storage-durable-raise", Target, 1,
+            Ada.Exceptions.Exception_Name (Error));
+         return False;
+   end Durable_Replace_Storage_File_Under;
 
    function Durable_Rename_Under
      (Root, Source, Target : String) return Boolean

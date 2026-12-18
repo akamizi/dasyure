@@ -41,6 +41,7 @@ with Dasyure_Markdown_Render;
 with Dasyure_Local_Delivery;
 with Dasyure_Local_Delivery_Emission_Helpers;
 with Dasyure_Local_Delivery_Helpers;
+with Dasyure_Timeline_Index;
 with Dasyure_Actor;
 with Dasyure_Emoji_Content;
 with Dasyure_Remote_Emoji_Content;
@@ -702,13 +703,8 @@ package body Dasyure_Queue is
         To_String (User.Actor)
         & "/webmention/"
         & GNAT.MD5.Digest (Source & ASCII.NUL & Target);
-      Destination : constant Dasyure_Local_Delivery.Delivery_Target :=
-        Dasyure_Local_Delivery.User_Target
-          (User, Dasyure_Local_Delivery.Notifications_Timeline);
       Candidate : Dasyure_Spool_Helpers.V2_Queue_ID_String;
       Candidate_Reserved : Boolean := False;
-      Entry_Key : Unbounded_String;
-      Reservation : Dasyure_Local_Delivery.Entry_Key_Reservation_Status;
       Projection : Dasyure_JSON.Value := Create_Object;
       Account : Dasyure_JSON.Value := Dasyure_JSON.Create_Null;
 
@@ -736,20 +732,6 @@ package body Dasyure_Queue is
          return False;
       end if;
 
-      Dasyure_Local_Delivery.Reserve_Entry_Key
-        (Target        => Destination,
-         Entry_ID      => Identity,
-         Object_ID     => Identity,
-         Suggested_Key => Candidate,
-         Entry_Key     => Entry_Key,
-         Status        => Reservation);
-      if Reservation not in
-        Dasyure_Local_Delivery.Entry_Key_Reserved
-        | Dasyure_Local_Delivery.Entry_Key_Reservation_Reused
-      then
-         return False;
-      end if;
-
       Account := Dasyure_Status_Projection.Build_Remote_Account
         (Config, Source);
       if Dasyure_JSON.Kind (Account) /= Dasyure_JSON.Object_Value then
@@ -758,9 +740,9 @@ package body Dasyure_Queue is
 
       --  `mention` is understood by Mastodon clients.  The extension fields
       --  retain the more precise Webmention semantics and original IRIs.
-      Dasyure_JSON.Set_Field (Projection, "id", To_String (Entry_Key));
+      Dasyure_JSON.Set_Field (Projection, "id", Candidate);
       Projection := Dasyure_JSON.With_Field (Projection, "type", Dasyure_JSON.Create ("mention"));
-      Dasyure_JSON.Set_Field (Projection, "created_at", Notification_Date (To_String (Entry_Key)));
+      Dasyure_JSON.Set_Field (Projection, "created_at", Notification_Date (Candidate));
       Dasyure_JSON.Set_Field (Projection, "account", Account);
       Projection := Dasyure_JSON.With_Field (Projection, "instance_type", Dasyure_JSON.Create
         ("Webmention"));
@@ -773,8 +755,8 @@ package body Dasyure_Queue is
          Parent_Job_ID   => Identity,
          Timeline        => Dasyure_Local_Delivery.Notifications_Timeline,
          Operation       => Dasyure_Local_Delivery.Upsert_Operation,
-         Entry_Key       => To_String (Entry_Key),
-         Mutation_Key    => To_String (Entry_Key),
+         Entry_Key       => Candidate,
+         Mutation_Key    => Candidate,
          Entry_ID        => Identity,
          Object_ID       => Identity,
          Revision        => Dasyure_Status_Projection.Revision (Projection),
@@ -794,32 +776,14 @@ package body Dasyure_Queue is
       use Dasyure_JSON;
       Identity : constant String :=
         To_String (User.Actor) & "/graph-repair/" & GNAT.MD5.Digest (Actor);
-      Destination : constant Dasyure_Local_Delivery.Delivery_Target :=
-        Dasyure_Local_Delivery.User_Target
-          (User, Dasyure_Local_Delivery.Notifications_Timeline);
       Candidate : Dasyure_Spool_Helpers.V2_Queue_ID_String;
       Candidate_Reserved : Boolean := False;
-      Entry_Key : Unbounded_String;
-      Reservation : Dasyure_Local_Delivery.Entry_Key_Reservation_Status;
       Projection : Dasyure_JSON.Value := Create_Object;
       Account : Dasyure_JSON.Value := Dasyure_JSON.Create_Null;
    begin
       Dasyure_Durable_Spool.V2.Reserve_Order_Key
         (Candidate, Candidate_Reserved);
       if not Candidate_Reserved then
-         return False;
-      end if;
-      Dasyure_Local_Delivery.Reserve_Entry_Key
-        (Target        => Destination,
-         Entry_ID      => Identity,
-         Object_ID     => Identity,
-         Suggested_Key => Candidate,
-         Entry_Key     => Entry_Key,
-         Status        => Reservation);
-      if Reservation not in
-        Dasyure_Local_Delivery.Entry_Key_Reserved
-        | Dasyure_Local_Delivery.Entry_Key_Reservation_Reused
-      then
          return False;
       end if;
       Account := Dasyure_Status_Projection.Build_Remote_Account
@@ -829,7 +793,7 @@ package body Dasyure_Queue is
       end if;
       --  Not a type Mastodon clients know, so they leave it out; the web
       --  UI names it.
-      Dasyure_JSON.Set_Field (Projection, "id", To_String (Entry_Key));
+      Dasyure_JSON.Set_Field (Projection, "id", Candidate);
       Projection := Dasyure_JSON.With_Field
         (Projection, "type", Dasyure_JSON.Create ("follow_repaired"));
       Dasyure_JSON.Set_Field (Projection, "created_at", ISO_UTC_Now);
@@ -841,8 +805,8 @@ package body Dasyure_Queue is
          Parent_Job_ID   => Identity,
          Timeline        => Dasyure_Local_Delivery.Notifications_Timeline,
          Operation       => Dasyure_Local_Delivery.Upsert_Operation,
-         Entry_Key       => To_String (Entry_Key),
-         Mutation_Key    => To_String (Entry_Key),
+         Entry_Key       => Candidate,
+         Mutation_Key    => Candidate,
          Entry_ID        => Identity,
          Object_ID       => Identity,
          Revision        => Dasyure_Status_Projection.Revision (Projection),
@@ -3850,8 +3814,11 @@ package body Dasyure_Queue is
          if not Dasyure_FS.Rename_Under (Base, Home, Aside) then
             return False;
          end if;
-         --  The federated view's worker stops for them.
+         --  The federated view's worker stops for them; the timeline
+         --  index memory goes too, without checkpointing files that are
+         --  about to be deleted.
          Dasyure_Federated_View.Forget (UID);
+         Dasyure_Timeline_Index.Forget_Owner (Home);
          Dasyure_FS.Delete_Tree (Aside);
       end;
 
@@ -4809,47 +4776,9 @@ package body Dasyure_Queue is
       Parent_Job_ID    : String;
       Parent_Order_Key : String) return Boolean
    is
-      Target : constant Dasyure_Local_Delivery.Delivery_Target :=
-        Dasyure_Local_Delivery.User_Target (Target_User, Timeline);
-      Entry_Key : Unbounded_String;
-      Lookup : Dasyure_Local_Delivery.Entry_Key_Lookup_Status;
-      Reservation : Dasyure_Local_Delivery.Entry_Key_Reservation_Status;
-      Records : Natural := 0;
-      Recovery : Dasyure_Local_Delivery.Journal_Recovery_Status;
    begin
       if Entry_ID = "" or else Dasyure_JSON.Kind (Projection) /= Dasyure_JSON.Object_Value
       then
-         return False;
-      end if;
-      Dasyure_Local_Delivery.Find_Entry_Key
-        (Target, Entry_ID, Object_ID_Value, Entry_Key, Lookup);
-      if Lookup = Dasyure_Local_Delivery.Entry_Key_Journal_Not_Recovered
-      then
-         Dasyure_Local_Delivery.Recover_Journal
-           (Target, Records, Recovery);
-         if Recovery not in Dasyure_Local_Delivery.Journal_Recovery_Ready
-           | Dasyure_Local_Delivery.Journal_Recovery_Empty
-         then
-            return False;
-         end if;
-         Dasyure_Local_Delivery.Find_Entry_Key
-           (Target, Entry_ID, Object_ID_Value, Entry_Key, Lookup);
-      end if;
-      if Lookup = Dasyure_Local_Delivery.Entry_Key_Not_Found then
-         Dasyure_Local_Delivery.Reserve_Entry_Key
-           (Target        => Target,
-            Entry_ID      => Entry_ID,
-            Object_ID     => Object_ID_Value,
-            Suggested_Key => Parent_Order_Key,
-            Entry_Key     => Entry_Key,
-            Status        => Reservation);
-         if Reservation not in
-           Dasyure_Local_Delivery.Entry_Key_Reserved
-           | Dasyure_Local_Delivery.Entry_Key_Reservation_Reused
-         then
-            return False;
-         end if;
-      elsif Lookup /= Dasyure_Local_Delivery.Entry_Key_Found then
          return False;
       end if;
       return Dasyure_Queue_Publisher.Publish_Local_Delivery
@@ -4858,7 +4787,7 @@ package body Dasyure_Queue is
          Parent_Job_ID   => Parent_Job_ID,
          Timeline        => Timeline,
          Operation       => Dasyure_Local_Delivery.Upsert_Operation,
-         Entry_Key       => To_String (Entry_Key),
+         Entry_Key       => Parent_Order_Key,
          Mutation_Key    => Parent_Order_Key,
          Entry_ID        => Entry_ID,
          Object_ID       => Object_ID_Value,
@@ -6039,7 +5968,9 @@ package body Dasyure_Queue is
                     (if String_Field (One, "projection_kind") = "notification"
                      then Dasyure_Local_Delivery.Notification_Projection
                      else Dasyure_Local_Delivery.Status_Projection),
-                  Projection      => Create_Object)
+                  Projection      => Create_Object,
+                  Resolution      =>
+                    Dasyure_Local_Delivery.Existing_Resolution)
                then
                   Removed := Removed + 1;
                else
@@ -6564,7 +6495,9 @@ package body Dasyure_Queue is
                Object_ID       => String_Field (One, "object_id"),
                Revision        => "",
                Projection_Type => Dasyure_Local_Delivery.Status_Projection,
-               Projection      => Create_Object)
+               Projection      => Create_Object,
+               Resolution      =>
+                 Dasyure_Local_Delivery.Existing_Resolution)
             then
                Removed := Removed + 1;
             else

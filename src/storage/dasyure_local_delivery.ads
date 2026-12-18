@@ -42,6 +42,15 @@ package Dasyure_Local_Delivery is
    No_Counter : constant Counter_Delta_Kind :=
      Dasyure_Local_Delivery_Helpers.No_Counter;
 
+   subtype Resolution_Mode is
+     Dasyure_Local_Delivery_Helpers.Resolution_Mode;
+   Explicit_Resolution : constant Resolution_Mode :=
+     Dasyure_Local_Delivery_Helpers.Explicit_Resolution;
+   Existing_Resolution : constant Resolution_Mode :=
+     Dasyure_Local_Delivery_Helpers.Existing_Resolution;
+   Object_Resolution : constant Resolution_Mode :=
+     Dasyure_Local_Delivery_Helpers.Object_Resolution;
+
    type Delivery_Target is private;
    type Timeline_Mutation is private;
    type Timeline_Cursor is private;
@@ -166,7 +175,8 @@ package Dasyure_Local_Delivery is
       Result          : out Timeline_Mutation;
       Status          : out Decode_Status;
       Counter_Kind    : Counter_Delta_Kind := No_Counter;
-      Counter_Value   : String := "");
+      Counter_Value   : String := "";
+      Resolution      : Resolution_Mode := Explicit_Resolution);
 
    --  Decode the closed schema-1 data object carried by kind=local_delivery.
    --  The target's timeline must equal the duplicated timeline binding.
@@ -242,6 +252,13 @@ package Dasyure_Local_Delivery is
       Identity        : out Ada.Strings.Unbounded.Unbounded_String;
       Status          : out Window_Status);
 
+   --  Whether any copy of Target has this identity as both its entry and
+   --  its object, live or gone.  A read-only listing, for callers outside
+   --  the local worker: it does not consult or prepare the timeline index.
+   function Entry_Exists_Without_Index
+     (Target   : Delivery_Target;
+      Identity : String) return Boolean;
+
    --  Ready once the timeline's Maildir can be used: a timeline moving from
    --  the earlier store is not, until its migration has finished.  Record
    --  Count is 0; Journal_Recovery_IO_Error means "not yet, try again".
@@ -296,12 +313,12 @@ package Dasyure_Local_Delivery is
       Bound_Object : out Ada.Strings.Unbounded.Unbounded_String;
       Status       : out Entry_Key_Lookup_Status);
 
-   --  Durably reserve one stable, collision-free insertion key before a
-   --  local-delivery child is published. Repeating the same target identity
-   --  reuses its exact reservation even when the child has not yet reached
-   --  Apply. The per-target frontier is advanced durably first: a crash may
-   --  leave a harmless gap, but an issued key is never reused for another
-   --  identity.
+   --  Suggest one stable insertion key for a new child: an entry already
+   --  materialized reuses the arrival of its newest copy, and one not yet
+   --  seen takes Suggested_Key. Nothing is written; the applied copy is the
+   --  reservation. New producers publish without looking, naming the
+   --  mutation key as the insertion key and letting Apply keep the arrival
+   --  of an existing entry.
    procedure Reserve_Entry_Key
      (Target        : Delivery_Target;
       Entry_ID      : String;
@@ -407,6 +424,10 @@ private
       --  membership array of the entry already in the page.
       Counter_Kind    : Counter_Delta_Kind := No_Counter;
       Counter_Value   : Text;
+      --  How Apply finds the entry: explicit jobs name every identity and
+      --  insertion key; deferred resolutions let the timeline owner find
+      --  them, so producers publish without reading the timeline.
+      Resolution      : Resolution_Mode := Explicit_Resolution;
       Valid           : Boolean := False;
    end record;
 

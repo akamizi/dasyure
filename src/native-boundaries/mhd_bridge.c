@@ -23,7 +23,7 @@
 typedef int (*dispatch_fn)(void *, void *, const char *, const char *,
                           const char *, const char *, size_t);
 typedef unsigned int (*admission_fn)(void *, void *, const char *, const char *,
-                                    const char *);
+                                    const char *, size_t *);
 /* Ada's verdict on a connection: phase, milliseconds in it, body bytes
  * received, peer; 0 keeps it. */
 typedef unsigned int (*judge_fn)(void *, int, long long, unsigned long long,
@@ -143,7 +143,7 @@ static void close_if_last(struct MHD_Connection *connection,
 struct request {
     char *target;
     char *body;
-    size_t used, capacity;
+    size_t used, capacity, limit;
     int initialized, replied, oversized;
 };
 
@@ -267,14 +267,18 @@ static enum MHD_Result receive(void *cls, struct MHD_Connection *connection,
         return empty_response(connection, watch && watch->target_too_long ? 414 : 503);
     if (!request->initialized) {
         request->initialized = 1;
+        size_t limit = server->max_body;
         unsigned int status = server->admit
-            ? server->admit(server->context, connection, method, request->target, version)
+            ? server->admit(server->context, connection, method, request->target,
+                            version, &limit)
             : 0;
         if (status) {
             request->replied = 1;
             enter(watch, ANSWERING);
             return empty_response(connection, status);
         }
+        if (!limit || limit > server->max_body) limit = server->max_body;
+        request->limit = limit;
         const char *length = MHD_lookup_connection_value(connection, MHD_HEADER_KIND,
             MHD_HTTP_HEADER_CONTENT_LENGTH);
         int has_body = (length && strspn(length, "0") != strlen(length))
@@ -290,7 +294,7 @@ static enum MHD_Result receive(void *cls, struct MHD_Connection *connection,
             watch->phase = READING_BODY;
             watch->received += *upload_size;
         }
-        if (request->oversized || *upload_size > server->max_body - request->used) {
+        if (request->oversized || *upload_size > request->limit - request->used) {
             request->oversized = 1;
             *upload_size = 0;
             return MHD_YES;
@@ -298,10 +302,10 @@ static enum MHD_Result receive(void *cls, struct MHD_Connection *connection,
         size_t needed = request->used + *upload_size;
         if (needed > request->capacity) {
             size_t capacity = request->capacity ? request->capacity : 4096;
-            if (capacity > server->max_body) capacity = server->max_body;
+            if (capacity > request->limit) capacity = request->limit;
             while (capacity < needed) {
-                capacity = capacity > server->max_body / 2
-                    ? server->max_body : capacity * 2;
+                capacity = capacity > request->limit / 2
+                    ? request->limit : capacity * 2;
             }
             char *body = realloc(request->body, capacity);
             if (!body) {

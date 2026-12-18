@@ -18,6 +18,7 @@ with Dasyure_Password_Hash_Helpers;
 with Dasyure_Rate_Limit;
 with Dasyure_Session_Helpers;
 with Dasyure_Storage;
+with Dasyure_UI;
 with Dasyure_String_Helpers;
 with Dasyure_Token_Naming_Helpers;
 with Dasyure_Unpredictable_Token;
@@ -412,6 +413,7 @@ package body Dasyure_OAuth is
         & "@media(prefers-color-scheme:dark){body.xeno-oauth{background:#181a1f}"
         & ".xeno-oauth-version{color:#a5a8ad}}"
         & "</style>" & ASCII.LF
+        & Dasyure_UI.PWA_Head & ASCII.LF
         & "</head>" & ASCII.LF
         & "<body class=""xeno-oauth""><main class=""xeno-oauth-box"">"
         & "<h1 class=""ui header xeno-oauth-title"">"

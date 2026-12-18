@@ -130,6 +130,9 @@ procedure Dasyure_Spool_V2_Envelope_Selftest is
             Dasyure_JSON.Set_Field (Data, "operation", "block");
             Dasyure_JSON.Set_Field (Data, "account", "alice@peer.example");
             Dasyure_JSON.Set_Field (Data, "batch", "1790558074-0af3");
+         when E.Local_Action_Job =>
+            Dasyure_JSON.Set_Field (Data, "action", "clear_notifications");
+            Dasyure_JSON.Set_Field (Data, "timeline", "notifications");
          when E.Local_Delivery_Job =>
             Projection := Create_Object;
             Dasyure_JSON.Set_Field (Projection, "id", "https://peer.example/objects/local-delivery");
@@ -155,7 +158,7 @@ procedure Dasyure_Spool_V2_Envelope_Selftest is
       if Kind in E.Message_Job | E.Actor_Refresh_Job | E.Object_Request_Job
         | E.Verify_Links_Job | E.Notify_Webhook_Job | E.Collect_Outbox_Job
         | E.Collect_Replies_Job | E.Close_Question_Job | E.Scheduled_Job
-        | E.Account_Import_Job
+        | E.Account_Import_Job | E.Local_Action_Job
       then
          return E.User_Scope;
       end if;
@@ -335,6 +338,47 @@ procedure Dasyure_Spool_V2_Envelope_Selftest is
          S.Result_None, Data_For (E.Local_Delivery_Job), Payload, Status);
       Check (Status = V2.Invalid_Source,
              "legacy import cannot create local delivery job");
+
+      declare
+         Bad_Clear : Dasyure_JSON.Value := Data_For (E.Local_Action_Job);
+         Bad_Days : Dasyure_JSON.Value := Data_For (E.Local_Action_Job);
+         Good_Retention : Dasyure_JSON.Value := Data_For (E.Local_Action_Job);
+      begin
+         Dasyure_JSON.Set_Field (Bad_Clear, "timeline", "home");
+         V2.Encode_Canonical
+           (Q.V2_Ready, Queue_ID, "", E.User_Scope, E.Local_Action_Job,
+            "alice", E.Internal_Source, "", Created_Us, Created_Us, 0, 0,
+            S.Result_None, Bad_Clear, Payload, Status);
+         Check (Status = V2.Invalid_Job_Data,
+                "clear notifications must name the notifications timeline");
+
+         Dasyure_JSON.Set_Field (Bad_Days, "action", "retention");
+         Dasyure_JSON.Set_Field (Bad_Days, "timeline", "home");
+         Dasyure_JSON.Set_Field (Bad_Days, "days", "0");
+         Dasyure_JSON.Set_Field (Bad_Days, "locality", "all");
+         V2.Encode_Canonical
+           (Q.V2_Ready, Queue_ID, "", E.User_Scope, E.Local_Action_Job,
+            "alice", E.Internal_Source, "", Created_Us, Created_Us, 0, 0,
+            S.Result_None, Bad_Days, Payload, Status);
+         Check (Status = V2.Invalid_Job_Data,
+                "retention days must be canonical and positive");
+
+         Dasyure_JSON.Set_Field (Good_Retention, "action", "retention");
+         Dasyure_JSON.Set_Field (Good_Retention, "timeline", "home");
+         Dasyure_JSON.Set_Field (Good_Retention, "days", "30");
+         Dasyure_JSON.Set_Field (Good_Retention, "locality", "local");
+         V2.Encode_Canonical
+           (Q.V2_Ready, Queue_ID, "", E.User_Scope, E.Local_Action_Job,
+            "alice", E.Internal_Source, "", Created_Us, Created_Us, 0, 0,
+            S.Result_None, Good_Retention, Payload, Status);
+         Check (Status = V2.Envelope_OK, "retention local action accepted");
+         V2.Encode_Canonical
+           (Q.V2_Ready, Queue_ID, "", E.Global_Scope, E.Local_Action_Job, "",
+            E.Internal_Source, "", Created_Us, Created_Us, 0, 0,
+            S.Result_None, Good_Retention, Payload, Status);
+         Check (Status = V2.Invalid_Job_Data,
+                "user retention cannot run in global scope");
+      end;
 
       declare
          Authored : Dasyure_JSON.Value := Data_For (E.Local_Delivery_Job);
@@ -573,6 +617,96 @@ procedure Dasyure_Spool_V2_Envelope_Selftest is
              "an overlong last_error is not written");
    end Check_Last_Error;
 
+   --  The encoders validate the values directly instead of decoding the
+   --  bytes they have just written.  The statuses are the same ones the
+   --  read boundary returns for a control carrying the same values.
+   procedure Check_Encoder_Metadata is
+      Activity : constant String :=
+        "{""id"":""https://peer.example/activities/1"",""type"":""Create""}";
+      Payload : Unbounded_String;
+      Status  : V2.Envelope_Status;
+
+      procedure Expect (Expected : V2.Envelope_Status; Label : String) is
+      begin
+         Check (Status = Expected, Label);
+         Check (Length (Payload) = 0, Label & " leaves no payload");
+      end Expect;
+
+      procedure Acquired
+        (State                 : Q.V2_Spool_State := Q.V2_Ingress;
+         Physical_ID           : String := Queue_ID;
+         Semantic_ID           : String := "";
+         Created               : Q.V2_Timestamp := Created_Us;
+         Sanitization_Attempts : Natural := 0)
+      is
+      begin
+         V2.Encode_Acquired
+           (State                 => State,
+            Queue_ID              => Physical_ID,
+            Logical_ID            => Semantic_ID,
+            Scope                 => E.Global_Scope,
+            UID                   => "",
+            Source                => E.ActivityPub_HTTP_Source,
+            Verified_Key_ID       => Key_ID,
+            Created_Us            => Created,
+            Due_Us                => Created_Us,
+            Sanitization_Attempts => Sanitization_Attempts,
+            Last_Result           => S.Result_None,
+            Content_Type          => "application/activity+json",
+            Raw_Body              => Activity,
+            Request               => Request_Object,
+            Payload               => Payload,
+            Status                => Status);
+      end Acquired;
+
+      procedure Canonical
+        (Physical_ID : String := Queue_ID;
+         Semantic_ID : String := "";
+         Created     : Q.V2_Timestamp := Created_Us;
+         Retries     : Natural := 0)
+      is
+      begin
+         V2.Encode_Canonical
+           (State                 => Q.V2_Ready,
+            Queue_ID              => Physical_ID,
+            Logical_ID            => Semantic_ID,
+            Scope                 => E.User_Scope,
+            Kind                  => E.Message_Job,
+            UID                   => "alice",
+            Source                => E.Internal_Source,
+            Verified_Key_ID       => "",
+            Created_Us            => Created,
+            Due_Us                => Created_Us,
+            Retry_Count           => Retries,
+            Sanitization_Attempts => 0,
+            Last_Result           => S.Result_None,
+            Data                  => Data_For (E.Message_Job),
+            Payload               => Payload,
+            Status                => Status);
+      end Canonical;
+   begin
+      Acquired (Physical_ID => "not-a-queue-id");
+      Expect (V2.Invalid_Queue_ID, "acquired invalid queue id");
+      Acquired (Created => Created_Us + 1);
+      Expect (V2.Invalid_Timestamp, "acquired created mismatch");
+      Acquired (Semantic_ID => "abc");
+      Expect (V2.Invalid_Logical_ID, "acquired invalid logical id");
+      Acquired (Sanitization_Attempts => 4);
+      Expect (V2.Invalid_Sanitization_Metadata,
+              "acquired attempts over limit");
+      Acquired (State => Q.V2_Ready);
+      Expect (V2.Invalid_State_Envelope, "acquired state does not allow form");
+
+      Canonical (Physical_ID => "not-a-queue-id");
+      Expect (V2.Invalid_Queue_ID, "canonical invalid queue id");
+      Canonical (Created => Created_Us + 1);
+      Expect (V2.Invalid_Timestamp, "canonical created mismatch");
+      Canonical (Semantic_ID => "zz");
+      Expect (V2.Invalid_Logical_ID, "canonical invalid logical id");
+      Canonical (Retries => Q.Max_Retry_Count + 1);
+      Expect (V2.Invalid_Retry_Count, "canonical retry over limit");
+   end Check_Encoder_Metadata;
+
 begin
    for Kind in E.Job_Kind loop
       if Kind /= E.Unknown_Job then
@@ -583,6 +717,7 @@ begin
    Check_Negative_Canonical;
    Check_URL_And_Semantic_Boundaries;
    Check_Last_Error;
+   Check_Encoder_Metadata;
 
    if Failures = 0 then
       Ada.Text_IO.Put_Line ("spool v2 envelope self-test ok");

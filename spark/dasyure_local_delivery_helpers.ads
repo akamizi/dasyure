@@ -31,6 +31,18 @@ is
 
    type Mutation_Operation is (Upsert_Operation, Delete_Operation);
 
+   --  How Apply finds the entry a child names.  Explicit carries both
+   --  identities and the insertion key in the job itself (the historical
+   --  form).  Existing lets a delete name an entry by identity only and find
+   --  its copy, insertion key and mutation frontier inside the timeline
+   --  owner; an absent or already deleted entry is skipped.  Object lets a
+   --  counter delta find the live status entry materialized for its object by
+   --  object identity, then take the entry identity from that copy.
+   type Resolution_Mode is
+     (Explicit_Resolution,
+      Existing_Resolution,
+      Object_Resolution);
+
    type Mutation_Decision is
      (Apply_Mutation,
       Acknowledge_Replay,
@@ -79,6 +91,35 @@ is
    with
      Global => null,
      Post => Operation_Name'Result'Length in 6 .. 7;
+
+   function Resolution_Name (Mode : Resolution_Mode) return String
+   with
+     Global => null,
+     Post =>
+       Resolution_Name'Result'Length in 6 .. 8
+       and then
+         (if Mode = Explicit_Resolution then
+             Resolution_Name'Result = "explicit"
+          elsif Mode = Existing_Resolution then
+             Resolution_Name'Result = "existing"
+          else
+             Resolution_Name'Result = "object");
+
+   --  Only the two deferred resolutions travel on the wire; the absent field
+   --  is Explicit_Resolution.
+   function Valid_Resolution_Name (Name : String) return Boolean
+   with
+     Global => null,
+     Post =>
+       Valid_Resolution_Name'Result =
+         (Name = "existing" or else Name = "object");
+
+   function Resolution_From_Name (Name : String) return Resolution_Mode
+   with
+     Global => null,
+     Post =>
+       (if Valid_Resolution_Name (Name) then
+          Resolution_Name (Resolution_From_Name'Result) = Name);
 
    --  A counter delta is an upsert that carries no projection of its own:
    --  it adds or removes one member of one membership array of the entry
@@ -295,7 +336,8 @@ is
       Projection_Is_Empty : Boolean;
       Projection_Bytes    : Natural;
       Counter_Kind        : Counter_Delta_Kind := No_Counter;
-      Counter_Value_Length : Natural := 0) return Boolean
+      Counter_Value_Length : Natural := 0;
+      Resolution          : Resolution_Mode := Explicit_Resolution) return Boolean
    with
      Global => null,
      Post =>
@@ -304,7 +346,17 @@ is
           and then Projection = Status_Projection
           and then (Revision'Length = 0 or else Valid_Revision (Revision))
           and then Projection_Is_Empty
-          and then Counter_Value_Length in 1 .. Max_Identity_Bytes);
+          and then Counter_Value_Length in 1 .. Max_Identity_Bytes
+          and then Resolution /= Existing_Resolution)
+       and then
+         (if Mutation_Shape_Valid'Result
+            and then Resolution = Existing_Resolution
+          then Operation = Delete_Operation
+            and then Counter_Kind = No_Counter)
+       and then
+         (if Mutation_Shape_Valid'Result
+            and then Resolution = Object_Resolution
+          then Counter_Kind /= No_Counter);
 
    function Decide_Mutation
      (Existing            : Boolean;

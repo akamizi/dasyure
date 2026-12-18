@@ -1,5 +1,5 @@
 with Ada.Directories;
-with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with Ada.Strings.Unbounded;
 
 with Dasyure_FS;
 with Dasyure_JSON;
@@ -10,9 +10,8 @@ with Dasyure_Storage;
 with Dasyure_URL_Helpers;
 
 package body Dasyure_Counter_Delivery is
+   use Ada.Strings.Unbounded;
    use type Dasyure_JSON.Value_Kind;
-   use type Dasyure_Local_Delivery.Entry_Key_Lookup_Status;
-   use type Dasyure_Local_Delivery.Journal_Recovery_Status;
    use type Dasyure_Local_Delivery.Timeline_Kind;
 
    function Handle_Of
@@ -124,74 +123,30 @@ package body Dasyure_Counter_Delivery is
       end Log;
 
       procedure Deliver
-        (Target   : Dasyure_Local_Delivery.Delivery_Target;
-         Timeline : Dasyure_Local_Delivery.Timeline_Kind;
+        (Timeline : Dasyure_Local_Delivery.Timeline_Kind;
          UID      : String)
       is
          Name : constant String :=
            Dasyure_Local_Delivery_Helpers.Timeline_Name (Timeline);
-         Entry_ID  : Unbounded_String;
-         Entry_Key : Unbounded_String;
-         Live      : Boolean;
-         Lookup    : Dasyure_Local_Delivery.Entry_Key_Lookup_Status;
-         Records   : Natural := 0;
-         Recovery  : Dasyure_Local_Delivery.Journal_Recovery_Status;
       begin
-         Dasyure_Local_Delivery.Find_Entry_Identity
-           (Target, Object_ID, Entry_ID, Entry_Key, Live, Lookup);
-         if Lookup =
-           Dasyure_Local_Delivery.Entry_Key_Journal_Not_Recovered
-         then
-            Dasyure_Local_Delivery.Recover_Journal
-              (Target, Records, Recovery);
-            if Recovery not in
-              Dasyure_Local_Delivery.Journal_Recovery_Ready
-              | Dasyure_Local_Delivery.Journal_Recovery_Empty
-            then
-               Log (True, "lookup-failed", "journal-recovery", Name, UID,
-                    Dasyure_Local_Delivery.Journal_Recovery_Status'Image
-                      (Recovery));
-               Failed := True;
-               return;
-            end if;
-            Dasyure_Local_Delivery.Find_Entry_Identity
-              (Target, Object_ID, Entry_ID, Entry_Key, Live, Lookup);
-         end if;
-
-         case Lookup is
-            when Dasyure_Local_Delivery.Entry_Key_Found =>
-               if not Live then
-                  Skipped := Skipped + 1;
-                  Log (False, "skipped", "entry-deleted", Name, UID, "");
-                  return;
-               end if;
-            when Dasyure_Local_Delivery.Entry_Key_Not_Found =>
-               Skipped := Skipped + 1;
-               Log (False, "skipped", "entry-absent", Name, UID, "");
-               return;
-            when others =>
-               Log (True, "lookup-failed", "entry-identity", Name, UID,
-                    Dasyure_Local_Delivery.Entry_Key_Lookup_Status'Image
-                      (Lookup));
-               Failed := True;
-               return;
-         end case;
-
+         --  The local worker finds the entry the object materializes in its
+         --  own timeline and skips a delta whose entry is absent or deleted.
          if Dasyure_Queue_Publisher.Publish_Local_Delivery
            (Base            => To_String (Config.Basedir),
             UID             => UID,
             Parent_Job_ID   => Parent_Job_ID,
             Timeline        => Timeline,
             Operation       => Dasyure_Local_Delivery.Upsert_Operation,
-            Entry_Key       => To_String (Entry_Key),
+            Entry_Key       => Mutation_Key,
             Mutation_Key    => Mutation_Key,
-            Entry_ID        => To_String (Entry_ID),
+            Entry_ID        => Object_ID,
             Object_ID       => Object_ID,
             Revision        => "",
             Projection_Type => Dasyure_Local_Delivery.Status_Projection,
             Projection      => Empty,
             Counter_Kind    => Kind,
-            Counter_Value   => Member)
+            Counter_Value   => Member,
+            Resolution      => Dasyure_Local_Delivery.Object_Resolution)
          then
             Published := Published + 1;
          else
@@ -213,9 +168,7 @@ package body Dasyure_Counter_Delivery is
               | Dasyure_Local_Delivery.Authored_Timeline
               | Dasyure_Local_Delivery.Groups_Timeline
             then
-               Deliver
-                 (Dasyure_Local_Delivery.User_Target (User, Timeline),
-                  Timeline, UID);
+               Deliver (Timeline, UID);
             end if;
          end loop;
       end Deliver_User;
@@ -226,9 +179,7 @@ package body Dasyure_Counter_Delivery is
          return False;
       end if;
 
-      Deliver
-        (Dasyure_Local_Delivery.Federated_Target (Config),
-         Dasyure_Local_Delivery.Federated_Timeline, "");
+      Deliver (Dasyure_Local_Delivery.Federated_Timeline, "");
       if not Dasyure_FS.Scan_Immediate_Subdirectories_Under
         (Ada.Directories.Compose (To_String (Config.Basedir), "user"),
          Deliver_User'Access)

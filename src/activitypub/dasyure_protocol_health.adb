@@ -76,6 +76,11 @@ package body Dasyure_Protocol_Health is
       end if;
    end Add;
 
+   --  A ceiling on hosts remembered until the next Run.  Notes for
+   --  new hosts past it are dropped rather than letting a flood of
+   --  names grow the map without bound.
+   Max_Pending_Hosts : constant := 2_048;
+
    --  What was noted since the last Run, taken whole by it.
    protected Pending is
       procedure Note (Host : String; Result : Helpers.Outcome);
@@ -88,6 +93,11 @@ package body Dasyure_Protocol_Health is
       procedure Note (Host : String; Result : Helpers.Outcome) is
          Kept : Days;
       begin
+         if not Hosts.Contains (Host)
+           and then Natural (Hosts.Length) >= Max_Pending_Hosts
+         then
+            return;
+         end if;
          if Hosts.Contains (Host) then
             Kept := Hosts.Element (Host);
          end if;

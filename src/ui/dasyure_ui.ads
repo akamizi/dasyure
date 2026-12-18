@@ -218,5 +218,9 @@ package Dasyure_UI is
       Config  : Dasyure_Server_Config.Server_Config)
       return Dasyure_HTTP_Response.Data;
 
+   --  The manifest, icons and service-worker registration shared by
+   --  every HTML page.
+   function PWA_Head return String;
+
    function Static_Asset (Request : Dasyure_HTTP_Request.Data) return Dasyure_HTTP_Response.Data;
 end Dasyure_UI;
