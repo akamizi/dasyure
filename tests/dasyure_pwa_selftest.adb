@@ -105,8 +105,13 @@ begin
       Check (Has (Head, "<link rel=""manifest"" href=""/manifest.webmanifest"">"),
              "head registers the manifest");
       Check (Has (Head, "<meta name=""theme-color"""), "head sets theme color");
+      Check (Has (Head, "/static/dasyure/theme.css?v="),
+             "head loads the versioned theme stylesheet");
+      Check (Has (Head, "<script src=""/static/dasyure/theme.js?v="),
+             "head loads the theme resolver synchronously");
       Check (Has (Head, "/static/dasyure/pwa.js?v="),
              "head loads the versioned registration script");
+      Check (Has (Policy, "script-src 'self'"), "CSP allows the theme script");
       Check (Has (Policy, "manifest-src 'self'"), "CSP allows the manifest");
       Check (Has (Policy, "worker-src 'self'"), "CSP allows the worker");
    end;
@@ -116,6 +121,12 @@ begin
         Read_Static ("manifest.webmanifest");
       Worker_Text : constant String :=
         Read_Static ("sw.js");
+      Theme_CSS : constant String := Read_Static ("theme.css");
+      Theme_JS  : constant String := Read_Static ("theme.js");
+      Theme_CSS_Asset : constant Response.Data :=
+        Get ("/static/dasyure/theme.css?v=1");
+      Theme_JS_Asset : constant Response.Data :=
+        Get ("/static/dasyure/theme.js?v=1");
    begin
       Check (Has (Manifest_Text, """start_url"": ""/"""),
              "manifest starts at the site root");
@@ -125,6 +136,40 @@ begin
              "worker clears its cache on logout");
       Check (Has (Worker_Text, "request.mode === ""navigate"""),
              "worker never caches navigations");
+      Check (Has (Worker_Text, "/static/dasyure/theme.css")
+             and then Has (Worker_Text, "/static/dasyure/theme.js"),
+             "worker precaches the theme assets");
+
+      Check (Response.Status_Code (Theme_CSS_Asset) = 200
+             and then Response.Content_Type (Theme_CSS_Asset) = "text/css",
+             "theme stylesheet is served as CSS");
+      Check (Response.Status_Code (Theme_JS_Asset) = 200
+             and then Response.Content_Type (Theme_JS_Asset)
+               = "application/javascript",
+             "theme script is served as JavaScript");
+      Check (Has (Response.Header (Theme_CSS_Asset, "Cache-Control"),
+                  "immutable")
+             and then Has (Response.Header (Theme_JS_Asset, "Cache-Control"),
+                           "immutable"),
+             "versioned theme assets are immutable");
+      Check (Has (Theme_CSS, ":root[data-theme=""dark""]")
+             and then Has (Theme_CSS, "--xeno-bg: #121316"),
+             "theme stylesheet defines the resolved dark palette");
+      Check (Has (Theme_CSS, ":where(:root[data-theme=""dark""]) .ui.button"),
+             "dark Semantic rules keep their light specificity");
+      Check (Has (Theme_CSS, "--xeno-chart-blue")
+             and then Has (Theme_CSS, "--xeno-toggle-bg"),
+             "theme stylesheet carries chart and toggle colours");
+      Check (Has (Theme_CSS, "body.xeno-oauth")
+             and then Has (Theme_CSS, ".xeno-theme-toggle"),
+             "theme stylesheet covers sign-in pages and the toggle");
+      Check (Has (Theme_JS, """dasyure-theme""")
+             and then Has (Theme_JS, "prefers-color-scheme: dark")
+             and then Has (Theme_JS, "data-theme")
+             and then Has (Theme_JS, "xeno-theme-toggle")
+             and then Has (Theme_JS, "localStorage")
+             and then Has (Theme_JS, "aria-label"),
+             "theme script resolves, stores and exposes the toggle");
    end;
 
    if Failures = 0 then

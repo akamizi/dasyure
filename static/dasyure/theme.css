@@ -1,0 +1,869 @@
+/* Dasyure web theme ---------------------------------------------------------
+
+   Every page loads this stylesheet after Semantic UI's journal theme and
+   ui.css.  theme.js resolves the active theme (a saved choice in
+   localStorage, otherwise the system preference) and sets
+   data-theme="light" or data-theme="dark" on <html> before the page paints.
+   Without JavaScript the light theme remains in use.
+
+   Dark rules adapted from Stabbypossum's prefers-color-scheme block.  The
+   :where(...) prefix adds no specificity, so Semantic UI's coloured
+   variants and custom component rules keep their normal precedence; the
+   :root[data-theme="dark"] prefix is used where a rule must beat a page's
+   inline light stylesheet. */
+
+:root {
+  color-scheme: light;
+  --xeno-bg: #ffffff;
+  --xeno-surface: #ffffff;
+  --xeno-raised: #fafafa;
+  --xeno-hover: #f0f0f0;
+  --xeno-line: #d9d9d9;
+  --xeno-line-strong: #bbbbbb;
+  --xeno-text: #171717;
+  --xeno-muted: #666666;
+  --xeno-link: #1e70bf;
+  --xeno-accent: #9f1d2f;
+  --xeno-chart-blue: #2185d0;
+  --xeno-chart-green: #21ba45;
+  --xeno-chart-yellow: #fbbd08;
+  --xeno-chart-red: #db2828;
+  --xeno-chart-orange: #f2711c;
+  --xeno-chart-purple: #a333c8;
+  --xeno-chart-grey: #a0a0a0;
+  --xeno-chart-axis: #999999;
+  --xeno-chart-grid: #cccccc;
+  --xeno-chart-label: #888888;
+  --xeno-toggle-bg: #ffffff;
+  --xeno-toggle-hover: #f0f0f0;
+  --xeno-toggle-text: #171717;
+  --xeno-toggle-border: #bbbbbb;
+  --xeno-toggle-shadow: 0 2px 8px rgb(0 0 0 / 18%);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --xeno-bg: #121316;
+  --xeno-surface: #1a1c20;
+  --xeno-raised: #24272d;
+  --xeno-hover: #2e323a;
+  --xeno-line: #34383f;
+  --xeno-line-strong: #4a4f58;
+  --xeno-text: #e4e5e7;
+  --xeno-muted: #a2a6ad;
+  --xeno-link: #7fb4f0;
+  --xeno-accent: #ff8b99;
+  --xeno-chart-blue: #6ea8ff;
+  --xeno-chart-green: #4cc26b;
+  --xeno-chart-yellow: #f0c14b;
+  --xeno-chart-red: #ff6b67;
+  --xeno-chart-orange: #f2994a;
+  --xeno-chart-purple: #c084db;
+  --xeno-chart-grey: #8d9198;
+  --xeno-chart-axis: #7d828b;
+  --xeno-chart-grid: #3d424a;
+  --xeno-chart-label: #a2a6ad;
+  --xeno-toggle-bg: #24272d;
+  --xeno-toggle-hover: #2e323a;
+  --xeno-toggle-text: #e4e5e7;
+  --xeno-toggle-border: #4a4f58;
+  --xeno-toggle-shadow: 0 2px 10px rgb(0 0 0 / 55%);
+}
+
+/* Dark palette and components ------------------------------------------- */
+
+:root[data-theme="dark"],
+:root[data-theme="dark"] body,
+:root[data-theme="dark"] .pushable > .pusher {
+  background: var(--xeno-bg);
+  color: var(--xeno-text);
+}
+
+:where(:root[data-theme="dark"]) a {
+  color: var(--xeno-link);
+}
+
+:where(:root[data-theme="dark"]) a:hover {
+  color: #add0f8;
+}
+
+:where(:root[data-theme="dark"]) hr {
+  border-color: var(--xeno-line);
+}
+
+:where(:root[data-theme="dark"]) ::selection {
+  background: #3d5a80; color: #fff;
+}
+
+/* Semantic UI: text */
+
+:where(:root[data-theme="dark"]) h1,
+:where(:root[data-theme="dark"]) h2,
+:where(:root[data-theme="dark"]) h3,
+:where(:root[data-theme="dark"]) h4,
+:where(:root[data-theme="dark"]) h5,
+:where(:root[data-theme="dark"]) .ui.header,
+:where(:root[data-theme="dark"]) .ui.header .sub.header,
+:where(:root[data-theme="dark"]) .ui.list > .item .header,
+:where(:root[data-theme="dark"]) .ui.list > .item .description,
+:where(:root[data-theme="dark"]) .ui.statistic > .value,
+:where(:root[data-theme="dark"]) .ui.statistic > .label,
+:where(:root[data-theme="dark"]) .ui.statistics .statistic > .value,
+:where(:root[data-theme="dark"]) .ui.statistics .statistic > .label {
+  color: var(--xeno-text);
+}
+
+:where(:root[data-theme="dark"]) .ui.header .sub.header {
+  color: var(--xeno-muted);
+}
+
+:where(:root[data-theme="dark"]) .ui.dividing.header {
+  border-bottom-color: var(--xeno-line);
+}
+
+:where(:root[data-theme="dark"]) .ui.divided.list > .item,
+:where(:root[data-theme="dark"]) .ui.divider {
+  border-top-color: var(--xeno-line);
+  border-bottom-color: transparent;
+}
+
+/* Semantic UI: containers */
+
+:where(:root[data-theme="dark"]) .ui.segment,
+:where(:root[data-theme="dark"]) .ui.card,
+:where(:root[data-theme="dark"]) .ui.cards > .card,
+:where(:root[data-theme="dark"]) .ui.table,
+:where(:root[data-theme="dark"]) .ui.modal,
+:where(:root[data-theme="dark"]) .ui.modal > .header,
+:where(:root[data-theme="dark"]) .ui.modal > .content,
+:where(:root[data-theme="dark"]) .ui.modal > .actions {
+  background: var(--xeno-surface);
+  border-color: var(--xeno-line);
+  color: var(--xeno-text);
+}
+
+:where(:root[data-theme="dark"]) .ui.basic.segment {
+  background: transparent;
+}
+
+:where(:root[data-theme="dark"]) .ui.placeholder.segment {
+  background: var(--xeno-surface);
+}
+
+:where(:root[data-theme="dark"]) .ui.card,
+:where(:root[data-theme="dark"]) .ui.cards > .card {
+  box-shadow: 0 0 0 1px var(--xeno-line);
+}
+
+:where(:root[data-theme="dark"]) .ui.card > .content > .header,
+:where(:root[data-theme="dark"]) .ui.cards > .card > .content > .header,
+:where(:root[data-theme="dark"]) .ui.card > .content > .description,
+:where(:root[data-theme="dark"]) .ui.cards > .card > .content > .description {
+  color: var(--xeno-text);
+}
+
+:where(:root[data-theme="dark"]) .ui.card .meta,
+:where(:root[data-theme="dark"]) .ui.cards > .card .meta {
+  color: var(--xeno-muted);
+}
+
+:where(:root[data-theme="dark"]) .ui.table thead th,
+:where(:root[data-theme="dark"]) .ui.table tfoot th {
+  background: var(--xeno-raised);
+  color: var(--xeno-text);
+  border-color: var(--xeno-line);
+}
+
+:where(:root[data-theme="dark"]) .ui.table tr td,
+:where(:root[data-theme="dark"]) .ui.celled.table tr td,
+:where(:root[data-theme="dark"]) .ui.celled.table tr th {
+  border-color: var(--xeno-line);
+}
+
+/* Semantic UI: forms */
+
+:where(:root[data-theme="dark"]) .ui.form .field > label,
+:where(:root[data-theme="dark"]) .ui.form .inline.fields > label,
+:where(:root[data-theme="dark"]) .ui.checkbox label,
+:where(:root[data-theme="dark"]) .ui.checkbox label:hover,
+:where(:root[data-theme="dark"]) .ui.checkbox input:focus ~ label,
+:where(:root[data-theme="dark"]) .ui.checkbox input:checked ~ label,
+:where(:root[data-theme="dark"]) .ui.toggle.checkbox input:checked ~ label {
+  color: var(--xeno-text) !important;
+}
+
+:where(:root[data-theme="dark"]) input:not([type]),
+:where(:root[data-theme="dark"]) input[type="file"],
+:where(:root[data-theme="dark"]) .ui.form input[type="file"],
+:where(:root[data-theme="dark"]) .ui.form input[type="file"]:focus,
+:where(:root[data-theme="dark"]) input[type="text"],
+:where(:root[data-theme="dark"]) input[type="password"],
+:where(:root[data-theme="dark"]) input[type="search"],
+:where(:root[data-theme="dark"]) input[type="email"],
+:where(:root[data-theme="dark"]) input[type="url"],
+:where(:root[data-theme="dark"]) input[type="number"],
+:where(:root[data-theme="dark"]) input[type="date"],
+:where(:root[data-theme="dark"]) input[type="time"],
+:where(:root[data-theme="dark"]) input[type="datetime-local"],
+:where(:root[data-theme="dark"]) select,
+:where(:root[data-theme="dark"]) textarea,
+:where(:root[data-theme="dark"]) .ui.input > input,
+:where(:root[data-theme="dark"]) .ui.input > input:focus,
+:where(:root[data-theme="dark"]) .ui.form input:not([type]),
+:where(:root[data-theme="dark"]) .ui.form input:not([type]):focus,
+:where(:root[data-theme="dark"]) .ui.form input[type="text"],
+:where(:root[data-theme="dark"]) .ui.form input[type="text"]:focus,
+:where(:root[data-theme="dark"]) .ui.form input[type="password"],
+:where(:root[data-theme="dark"]) .ui.form input[type="password"]:focus,
+:where(:root[data-theme="dark"]) .ui.form input[type="search"],
+:where(:root[data-theme="dark"]) .ui.form input[type="search"]:focus,
+:where(:root[data-theme="dark"]) .ui.form input[type="email"],
+:where(:root[data-theme="dark"]) .ui.form input[type="email"]:focus,
+:where(:root[data-theme="dark"]) .ui.form input[type="url"],
+:where(:root[data-theme="dark"]) .ui.form input[type="url"]:focus,
+:where(:root[data-theme="dark"]) .ui.form input[type="number"],
+:where(:root[data-theme="dark"]) .ui.form input[type="number"]:focus,
+:where(:root[data-theme="dark"]) .ui.form input[type="date"],
+:where(:root[data-theme="dark"]) .ui.form input[type="date"]:focus,
+:where(:root[data-theme="dark"]) .ui.form input[type="datetime-local"],
+:where(:root[data-theme="dark"]) .ui.form input[type="datetime-local"]:focus,
+:where(:root[data-theme="dark"]) .ui.form select,
+:where(:root[data-theme="dark"]) .ui.form select:focus,
+:where(:root[data-theme="dark"]) .ui.form textarea,
+:where(:root[data-theme="dark"]) .ui.form textarea:focus,
+:where(:root[data-theme="dark"]) .ui.selection.dropdown,
+:where(:root[data-theme="dark"]) .ui.dropdown .menu {
+  background-color: var(--xeno-raised);
+  border-color: var(--xeno-line-strong);
+  color: var(--xeno-text);
+}
+
+:where(:root[data-theme="dark"]) .ui.form input:focus,
+:where(:root[data-theme="dark"]) .ui.form select:focus,
+:where(:root[data-theme="dark"]) .ui.form textarea:focus,
+:where(:root[data-theme="dark"]) .ui.input > input:focus {
+  border-color: var(--xeno-link);
+}
+
+:where(:root[data-theme="dark"]) .ui.dropdown .menu > .item,
+:where(:root[data-theme="dark"]) .ui.selection.dropdown .menu > .item {
+  color: var(--xeno-text);
+  border-color: var(--xeno-line);
+}
+
+:where(:root[data-theme="dark"]) .ui.dropdown .menu > .item:hover,
+:where(:root[data-theme="dark"]) .ui.dropdown .menu > .selected.item {
+  background: var(--xeno-hover);
+  color: #fff;
+}
+
+:root[data-theme="dark"] ::placeholder,
+:root[data-theme="dark"] .ui.form ::placeholder,
+:root[data-theme="dark"] .ui.input > input::placeholder {
+  color: #7d828b;
+}
+
+:where(:root[data-theme="dark"]) .ui.action.input > .button {
+  border-color: var(--xeno-line-strong);
+}
+
+:where(:root[data-theme="dark"]) .ui.checkbox label:before,
+:where(:root[data-theme="dark"]) .ui.checkbox input:checked ~ label:before,
+:where(:root[data-theme="dark"]) .ui.checkbox input:focus ~ label:before,
+:where(:root[data-theme="dark"]) .ui.checkbox input:checked:focus ~ label:before {
+  background: var(--xeno-raised);
+  border-color: var(--xeno-line-strong);
+}
+
+:where(:root[data-theme="dark"]) .ui.checkbox label:after,
+:where(:root[data-theme="dark"]) .ui.checkbox input:checked ~ label:after {
+  color: var(--xeno-text);
+}
+
+:where(:root[data-theme="dark"]) .ui.toggle.checkbox label:before,
+:where(:root[data-theme="dark"]) .ui.toggle.checkbox input:focus ~ label:before {
+  background: var(--xeno-line-strong);
+}
+
+:where(:root[data-theme="dark"]) .ui.toggle.checkbox input:checked ~ label:before,
+:where(:root[data-theme="dark"]) .ui.toggle.checkbox input:focus:checked ~ label:before {
+  background: #2185d0 !important;
+}
+
+:where(:root[data-theme="dark"]) .ui.toggle.checkbox label:after {
+  background: #e4e5e7;
+}
+
+/* Semantic UI: buttons, labels, messages */
+
+:where(:root[data-theme="dark"]) .ui.button,
+:where(:root[data-theme="dark"]) .ui.button:focus,
+:where(:root[data-theme="dark"]) .ui.button:active {
+  background: #33373e;
+  color: var(--xeno-text);
+}
+
+:where(:root[data-theme="dark"]) .ui.button:hover {
+  background: #3d424a;
+  color: #fff;
+}
+
+:where(:root[data-theme="dark"]) .ui.basic.button,
+:where(:root[data-theme="dark"]) .ui.basic.button:focus,
+:where(:root[data-theme="dark"]) .ui.basic.button:active {
+  background: transparent !important;
+  color: var(--xeno-text) !important;
+}
+
+:where(:root[data-theme="dark"]) .ui.basic.button:hover,
+:where(:root[data-theme="dark"]) .ui.basic.button:focus {
+  background: var(--xeno-hover) !important;
+  color: #fff !important;
+  box-shadow: 0 0 0 1px var(--xeno-line-strong) inset;
+}
+
+:where(:root[data-theme="dark"]) .ui.basic.red.button,
+:where(:root[data-theme="dark"]) .ui.basic.negative.button {
+  color: var(--xeno-accent) !important;
+}
+
+:where(:root[data-theme="dark"]) .ui.black.button,
+:where(:root[data-theme="dark"]) .ui.black.button:focus,
+:where(:root[data-theme="dark"]) .ui.black.button:active {
+  background: #e4e5e7;
+  color: #121316;
+}
+
+:where(:root[data-theme="dark"]) .ui.black.button:hover {
+  background: #fff;
+  color: #000;
+}
+
+:where(:root[data-theme="dark"]) .ui.label {
+  background-color: #33373e;
+  color: var(--xeno-text);
+}
+
+:where(:root[data-theme="dark"]) .ui.basic.label {
+  background: var(--xeno-surface);
+  border-color: var(--xeno-line-strong);
+  color: var(--xeno-text);
+}
+
+:where(:root[data-theme="dark"]) .ui.message {
+  background: var(--xeno-raised);
+  color: var(--xeno-text);
+  box-shadow: 0 0 0 1px var(--xeno-line-strong) inset;
+}
+
+:where(:root[data-theme="dark"]) .ui.message .header {
+  color: inherit;
+}
+
+:where(:root[data-theme="dark"]) .ui.info.message {
+  background: #152c38;
+  color: #a8dcef;
+  box-shadow: 0 0 0 1px #2f657c inset;
+}
+
+:where(:root[data-theme="dark"]) .ui.warning.message {
+  background: #2e2815;
+  color: #e8d08a;
+  box-shadow: 0 0 0 1px #6f5f28 inset;
+}
+
+:where(:root[data-theme="dark"]) .ui.negative.message {
+  background: #331a1c;
+  color: #f4b3b3;
+  box-shadow: 0 0 0 1px #7d383d inset;
+}
+
+:where(:root[data-theme="dark"]) .ui.positive.message,
+:where(:root[data-theme="dark"]) .ui.success.message {
+  background: #17301c;
+  color: #ade0b4;
+  box-shadow: 0 0 0 1px #356b40 inset;
+}
+
+:where(:root[data-theme="dark"]) .ui.loader:before {
+  border-color: rgba(255, 255, 255, .15);
+}
+
+:where(:root[data-theme="dark"]) .ui.loader:after {
+  border-color: #ddd transparent transparent;
+}
+
+/* Public landing page */
+
+:root[data-theme="dark"] body.xeno-landing {
+  background:
+  radial-gradient(circle at 85% 5%, rgba(255, 255, 255, .05), transparent 28rem),
+  var(--xeno-bg);
+  color: var(--xeno-text);
+}
+
+:root[data-theme="dark"] .xeno-landing-kicker,
+:root[data-theme="dark"] .xeno-landing-section-heading span,
+:root[data-theme="dark"] .xeno-landing-host,
+:root[data-theme="dark"] .xeno-landing-footer,
+:root[data-theme="dark"] .xeno-landing-info > .icon {
+  color: var(--xeno-muted);
+}
+
+:root[data-theme="dark"] .xeno-landing-description,
+:root[data-theme="dark"] .xeno-landing-info p {
+  color: var(--xeno-text);
+}
+
+:root[data-theme="dark"] .xeno-landing-info.ui.segment,
+:root[data-theme="dark"] .xeno-landing-user.ui.card,
+:root[data-theme="dark"] .xeno-landing-section-heading,
+:root[data-theme="dark"] .xeno-landing-footer {
+  border-color: var(--xeno-line);
+}
+
+:root[data-theme="dark"] .xeno-landing-user.ui.card:hover {
+  border-color: var(--xeno-line-strong);
+  box-shadow: 0 4px 18px rgb(0 0 0 / 45%);
+}
+
+:root[data-theme="dark"] .xeno-landing-user.ui.card > .image,
+:root[data-theme="dark"] .xeno-landing-user-placeholder {
+  background: var(--xeno-raised);
+  color: var(--xeno-muted);
+}
+
+/* Timelines, posts, profiles */
+
+:root[data-theme="dark"] .xeno-status {
+  background: var(--xeno-bg);
+}
+
+:root[data-theme="dark"] .xeno-feed,
+:root[data-theme="dark"] .xeno-status,
+:root[data-theme="dark"] .xeno-notification,
+:root[data-theme="dark"] .xeno-person,
+:root[data-theme="dark"] .xeno-tag-row,
+:root[data-theme="dark"] .xeno-list-row,
+:root[data-theme="dark"] .xeno-search-tag,
+:root[data-theme="dark"] .xeno-quote {
+  border-color: var(--xeno-line);
+}
+
+:root[data-theme="dark"] .xeno-status.xeno-depth-1 {
+  border-left-color: var(--xeno-line-strong);
+}
+
+:root[data-theme="dark"] .xeno-status.xeno-depth-2 {
+  border-left-color: #6a707a;
+}
+
+:root[data-theme="dark"] .xeno-compose,
+:root[data-theme="dark"] .xeno-profile,
+:root[data-theme="dark"] .xeno-empty,
+:root[data-theme="dark"] .xeno-error {
+  border-color: var(--xeno-line) !important;
+}
+
+:root[data-theme="dark"] .xeno-author,
+:root[data-theme="dark"] .xeno-person-identity {
+  color: var(--xeno-text);
+}
+
+:root[data-theme="dark"] .xeno-author:hover {
+  color: var(--xeno-link);
+}
+
+:root[data-theme="dark"] .xeno-acct,
+:root[data-theme="dark"] .xeno-time,
+:root[data-theme="dark"] .xeno-remote-profile,
+:root[data-theme="dark"] .xeno-boost-label,
+:root[data-theme="dark"] .xeno-filtered > summary,
+:root[data-theme="dark"] .xeno-poll-votes,
+:root[data-theme="dark"] .xeno-poll-footer,
+:root[data-theme="dark"] .xeno-attachment-hint,
+:root[data-theme="dark"] .xeno-emoji-picker-status,
+:root[data-theme="dark"] .xeno-notification-label,
+:root[data-theme="dark"] .xeno-notification-note,
+:root[data-theme="dark"] .xeno-account-block-card .hint,
+:root[data-theme="dark"] .ui.form .field > .hint {
+  color: var(--xeno-muted);
+}
+
+:root[data-theme="dark"] .xeno-notification-attempt .xeno-notification-label {
+  color: var(--xeno-accent);
+}
+
+:root[data-theme="dark"] .xeno-receipt-green {
+  color: #4cc26b;
+}
+
+:root[data-theme="dark"] .xeno-receipt-purple {
+  color: #c084db;
+}
+
+:root[data-theme="dark"] .xeno-receipt-blue {
+  color: #6ea8ff;
+}
+
+:root[data-theme="dark"] .xeno-receipt-red {
+  color: #ff6b67;
+}
+
+:root[data-theme="dark"] .xeno-avatar {
+  background: var(--xeno-raised);
+}
+
+:root[data-theme="dark"] .xeno-quote:hover {
+  background: rgba(255, 255, 255, .04);
+}
+
+:root[data-theme="dark"] .xeno-media img,
+:root[data-theme="dark"] .xeno-media video,
+:root[data-theme="dark"] .xeno-media audio {
+  border-color: var(--xeno-line);
+  background: var(--xeno-surface);
+}
+
+:root[data-theme="dark"] .xeno-attachment-row,
+:root[data-theme="dark"] .xeno-reply-form {
+  border-color: var(--xeno-line);
+  background: var(--xeno-surface);
+}
+
+:root[data-theme="dark"] .xeno-reply-form {
+  border-left-color: var(--xeno-muted);
+}
+
+:root[data-theme="dark"] .xeno-reaction {
+  border-color: var(--xeno-line-strong);
+  background: var(--xeno-raised);
+}
+
+:root[data-theme="dark"] button.xeno-reaction {
+  color: var(--xeno-text);
+}
+
+:root[data-theme="dark"] .xeno-reaction.active {
+  border-color: var(--xeno-accent);
+  color: var(--xeno-accent);
+}
+
+:root[data-theme="dark"] .xeno-actions .active.button {
+  color: var(--xeno-accent) !important;
+  box-shadow: 0 0 0 1px var(--xeno-accent) inset !important;
+}
+
+/* Menus and popups */
+
+:root[data-theme="dark"] .xeno-status-menu,
+:root[data-theme="dark"] .xeno-emoji-picker-list,
+:root[data-theme="dark"] .xeno-list-membership-menu,
+:root[data-theme="dark"] .xeno-filter-menu {
+  border-color: var(--xeno-line-strong);
+  background: var(--xeno-raised);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 55%);
+}
+
+:root[data-theme="dark"] .xeno-status-menu button,
+:root[data-theme="dark"] .xeno-emoji-picker-option {
+  color: var(--xeno-text);
+}
+
+:root[data-theme="dark"] .xeno-status-menu button:hover,
+:root[data-theme="dark"] .xeno-status-menu button:focus,
+:root[data-theme="dark"] .xeno-emoji-picker-option:hover,
+:root[data-theme="dark"] .xeno-emoji-picker-option:focus {
+  background: var(--xeno-hover);
+}
+
+:root[data-theme="dark"] .xeno-status-menu .xeno-danger {
+  color: var(--xeno-accent);
+}
+
+/* Profile card (public profile and post pages) */
+
+:root[data-theme="dark"] .xeno-profile-card {
+  border-color: var(--xeno-line);
+  background: var(--xeno-surface);
+}
+
+:root[data-theme="dark"] .xeno-profile-card .xeno-profile-body > .xeno-avatar {
+  background: var(--xeno-raised);
+  border-color: var(--xeno-surface);
+}
+
+:root[data-theme="dark"] .xeno-profile-card .xeno-profile-handle {
+  color: var(--xeno-muted);
+}
+
+:root[data-theme="dark"] .xeno-public-profile-fields,
+:root[data-theme="dark"] .xeno-public-profile-fields dt,
+:root[data-theme="dark"] .xeno-public-profile-fields dd,
+:root[data-theme="dark"] .xeno-profile-fields,
+:root[data-theme="dark"] .xeno-profile-fields dt,
+:root[data-theme="dark"] .xeno-profile-fields dd {
+  border-color: var(--xeno-line);
+}
+
+:root[data-theme="dark"] .xeno-profile-card .xeno-profile-stats {
+  border-top-color: var(--xeno-line) !important;
+}
+
+/* Settings, editor and administrative panels */
+
+:root[data-theme="dark"] .xeno-plain,
+:root[data-theme="dark"] .xeno-resettling-divider,
+:root[data-theme="dark"] .xeno-settings-preview img {
+  border-color: var(--xeno-line);
+}
+
+:root[data-theme="dark"] .xeno-editor {
+  border-color: var(--xeno-line) !important;
+}
+
+:root[data-theme="dark"] .xeno-settings-panel,
+:root[data-theme="dark"] .xeno-csv-card,
+:root[data-theme="dark"] .xeno-account-block-card,
+:root[data-theme="dark"] .xeno-resettling-step {
+  border-color: var(--xeno-line);
+  background: var(--xeno-surface);
+}
+
+:root[data-theme="dark"] .xeno-settings-preview img {
+  background: var(--xeno-raised);
+}
+
+:root[data-theme="dark"] .xeno-settings .hint,
+:root[data-theme="dark"] .xeno-upload-limit {
+  color: var(--xeno-muted);
+}
+
+/* The black bar and side column need an edge against a dark page. */
+
+:root[data-theme="dark"] .xeno-top {
+  border-bottom: 1px solid var(--xeno-line);
+}
+
+:root[data-theme="dark"] .xeno-admin-side.ui.vertical.menu {
+  border-right: 1px solid var(--xeno-line);
+}
+
+/* Semantic UI states painted in light colours by the journal theme. */
+
+:where(:root[data-theme="dark"]) .ui.table td.warning,
+:where(:root[data-theme="dark"]) .ui.table tr.warning {
+  background: #2e2815 !important;
+  color: #e8d08a !important;
+  box-shadow: 0 0 0 #6f5f28 inset;
+}
+
+:where(:root[data-theme="dark"]) .ui.table td.positive,
+:where(:root[data-theme="dark"]) .ui.table tr.positive {
+  background: #17301c !important;
+  color: #ade0b4 !important;
+  box-shadow: 0 0 0 #356b40 inset;
+}
+
+:where(:root[data-theme="dark"]) .ui.table td.negative,
+:where(:root[data-theme="dark"]) .ui.table tr.negative,
+:where(:root[data-theme="dark"]) .ui.table td.error,
+:where(:root[data-theme="dark"]) .ui.table tr.error {
+  background: #331a1c !important;
+  color: #f4b3b3 !important;
+  box-shadow: 0 0 0 #7d383d inset;
+}
+
+:where(:root[data-theme="dark"]) .ui.striped.table tbody tr:nth-child(2n),
+:where(:root[data-theme="dark"]) .ui.striped.table > tr:nth-child(2n) {
+  background-color: rgba(255, 255, 255, .03);
+}
+
+:where(:root[data-theme="dark"]) .ui.selectable.table tbody tr:hover,
+:where(:root[data-theme="dark"]) .ui.table tbody tr td.selectable:hover {
+  background: rgba(255, 255, 255, .06) !important;
+  color: var(--xeno-text) !important;
+}
+
+:where(:root[data-theme="dark"]) .ui.selectable.table tr.active:hover,
+:where(:root[data-theme="dark"]) .ui.selectable.table tr:hover td.active,
+:where(:root[data-theme="dark"]) .ui.table tr td.selectable.active:hover {
+  background: var(--xeno-hover) !important;
+  color: var(--xeno-text) !important;
+}
+
+:where(:root[data-theme="dark"]) .ui.sortable.table thead th {
+  border-left-color: var(--xeno-line);
+  color: var(--xeno-text);
+}
+
+:where(:root[data-theme="dark"]) .ui.sortable.table thead th:hover,
+:where(:root[data-theme="dark"]) .ui.sortable.table thead th.sorted,
+:where(:root[data-theme="dark"]) .ui.sortable.table thead th.sorted:hover {
+  background: rgba(255, 255, 255, .05);
+  color: var(--xeno-text);
+}
+
+:where(:root[data-theme="dark"]) .ui.sortable.table th.disabled:hover {
+  color: var(--xeno-muted);
+  opacity: .55;
+}
+
+:where(:root[data-theme="dark"]) .ui.error.message {
+  background: #331a1c;
+  color: #f4b3b3;
+  box-shadow: 0 0 0 1px #7d383d inset;
+}
+
+:where(:root[data-theme="dark"]) .ui.error.message .header,
+:where(:root[data-theme="dark"]) .ui.negative.message .header,
+:where(:root[data-theme="dark"]) .ui.positive.message .header,
+:where(:root[data-theme="dark"]) .ui.success.message .header,
+:where(:root[data-theme="dark"]) .ui.warning.message .header,
+:where(:root[data-theme="dark"]) .ui.info.message .header {
+  color: inherit;
+}
+
+:root[data-theme="dark"] .ui.form .field.error .input,
+:root[data-theme="dark"] .ui.form .field.error label,
+:root[data-theme="dark"] .ui.form .fields.error .field .input,
+:root[data-theme="dark"] .ui.form .fields.error .field label {
+  color: var(--xeno-accent);
+}
+
+:root[data-theme="dark"] .ui.form .field.error input,
+:root[data-theme="dark"] .ui.form .field.error select,
+:root[data-theme="dark"] .ui.form .field.error textarea,
+:root[data-theme="dark"] .ui.form .fields.error .field input,
+:root[data-theme="dark"] .ui.form .fields.error .field select,
+:root[data-theme="dark"] .ui.form .fields.error .field textarea {
+  background-color: #331a1c;
+  border-color: #7d383d;
+  color: #f4b3b3;
+}
+
+:where(:root[data-theme="dark"]) .hint {
+  color: var(--xeno-muted);
+}
+
+:root[data-theme="dark"] .xeno-receipt-yellow { color: #f0c14b; }
+:root[data-theme="dark"] .xeno-receipt-orange { color: #f2994a; }
+:root[data-theme="dark"] .xeno-receipt-grey { color: var(--xeno-muted); }
+
+:root[data-theme="dark"] .xeno-attachment-kind {
+  background: var(--xeno-raised);
+  color: var(--xeno-muted);
+}
+
+/* Sign-in and authorize pages carry their own inline light styles. */
+
+:root[data-theme="dark"] body.xeno-oauth {
+  background: var(--xeno-bg);
+  color: var(--xeno-text);
+}
+
+:root[data-theme="dark"] .xeno-oauth-title.ui.header {
+  color: var(--xeno-text);
+}
+
+:root[data-theme="dark"] .xeno-oauth-form {
+  background: var(--xeno-surface);
+  border-color: var(--xeno-line);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 35%);
+}
+
+:root[data-theme="dark"] .xeno-oauth-form label {
+  color: var(--xeno-text) !important;
+}
+
+:root[data-theme="dark"] .xeno-oauth-form input[type="text"],
+:root[data-theme="dark"] .xeno-oauth-form input[type="password"],
+:root[data-theme="dark"] .xeno-oauth-form select {
+  background: var(--xeno-raised) !important;
+  color: var(--xeno-text) !important;
+  caret-color: var(--xeno-text) !important;
+  border-color: var(--xeno-line-strong) !important;
+}
+
+:root[data-theme="dark"] .xeno-oauth-version,
+:root[data-theme="dark"] .xeno-oauth-uri {
+  color: var(--xeno-muted);
+}
+
+/* Theme toggle: a small floating button injected by theme.js. */
+
+.xeno-theme-toggle {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 1000;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--xeno-toggle-border);
+  border-radius: 999px;
+  background: var(--xeno-toggle-bg);
+  color: var(--xeno-toggle-text);
+  box-shadow: var(--xeno-toggle-shadow);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color .15s ease, border-color .15s ease,
+    color .15s ease, transform .15s ease;
+}
+
+@supports (right: max(0px, 0px)) {
+  .xeno-theme-toggle {
+    right: max(1rem, env(safe-area-inset-right));
+    bottom: max(1rem, env(safe-area-inset-bottom));
+  }
+}
+
+.xeno-theme-toggle:hover {
+  background: var(--xeno-toggle-hover);
+  border-color: var(--xeno-line-strong);
+}
+
+.xeno-theme-toggle:active {
+  transform: scale(.96);
+}
+
+.xeno-theme-toggle:focus-visible {
+  outline: 2px solid var(--xeno-link);
+  outline-offset: 2px;
+}
+
+.xeno-theme-icon {
+  display: block;
+  width: 1.25rem;
+  height: 1.25rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.xeno-theme-toggle .xeno-theme-sun { display: none; }
+
+:root[data-theme="dark"] .xeno-theme-toggle .xeno-theme-sun { display: block; }
+:root[data-theme="dark"] .xeno-theme-toggle .xeno-theme-moon { display: none; }
+
+@media (max-width: 600px) {
+  .xeno-theme-toggle {
+    width: 2.5rem;
+    height: 2.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xeno-theme-toggle { transition: none; }
+}
+
+@media print {
+  .xeno-theme-toggle { display: none !important; }
+}

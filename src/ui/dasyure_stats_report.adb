@@ -150,8 +150,10 @@ package body Dasyure_Stats_Report is
      (if Stale_Users > 0 then Yellow else Green);
 
    Light_Color : constant array (Light) of access constant String :=
-     [Green  => new String'("#21ba45"), Yellow => new String'("#fbbd08"),
-      Red    => new String'("#db2828"), Unknown => new String'("#a0a0a0")];
+     [Green  => new String'("var(--xeno-chart-green)"),
+      Yellow => new String'("var(--xeno-chart-yellow)"),
+      Red    => new String'("var(--xeno-chart-red)"),
+      Unknown => new String'("var(--xeno-chart-grey)")];
 
    function Tile (Label, Value, Detail : String; State : Light) return String is
      ("<div class=""ui segment"" style=""margin:0;border-left:8px solid "
@@ -356,15 +358,18 @@ package body Dasyure_Stats_Report is
    Inbound_Labels : constant Names :=
      [new String'("accepted"), new String'("rejected")];
    Inbound_Colors : constant Names :=
-     [new String'("#2185d0"), new String'("#db2828")];
+     [new String'("var(--xeno-chart-blue)"),
+      new String'("var(--xeno-chart-red)")];
    Outbound_Labels : constant Names :=
      [new String'("delivered"), new String'("failed")];
    Outbound_Colors : constant Names :=
-     [new String'("#21ba45"), new String'("#db2828")];
+     [new String'("var(--xeno-chart-green)"),
+      new String'("var(--xeno-chart-red)")];
    Problem_Labels : constant Names :=
      [new String'("errors"), new String'("warnings")];
    Problem_Colors : constant Names :=
-     [new String'("#db2828"), new String'("#f2711c")];
+     [new String'("var(--xeno-chart-red)"),
+      new String'("var(--xeno-chart-orange)")];
 
    --  Stacked bars, one per hour, oldest on the left; the hour of day
    --  under every sixth.
@@ -400,7 +405,8 @@ package body Dasyure_Stats_Report is
          & "height:auto"" role=""img"" aria-label=""" & Esc (Title) & """>"
          & "<line x1=""0"" y1=""" & Num (Height) & """ x2="""
          & Num (Chart_Hours * Width) & """ y2=""" & Num (Height)
-         & """ stroke=""#999"" stroke-width=""0.5""/>");
+         & """ style=""stroke:var(--xeno-chart-axis)"""
+         & " stroke-width=""0.5""/>");
       for H in Row'Range loop
          declare
             Y   : Natural := Height;
@@ -419,7 +425,7 @@ package body Dasyure_Stats_Report is
                        (Result,
                         "<rect x=""" & Num ((H - 1) * Width + 1) & """ y="""
                         & Num (Y) & """ width=""" & Num (Width - 2)
-                        & """ height=""" & Num (Bar) & """ fill="""
+                        & """ height=""" & Num (Bar) & """ style=""fill:"
                         & Colors (S).all & """/>");
                   end if;
                end;
@@ -434,7 +440,8 @@ package body Dasyure_Stats_Report is
                Append
                  (Result,
                   "<text x=""" & Num ((H - 1) * Width) & """ y="""
-                  & Num (Height + 12) & """ font-size=""9"" fill=""#888"">"
+                  & Num (Height + 12) & """ font-size=""9"""
+                  & " style=""fill:var(--xeno-chart-label)"">"
                   & To_String (Hours (H).Key) (9 .. 10) & "h</text>");
             end if;
          end;
@@ -455,9 +462,10 @@ package body Dasyure_Stats_Report is
      [new String'("VmRSS"), new String'("RssAnon"),
       new String'("heap in use")];
    Memory_Colors : constant Names :=
-     [new String'("#a333c8"), new String'("#f2711c"),
-      new String'("#2185d0")];
-   Start_Color : constant String := "#db2828";
+     [new String'("var(--xeno-chart-purple)"),
+      new String'("var(--xeno-chart-orange)"),
+      new String'("var(--xeno-chart-blue)")];
+   Start_Color : constant String := "var(--xeno-chart-red)";
 
    --  Lines over time, on the same 48 hour columns as the bars above:
    --  the left edge is the start of the oldest hour, the right the end
@@ -538,7 +546,8 @@ package body Dasyure_Stats_Report is
                  (Lines,
                   "<line x1=""" & X (Item.At_Time) & """ y1=""0"" x2="""
                   & X (Item.At_Time) & """ y2=""" & Num (Height)
-                  & """ stroke=""" & Start_Color & """ stroke-width=""1"" "
+                  & """ style=""stroke:" & Start_Color
+                  & """ stroke-width=""1"" "
                   & "stroke-dasharray=""3 2""><title>started "
                   & Clock_Time (Item.At_Time) & "</title></line>");
             end if;
@@ -560,13 +569,14 @@ package body Dasyure_Stats_Report is
                   Append
                     (Lines,
                      "<circle cx=""" & To_String (Dot_X) & """ cy="""
-                     & To_String (Dot_Y) & """ r=""1.5"" fill="""
+                     & To_String (Dot_Y) & """ r=""1.5"" style=""fill:"
                      & Memory_Colors (S).all & """/>");
                elsif Count > 1 then
                   Append
                     (Lines,
                      "<polyline points=""" & To_String (Points)
-                     & """ fill=""none"" stroke=""" & Memory_Colors (S).all
+                     & """ style=""fill:none;stroke:"
+                     & Memory_Colors (S).all
                      & """ stroke-width=""1.2"" stroke-linejoin=""round""/>");
                end if;
                Points := Null_Unbounded_String;
@@ -618,7 +628,8 @@ package body Dasyure_Stats_Report is
          & Num (Starts) & """>"
          & "<line x1=""0"" y1=""" & Num (Height) & """ x2="""
          & Num (Chart_Hours * Width) & """ y2=""" & Num (Height)
-         & """ stroke=""#999"" stroke-width=""0.5""/>");
+         & """ style=""stroke:var(--xeno-chart-axis)"""
+         & " stroke-width=""0.5""/>");
       if Shown > 0 then
          --  The axis, in MiB: the peak at the top, half of it midway.
          for Level in 1 .. 2 loop
@@ -629,10 +640,12 @@ package body Dasyure_Stats_Report is
                  (Result,
                   "<line x1=""0"" y1=""" & Num (At_Y) & """ x2="""
                   & Num (Chart_Hours * Width) & """ y2=""" & Num (At_Y)
-                  & """ stroke=""#ccc"" stroke-width=""0.5"" "
+                  & """ style=""stroke:var(--xeno-chart-grid)"""
+                  & " stroke-width=""0.5"" "
                   & "stroke-dasharray=""2 2""/>"
                   & "<text x=""2"" y=""" & Num (At_Y + 9)
-                  & """ font-size=""9"" fill=""#888"">"
+                  & """ font-size=""9"""
+                  & " style=""fill:var(--xeno-chart-label)"">"
                   & MiB (Peak / Big_Int (Level)) & " MiB</text>");
             end;
          end loop;
@@ -670,7 +683,8 @@ package body Dasyure_Stats_Report is
                Append
                  (Result,
                   "<text x=""" & Num ((H - 1) * Width) & """ y="""
-                  & Num (Height + 12) & """ font-size=""9"" fill=""#888"">"
+                  & Num (Height + 12) & """ font-size=""9"""
+                  & " style=""fill:var(--xeno-chart-label)"">"
                   & Two (Hour) & "h</text>");
             end if;
          end;

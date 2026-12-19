@@ -410,8 +410,6 @@ package body Dasyure_OAuth is
         & "@media(max-width:480px){body.xeno-oauth{align-items:flex-start;"
         & "padding:1rem;padding-top:12vh}.xeno-oauth-form{padding:1rem}"
         & ".xeno-oauth-submit{width:100%}}"
-        & "@media(prefers-color-scheme:dark){body.xeno-oauth{background:#181a1f}"
-        & ".xeno-oauth-version{color:#a5a8ad}}"
         & "</style>" & ASCII.LF
         & Dasyure_UI.PWA_Head & ASCII.LF
         & "</head>" & ASCII.LF

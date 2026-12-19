@@ -103,6 +103,8 @@ package body Dasyure_UI is
    function PWA_Head return String is
      ("<link rel=""manifest"" href=""/manifest.webmanifest"">"
       & "<meta name=""theme-color"" content=""#000000"">"
+      & "<link rel=""stylesheet"" href=""" & Asset ("theme.css") & """>"
+      & "<script src=""" & Asset ("theme.js") & """></script>"
       & "<link rel=""icon"" type=""image/png"" sizes=""192x192"" href="""
       & Asset ("icons/icon-192.png") & """>"
       & "<link rel=""apple-touch-icon"" href="""
@@ -921,7 +923,7 @@ package body Dasyure_UI is
             & " minimum-scale=1, user-scalable=no"" name=""viewport"">"
             & "<link rel=""stylesheet"" href=""/static/semantic-ui/"
             & "semantic.journal.min.css"">" & ASCII.LF
-            & "<style>:root{color-scheme:light dark}"
+            & "<style>:root{color-scheme:light}"
             & "body.xeno-oauth{min-height:100vh;margin:0;display:flex;"
             & "align-items:center;justify-content:center;background:#f7f7f8;"
             & "padding:1.25rem}"
@@ -942,8 +944,6 @@ package body Dasyure_UI is
             & "flex-start;padding:1rem;padding-top:12vh}"
             & ".xeno-oauth-form{padding:1rem}"
             & ".xeno-oauth-submit{width:100%}}"
-            & "@media(prefers-color-scheme:dark){body.xeno-oauth{"
-            & "background:#181a1f}.xeno-oauth-uri{color:#a5a8ad}}"
             & "</style>" & ASCII.LF
             & PWA_Head & ASCII.LF
             & "</head>" & ASCII.LF);
