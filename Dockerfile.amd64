@@ -63,10 +63,10 @@ RUN jobs="${JOBS:-$(nproc)}" \
  && install -d -o 10001 -g 10001 /out/var/lib/dasyure \
  && install -d -m 1777 /out/tmp
 
-# The unit tests, for the developer before a push and never in Drone:
-# `docker build -f Dockerfile.amd64 --target unittests .`.  Built with
-# Alire's development profile, not --release: a test needs no -O3, and it
-# compiles in a fraction of the time.
+# The unit tests, which the workflow builds for each architecture before it
+# publishes anything: `docker build -f Dockerfile.amd64 --target unittests .`.
+# Built with Alire's development profile, not --release: a test needs no -O3,
+# and it compiles in a fraction of the time.
 FROM deps AS unittests
 
 ARG JOBS=

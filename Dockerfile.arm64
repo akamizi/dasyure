@@ -29,6 +29,9 @@ COPY . .
 # archives only: -static makes the linker refuse a shared library, and
 # the build fails if anything is left for the loader.  The first build's
 # binder output asks for the shared GNAT runtime and would be reused.
+# The tests themselves run in the `unittests` stage below, so that a red
+# suite names itself in the workflow instead of surfacing as a failed
+# image build with the reason cut off.
 #
 # The pages are read by UID 10001 and their modes travel in from the build
 # context: a checkout made under umask 0027 hands COPY its files as 0640
@@ -40,7 +43,6 @@ RUN echo "Building with gprbuild jobs=$(nproc)" \
     GIT_CONFIG_KEY_0=http.version \
     GIT_CONFIG_VALUE_0=HTTP/1.1 \
     alr -n build --release -- -j"$(nproc)" \
- && tests/run_all.sh \
  && rm -f obj/b__dasyure.* obj/dasyure.bexch bin/dasyure \
  && GIT_CONFIG_COUNT=1 \
     GIT_CONFIG_KEY_0=http.version \
@@ -61,6 +63,25 @@ RUN echo "Building with gprbuild jobs=$(nproc)" \
  && find static -type f -exec chmod 0644 {} + \
  && install -d -o 10001 -g 10001 /out/var/lib/dasyure \
  && install -d -m 1777 /out/tmp
+
+# The unit tests, built by the workflow for each architecture and never by
+# the image itself: `docker build -f Dockerfile.arm64 --target unittests`.
+# Alire's development profile, not --release: a test needs no -O3, and it
+# compiles in a fraction of the time.
+FROM deps AS unittests
+
+ARG JOBS=
+
+WORKDIR /src
+
+COPY . .
+
+RUN jobs="${JOBS:-$(nproc)}" \
+ && GIT_CONFIG_COUNT=1 \
+    GIT_CONFIG_KEY_0=http.version \
+    GIT_CONFIG_VALUE_0=HTTP/1.1 \
+    alr -n build -- -j"${jobs}" \
+ && JOBS="${jobs}" tests/run_all.sh
 
 FROM debian:12 AS test
 

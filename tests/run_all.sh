@@ -25,7 +25,11 @@ run() {
     echo "ok   ${name}"
   else
     echo "FAIL ${name}"
-    grep -v '^{' "${work}/${name}.log" | tail -20
+    # Everything the test wrote, the JSON included.  A suite that fails many
+    # assertions fails from its first one onwards, and the reason a start was
+    # refused or a rule rejected a line is in the JSON, not in the assertion
+    # that noticed it.  Bounded so a runaway test cannot fill the log.
+    head -120 "${work}/${name}.log"
     exit 1
   fi
 }
@@ -53,7 +57,7 @@ for project in ${projects}; do
             echo "ok   ${main} ${phase}"
           else
             echo "FAIL ${main} ${phase}"
-            grep -v '^{' "${work}/activation-${phase}.log" | tail -20
+            head -120 "${work}/activation-${phase}.log"
             exit 1
           fi
         done
