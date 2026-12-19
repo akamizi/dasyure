@@ -61,15 +61,30 @@ package body Dasyure_Spool_Journal is
       return FD;
    end Open_Path;
 
-   function Sync_Directory (Path : String) return Boolean is
+   function Sync_Directory (Path : String; Errno : out Integer) return Boolean is
       FD : constant C.int := Open_Path (Path, O_RDONLY + O_DIRECTORY);
       Synced : Boolean;
    begin
+      Errno := 0;
       if FD < 0 then
+         Errno := GNAT.OS_Lib.Errno;
          return False;
       end if;
       Synced := C_Fsync (FD) = 0;
-      return C_Close (FD) = 0 and then Synced;
+      if not Synced then
+         Errno := GNAT.OS_Lib.Errno;
+      end if;
+      if C_Close (FD) /= 0 and then Synced then
+         Errno := GNAT.OS_Lib.Errno;
+         Synced := False;
+      end if;
+      return Synced;
+   end Sync_Directory;
+
+   function Sync_Directory (Path : String) return Boolean is
+      Ignored : Integer;
+   begin
+      return Sync_Directory (Path, Ignored);
    end Sync_Directory;
 
    function Unlink (Path : String) return Boolean is
@@ -139,16 +154,25 @@ package body Dasyure_Spool_Journal is
          return 0;
    end Segment_Number;
 
-   procedure Log_Error (Event, Reason, Path : String; Retry : String) is
+   procedure Log_Error
+     (Event, Reason, Path : String; Retry : String; Errno : Integer) is
    begin
       Dasyure_Log.Error_XULF
         (Context => "spool.journal", Event => Event, Reason => Reason,
          File    => "src/storage/dasyure_spool_journal.adb", Line => 1,
          Site    => "xulf-2c7f9e14-5a3b-4d81-9e60-b4d1c8a7f325",
          Extra   => Dasyure_Log.Field ("path", Path)
-           & Dasyure_Log.Field ("errno", GNAT.OS_Lib.Errno)
+           & Dasyure_Log.Field ("errno", Errno)
            & Dasyure_Log.Field ("retry", Retry),
          Required_Fields => "path,errno,retry");
+   end Log_Error;
+
+   --  The errno to name is the one the failed call left behind, not the one
+   --  the thread happens to carry when the line is written: between the two
+   --  there are a close, an unlink and a string free, each free to set it.
+   procedure Log_Error (Event, Reason, Path : String; Retry : String) is
+   begin
+      Log_Error (Event, Reason, Path, Retry, GNAT.OS_Lib.Errno);
    end Log_Error;
 
    ---------------------------------------------------------------------
@@ -613,15 +637,56 @@ package body Dasyure_Spool_Journal is
          Abort_Checkpoint (Handle);
          return;
       end if;
-      Written :=
-        Write_All (C.int (Handle.FD), To_String (Handle.Buffer))
-        and then C_Fsync (C.int (Handle.FD)) = 0;
-      Written := (C_Close (C.int (Handle.FD)) = 0) and then Written;
-      Handle.FD := -1;
-      Handle.Opened := False;
-      Handle.Buffer := Null_Unbounded_String;
-      if not Written or else not Sync_Directory (Dir) then
-         Log_Error ("checkpoint-failed", "write-or-sync", Path, "next-attempt");
+      --  Four calls can refuse, and they used to answer as one "write or
+      --  sync" with whichever errno the thread carried afterwards.  An
+      --  aarch64 runner failed here with EINVAL and the line could not say
+      --  whether the write, the file's fsync, the close or the directory's
+      --  fsync was the one that refused it.  Each is named now, with the
+      --  errno its own call left behind.
+      declare
+         Err_Write  : Integer := 0;
+         Err_Fsync  : Integer := 0;
+         Err_Close  : Integer := 0;
+         Err_Dir    : Integer := 0;
+         Wrote      : Boolean;
+         Synced     : Boolean := False;
+         Closed     : Boolean;
+         Dir_Synced : Boolean;
+      begin
+         Wrote := Write_All (C.int (Handle.FD), To_String (Handle.Buffer));
+         if not Wrote then
+            Err_Write := GNAT.OS_Lib.Errno;
+         else
+            Synced := C_Fsync (C.int (Handle.FD)) = 0;
+            if not Synced then
+               Err_Fsync := GNAT.OS_Lib.Errno;
+            end if;
+         end if;
+         Closed := C_Close (C.int (Handle.FD)) = 0;
+         if not Closed then
+            Err_Close := GNAT.OS_Lib.Errno;
+         end if;
+         Handle.FD := -1;
+         Handle.Opened := False;
+         Handle.Buffer := Null_Unbounded_String;
+         Dir_Synced := Sync_Directory (Dir, Err_Dir);
+         Written :=
+           Wrote and then Synced and then Closed and then Dir_Synced;
+         if not Wrote then
+            Log_Error ("checkpoint-failed", "write", Path, "next-attempt",
+                       Err_Write);
+         elsif not Synced then
+            Log_Error ("checkpoint-failed", "fsync", Path, "next-attempt",
+                       Err_Fsync);
+         elsif not Closed then
+            Log_Error ("checkpoint-failed", "close", Path, "next-attempt",
+                       Err_Close);
+         elsif not Dir_Synced then
+            Log_Error ("checkpoint-failed", "sync-directory", Path,
+                       "next-attempt", Err_Dir);
+         end if;
+      end;
+      if not Written then
          if not Unlink (Path) then
             Log_Error ("checkpoint-failed", "unlink-partial", Path, "next-start");
          end if;
