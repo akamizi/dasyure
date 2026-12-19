@@ -29,6 +29,12 @@ COPY . .
 # archives only: -static makes the linker refuse a shared library, and
 # the build fails if anything is left for the loader.  The first build's
 # binder output asks for the shared GNAT runtime and would be reused.
+#
+# The pages are read by UID 10001 and their modes travel in from the build
+# context: a checkout made under umask 0027 hands COPY its files as 0640
+# root:root, which that user cannot read, and every static asset of an
+# otherwise complete image would answer 404.  The chmod at the end of this
+# step keeps the image independent of whose umask produced the tree.
 RUN echo "Building with gprbuild jobs=$(nproc)" \
  && GIT_CONFIG_COUNT=1 \
     GIT_CONFIG_KEY_0=http.version \
@@ -51,6 +57,8 @@ RUN echo "Building with gprbuild jobs=$(nproc)" \
  && ! ldd bin/dasyure \
  && cp /src/bin/dasyure /src/bin/dasyure.debug \
  && strip /src/bin/dasyure \
+ && find static -type d -exec chmod 0755 {} + \
+ && find static -type f -exec chmod 0644 {} + \
  && install -d -o 10001 -g 10001 /out/var/lib/dasyure \
  && install -d -m 1777 /out/tmp
 

@@ -100,6 +100,44 @@ docker run --rm -it --user 10001:10001 \
   akamizi/dasyure:latest upgrade /var/lib/dasyure/data
 ```
 
+## Build it yourself
+
+The image is a static binary in a `FROM scratch` layer: nothing is compiled
+on the machine that runs it. Two builds, in this order. The builder carries
+the static C libraries and the Alire crates; the second adds `dasyure` and
+the pages it serves.
+
+```sh
+docker build -f Dockerfile.builder.amd64 -t akamizi/dasyure-builder:app-v2-amd64 .
+docker build -f Dockerfile.amd64 -t akamizi/dasyure:latest .
+```
+
+The app build takes a few minutes on a laptop; `--build-arg JOBS=2` leaves
+the other cores alone. On aarch64 use `Dockerfile.builder.arm64` and
+`Dockerfile.arm64` instead, and the `-arm64` builder tag: each Dockerfile
+refuses an image of the wrong architecture at its first step.
+
+`docker build -f Dockerfile.amd64 --target test` builds a Debian image with
+the same binary among tools (a shell, curl, strace) for smoke tests, and
+`--target unittests` runs the test suite inside the builder without
+touching the host.
+
+Publishing takes a Docker Hub login and one push per image:
+
+```sh
+docker login
+docker push akamizi/dasyure-builder:app-v2-amd64
+docker push akamizi/dasyure:latest
+```
+
+`.drone.yml` does both steps on a push to `master`, and builds the builder
+only when that tag is missing from the registry. Pushing the builder by
+hand is what makes the app build work before the pipeline has ever run.
+
+The modes of the pages are normalized in the build step: they are read by
+UID 10001, and a checkout made under `umask 0027` would otherwise hand the
+image files only root can read, leaving every static asset answering 404.
+
 ## Docker Swarm
 
 One replica only.
