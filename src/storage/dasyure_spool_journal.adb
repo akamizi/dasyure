@@ -36,6 +36,18 @@ package body Dasyure_Spool_Journal is
    O_CLOEXEC   : constant C.int := 8#2000000#;
    SEEK_END    : constant C.int := 2;
 
+   --  fsync on a directory is a guarantee, not a call every filesystem
+   --  offers: an overlay or network one can answer EINVAL, and that means
+   --  "not here", not "the entries are lost".  The file itself was written,
+   --  synced and closed; what is missing is only the promise that its name
+   --  survives a power cut.  Failing the whole checkpoint over it stops the
+   --  spool from starting at all, which is worse than the weaker promise.
+   EINVAL     : constant Integer := 22;
+   EOPNOTSUPP : constant Integer := 95;
+
+   function Directory_Sync_Unsupported (Errno : Integer) return Boolean is
+     (Errno = EINVAL or else Errno = EOPNOTSUPP);
+
    function C_Open
      (Path : C.Strings.chars_ptr; Flags : C.int; Mode : C.int) return C.int
      with Import, Convention => C, External_Name => "open";
@@ -73,6 +85,20 @@ package body Dasyure_Spool_Journal is
       Synced := C_Fsync (FD) = 0;
       if not Synced then
          Errno := GNAT.OS_Lib.Errno;
+         if Directory_Sync_Unsupported (Errno) then
+            Dasyure_Log.Warn_XULF
+              (Context => "spool.journal",
+               Event   => "directory-sync-unsupported",
+               Reason  => "filesystem-cannot-fsync-directory",
+               File    => "src/storage/dasyure_spool_journal.adb", Line => 1,
+               Site    => "xulf-2c7f9e14-5a3b-4d81-9e60-b4d1c8a7f325",
+               Extra   => Dasyure_Log.Field ("path", Path)
+                 & Dasyure_Log.Field ("errno", Errno)
+                 & Dasyure_Log.Field ("retry", "false"),
+               Required_Fields => "path,errno,retry");
+            Errno := 0;
+            Synced := True;
+         end if;
       end if;
       if C_Close (FD) /= 0 and then Synced then
          Errno := GNAT.OS_Lib.Errno;
