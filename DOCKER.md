@@ -122,17 +122,29 @@ the same binary among tools (a shell, curl, strace) for smoke tests, and
 `--target unittests` runs the test suite inside the builder without
 touching the host.
 
-Publishing takes a Docker Hub login and one push per image:
+The builder goes up by hand the first time, and never again until its tag
+changes; the application image belongs to the workflow:
 
 ```sh
 docker login
 docker push akamizi/dasyure-builder:app-v2-amd64
-docker push akamizi/dasyure:latest
 ```
 
-`.drone.yml` does both steps on a push to `master`, and builds the builder
-only when that tag is missing from the registry. Pushing the builder by
-hand is what makes the app build work before the pipeline has ever run.
+`.github/workflows/publish.yml` does the rest on a push to `master`. It builds
+a builder only when that tag is missing from the registry, builds both
+architectures on runners of their own (each Dockerfile compiles its own tree,
+so one runner cannot cross-build for the other), runs
+`scripts/image-smoke.sh` against each image — a fresh volume, the `init` of
+step 1, the hardened `docker run` of step 2, and every page the service worker
+precaches — and pushes only if that passes. The two images are then joined into
+one manifest, so `latest` pulls on amd64 and arm64 alike. A tag named
+`1.4.34-*` publishes the same image under that name too; `latest` moves only
+on a push to `master`. Two repository secrets are needed: `DOCKERHUB_USERNAME`
+and `DOCKERHUB_TOKEN`, an access token with Read & Write.
+
+Pushing `akamizi/dasyure:latest` by hand replaces that manifest with whatever
+architecture the pushing machine has. Use a release tag, or `docker buildx
+imagetools create`, if you ever have to do it.
 
 The modes of the pages are normalized in the build step: they are read by
 UID 10001, and a checkout made under `umask 0027` would otherwise hand the

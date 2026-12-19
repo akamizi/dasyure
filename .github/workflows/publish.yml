@@ -1,0 +1,203 @@
+name: publish
+
+# Builds the static binary for both architectures, smoke-tests the image a user
+# will run, and publishes to Docker Hub:
+#   push to master  -> akamizi/dasyure:latest and :sha-<commit>, multi-arch
+#   tag (1.4.34-*)  -> akamizi/dasyure:<tag>  and :sha-<commit>, multi-arch
+# Nothing is pushed before the smoke test passes; pull requests never publish.
+#
+# The two architectures are two Dockerfiles: each starts FROM its own builder
+# and compiles its own tree, so buildx cannot cross-build one into the other.
+# They build on their own runners and are joined into one manifest at the end.
+#
+# Secrets, both repository secrets: DOCKERHUB_USERNAME, and DOCKERHUB_TOKEN,
+# a Docker Hub access token with Read & Write.
+
+on:
+  push:
+    branches: [master]
+    tags: ['*']
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false # never interrupt a push to the registry
+
+env:
+  IMAGE: akamizi/dasyure
+
+jobs:
+  # The builder carries the static C libraries and the Alire crates, and the
+  # application build then needs Docker Hub and nothing else.  It is built once
+  # per app-vN tag and only when that tag is missing, so a dead download blocks
+  # the day a new tag is cut rather than every image.
+  builder:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            file: Dockerfile.builder.amd64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            file: Dockerfile.builder.arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: check
+        env:
+          TAG: akamizi/dasyure-builder:app-v2-${{ matrix.arch }}
+        run: |
+          if docker manifest inspect "${TAG}" >/dev/null 2>&1; then
+            echo "missing=false" >> "$GITHUB_OUTPUT"
+            echo "${TAG} is in the registry, nothing to build"
+          else
+            echo "missing=true" >> "$GITHUB_OUTPUT"
+            echo "${TAG} is missing, building it on ${{ matrix.arch }}"
+          fi
+
+      - if: steps.check.outputs.missing == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - if: steps.check.outputs.missing == 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - if: steps.check.outputs.missing == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          platforms: linux/${{ matrix.arch }}
+          push: true
+          tags: akamizi/dasyure-builder:app-v2-${{ matrix.arch }}
+          cache-from: type=gha,scope=builder-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=builder-${{ matrix.arch }}
+
+  # One image per architecture, each built, loaded and tested on a runner of
+  # that architecture.  The tag it pushes is temporary: the manifest job below
+  # is what publishes latest and the release names.
+  image:
+    needs: builder
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            file: Dockerfile.amd64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            file: Dockerfile.arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - id: vars
+        run: echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      # The version marker the pages carry in their ?v= query comes from
+      # DASYURE_BUILD, so a new commit also invalidates the web caches.
+      - name: Build (${{ matrix.arch }}) for the smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          tags: dasyure:smoke
+          build-args: |
+            DASYURE_BUILD=${{ github.sha }}
+          cache-from: type=gha,scope=app-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=app-${{ matrix.arch }}
+
+      - name: Smoke test (fresh volume, init, hardened run, precached pages)
+        run: ./scripts/image-smoke.sh dasyure:smoke
+
+      # Only now.  The build cache makes this the same work as the step above.
+      - name: Push (${{ matrix.arch }})
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          platforms: linux/${{ matrix.arch }}
+          push: true
+          tags: ${{ env.IMAGE }}:${{ steps.vars.outputs.short }}-${{ matrix.arch }}
+          build-args: |
+            DASYURE_BUILD=${{ github.sha }}
+          cache-from: type=gha,scope=app-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=app-${{ matrix.arch }}
+
+  # The two per-architecture images are already in the registry; this only says
+  # which of them a tag means.  latest moves on a push to master, never on a
+  # tag, so a release cannot quietly pull the default branch with it.
+  manifest:
+    needs: image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - id: vars
+        run: echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Create the multi-arch manifest
+        env:
+          SHORT: ${{ steps.vars.outputs.short }}
+        run: |
+          set -euo pipefail
+          sources="${IMAGE}:${SHORT}-amd64 ${IMAGE}:${SHORT}-arm64"
+          targets=""
+          if [ "${GITHUB_REF_TYPE}" = "branch" ] && [ "${GITHUB_REF_NAME}" = "master" ]; then
+            targets="${targets} ${IMAGE}:latest"
+          fi
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            targets="${targets} ${IMAGE}:${GITHUB_REF_NAME}"
+          fi
+          targets="${targets} ${IMAGE}:sha-${SHORT}"
+
+          args=""
+          for t in ${targets}; do args="${args} -t ${t}"; done
+          # shellcheck disable=SC2086
+          docker buildx imagetools create ${args} ${sources}
+
+          # The manifest is a claim until it is read back: both platforms, or
+          # the next pull from an arm64 host fails on a missing manifest.
+          published=$(docker buildx imagetools inspect "${IMAGE}:sha-${SHORT}")
+          echo "${published}" | grep -q 'linux/amd64'
+          echo "${published}" | grep -q 'linux/arm64'
+
+      - name: Summary
+        env:
+          SHORT: ${{ steps.vars.outputs.short }}
+        run: |
+          {
+            echo "### Published"
+            echo '```'
+            echo "${IMAGE}:sha-${SHORT} (amd64, arm64)"
+            echo "${IMAGE}:latest (master only)"
+            echo '```'
+            echo "Run it: \`docker run -d -p 8001:8001 -v dasyure:/var/lib/dasyure ${IMAGE}:latest\`"
+            echo
+            echo "The data directory still has to be created first, with \`init\`: see DOCKER.md."
+          } >> "$GITHUB_STEP_SUMMARY"
