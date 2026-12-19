@@ -74,37 +74,48 @@ package body Dasyure_Spool_Journal is
    end Open_Path;
 
    function Sync_Directory (Path : String; Errno : out Integer) return Boolean is
-      FD : constant C.int := Open_Path (Path, O_RDONLY + O_DIRECTORY);
-      Synced : Boolean;
+      --  Which of the three steps refused: the answer belongs in the line,
+      --  or the next reader has to guess it the way this one had to.
+      type Step_Kind is (At_Open, At_Fsync, At_Close);
+      FD     : constant C.int := Open_Path (Path, O_RDONLY + O_DIRECTORY);
+      Step   : Step_Kind := At_Open;
+      Synced : Boolean := False;
+      Closed : Boolean := True;
    begin
       Errno := 0;
       if FD < 0 then
          Errno := GNAT.OS_Lib.Errno;
-         return False;
-      end if;
-      Synced := C_Fsync (FD) = 0;
-      if not Synced then
-         Errno := GNAT.OS_Lib.Errno;
-         if Directory_Sync_Unsupported (Errno) then
-            Dasyure_Log.Warn_XULF
-              (Context => "spool.journal",
-               Event   => "directory-sync-unsupported",
-               Reason  => "filesystem-cannot-fsync-directory",
-               File    => "src/storage/dasyure_spool_journal.adb", Line => 1,
-               Site    => "xulf-2c7f9e14-5a3b-4d81-9e60-b4d1c8a7f325",
-               Extra   => Dasyure_Log.Field ("path", Path)
-                 & Dasyure_Log.Field ("errno", Errno)
-                 & Dasyure_Log.Field ("retry", "false"),
-               Required_Fields => "path,errno,retry");
-            Errno := 0;
-            Synced := True;
+      else
+         Synced := C_Fsync (FD) = 0;
+         if not Synced then
+            Step := At_Fsync;
+            Errno := GNAT.OS_Lib.Errno;
+         end if;
+         Closed := C_Close (FD) = 0;
+         if not Closed and then Synced then
+            Step := At_Close;
+            Errno := GNAT.OS_Lib.Errno;
+            Synced := False;
          end if;
       end if;
-      if C_Close (FD) /= 0 and then Synced then
-         Errno := GNAT.OS_Lib.Errno;
-         Synced := False;
+      if not (Synced and Closed)
+        and then Directory_Sync_Unsupported (Errno)
+      then
+         Dasyure_Log.Warn_XULF
+           (Context => "spool.journal",
+            Event   => "directory-sync-unsupported",
+            Reason  => "filesystem-cannot-sync-directory",
+            File    => "src/storage/dasyure_spool_journal.adb", Line => 1,
+            Site    => "xulf-2c7f9e14-5a3b-4d81-9e60-b4d1c8a7f325",
+            Extra   => Dasyure_Log.Field ("path", Path)
+              & Dasyure_Log.Field ("step", Step_Kind'Image (Step))
+              & Dasyure_Log.Field ("errno", Errno)
+              & Dasyure_Log.Field ("retry", "false"),
+            Required_Fields => "path,step,errno,retry");
+         Errno := 0;
+         return True;
       end if;
-      return Synced;
+      return Synced and Closed;
    end Sync_Directory;
 
    function Sync_Directory (Path : String) return Boolean is
