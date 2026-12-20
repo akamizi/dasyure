@@ -28,11 +28,21 @@
   --xeno-text: #c9ccd3;
   --xeno-muted: #8f939d;
 
-  /* One accent, the olive green Pika uses for links and buttons.  It goes on
-     --xeno-link only: --xeno-accent is what this theme uses for the states
-     that ask for attention, and a form error is one of them.  Pika has no red
-     at all, so the dark theme's stays, and a broken field does not turn green. */
-  --xeno-link: #618f45;
+  /* Pika's green measures 3.96:1 as text on the page and 3.76:1 on a panel,
+     under the 4.5:1 body text needs, so links take a lighter step of the same
+     hue and the original stays for edges, where 3:1 is the bar.  It goes on
+     --xeno-link, which is what every link in the application already reads.
+
+     --xeno-accent is left to the dark theme: it is not decoration here, it is
+     the colour of a starred post, an active reaction and a field that failed
+     validation, and Pika has no red at all.  A broken field must not turn
+     green. */
+  --xeno-link: #7fae55;
+  --xeno-pika-edge: #618f45;
+
+  /* The fields sit on the page's own colour, so this hairline is their only
+     boundary: 3.2:1, where the untouched --xeno-line-strong reaches 1.94:1. */
+  --xeno-pika-field: #6f757f;
 
   /* The charts are not Pika's own; they lean on its palette where the
      meaning matches and keep the dark theme's hues where it does not. */
@@ -54,12 +64,6 @@
   --xeno-pika-name: #e9e9e9;
   --xeno-pika-radius: 6px;
 
-  /* Pika's green is for edges, not for words.  As text on the page it measures
-     3.96:1 and on a panel 3.76:1, under the 4.5:1 that body text needs, so
-     links and hovered names take a lighter step of the same hue: 5.81:1 on the
-     page and 5.50:1 on a panel.  Borders, the quote's rule and focus keep the
-     original, which asks only 3:1. */
-  --xeno-pika-link-text: #7fae55;
 }
 
 /* The shapes.
@@ -99,7 +103,7 @@
 
 :root[data-skin="pika"] .xeno-author:hover,
 :root[data-skin="pika"] .xeno-author:hover .xeno-display-name {
-  color: var(--xeno-pika-link-text);
+  color: var(--xeno-link);
 }
 
 :root[data-skin="pika"] .xeno-acct {
@@ -123,10 +127,13 @@
    header's gap, so a narrower avatar pulls the whole post in with it. */
 
 :root[data-skin="pika"] .xeno-avatar {
-  width: 2.2rem;
-  height: 2.2rem;
   border-radius: 50%;
   background: var(--xeno-surface);
+}
+
+:root[data-skin="pika"] .xeno-status-header > .xeno-avatar {
+  width: 2.2rem;
+  height: 2.2rem;
 }
 
 :root[data-skin="pika"] .xeno-content,
@@ -176,20 +183,26 @@
    on the colour below the page, and a quote is a green rule with a rounded end
    rather than a box of its own. */
 
+  /* Pika's links are quiet, but quiet cannot mean colour alone: the green
+     measures 1.61:1 against the text around it, and WCAG asks for an
+     underline or that much contrast.  A thin one, sitting close to the
+     letters, keeps the paragraph calm and the link findable. */
 :root[data-skin="pika"] .xeno-content a {
-  color: var(--xeno-pika-link-text);
-  text-decoration: none;
+  color: var(--xeno-link);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: .15em;
 }
 
 :root[data-skin="pika"] .xeno-content a:hover {
-  text-decoration: underline;
+  text-decoration-thickness: 2px;
 }
 
 :root[data-skin="pika"] .xeno-content blockquote {
   margin: .5rem 0;
   padding: .3rem .5rem .3rem 1rem;
   border: 0;
-  border-left: 3px solid var(--xeno-link);
+  border-left: 3px solid var(--xeno-pika-edge);
   border-radius: 0 8px 8px 0;
   background: var(--xeno-surface);
 }
@@ -229,7 +242,7 @@
 }
 
 :root[data-skin="pika"] .xeno-quote:hover {
-  background: var(--xeno-hover);
+  background: var(--xeno-raised);
 }
 
 /* Forms: the border is a hairline of the page's own colour and turns green
@@ -239,7 +252,7 @@
 :root[data-skin="pika"] select,
 :root[data-skin="pika"] textarea {
   border-radius: var(--xeno-pika-radius);
-  border-color: var(--xeno-line-strong);
+  border-color: var(--xeno-pika-field);
   background: var(--xeno-bg);
   color: var(--xeno-text);
 }
@@ -247,8 +260,16 @@
 :root[data-skin="pika"] input:focus,
 :root[data-skin="pika"] select:focus,
 :root[data-skin="pika"] textarea:focus {
-  outline: none;
   border-color: var(--xeno-link);
+}
+
+/* The border alone changes 2:1 between its two states, which is not a focus
+   cue: whoever is tabbing gets a ring as well. */
+:root[data-skin="pika"] input:focus-visible,
+:root[data-skin="pika"] select:focus-visible,
+:root[data-skin="pika"] textarea:focus-visible {
+  outline: 2px solid var(--xeno-link);
+  outline-offset: 1px;
 }
 
 :root[data-skin="pika"] .xeno-actions .button {
