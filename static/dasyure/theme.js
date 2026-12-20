@@ -5,6 +5,15 @@
   "use strict";
 
   var STORAGE_KEY = "dasyure-theme";
+  var SKIN_KEY = "dasyure-skin";
+  // The skins this build knows.  "dasyure" is the look that has always been
+  // here and has no stylesheet of its own; every other id names a file in
+  // static/dasyure/themes/.  scripts/check_skins.sh keeps this list, those
+  // files and the service worker's precache list in step.
+  var SKINS = [
+    { id: "dasyure", label: "Dasyure", modes: ["light", "dark"],
+      themeColor: { light: "#000000", dark: "#121316" } }
+  ];
   var root = document.documentElement;
   var media = window.matchMedia
     ? window.matchMedia("(prefers-color-scheme: dark)")

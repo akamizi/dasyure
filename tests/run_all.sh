@@ -38,6 +38,9 @@ run() {
 # why; a new one, or one gone, fails here (tools/shared_objects.pl).
 perl tools/shared_objects.pl
 
+# Le skin: registro, fogli e precache devono restare allineati.
+scripts/check_skins.sh
+
 for project in ${projects}; do
   alr -n exec -- gprbuild -P "${project}.gpr" -p -j"${jobs}"
 done
