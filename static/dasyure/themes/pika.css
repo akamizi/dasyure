@@ -306,3 +306,126 @@
     max-width: 12rem;
   }
 }
+
+/* On a wide screen Pika is three columns: the navigation on the left, the posts
+   in the middle, the reader's own card on the right, which stays put while the
+   feed scrolls.  The page already has those three blocks -- the header, #xeno-app
+   and #xeno-self-profile -- so nothing new is asked of the markup; the rules
+   below only decide where they go.  The gate is the card itself: the settings
+   pages do not emit it, the landing and the login are other pages, and the
+   account view empties it, so all of those keep one column.
+
+   Below the breakpoint nothing here applies and the app is what it always was. */
+
+@media (min-width: 1200px) {
+  :root[data-skin="pika"] body:has(#xeno-self-profile) {
+    display: grid;
+    grid-template-columns: 13rem minmax(0, 44rem) 16rem;
+    gap: 1.75rem;
+    align-items: start;
+    justify-content: center;
+    padding: 1.5rem 1rem 3rem;
+  }
+
+  /* The account view empties the card, and an empty column would only push the
+     feed off centre. */
+  :root[data-skin="pika"] body:has(#xeno-self-profile:empty) {
+    grid-template-columns: 13rem minmax(0, 44rem);
+  }
+
+  :root[data-skin="pika"] body:has(#xeno-self-profile) > .xeno-top {
+    position: sticky;
+    top: 1.5rem;
+    grid-column: 1;
+    grid-row: 1;
+    background: transparent;
+    color: var(--xeno-text);
+  }
+
+  :root[data-skin="pika"] body:has(#xeno-self-profile) .xeno-top-bar {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+
+  /* The three groups of links become one list.  Pika's left column has no bar,
+     so the black band and the horizontal menus go with it. */
+  :root[data-skin="pika"] body:has(#xeno-self-profile) .xeno-top-bar > .menu {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: .1rem;
+    margin: 0;
+    min-height: 0;
+  }
+
+  :root[data-skin="pika"] body:has(#xeno-self-profile) .xeno-top .item {
+    width: 100%;
+    height: auto;
+    padding: .5rem .6rem;
+    white-space: normal;
+    border-radius: var(--xeno-pika-radius);
+    color: var(--xeno-text) !important;
+    font-weight: 500 !important;
+  }
+
+  :root[data-skin="pika"] body:has(#xeno-self-profile) .xeno-top .item:hover,
+  :root[data-skin="pika"] body:has(#xeno-self-profile) .xeno-top .item:focus {
+    background: var(--xeno-hover) !important;
+  }
+
+  :root[data-skin="pika"] body:has(#xeno-self-profile) .xeno-top .active.item {
+    background: var(--xeno-surface) !important;
+    color: var(--xeno-link) !important;
+  }
+
+  /* "More" opens where it stands instead of floating over the page: a dropdown
+     anchored to a column would cover the feed it belongs to. */
+  :root[data-skin="pika"] body:has(#xeno-self-profile) .xeno-nav-more {
+    position: static;
+  }
+
+  /* `height: 100%` made sense in a bar; in a list it stretches the summary over
+     the whole column. */
+  :root[data-skin="pika"] body:has(#xeno-self-profile) .xeno-nav-more > summary {
+    height: auto;
+  }
+
+  :root[data-skin="pika"] body:has(#xeno-self-profile) .xeno-nav-menu {
+    position: static;
+    width: auto;
+    margin: .1rem 0 .4rem .6rem;
+    padding: 0 0 0 .6rem;
+    border: 0;
+    border-left: 1px solid var(--xeno-line);
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  :root[data-skin="pika"] body:has(#xeno-self-profile) #xeno-app {
+    grid-column: 2;
+    grid-row: 1;
+    width: auto;
+    margin: 0 !important;
+    padding: 0;
+  }
+
+  :root[data-skin="pika"] body:has(#xeno-self-profile) #xeno-self-profile {
+    position: sticky;
+    top: 1.5rem;
+    grid-column: 3;
+    grid-row: 1;
+    width: auto;
+    margin: 0 !important;
+    padding: 0;
+  }
+
+  /* The people view adds a section below the feed. */
+  :root[data-skin="pika"] body:has(#xeno-self-profile) #xeno-people-blocklists {
+    grid-column: 2;
+    grid-row: 2;
+    width: auto;
+    margin: 0 !important;
+    padding: 0;
+  }
+}
