@@ -40,18 +40,68 @@ if [ -d "$skins" ]; then
       id=$(basename "$file" .css)
       echo "$ids" | grep -qx "$id" || fail "themes/$id.css is not in SKINS"
 
-      # Ogni regola, anche dentro una @media e anche scritta su una riga sola,
+      # Ogni regola, anche dentro una @media e anche scritta su più righe,
       # deve stare sotto lo scope della skin; le sole eccezioni sono le
-      # @-rules che le contengono.
+      # @-rules che le contengono.  Il selettore si accumula finché non arriva
+      # la graffa: leggerlo riga per riga lascerebbe passare un elenco spezzato
+      # su due righe, che è il modo più facile di scrivere una regola che esce.
       bad=$(awk -v scope=":root[data-skin=\"$id\"]" '
-         {
-            line = $0
-            sub(/\/\*.*\*\//, "", line)
-            if (index(line, "{") == 0) next
-            sel = substr(line, 1, index(line, "{") - 1)
+         function report(sel) {
             gsub(/^[ \t]+|[ \t]+$/, "", sel)
-            if (sel == "" || sel ~ /^@/ || index(sel, scope) == 1) next
-            print sel
+            if (sel == "" || sel ~ /^@/) return
+            # Ogni voce di un elenco deve portare lo scope: "a, b" non basta
+            # perché b vincerebbe comunque fuori dalla skin.
+            n = split(sel, parts, ",")
+            for (k = 1; k <= n; k++) {
+               part = parts[k]
+               gsub(/^[ \t]+|[ \t]+$/, "", part)
+               if (part == "") continue
+               if (index(part, scope) != 1) { print part; return }
+            }
+         }
+         {
+            # Prima si tolgono i commenti, anche quelli su più righe: il testo
+            # di un commento non è un selettore, e lasciarlo dentro farebbe
+            # segnalare come "fuori scope" la testa di un foglio.
+            line = $0
+            out = ""
+            while (line != "") {
+               if (incomment) {
+                  end = index(line, "*/")
+                  if (end == 0) { line = ""; continue }
+                  line = substr(line, end + 2)
+                  incomment = 0
+                  continue
+               }
+               start = index(line, "/*")
+               if (start == 0) { out = out line; line = ""; continue }
+               out = out substr(line, 1, start - 1)
+               line = substr(line, start + 2)
+               incomment = 1
+            }
+            line = out
+            while (line != "") {
+               if (depth == 0) {
+                  at = index(line, "{")
+                  if (at == 0) { buf = buf " " line; line = ""; continue }
+                  report(buf " " substr(line, 1, at - 1))
+                  buf = ""
+                  depth = 1
+                  line = substr(line, at + 1)
+               } else {
+                  if (index(line, "{") > 0) depth++
+                  if (index(line, "}") > 0) { depth--; if (depth < 0) depth = 0 }
+                  # Il resto della riga dopo una graffa chiusa può contenere
+                  # un selettore nuovo: si riparte da lì.
+                  if (depth == 0) {
+                     cut = index(line, "}")
+                     line = substr(line, cut + 1)
+                     if (line ~ /^[ \t]*$/) line = ""
+                  } else {
+                     line = ""
+                  }
+               }
+            }
          }' "$file")
       if [ -n "$bad" ]; then
          fail "themes/$id.css has selectors outside :root[data-skin=\"$id\"]: $(echo "$bad" | head -1)"
@@ -59,8 +109,13 @@ if [ -d "$skins" ]; then
 
       # Una classe nostra che una skin nomina e che non esiste da nessuna
       # parte è un selettore morto: il porting più probabile errore.
+      # La classe deve esistere come parola intera: cercarla come sottostringa
+      # fa passare '.xeno-poll' perché esiste '.xeno-poll-options', che è
+      # esattamente il selettore morto che questo controllo deve trovare.
       for name in $(grep -oE '\.(xeno|ui)-[a-z0-9-]+' "$file" | sort -u); do
-         grep -rqF "$name" "$root/src" "$root/static/dasyure/ui.css" \
+         pat=$(printf '(^|[^a-z0-9-])%s([^a-z0-9-]|$)' \
+                  "$(printf '%s' "$name" | sed 's/\./\\./g')")
+         grep -rqE "$pat" "$root/src" "$root/static/dasyure/ui.css" \
             "$root/static/dasyure/ui.js" "$root/static/dasyure/theme.css" \
             || fail "themes/$id.css styles '$name', which nothing else uses"
       done
