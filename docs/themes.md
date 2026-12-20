@@ -23,8 +23,8 @@ of them.
 A skin may only:
 
 1. redefine the `--xeno-*` custom properties, and
-2. override `xeno-*` and Semantic UI selectors, always nested under
-   `:root[data-skin="<id>"]`.
+2. override `xeno-*`, Semantic UI and bare element selectors (`a`, `input`,
+   `pre`, ...), always nested under `:root[data-skin="<id>"]`.
 
 Rule 2 is what keeps skins composable: no rule of a skin can reach a page that
 did not ask for it, because the scope is an attribute on `<html>`. It also
@@ -32,6 +32,13 @@ applies inside `@media`, and to a rule written on a single line.
 
 A skin may not require new markup and may not assume JavaScript beyond
 `theme.js` itself.
+
+Two things are easy to get wrong and the lint cannot see either. A selector that
+names a class alone is wide: `.xeno-avatar` reaches the profile card's avatar,
+which is placed by a rule of its own, so a skin that resizes it must say where
+(`.xeno-status-header > .xeno-avatar`). And a colour is not a decoration when it
+carries meaning: a link has to stay distinguishable from the text around it, by
+an underline or by contrast, not by hue alone.
 
 ## The registry
 
@@ -62,9 +69,14 @@ var SKINS = [
 
 1. Add `static/dasyure/themes/<id>.css`.
 2. Add the entry to `SKINS` in `theme.js`.
-3. Add `"/static/dasyure/themes/<id>.css"` to `PRECACHE` in `sw.js`, and bump
-   `CACHE_NAME` there — the precache list is read at install time, so an old
-   cache would otherwise never collect the new file.
+3. Add `"/static/dasyure/themes/<id>.css"` to `PRECACHE` in `sw.js`. That list
+   is the build's inventory of public static files, which the image smoke test
+   reads; the browser does not get the file from it, because the page asks for
+   the stylesheet with the build's `?v=` marker and the precache holds the plain
+   path. What serves the skin offline is the existing `fetch` handler, which
+   keeps every versioned `/static/` response in the cache on first use and
+   returns it afterwards. Bump `CACHE_NAME` when the list itself changes, not
+   per skin: the marker already carries the build.
 
 The stylesheet usually starts by redefining the tokens, which is enough to
 recolour every component at once:
@@ -83,6 +95,7 @@ recolour every component at once:
 | `--xeno-accent` | what asks for attention: a starred post, an active reaction, a failed field. In both built-in modes this is a red, and a skin that has no red should leave it alone rather than turn an error green |
 | `--xeno-chart-blue`, `-green`, `-yellow`, `-red`, `-orange`, `-purple`, `-grey`, `-axis`, `-grid`, `-label` | the small charts |
 | `--xeno-toggle-bg`, `-hover`, `-text`, `-border`, `-shadow` | the floating mode and skin controls |
+| `--xeno-avatar-size` | how wide a post's avatar is. The nested replies and the content, the media, the poll and the controls are all indented by it, so this one property moves a whole post in and out |
 
 Geometry, weight and decoration — radii, round avatars, underlined links — are
 the second half of a skin and need real selectors under the same scope. The
@@ -91,8 +104,9 @@ class names are the ones `ui.js` and `ui.css` already use; `Pika` in
 its single breakpoint at 768px.
 
 Readability is part of the contract: text should keep 4.5:1 against what it sits
-on, and edges that carry meaning 3:1. Contrast can be measured on paper before
-anything is committed.
+on, edges that carry meaning 3:1, and a field's border is such an edge once the
+field sits on the page's own colour. Contrast can be measured on paper before
+anything is committed, and Pika's file says what each of its choices measures.
 
 ## The checks
 
@@ -108,9 +122,13 @@ it too, and refuses to let a skin drift:
 
 `scripts/check_theme_dom.mjs` proves the behaviour of `theme.js` against stubs of
 `document`, `window` and `localStorage`: a skin that no longer exists, storage
-the browser refuses, a stylesheet whose marker has to travel with it. It needs
-`node`, so it skips itself where there is none — which is the case in the CI
-builder, where the lint still runs.
+the browser refuses at load and at the moment of a choice, the system's dark
+preference, a stylesheet whose marker has to survive every repaint, and the
+picker opening, choosing, closing on Escape and marking the skin in use. The
+stub drops `document.currentScript` after the first run, as a browser does, so a
+marker read too late is caught rather than hidden. It needs `node`, so it skips
+itself where there is none — which is the case in the CI builder, where the lint
+still runs.
 
 ## What a skin does not reach
 

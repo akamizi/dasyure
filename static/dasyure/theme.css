@@ -923,10 +923,17 @@
 :root[data-theme="dark"] .xeno-theme-toggle .xeno-theme-sun { display: block; }
 :root[data-theme="dark"] .xeno-theme-toggle .xeno-theme-moon { display: none; }
 
+/* Both controls stand in one row: they shrink together, or the pair looks
+   broken.  This is also the smallest either may get, at 40px, which is the
+   floor for a thumb; the skin button is wider whatever happens. */
 @media (max-width: 600px) {
+  .xeno-skin-button,
+  .xeno-theme-toggle {
+    height: 2.5rem;
+  }
+
   .xeno-theme-toggle {
     width: 2.5rem;
-    height: 2.5rem;
   }
 }
 
