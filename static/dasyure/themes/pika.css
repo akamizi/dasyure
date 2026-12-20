@@ -28,9 +28,11 @@
   --xeno-text: #c9ccd3;
   --xeno-muted: #8f939d;
 
-  /* One accent, the olive green Pika uses for links and buttons. */
+  /* One accent, the olive green Pika uses for links and buttons.  It goes on
+     --xeno-link only: --xeno-accent is what this theme uses for the states
+     that ask for attention, and a form error is one of them.  Pika has no red
+     at all, so the dark theme's stays, and a broken field does not turn green. */
   --xeno-link: #618f45;
-  --xeno-accent: #618f45;
 
   /* The charts are not Pika's own; they lean on its palette where the
      meaning matches and keep the dark theme's hues where it does not. */
