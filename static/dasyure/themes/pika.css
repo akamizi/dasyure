@@ -130,6 +130,7 @@
 }
 
 :root[data-skin="pika"] .xeno-content,
+:root[data-skin="pika"] .xeno-boost-label,
 :root[data-skin="pika"] .xeno-media,
 :root[data-skin="pika"] .xeno-sensitive-media,
 :root[data-skin="pika"] .xeno-poll,
