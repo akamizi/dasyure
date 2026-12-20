@@ -2,7 +2,7 @@
    Authenticated HTML, API responses and form posts always go to the network. */
 "use strict";
 
-const CACHE_NAME = "dasyure-static-v2";
+const CACHE_NAME = "dasyure-static-v3";
 const PRECACHE = [
   "/manifest.webmanifest",
   "/static/dasyure/default-icon.png",
