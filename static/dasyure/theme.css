@@ -790,17 +790,31 @@
   color: var(--xeno-muted);
 }
 
-/* Theme toggle: a small floating button injected by theme.js. */
+/* Theme controls: the picker and the light/dark toggle, both injected by
+   theme.js into one floating container in the corner. */
 
-.xeno-theme-toggle {
+.xeno-theme-controls {
   position: fixed;
   right: 1rem;
   bottom: 1rem;
   z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+
+@supports (right: max(0px, 0px)) {
+  .xeno-theme-controls {
+    right: max(1rem, env(safe-area-inset-right));
+    bottom: max(1rem, env(safe-area-inset-bottom));
+  }
+}
+
+.xeno-skin-button,
+.xeno-theme-toggle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.75rem;
   height: 2.75rem;
   margin: 0;
   padding: 0;
@@ -815,25 +829,81 @@
     color .15s ease, transform .15s ease;
 }
 
-@supports (right: max(0px, 0px)) {
-  .xeno-theme-toggle {
-    right: max(1rem, env(safe-area-inset-right));
-    bottom: max(1rem, env(safe-area-inset-bottom));
-  }
+.xeno-skin-button {
+  padding: 0 .9rem;
+  font: inherit;
+  font-size: .875rem;
+  line-height: 1;
+  white-space: nowrap;
 }
 
+.xeno-theme-toggle {
+  width: 2.75rem;
+}
+
+.xeno-skin-button:hover,
 .xeno-theme-toggle:hover {
   background: var(--xeno-toggle-hover);
   border-color: var(--xeno-line-strong);
 }
 
+.xeno-skin-button:active,
 .xeno-theme-toggle:active {
   transform: scale(.96);
 }
 
-.xeno-theme-toggle:focus-visible {
+.xeno-skin-button:focus-visible,
+.xeno-theme-toggle:focus-visible,
+.xeno-skin-option:focus-visible {
   outline: 2px solid var(--xeno-link);
   outline-offset: 2px;
+}
+
+/* A skin with one mode has nothing to switch: theme.js takes the button away
+   rather than offering a choice without an effect. */
+.xeno-theme-toggle[hidden] {
+  display: none;
+}
+
+.xeno-skin-list {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  margin: 0 0 .5rem;
+  padding: .25rem;
+  list-style: none;
+  min-width: 10rem;
+  border: 1px solid var(--xeno-toggle-border);
+  border-radius: .75rem;
+  background: var(--xeno-surface);
+  box-shadow: var(--xeno-toggle-shadow);
+}
+
+.xeno-skin-list[hidden] {
+  display: none;
+}
+
+.xeno-skin-list li {
+  margin: 0;
+}
+
+.xeno-skin-option {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: .5rem .75rem;
+  border: 0;
+  border-radius: .5rem;
+  background: transparent;
+  color: var(--xeno-text);
+  font: inherit;
+  font-size: .875rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.xeno-skin-option:hover {
+  background: var(--xeno-hover);
 }
 
 .xeno-theme-icon {

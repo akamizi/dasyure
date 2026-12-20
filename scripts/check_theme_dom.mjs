@@ -40,6 +40,12 @@ function element(tag) {
     getAttribute(k) { return k in el.attributes ? el.attributes[k] : null; },
     removeAttribute(k) { delete el.attributes[k]; },
     appendChild(child) { el.children.push(child); child.parentNode = el; return child; },
+    removeChild(child) {
+      const at = el.children.indexOf(child);
+      if (at >= 0) el.children.splice(at, 1);
+      child.parentNode = null;
+      return child;
+    },
     addEventListener(type, fn) { (el.listeners[type] = el.listeners[type] || []).push(fn); },
     dispatch(type, event = {}) {
       (el.listeners[type] || []).forEach((fn) => fn(event));
@@ -63,38 +69,27 @@ function load({ stored = {}, blocked = false, systemDark = false, skins = "" } =
   meta.setAttribute("name", "theme-color");
   meta.setAttribute("content", "#000000");
 
-  const byId = new Map();
+  function findById(node, id) {
+    for (const child of node.children) {
+      if (child.id === id) return child;
+      const found = findById(child, id);
+      if (found) return found;
+    }
+    return null;
+  }
+
   const document = {
     documentElement: html,
     head,
     body,
     readyState: "complete",
     currentScript: { src: "https://here.example/static/dasyure/theme.js?v=abc123" },
-    createElement(tag) {
-      const el = element(tag);
-      if (el.id) byId.set(el.id, el);
-      return el;
-    },
-    getElementById(id) {
-      return byId.get(id) || head.children.find((c) => c.id === id)
-        || body.children.find((c) => c.id === id) || null;
-    },
+    createElement(tag) { return element(tag); },
+    getElementById(id) { return findById(head, id) || findById(body, id); },
     querySelector(selector) {
       return selector.indexOf("theme-color") >= 0 ? meta : null;
     },
     addEventListener() {}
-  };
-  // createElement sets id later in theme.js, so index lazily as well.
-  const originalCreate = document.createElement;
-  document.createElement = (tag) => {
-    const el = originalCreate(tag);
-    const define = Object.getOwnPropertyDescriptor(el, "id");
-    Object.defineProperty(el, "id", {
-      get: () => define.get ? define.get() : el._id || "",
-      set: (value) => { el._id = value; byId.set(value, el); },
-      configurable: true
-    });
-    return el;
   };
 
   const store = new Map(Object.entries(stored));
@@ -179,6 +174,76 @@ const oneMode = `[
   check("blocked storage: still dasyure",
     page.html.getAttribute("data-skin") === "dasyure",
     "got " + page.html.getAttribute("data-skin"));
+}
+
+// 7. The picker appears when there is more than one skin, and not before.
+function controlsOf(page) {
+  return page.body.children.find((c) => c.className === "xeno-theme-controls");
+}
+function partOf(controls, className) {
+  return controls ? controls.children.find((c) => c.className === className) : undefined;
+}
+function optionFor(list, id) {
+  return list.children.map((item) => item.children[0])
+    .find((option) => option && option.getAttribute("data-skin-id") === id);
+}
+
+function pickerChecks() {
+  const page = load({ skins: oneMode });
+  const controls = controlsOf(page);
+  const skinButton = partOf(controls, "xeno-skin-button");
+  const list = partOf(controls, "xeno-skin-list");
+  check("picker: a controls container in the body", !!controls);
+  check("picker: the active skin names its button",
+    !!skinButton && skinButton.textContent === "Dasyure",
+    skinButton && skinButton.textContent);
+  check("picker: the list starts closed", !!list && list.hidden === true);
+  check("picker: one option per skin", !!list && list.children.length === 2,
+    list && String(list.children.length));
+
+  if (skinButton) skinButton.dispatch("click");
+  check("picker: clicking the button opens the list", !!list && list.hidden === false);
+  check("picker: the button says it is open",
+    !!skinButton && skinButton.getAttribute("aria-expanded") === "true",
+    skinButton && skinButton.getAttribute("aria-expanded"));
+
+  const shade = list && optionFor(list, "shade");
+  if (shade) shade.dispatch("click");
+  check("picker: choosing a skin stores it", page.store.get("dasyure-skin") === "shade",
+    page.store.get("dasyure-skin"));
+  check("picker: choosing a skin applies it", page.html.getAttribute("data-skin") === "shade");
+  check("picker: choosing a skin loads its stylesheet",
+    page.document.getElementById("xeno-skin-style") !== null);
+  check("picker: choosing a skin closes the list", !!list && list.hidden === true);
+  check("picker: the button follows the choice", !!skinButton && skinButton.textContent === "Shade",
+    skinButton && skinButton.textContent);
+
+  if (skinButton) skinButton.dispatch("click");
+  if (controls) controls.dispatch("keydown", { key: "Escape" });
+  check("picker: Escape closes the list", !!list && list.hidden === true);
+
+  if (skinButton) skinButton.dispatch("click");
+  const back = list && optionFor(list, "dasyure");
+  if (back) back.dispatch("click");
+  check("picker: back to dasyure, the skin stylesheet goes away",
+    page.document.getElementById("xeno-skin-style") === null);
+}
+
+function singleSkinChecks() {
+  const page = load();
+  const controls = controlsOf(page);
+  check("picker: with one skin there is no skin button",
+    !!controls && partOf(controls, "xeno-skin-button") === undefined);
+  check("picker: with one skin the mode button is still there",
+    !!controls && partOf(controls, "xeno-theme-toggle") !== undefined);
+}
+
+for (const [name, fn] of [["picker", pickerChecks], ["single skin", singleSkinChecks]]) {
+  try {
+    fn();
+  } catch (error) {
+    check(name + ": the checks themselves ran", false, error && error.message);
+  }
 }
 
 if (failures !== 0) {

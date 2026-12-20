@@ -26,7 +26,10 @@
     ? window.matchMedia("(prefers-color-scheme: dark)")
     : null;
   var stored = readStored();
-  var button = null;
+  var controls = null;
+  var skinButton = null;
+  var skinList = null;
+  var modeButton = null;
 
   function readStored() {
     try {
@@ -103,16 +106,16 @@
       || "#000000";
   }
 
-  function updateButton(mode, skin) {
-    if (!button) return;
+  function updateModeButton(mode, skin) {
+    if (!modeButton) return;
     // A skin with one mode has nothing to switch: the button goes away rather
     // than offering a choice that would have no effect.
-    button.hidden = skin.modes.length < 2;
-    if (button.hidden) return;
+    modeButton.hidden = skin.modes.length < 2;
+    if (modeButton.hidden) return;
     var next = mode === "dark" ? "light" : "dark";
     var label = next === "dark" ? "Switch to dark theme" : "Switch to light theme";
-    button.setAttribute("aria-label", label);
-    button.setAttribute("title", label);
+    modeButton.setAttribute("aria-label", label);
+    modeButton.setAttribute("title", label);
   }
 
   function applyTheme() {
@@ -125,15 +128,87 @@
     if (meta) {
       meta.setAttribute("content", skinColor(skin, mode));
     }
-    updateButton(mode, skin);
+    if (skinButton) skinButton.textContent = skin.label;
+    updateModeButton(mode, skin);
   }
 
-  function createButton() {
-    if (button || !document.body) return;
-    button = document.createElement("button");
-    button.type = "button";
-    button.className = "xeno-theme-toggle";
-    button.innerHTML =
+  function setListOpen(open) {
+    if (!skinList || !skinButton) return;
+    skinList.hidden = !open;
+    skinButton.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+
+  function chooseSkin(id) {
+    try {
+      window.localStorage.setItem(SKIN_KEY, id);
+    } catch (_) {
+      /* Storage blocked: the choice holds for this page load only. */
+    }
+    applyTheme();
+    setListOpen(false);
+    if (skinButton) skinButton.focus();
+  }
+
+  function createSkinButton() {
+    skinButton = document.createElement("button");
+    skinButton.type = "button";
+    skinButton.className = "xeno-skin-button";
+    skinButton.setAttribute("aria-haspopup", "true");
+    skinButton.setAttribute("aria-expanded", "false");
+    skinButton.textContent = activeSkin().label;
+    skinButton.addEventListener("click", function () {
+      setListOpen(skinList ? skinList.hidden : false);
+    });
+
+    skinList = document.createElement("ul");
+    skinList.className = "xeno-skin-list";
+    skinList.setAttribute("role", "menu");
+    skinList.hidden = true;
+
+    for (var i = 0; i < SKINS.length; i++) {
+      var item = document.createElement("li");
+      var option = document.createElement("button");
+      option.type = "button";
+      option.className = "xeno-skin-option";
+      option.setAttribute("role", "menuitem");
+      option.setAttribute("data-skin-id", SKINS[i].id);
+      option.textContent = SKINS[i].label;
+      option.addEventListener("click", (function (id) {
+        return function () { chooseSkin(id); };
+      })(SKINS[i].id));
+      item.appendChild(option);
+      skinList.appendChild(item);
+    }
+  }
+
+  function createControls() {
+    if (controls || !document.body) return;
+
+    controls = document.createElement("div");
+    controls.className = "xeno-theme-controls";
+
+    if (SKINS.length > 1) {
+      createSkinButton();
+      controls.appendChild(skinButton);
+      controls.appendChild(skinList);
+      controls.addEventListener("keydown", function (event) {
+        if (event.key === "Escape" && skinList && !skinList.hidden) {
+          setListOpen(false);
+          skinButton.focus();
+        }
+      });
+      document.addEventListener("click", function (event) {
+        if (!skinList || skinList.hidden) return;
+        var target = event.target;
+        if (controls.contains && target && controls.contains(target)) return;
+        setListOpen(false);
+      });
+    }
+
+    modeButton = document.createElement("button");
+    modeButton.type = "button";
+    modeButton.className = "xeno-theme-toggle";
+    modeButton.innerHTML =
       '<svg class="xeno-theme-icon xeno-theme-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
       '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>' +
       '</svg>' +
@@ -141,7 +216,7 @@
       '<circle cx="12" cy="12" r="4"/>' +
       '<path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>' +
       '</svg>';
-    button.addEventListener("click", function () {
+    modeButton.addEventListener("click", function () {
       var skin = activeSkin();
       stored = effectiveMode(skin) === "dark" ? "light" : "dark";
       try {
@@ -151,8 +226,10 @@
       }
       applyTheme();
     });
-    document.body.appendChild(button);
-    updateButton(effectiveMode(activeSkin()), activeSkin());
+    controls.appendChild(modeButton);
+
+    document.body.appendChild(controls);
+    applyTheme();
   }
 
   applyTheme();
@@ -175,8 +252,8 @@
   });
 
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", createButton);
+    document.addEventListener("DOMContentLoaded", createControls);
   } else {
-    createButton();
+    createControls();
   }
 })();
