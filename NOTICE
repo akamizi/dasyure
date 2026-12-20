@@ -20,3 +20,17 @@ snac2 attribution remain in the repository.
 Licensed under the European Union Public Licence v. 1.2 (EUPL-1.2); see
 LICENSE.md.  The AI-Assisted Development Notice in LICENSE.md applies to the
 original project and is retained unchanged.
+
+Skins
+=====
+
+Skins under static/dasyure/themes/ are Dasyure's own stylesheets.  Where a skin
+takes its palette from another project, that is recorded here.
+
+Pika -- static/dasyure/themes/pika.css
+
+    Palette and intent from snac-style by voron:
+        https://codeberg.org/voron/snac-style
+    The upstream repository declares no licence.  Nothing is copied from it:
+    the colours and what they mean were reused, and every CSS rule in the skin
+    was written against Dasyure's own markup.

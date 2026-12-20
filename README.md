@@ -101,6 +101,9 @@ Development installation is documented in [INSTALL.md](INSTALL.md). Container
 and Docker Swarm deployment is documented in [DOCKER.md](DOCKER.md). Container
 images use `akamizi/dasyure` as their example/publication target.
 
+The interface can be given a light or dark mode and, independently, a skin:
+how a skin is written, listed and checked is in [docs/themes.md](docs/themes.md).
+
 An existing Stabbypossum instance can move to Dasyure without losing data:
 the storage layout, accounts, posts, keys and sessions are read unchanged.
 See [MIGRATION.md](MIGRATION.md) for the procedure and the compatibility
