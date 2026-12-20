@@ -33,6 +33,14 @@ applies inside `@media`, and to a rule written on a single line.
 A skin may not require new markup and may not assume JavaScript beyond
 `theme.js` itself.
 
+The font is not a skin's to choose. `static/dasyure/ui.css` declares Atkinson
+Hyperlegible Mono and OpenDyslexic, self-hosted, and applies the stack with
+`!important` to the whole interface: that is an accessibility decision of the
+instance, not decoration, and a skin that overrode it would take it away from
+whoever relies on it. A skin works around the letters, not on them. Making the
+font a per-browser choice of its own would be a third setting beside mode and
+skin, and is not one today.
+
 Two things are easy to get wrong and the lint cannot see either. A selector that
 names a class alone is wide: `.xeno-avatar` reaches the profile card's avatar,
 which is placed by a rule of its own, so a skin that resizes it must say where
