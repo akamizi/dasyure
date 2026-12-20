@@ -1,6 +1,13 @@
-/* Dasyure theme switcher: follows the system by default and remembers an
-   explicit choice in localStorage.  Loaded synchronously in <head> so the
-   resolved theme is on <html> before the page paints. */
+/* Dasyure skins: a look chosen per browser, and a light/dark mode inside the
+   looks that carry both.  Loaded synchronously in <head> so the skin, the mode
+   and the skin's stylesheet are on the page before it paints.
+
+   Two keys, because they are two decisions: dasyure-skin names the look
+   (absent means the one this file lists first), dasyure-theme is the light or
+   dark choice that the looks with both modes follow.  A look with a single
+   mode keeps the stored choice untouched, so going back to a two-mode look
+   restores what the reader had. */
+
 (function () {
   "use strict";
 
@@ -30,30 +37,95 @@
     }
   }
 
+  function skinById(id) {
+    for (var i = 0; i < SKINS.length; i++) {
+      if (SKINS[i].id === id) return SKINS[i];
+    }
+    return null;
+  }
+
+  function readSkin() {
+    try {
+      var value = window.localStorage.getItem(SKIN_KEY);
+      return value ? skinById(value) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function activeSkin() {
+    return readSkin() || SKINS[0];
+  }
+
   function systemTheme() {
     return media && media.matches ? "dark" : "light";
   }
 
-  function activeTheme() {
+  /* The mode the page takes: the only one a single-mode skin has, otherwise
+     the stored choice, otherwise the system's. */
+  function effectiveMode(skin) {
+    if (skin.modes.length === 1) return skin.modes[0];
     return stored || systemTheme();
   }
 
-  function updateButton(theme) {
+  /* The ?v= marker the server put on this script, so the skin's stylesheet is
+     cached and invalidated with the rest of the assets. */
+  function assetMarker() {
+    var script = document.currentScript;
+    if (!script) return "";
+    var match = /[?&]v=([^&]+)/.exec(script.src || "");
+    return match ? "?v=" + match[1] : "";
+  }
+
+  function ensureSkinStyle(skin) {
+    var id = "xeno-skin-style";
+    var existing = document.getElementById(id);
+    if (skin.id === SKINS[0].id) {
+      if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+      return;
+    }
+    var href = "/static/dasyure/themes/" + skin.id + ".css" + assetMarker();
+    if (existing) {
+      if (existing.getAttribute("href") !== href) existing.setAttribute("href", href);
+      return;
+    }
+    var link = document.createElement("link");
+    link.id = id;
+    link.setAttribute("rel", "stylesheet");
+    link.setAttribute("href", href);
+    (document.head || document.documentElement).appendChild(link);
+  }
+
+  function skinColor(skin, mode) {
+    return skin.themeColor[mode]
+      || skin.themeColor.dark
+      || skin.themeColor.light
+      || "#000000";
+  }
+
+  function updateButton(mode, skin) {
     if (!button) return;
-    var next = theme === "dark" ? "light" : "dark";
+    // A skin with one mode has nothing to switch: the button goes away rather
+    // than offering a choice that would have no effect.
+    button.hidden = skin.modes.length < 2;
+    if (button.hidden) return;
+    var next = mode === "dark" ? "light" : "dark";
     var label = next === "dark" ? "Switch to dark theme" : "Switch to light theme";
     button.setAttribute("aria-label", label);
     button.setAttribute("title", label);
   }
 
   function applyTheme() {
-    var theme = activeTheme();
-    root.setAttribute("data-theme", theme);
+    var skin = activeSkin();
+    var mode = effectiveMode(skin);
+    root.setAttribute("data-skin", skin.id);
+    root.setAttribute("data-theme", mode);
+    ensureSkinStyle(skin);
     var meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
-      meta.setAttribute("content", theme === "dark" ? "#121316" : "#000000");
+      meta.setAttribute("content", skinColor(skin, mode));
     }
-    updateButton(theme);
+    updateButton(mode, skin);
   }
 
   function createButton() {
@@ -70,7 +142,8 @@
       '<path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>' +
       '</svg>';
     button.addEventListener("click", function () {
-      stored = activeTheme() === "dark" ? "light" : "dark";
+      var skin = activeSkin();
+      stored = effectiveMode(skin) === "dark" ? "light" : "dark";
       try {
         window.localStorage.setItem(STORAGE_KEY, stored);
       } catch (_) {
@@ -79,7 +152,7 @@
       applyTheme();
     });
     document.body.appendChild(button);
-    updateButton(activeTheme());
+    updateButton(effectiveMode(activeSkin()), activeSkin());
   }
 
   applyTheme();
@@ -96,7 +169,7 @@
   }
 
   window.addEventListener("storage", function (event) {
-    if (event.key !== null && event.key !== STORAGE_KEY) return;
+    if (event.key !== null && event.key !== STORAGE_KEY && event.key !== SKIN_KEY) return;
     stored = readStored();
     applyTheme();
   });
