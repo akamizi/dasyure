@@ -46,4 +46,239 @@
   --xeno-toggle-text: #c9ccd3;
   --xeno-toggle-border: #4e5358;
   --xeno-toggle-shadow: 0 2px 8px rgb(0 0 0 / 45%);
+
+  /* An author's name is the lightest text on a post in Pika, lighter than
+     the body it introduces.  The property is local to this skin. */
+  --xeno-pika-name: #e9e9e9;
+  --xeno-pika-radius: 6px;
+
+  /* Pika's green is for edges, not for words.  As text on the page it measures
+     3.96:1 and on a panel 3.76:1, under the 4.5:1 that body text needs, so
+     links and hovered names take a lighter step of the same hue: 5.81:1 on the
+     page and 5.50:1 on a panel.  Borders, the quote's rule and focus keep the
+     original, which asks only 3:1. */
+  --xeno-pika-link-text: #7fae55;
+}
+
+/* The shapes.
+
+   What follows changes only what a palette cannot: how round things are, how
+   much room they take and how a link is decorated.  Names of things stay
+   Dasyure's; this is the same page with Pika's sense of space. */
+
+/* The post header.  The name is the lightest thing on the line and carries a
+   medium weight rather than ours; the handle underneath and the time to the
+   right sit in the muted grey and are smaller, which is what makes the header
+   read as one line of metadata over the text. */
+
+:root[data-skin="pika"] .xeno-status {
+  --xeno-avatar-size: 2.2rem;
+  padding: .75rem 0 .8rem;
+  border-bottom-color: var(--xeno-line);
+  background: var(--xeno-bg);
+}
+
+:root[data-skin="pika"] .xeno-status-header {
+  grid-template-columns: 2.2rem minmax(0, 1fr) auto;
+  gap: .6rem;
+  line-height: 1.2;
+}
+
+:root[data-skin="pika"] .xeno-feed {
+  border-top-color: var(--xeno-line);
+}
+
+:root[data-skin="pika"] .xeno-author {
+  color: var(--xeno-pika-name);
+  font-size: .95rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+:root[data-skin="pika"] .xeno-author:hover,
+:root[data-skin="pika"] .xeno-author:hover .xeno-display-name {
+  color: var(--xeno-pika-link-text);
+}
+
+:root[data-skin="pika"] .xeno-acct {
+  color: var(--xeno-muted);
+  font-size: .8rem;
+}
+
+:root[data-skin="pika"] .xeno-time {
+  color: var(--xeno-muted);
+  font-size: .78rem;
+}
+
+:root[data-skin="pika"] .xeno-boost-label {
+  margin-bottom: .35rem;
+  color: var(--xeno-muted);
+  font-size: .8rem;
+}
+
+/* Avatars are circles at any size, and the text keeps clear of them: the
+   content, the media and the controls all start at the avatar's edge plus the
+   header's gap, so a narrower avatar pulls the whole post in with it. */
+
+:root[data-skin="pika"] .xeno-avatar {
+  width: 2.2rem;
+  height: 2.2rem;
+  border-radius: 50%;
+  background: var(--xeno-surface);
+}
+
+:root[data-skin="pika"] .xeno-content,
+:root[data-skin="pika"] .xeno-media,
+:root[data-skin="pika"] .xeno-sensitive-media,
+:root[data-skin="pika"] .xeno-poll,
+:root[data-skin="pika"] .xeno-reactions,
+:root[data-skin="pika"] .xeno-actions,
+:root[data-skin="pika"] .xeno-reply-form,
+:root[data-skin="pika"] .xeno-edit-form,
+:root[data-skin="pika"] .xeno-reaction-form,
+:root[data-skin="pika"] .xeno-notification-label,
+:root[data-skin="pika"] .xeno-notification-note {
+  margin-left: 2.8rem;
+}
+
+:root[data-skin="pika"] .xeno-content {
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+/* Panels: one border and one radius, and the raised grey instead of white. */
+
+:root[data-skin="pika"] .xeno-profile-card,
+:root[data-skin="pika"] .xeno-settings-panel,
+:root[data-skin="pika"] .xeno-csv-card,
+:root[data-skin="pika"] .xeno-account-block-card,
+:root[data-skin="pika"] .xeno-oauth-form,
+:root[data-skin="pika"] .xeno-compose,
+:root[data-skin="pika"] .xeno-empty,
+:root[data-skin="pika"] .xeno-error,
+:root[data-skin="pika"] .xeno-landing-user {
+  border: 1px solid var(--xeno-line);
+  border-radius: var(--xeno-pika-radius);
+  background: var(--xeno-surface);
+}
+
+:root[data-skin="pika"] .xeno-landing-footer {
+  border-top: 1px solid var(--xeno-line);
+  color: var(--xeno-muted);
+  font-size: .8rem;
+}
+
+/* Rich content.  Links lose their underline until they are pointed at, which
+   is how Pika keeps a paragraph of them from looking like a fence; code sits
+   on the colour below the page, and a quote is a green rule with a rounded end
+   rather than a box of its own. */
+
+:root[data-skin="pika"] .xeno-content a {
+  color: var(--xeno-pika-link-text);
+  text-decoration: none;
+}
+
+:root[data-skin="pika"] .xeno-content a:hover {
+  text-decoration: underline;
+}
+
+:root[data-skin="pika"] .xeno-content blockquote {
+  margin: .5rem 0;
+  padding: .3rem .5rem .3rem 1rem;
+  border: 0;
+  border-left: 3px solid var(--xeno-link);
+  border-radius: 0 8px 8px 0;
+  background: var(--xeno-surface);
+}
+
+:root[data-skin="pika"] .xeno-content pre {
+  padding: 10px 15px;
+  border-radius: var(--xeno-pika-radius);
+  background: var(--xeno-raised);
+  font-size: .9em;
+}
+
+:root[data-skin="pika"] .xeno-content code {
+  padding: 0 .28em;
+  border-radius: 4px;
+  background: var(--xeno-raised);
+  font-size: .9em;
+}
+
+:root[data-skin="pika"] .xeno-content pre code {
+  padding: 0;
+  background: transparent;
+  font-size: inherit;
+}
+
+:root[data-skin="pika"] .xeno-content img,
+:root[data-skin="pika"] .xeno-media img,
+:root[data-skin="pika"] .xeno-media video {
+  border-radius: var(--xeno-pika-radius);
+  background: var(--xeno-bg);
+}
+
+:root[data-skin="pika"] .xeno-quote {
+  padding: .6rem .75rem;
+  border-color: var(--xeno-line);
+  border-radius: var(--xeno-pika-radius);
+  background: var(--xeno-surface);
+}
+
+:root[data-skin="pika"] .xeno-quote:hover {
+  background: var(--xeno-hover);
+}
+
+/* Forms: the border is a hairline of the page's own colour and turns green
+   under the caret, with no focus ring on top of it. */
+
+:root[data-skin="pika"] input:not([type="checkbox"]):not([type="radio"]),
+:root[data-skin="pika"] select,
+:root[data-skin="pika"] textarea {
+  border-radius: var(--xeno-pika-radius);
+  border-color: var(--xeno-line-strong);
+  background: var(--xeno-bg);
+  color: var(--xeno-text);
+}
+
+:root[data-skin="pika"] input:focus,
+:root[data-skin="pika"] select:focus,
+:root[data-skin="pika"] textarea:focus {
+  outline: none;
+  border-color: var(--xeno-link);
+}
+
+:root[data-skin="pika"] .xeno-actions .button {
+  border-radius: 4px;
+}
+
+/* Under 768px, which is Pika's only breakpoint: the post tightens, the time
+   drops under the name instead of hiding at the right edge, and the floating
+   controls keep clear of the notch and the bar. */
+
+@media (max-width: 768px) {
+  :root[data-skin="pika"] .xeno-status {
+    padding: .6rem 0 .7rem;
+  }
+
+  :root[data-skin="pika"] .xeno-status-header {
+    grid-template-columns: 2.2rem minmax(0, 1fr);
+  }
+
+  :root[data-skin="pika"] .xeno-when {
+    grid-column: 2;
+  }
+
+  :root[data-skin="pika"] .xeno-content {
+    font-size: .97rem;
+  }
+
+  :root[data-skin="pika"] .xeno-theme-controls {
+    right: max(.75rem, env(safe-area-inset-right));
+    bottom: max(.75rem, env(safe-area-inset-bottom));
+  }
+
+  :root[data-skin="pika"] .xeno-skin-list {
+    max-width: 12rem;
+  }
 }
