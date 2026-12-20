@@ -1,0 +1,49 @@
+/* Pika, a skin for Dasyure.
+
+   The palette is Pika's, from snac-style by voron:
+   https://codeberg.org/voron/snac-style .  snac-style carries no licence,
+   so nothing here is copied from it: the colours and their intent are
+   reused and every rule below is written against Dasyure's own markup.
+   Pika is a dark skin only, so the theme mode is fixed to dark while it is
+   selected.
+
+   Everything is nested under :root[data-skin="pika"], which is why this
+   block can only ever restyle the page that asked for it.  The colours sit
+   on the same custom properties the default theme defines, so the
+   components need no per-skin rules to pick them up. */
+
+:root[data-skin="pika"] {
+  color-scheme: dark;
+
+  /* #22272b background, #262b30 panels, a shade darker for insets. */
+  --xeno-bg: #22272b;
+  --xeno-surface: #262b30;
+  --xeno-raised: #1d2124;
+  --xeno-hover: #333333;
+  --xeno-line: #21262a;
+  --xeno-line-strong: #4e5358;
+
+  /* Pika's foreground is a soft grey, not white, and muted text sits a
+     good step below it so metadata recedes. */
+  --xeno-text: #c9ccd3;
+  --xeno-muted: #8f939d;
+
+  /* One accent, the olive green Pika uses for links and buttons. */
+  --xeno-link: #618f45;
+  --xeno-accent: #618f45;
+
+  /* The charts are not Pika's own; they lean on its palette where the
+     meaning matches and keep the dark theme's hues where it does not. */
+  --xeno-chart-green: #618f45;
+  --xeno-chart-yellow: #ff9800;
+  --xeno-chart-grey: #8f939d;
+  --xeno-chart-axis: #4e5358;
+  --xeno-chart-grid: #21262a;
+  --xeno-chart-label: #8f939d;
+
+  --xeno-toggle-bg: #262b30;
+  --xeno-toggle-hover: #333333;
+  --xeno-toggle-text: #c9ccd3;
+  --xeno-toggle-border: #4e5358;
+  --xeno-toggle-shadow: 0 2px 8px rgb(0 0 0 / 45%);
+}

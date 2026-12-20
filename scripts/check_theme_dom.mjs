@@ -116,6 +116,11 @@ function load({ stored = {}, blocked = false, systemDark = false, skins = "" } =
   return { html, head, body, meta, store, document, window };
 }
 
+const onlyDasyure = `[
+  { id: "dasyure", label: "Dasyure", modes: ["light", "dark"],
+    themeColor: { light: "#000000", dark: "#121316" } }
+]`;
+
 const oneMode = `[
   { id: "dasyure", label: "Dasyure", modes: ["light", "dark"],
     themeColor: { light: "#000000", dark: "#121316" } },
@@ -230,7 +235,7 @@ function pickerChecks() {
 }
 
 function singleSkinChecks() {
-  const page = load();
+  const page = load({ skins: onlyDasyure });
   const controls = controlsOf(page);
   check("picker: with one skin there is no skin button",
     !!controls && partOf(controls, "xeno-skin-button") === undefined);

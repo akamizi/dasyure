@@ -19,7 +19,9 @@
   // files and the service worker's precache list in step.
   var SKINS = [
     { id: "dasyure", label: "Dasyure", modes: ["light", "dark"],
-      themeColor: { light: "#000000", dark: "#121316" } }
+      themeColor: { light: "#000000", dark: "#121316" } },
+    { id: "pika", label: "Pika", modes: ["dark"],
+      themeColor: { dark: "#22272b" } }
   ];
   var root = document.documentElement;
   var media = window.matchMedia
