@@ -113,7 +113,12 @@ function load({ stored = {}, blocked = false, systemDark = false, skins = "" } =
   const text = skins ? source.replace(/var SKINS = \[[\s\S]*?\];/, "var SKINS = " + skins + ";") : source;
   vm.runInContext(text, context);
 
-  return { html, head, body, meta, store, document, window };
+  // While a script runs, document.currentScript is that script; afterwards it
+  // is null.  The marker is read from it, so anything that asks later is on its
+  // own -- which is exactly the case the checks below have to cover.
+  document.currentScript = null;
+
+  return { html, head, body, meta, store, document, window, systemDark };
 }
 
 const onlyDasyure = `[
@@ -133,7 +138,7 @@ const oneMode = `[
   check("no choice: data-skin is dasyure", page.html.getAttribute("data-skin") === "dasyure",
     "got " + page.html.getAttribute("data-skin"));
   check("no choice: data-theme follows the system",
-    page.html.getAttribute("data-theme") === (page.windowDark ? "dark" : "light"),
+    page.html.getAttribute("data-theme") === "light",
     "got " + page.html.getAttribute("data-theme"));
   check("no choice: no skin stylesheet asked for", page.document.getElementById("xeno-skin-style") === null);
 }
@@ -220,6 +225,20 @@ function pickerChecks() {
   check("picker: choosing a skin loads its stylesheet",
     page.document.getElementById("xeno-skin-style") !== null);
   check("picker: choosing a skin closes the list", !!list && list.hidden === true);
+
+  const link = page.document.getElementById("xeno-skin-style");
+  check("picker: the stylesheet keeps the version marker",
+    !!link && /\?v=abc123$/.test(link.getAttribute("href") || ""),
+    link && link.getAttribute("href"));
+  check("picker: the list marks the skin in use",
+    !!optionFor(list, "shade") && optionFor(list, "shade").getAttribute("aria-current") === "true"
+      && optionFor(list, "dasyure").getAttribute("aria-current") === null,
+    optionFor(list, "shade") && optionFor(list, "shade").getAttribute("aria-current"));
+  check("picker: the list is a disclosure, not a menu",
+    !!list && list.getAttribute("role") === null
+      && optionFor(list, "shade").getAttribute("role") === null
+      && !!skinButton && skinButton.getAttribute("aria-controls") === list.id,
+    list && list.getAttribute("role"));
   check("picker: the button follows the choice", !!skinButton && skinButton.textContent === "Shade",
     skinButton && skinButton.textContent);
 
@@ -234,6 +253,24 @@ function pickerChecks() {
     page.document.getElementById("xeno-skin-style") === null);
 }
 
+function blockedStorageChecks() {
+  const page = load({ blocked: true, skins: oneMode });
+  const controls = controlsOf(page);
+  const list = partOf(controls, "xeno-skin-list");
+  const shade = list && optionFor(list, "shade");
+  if (shade) shade.dispatch("click");
+  check("blocked storage: a choice still applies for this load",
+    page.html.getAttribute("data-skin") === "shade",
+    page.html.getAttribute("data-skin"));
+}
+
+function systemDarkChecks() {
+  const page = load({ systemDark: true });
+  check("system dark, nothing stored: the page is dark",
+    page.html.getAttribute("data-theme") === "dark",
+    page.html.getAttribute("data-theme"));
+}
+
 function singleSkinChecks() {
   const page = load({ skins: onlyDasyure });
   const controls = controlsOf(page);
@@ -243,7 +280,10 @@ function singleSkinChecks() {
     !!controls && partOf(controls, "xeno-theme-toggle") !== undefined);
 }
 
-for (const [name, fn] of [["picker", pickerChecks], ["single skin", singleSkinChecks]]) {
+for (const [name, fn] of [["picker", pickerChecks],
+                          ["blocked storage", blockedStorageChecks],
+                          ["system dark", systemDarkChecks],
+                          ["single skin", singleSkinChecks]]) {
   try {
     fn();
   } catch (error) {

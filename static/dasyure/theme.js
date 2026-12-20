@@ -28,6 +28,13 @@
     ? window.matchMedia("(prefers-color-scheme: dark)")
     : null;
   var stored = readStored();
+  // document.currentScript is set only while this file runs.  The build marker
+  // is read once, here, because every later repaint happens from an event
+  // handler, where it would come back empty and rewrite the stylesheet to an
+  // unversioned URL: a second cache entry and a second download.
+  var marker = assetMarker();
+  // A skin chosen while storage refuses to keep it still holds for this load.
+  var chosen = null;
   var controls = null;
   var skinButton = null;
   var skinList = null;
@@ -59,7 +66,7 @@
   }
 
   function activeSkin() {
-    return readSkin() || SKINS[0];
+    return (chosen && skinById(chosen)) || readSkin() || SKINS[0];
   }
 
   function systemTheme() {
@@ -89,7 +96,7 @@
       if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
       return;
     }
-    var href = "/static/dasyure/themes/" + skin.id + ".css" + assetMarker();
+    var href = "/static/dasyure/themes/" + skin.id + ".css" + marker;
     if (existing) {
       if (existing.getAttribute("href") !== href) existing.setAttribute("href", href);
       return;
@@ -131,7 +138,26 @@
       meta.setAttribute("content", skinColor(skin, mode));
     }
     if (skinButton) skinButton.textContent = skin.label;
+    markCurrent(skin);
     updateModeButton(mode, skin);
+  }
+
+  /* The list is a disclosure, not a menu: the entries are buttons in source
+     order, and this is what tells a screen reader which one is on. */
+  function markCurrent(skin) {
+    if (!skinList) return;
+    for (var i = 0; i < skinList.children.length; i++) {
+      var item = skinList.children[i];
+      for (var j = 0; j < item.children.length; j++) {
+        var option = item.children[j];
+        if (!option.getAttribute) continue;
+        if (option.getAttribute("data-skin-id") === skin.id) {
+          option.setAttribute("aria-current", "true");
+        } else {
+          option.removeAttribute("aria-current");
+        }
+      }
+    }
   }
 
   function setListOpen(open) {
@@ -141,10 +167,12 @@
   }
 
   function chooseSkin(id) {
+    chosen = id;
     try {
       window.localStorage.setItem(SKIN_KEY, id);
     } catch (_) {
-      /* Storage blocked: the choice holds for this page load only. */
+      /* Storage blocked: the choice holds for this page load, which is what
+         `chosen` above is for. */
     }
     applyTheme();
     setListOpen(false);
@@ -155,7 +183,6 @@
     skinButton = document.createElement("button");
     skinButton.type = "button";
     skinButton.className = "xeno-skin-button";
-    skinButton.setAttribute("aria-haspopup", "true");
     skinButton.setAttribute("aria-expanded", "false");
     skinButton.textContent = activeSkin().label;
     skinButton.addEventListener("click", function () {
@@ -164,15 +191,16 @@
 
     skinList = document.createElement("ul");
     skinList.className = "xeno-skin-list";
-    skinList.setAttribute("role", "menu");
+    skinList.id = "xeno-skin-list";
+    skinList.setAttribute("aria-label", "Skin");
     skinList.hidden = true;
+    skinButton.setAttribute("aria-controls", skinList.id);
 
     for (var i = 0; i < SKINS.length; i++) {
       var item = document.createElement("li");
       var option = document.createElement("button");
       option.type = "button";
       option.className = "xeno-skin-option";
-      option.setAttribute("role", "menuitem");
       option.setAttribute("data-skin-id", SKINS[i].id);
       option.textContent = SKINS[i].label;
       option.addEventListener("click", (function (id) {
