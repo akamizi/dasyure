@@ -278,6 +278,9 @@
   window.addEventListener("storage", function (event) {
     if (event.key !== null && event.key !== STORAGE_KEY && event.key !== SKIN_KEY) return;
     stored = readStored();
+    // Another tab has spoken: its choice is the stored one again, and the
+    // in-memory copy of a blocked click must not keep winning over it.
+    chosen = null;
     applyTheme();
   });
 
