@@ -16,7 +16,9 @@ package body Dasyure_Page_Skeletons is
          Fill (Host, Page);
          Dasyure_Page.Add (Page, "</title><link rel=""stylesheet"" type=""text/css"" href=""/static/semantic-ui/semantic.journal.min.css""><link rel=""stylesheet"" type=""text/css"" href=""");
          Fill (Ui_Css, Page);
-         Dasyure_Page.Add (Page, """><script defer src=""");
+         Dasyure_Page.Add (Page, """>");
+         Fill (Head, Page);
+         Dasyure_Page.Add (Page, "<script defer src=""");
          Fill (Ui_Js, Page);
          Dasyure_Page.Add (Page, """></script>");
          Fill (Pwa_Head, Page);

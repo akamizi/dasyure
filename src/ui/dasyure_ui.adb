@@ -1347,28 +1347,6 @@ package body Dasyure_UI is
      & ".xeno-resettling-grid{grid-template-columns:1fr}}"
      & "</style>");
 
-   --  The head every administrative page wears, written once.  It was
-   --  pasted per page, and the paste is where behaviour goes missing:
-   --  Moderation carried the Unnuke button and the opaque-instance
-   --  buttons and no <script> at all, so not one of them had a handler
-   --  and clicking did nothing, with no error anywhere.  A panel cannot
-   --  now be added without the code that makes its buttons work.
-   --
-   --  It stops before </head> so a page that needs rules of its own can
-   --  still add them.
-   function Admin_Head (Title : String) return String
-   is ("<!doctype html><html lang=""en""><head>"
-       & "<meta charset=""utf-8""><meta name=""viewport"""
-       & " content=""width=device-width, initial-scale=1"">"
-       & "<meta name=""generator"" content=""dasyure"">"
-       & "<title>" & Title & "</title>"
-       & "<link rel=""stylesheet"" type=""text/css"""
-       & " href=""/static/semantic-ui/semantic.journal.min.css"">"
-       & "<link rel=""stylesheet"" type=""text/css"""
-       & " href=""" & Dasyure_UI_CSS & """>"
-       & "<script defer src=""" & Asset ("settings.js") & """></script>"
-       & PWA_Head
-       & Admin_Styles);
    --  The bar across the top, rendered once.  There used to be two of
    --  these, one here and one inside the settings page, and they had
    --  already drifted: same links, different markup, and a change to
@@ -1515,7 +1493,15 @@ package body Dasyure_UI is
          begin
             case Which is
                when Dasyure_Page_Skeletons.Head =>
-                  null;
+                  --  The two settings panels ui.js draws need the emoji
+                  --  helpers first; the form pages share the skeleton and
+                  --  do not pay for a script they never call.
+                  if In_Settings then
+                     Dasyure_Page.Add
+                       (Page,
+                        "<script defer src=""" & Dasyure_Emoji_JS
+                        & """></script>");
+                  end if;
                when Dasyure_Page_Skeletons.Title =>
                   Dasyure_Page.Add (Page, Title);
                when Dasyure_Page_Skeletons.Uid =>
