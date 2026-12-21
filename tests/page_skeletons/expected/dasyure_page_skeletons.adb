@@ -16,7 +16,7 @@ package body Dasyure_Page_Skeletons is
       procedure Two (Page : in out Dasyure_Page.Page) is
       begin
          Dasyure_Page.Add (Page, "<body>");
-         Fill (Body, Page);
+         Fill (Page_Body, Page);
          Fill (Self, Page);
          Dasyure_Page.Add (Page, "</body>");
       end Two;

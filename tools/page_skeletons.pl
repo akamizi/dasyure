@@ -21,9 +21,9 @@ use warnings;
 # The slot vocabulary, fixed here and not read from the directory: a page may
 # use any subset of it, and a skin may name only blocks a page emits.
 my @SLOT_NAMES = qw(head title uid host ui_css emoji_js ui_js pwa_head style
-                    nav composer body self sidebar);
+                    nav composer body self people sidebar);
 my @SLOT_ADA   = qw(Head Title Uid Host Ui_Css Emoji_Js Ui_Js Pwa_Head Style
-                    Nav Composer Body Self Sidebar);
+                    Nav Composer Page_Body Self People Sidebar);
 my %SLOT = map { $SLOT_NAMES[$_] => $SLOT_ADA[$_] } 0 .. $#SLOT_NAMES;
 
 my ($dir, $out) = @ARGV;
@@ -120,7 +120,7 @@ sub ada_literal {
 sub procedure_name {
    my $name = shift;
    $name =~ s/\.html\z//;
-   return join('', map { ucfirst lc } split /[-_]/, $name);
+   return join('_', map { ucfirst lc } split /[-_]/, $name);
 }
 
 sub package_spec {
@@ -135,7 +135,8 @@ sub package_spec {
       "",
       "   type Slot is (Head, Title, Uid, Host, Ui_Css, Emoji_Js, Ui_Js,"
       . " Pwa_Head,",
-      "                 Style, Nav, Composer, Body, Self, Sidebar);",
+      "                 Style, Nav, Composer, Page_Body, Self, People,"
+      . " Sidebar);",
       "",
       "   generic",
       "      with procedure Fill (Which : Slot; Page : in out"
