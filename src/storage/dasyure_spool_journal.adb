@@ -98,7 +98,10 @@ package body Dasyure_Spool_Journal is
             Synced := False;
          end if;
       end if;
+      --  Only fsync may be missing from a filesystem.  A directory that
+      --  cannot be opened or closed is a failure whatever the errno.
       if not (Synced and Closed)
+        and then Step = At_Fsync
         and then Directory_Sync_Unsupported (Errno)
       then
          Dasyure_Log.Warn_XULF
