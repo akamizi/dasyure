@@ -83,6 +83,13 @@ textarea,
   padding: 0 1rem;
 }
 
+/* Semantic gives its menus margins of their own, more specific than
+   .xeno-shell's: the bars that carry both say again that they are centred.
+   No !important, so a skin can still put them elsewhere. */
+.ui.secondary.menu.xeno-shell {
+  margin: 0 auto;
+}
+
 .xeno-top-bar {
   display: grid;
   grid-template-columns: minmax(8rem, 1fr) auto minmax(8rem, 1fr);

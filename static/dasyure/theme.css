@@ -942,5 +942,5 @@
 }
 
 @media print {
-  .xeno-theme-toggle { display: none !important; }
+  .xeno-theme-controls { display: none !important; }
 }

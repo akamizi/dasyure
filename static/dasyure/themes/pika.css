@@ -323,6 +323,9 @@
       "nav composer self"
       "nav body     self"
       "nav people   self";
+    /* The two columns that span every row would otherwise share their height
+       out among them, and push the feed down where there is no composer. */
+    grid-template-rows: auto auto 1fr;
     gap: 1.75rem;
     align-items: start;
     justify-content: center;
