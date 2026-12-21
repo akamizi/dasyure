@@ -83,8 +83,8 @@ three columns writes this and nothing else:
     gap: 1.75rem;
     grid-template-columns: 13rem minmax(0, 44rem) 16rem;
     grid-template-areas:
-      "composer composer self"
-      "nav      body     self";
+      "nav composer self"
+      "nav body     self";
     justify-content: center;
     align-items: start;
   }

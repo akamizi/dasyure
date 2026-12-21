@@ -56,7 +56,7 @@ package body Dasyure_Page_Skeletons is
          Dasyure_Page.Add (Page, """></script>");
          Fill (Pwa_Head, Page);
          Dasyure_Page.Add (Page, "</head>" & ASCII.LF);
-         Dasyure_Page.Add (Page, "<body>" & ASCII.LF);
+         Dasyure_Page.Add (Page, "<body class=""xeno-app-page"">" & ASCII.LF);
          Fill (Nav, Page);
          Dasyure_Page.Add (Page, "" & ASCII.LF);
          Fill (Composer, Page);

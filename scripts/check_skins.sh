@@ -113,10 +113,16 @@ if [ -d "$skins" ]; then
       # fa passare '.xeno-poll' perché esiste '.xeno-poll-options', che è
       # esattamente il selettore morto che questo controllo deve trovare.
       for name in $(grep -oE '\.(xeno|ui)-[a-z0-9-]+' "$file" | sort -u); do
+         bare=$(printf '%s' "$name" | sed 's/^\.//')
          pat=$(printf '(^|[^a-z0-9-])%s([^a-z0-9-]|$)' \
                   "$(printf '%s' "$name" | sed 's/\./\\./g')")
+         # Due modi di esistere: una regola nei nostri fogli, oppure la classe
+         # su un elemento del markup.  Un blocco che la pelle nomina sta nel
+         # secondo caso, e cercare solo la forma con il punto lo direbbe morto.
+         in_markup=$(printf 'class="([^"]*[^a-z0-9-])?%s([^a-z0-9-]|")' "$bare")
          grep -rqE "$pat" "$root/src" "$root/static/dasyure/ui.css" \
             "$root/static/dasyure/ui.js" "$root/static/dasyure/theme.css" \
+            || grep -rqE "$in_markup" "$root/src" \
             || fail "themes/$id.css styles '$name', which nothing else uses"
       done
 

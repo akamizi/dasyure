@@ -307,49 +307,82 @@
   }
 }
 
-/* On a wide screen Pika is three columns: the navigation on the left, the posts
-   in the middle, the reader's own card on the right, which stays put while the
-   feed scrolls.  The page already has those three blocks -- the header, #xeno-app
-   and #xeno-self -- so nothing new is asked of the markup; the rules
-   below only decide where they go.  The gate is the card itself: it is there
-   exactly when the page has one, so the settings pages, the account view, the
-   landing and the login keep one column without Pika asking why.
+/* On a wide screen Pika is three columns: the navigation on the left, what a
+   reader writes and reads in the middle, their own card on the right, which
+   stays put while the feed scrolls.  The page hands over those pieces as named
+   blocks, and nothing below says !important on placement: a block carries no
+   width and no margin, so a grid area is enough.
 
    Below the breakpoint nothing here applies and the app is what it always was. */
 
 @media (min-width: 1200px) {
-  :root[data-skin="pika"] body:has(#xeno-self) {
+  :root[data-skin="pika"] body.xeno-app-page {
     display: grid;
     grid-template-columns: 13rem minmax(0, 44rem) 16rem;
+    grid-template-areas:
+      "nav composer self"
+      "nav body     self"
+      "nav people   self";
     gap: 1.75rem;
     align-items: start;
     justify-content: center;
     padding: 1.5rem 1rem 3rem;
   }
 
-  /* A page with no card would spend an empty column pushing the feed off
-     centre. */
-  :root[data-skin="pika"] body:has(#xeno-nav):not(:has(#xeno-self)) {
+  /* The account view carries no card, and an empty column would only push the
+     feed off centre. */
+  :root[data-skin="pika"] body.xeno-app-page:not(:has(#xeno-self)) {
     grid-template-columns: 13rem minmax(0, 44rem);
+    grid-template-areas:
+      "nav composer"
+      "nav body"
+      "nav people";
   }
 
-  :root[data-skin="pika"] body:has(#xeno-self) > .xeno-top {
+  /* In a column this narrow it is the column that decides the width, so the
+     wrapper the page puts inside each block stands aside. */
+  :root[data-skin="pika"] #xeno-app > .xeno-shell,
+  :root[data-skin="pika"] #xeno-composer > .xeno-shell,
+  :root[data-skin="pika"] #xeno-self > .xeno-shell {
+    width: auto;
+    margin: 0;
+    padding: 0;
+  }
+
+  :root[data-skin="pika"] #xeno-nav {
+    grid-area: nav;
     position: sticky;
     top: 1.5rem;
-    grid-column: 1;
-    grid-row: 1;
     background: transparent;
     color: var(--xeno-text);
   }
 
-  :root[data-skin="pika"] body:has(#xeno-self) .xeno-top-bar {
+  :root[data-skin="pika"] #xeno-composer {
+    grid-area: composer;
+  }
+
+  :root[data-skin="pika"] #xeno-app {
+    grid-area: body;
+  }
+
+  :root[data-skin="pika"] #xeno-self {
+    grid-area: self;
+    position: sticky;
+    top: 1.5rem;
+  }
+
+  :root[data-skin="pika"] #xeno-people-blocklists {
+    grid-area: people;
+  }
+
+  :root[data-skin="pika"] #xeno-nav .xeno-top-bar {
     grid-template-columns: minmax(0, 1fr);
     min-height: 0;
   }
 
   /* The three groups of links become one list.  Pika's left column has no bar,
      so the black band and the horizontal menus go with it. */
-  :root[data-skin="pika"] body:has(#xeno-self) .xeno-top-bar > .menu {
+  :root[data-skin="pika"] #xeno-nav .xeno-top-bar > .menu {
     display: flex;
     flex-direction: column;
     align-items: stretch;
@@ -358,7 +391,7 @@
     min-height: 0;
   }
 
-  :root[data-skin="pika"] body:has(#xeno-self) .xeno-top .item {
+  :root[data-skin="pika"] #xeno-nav .item {
     width: 100%;
     height: auto;
     padding: .5rem .6rem;
@@ -368,29 +401,29 @@
     font-weight: 500 !important;
   }
 
-  :root[data-skin="pika"] body:has(#xeno-self) .xeno-top .item:hover,
-  :root[data-skin="pika"] body:has(#xeno-self) .xeno-top .item:focus {
+  :root[data-skin="pika"] #xeno-nav .item:hover,
+  :root[data-skin="pika"] #xeno-nav .item:focus {
     background: var(--xeno-hover) !important;
   }
 
-  :root[data-skin="pika"] body:has(#xeno-self) .xeno-top .active.item {
+  :root[data-skin="pika"] #xeno-nav .active.item {
     background: var(--xeno-surface) !important;
     color: var(--xeno-link) !important;
   }
 
   /* "More" opens where it stands instead of floating over the page: a dropdown
      anchored to a column would cover the feed it belongs to. */
-  :root[data-skin="pika"] body:has(#xeno-self) .xeno-nav-more {
+  :root[data-skin="pika"] #xeno-nav .xeno-nav-more {
     position: static;
   }
 
   /* `height: 100%` made sense in a bar; in a list it stretches the summary over
      the whole column. */
-  :root[data-skin="pika"] body:has(#xeno-self) .xeno-nav-more > summary {
+  :root[data-skin="pika"] #xeno-nav .xeno-nav-more > summary {
     height: auto;
   }
 
-  :root[data-skin="pika"] body:has(#xeno-self) .xeno-nav-menu {
+  :root[data-skin="pika"] #xeno-nav .xeno-nav-menu {
     position: static;
     width: auto;
     margin: .1rem 0 .4rem .6rem;
@@ -400,44 +433,5 @@
     border-radius: 0;
     background: transparent;
     box-shadow: none;
-  }
-
-  /* The composer is a block of its own now, so the middle column is two rows:
-     what a reader writes, and what they read. */
-  :root[data-skin="pika"] body:has(#xeno-self) #xeno-composer,
-  :root[data-skin="pika"] body:has(#xeno-nav):not(:has(#xeno-self)) #xeno-composer {
-    grid-column: 2;
-    grid-row: 1;
-    width: auto;
-    margin: 0 !important;
-    padding: 0;
-  }
-
-  :root[data-skin="pika"] body:has(#xeno-self) #xeno-app,
-  :root[data-skin="pika"] body:has(#xeno-nav):not(:has(#xeno-self)) #xeno-app {
-    grid-column: 2;
-    grid-row: 2;
-    width: auto;
-    margin: 0 !important;
-    padding: 0;
-  }
-
-  :root[data-skin="pika"] body:has(#xeno-self) #xeno-self {
-    position: sticky;
-    top: 1.5rem;
-    grid-column: 3;
-    grid-row: 1;
-    width: auto;
-    margin: 0 !important;
-    padding: 0;
-  }
-
-  /* The people view adds a section below the feed. */
-  :root[data-skin="pika"] body:has(#xeno-self) #xeno-people-blocklists {
-    grid-column: 2;
-    grid-row: 3;
-    width: auto;
-    margin: 0 !important;
-    padding: 0;
   }
 }
