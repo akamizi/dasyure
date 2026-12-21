@@ -7,6 +7,18 @@
   if (!root) return;
   const app = document.getElementById("xeno-view") || root;
 
+  // A block is there when the server emitted it, and carries no measure of
+  // its own: what fills it brings the wrapper the reading width lives on.
+  function blockSlot(id) {
+    return document.getElementById(id) || null;
+  }
+
+  function measured(block) {
+    const wrapper = node("div", "xeno-shell");
+    block.replaceChildren(wrapper);
+    return wrapper;
+  }
+
   const siteURL = new URL(window.location.href);
   siteURL.username = "";
   siteURL.password = "";
@@ -1628,18 +1640,24 @@ function renderStatus(inputStatus, depth = 0) {
 
   async function timelinePage(path, withComposer, pageSize = 20) {
     app.replaceChildren();
+    const composerBlock = blockSlot("xeno-composer");
     if (withComposer) {
+      // The composer is a block of its own where the page has one; an older
+      // shell, or an operator's page, keeps it at the top of the view.
+      const composeInto = composerBlock ? measured(composerBlock) : app;
       try {
         const announcements = await api("/api/v1/announcements");
         announcements.forEach(announcement => {
           const box = node("section", "ui message xeno-announcement");
           box.append(cleanHTML(announcement.content || ""));
-          app.append(box);
+          composeInto.append(box);
         });
       } catch (_) {
         // Announcements are optional and must not block the timeline.
       }
-      app.append(composeBox());
+      composeInto.append(composeBox());
+    } else if (composerBlock) {
+      composerBlock.replaceChildren();
     }
     const feed = node("section", "xeno-feed");
     app.append(feed);
@@ -2616,14 +2634,11 @@ function renderStatus(inputStatus, depth = 0) {
     }
   }
 
-  // The card block arrives empty and without a measure: the wrapper is ours.
-  // The account view has no block at all -- the server leaves it out, so the
-  // reader's own profile is not repeated beside itself.
-  const selfProfile = document.getElementById("xeno-self");
-  if (selfProfile) {
-    const card = document.createElement("div");
-    card.className = "xeno-shell";
-    selfProfile.append(card);
+  // The account view has no card block at all -- the server leaves it out, so
+  // the reader's own profile is not repeated beside itself.
+  const selfBlock = blockSlot("xeno-self");
+  if (selfBlock) {
+    const card = measured(selfBlock);
     currentAccount()
       .then(account => card.replaceChildren(profileSummary(account, {}, {})))
       .catch(() => card.replaceChildren());
