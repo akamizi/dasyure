@@ -119,6 +119,17 @@ if [ -d "$skins" ]; then
             "$root/static/dasyure/ui.js" "$root/static/dasyure/theme.css" \
             || fail "themes/$id.css styles '$name', which nothing else uses"
       done
+
+      # Un blocco che una skin nomina e che nessuna pagina emette è un
+      # selettore morto, e su un blocco costa più che su una classe: la skin
+      # crede di aver spostato qualcosa che non c'è, e la pagina resta com'era
+      # senza dire perché.  Il nome deve esistere in un attributo id="..."
+      # del codice, dove l'Ada raddoppia le virgolette.
+      for name in $(grep -oE '#xeno-[a-z0-9-]+' "$file" | sort -u); do
+         bare=$(printf '%s' "$name" | sed 's/#//')
+         grep -rqE "id=\"\"$bare\"\"|id=\"$bare\"" "$root/src" \
+            || fail "themes/$id.css names block '$name', which no page emits"
+      done
    done
 fi
 

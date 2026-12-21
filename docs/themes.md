@@ -48,6 +48,59 @@ which is placed by a rule of its own, so a skin that resizes it must say where
 carries meaning: a link has to stay distinguishable from the text around it, by
 an underline or by contrast, not by hue alone.
 
+## Blocks
+
+The app page is not one container with the pieces stacked inside it. It arrives
+as a row of named blocks, so a skin can move them with CSS alone, and
+differently on a phone than on a desktop:
+
+| Block | Present on | Filled by |
+| --- | --- | --- |
+| `#xeno-nav` | every page inside the app, settings family included | the server |
+| `#xeno-composer` | the views a reader can write from; today the home view | `ui.js` |
+| `#xeno-app` | every page inside the app | `ui.js` (the view) |
+| `#xeno-self` | the app views that show the reader's own card | `ui.js` |
+| `#xeno-people-blocklists` | the people view only | the server |
+
+A block is a top-level element of `<body>` carrying the class `xeno-block`, and
+it carries nothing else: no width, no margin, no border, no padding, no
+background. The reading width lives on a `.xeno-shell` inside it, so a skin that
+arranges blocks only says where they go and does not fight a measure. An empty
+block paints nothing, which is why the composer and the card need no rule.
+
+A block is there exactly when the page has it, and the server decides: the
+account view is the reader's own profile, so it is sent without `#xeno-self` at
+all. Key on presence, then, not on emptiness — `body:has(#xeno-self)` and not
+`#xeno-self:empty`.
+
+The default look is one column at every width. A skin that wants Pika's
+three columns writes this and nothing else:
+
+```css
+@media (min-width: 1200px) {
+  :root[data-skin="pika"] body.xeno-app-page {
+    display: grid;
+    gap: 1.75rem;
+    grid-template-columns: 13rem minmax(0, 44rem) 16rem;
+    grid-template-areas:
+      "composer composer self"
+      "nav      body     self";
+    justify-content: center;
+    align-items: start;
+  }
+  :root[data-skin="pika"] #xeno-nav      { grid-area: nav; position: sticky; top: 1.5rem; }
+  :root[data-skin="pika"] #xeno-composer { grid-area: composer; }
+  :root[data-skin="pika"] #xeno-app      { grid-area: body; }
+  :root[data-skin="pika"] #xeno-self     { grid-area: self; position: sticky; top: 1.5rem; }
+}
+```
+
+A phone-first skin writes its own arrangement under `@media (max-width: 700px)`
+— a bottom bar, the feed, the composer behind a button — with the same five
+names. `scripts/check_skins.sh` refuses a block name that no page emits, because
+a skin that names one has moved something that is not there and the page will
+simply ignore it.
+
 ## The registry
 
 `static/dasyure/theme.js` holds the list the picker shows and the early script
@@ -126,7 +179,9 @@ it too, and refuses to let a skin drift:
 - every selector in a skin's file begins with `:root[data-skin="<id>"]`, inside
   `@media` as well;
 - every `xeno-*` or `ui-*` class a skin names exists somewhere in the sources,
-  which is how a ported theme loses itself one dead selector at a time.
+  which is how a ported theme loses itself one dead selector at a time;
+- every `#xeno-*` block a skin names is one a page actually emits, because a
+  missing block is silently ignored rather than reported by the browser.
 
 `scripts/check_theme_dom.mjs` proves the behaviour of `theme.js` against stubs of
 `document`, `window` and `localStorage`: a skin that no longer exists, storage
