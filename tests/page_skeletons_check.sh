@@ -28,4 +28,11 @@ if ! grep -q 'unknown slot' "$work/err"; then
    exit 1
 fi
 
+# Nor may one the generator does not even recognise go through as text.
+echo '<body>{% Nav %}</body>' > "$work/pages/three.html"
+if perl "$root/tools/page_skeletons.pl" "$work/pages" "$work/out3" 2>"$work/err"; then
+   echo "FAIL page_skeletons: a malformed marker was accepted" >&2
+   exit 1
+fi
+
 echo "ok   page_skeletons"

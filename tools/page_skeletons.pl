@@ -78,6 +78,7 @@ for my $file (@files) {
             push @code, "         Fill ($SLOT{$name}, Page);";
          }
          else {
+            die "malformed marker in $path: $part\n" if $part =~ /\{%/;
             $literal .= $part;
          }
       }

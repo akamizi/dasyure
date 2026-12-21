@@ -44,6 +44,7 @@ scripts/check_skins.sh
 # Gli scheletri delle pagine sono la fonte; l'Ada generata è committata e deve
 # corrispondere (tools/page_skeletons.pl).  Rigenera e confronta: uno scheletro
 # modificato senza rigenerare è una build rossa, non una pagina sbagliata.
+sh tests/page_skeletons_check.sh
 skeletons="$(mktemp -d "${TMPDIR:-/tmp}/page-skeletons.XXXXXX")"
 perl tools/page_skeletons.pl src/ui/pages "${skeletons}"
 for file in dasyure_page_skeletons.ads dasyure_page_skeletons.adb; do
