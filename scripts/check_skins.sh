@@ -34,6 +34,13 @@ if [ -n "$ids" ]; then
    done
 fi
 
+# The block vocabulary: ids emitted on an element that carries xeno-block.  The
+# Ada doubles its quotes, so the opening tag is matched in the joined text and
+# the class simply has to follow within the same element.
+blocks=$(tr '\n' ' ' < "$root/src/ui/dasyure_ui.adb" \
+   | grep -oE 'id=""xeno-[a-z0-9-]+""[^<]{0,140}xeno-block' \
+   | sed 's/^id=""//; s/"".*//' | sort -u)
+
 if [ -d "$skins" ]; then
    for file in "$skins"/*.css; do
       [ -e "$file" ] || break
@@ -129,11 +136,14 @@ if [ -d "$skins" ]; then
       # Un blocco che una skin nomina e che nessuna pagina emette è un
       # selettore morto, e su un blocco costa più che su una classe: la skin
       # crede di aver spostato qualcosa che non c'è, e la pagina resta com'era
-      # senza dire perché.  Il nome deve esistere in un attributo id="..."
-      # del codice, dove l'Ada raddoppia le virgolette.
+      # senza dire perché.  I blocchi sono gli id che portano xeno-block nello
+      # stesso elemento; un id che esiste altrove nel codice o nei nostri
+      # script è comunque un elemento vero, e non si segnala.
       for name in $(grep -oE '#xeno-[a-z0-9-]+' "$file" | sort -u); do
          bare=$(printf '%s' "$name" | sed 's/#//')
-         grep -rqE "id=\"\"$bare\"\"|id=\"$bare\"" "$root/src" \
+         printf '%s\n' "$blocks" | grep -qx "$bare" && continue
+         grep -rqE "id=\"\"$bare\"\"|id=\"$bare\"|id = \"$bare\"" \
+            "$root/src" "$root/static" \
             || fail "themes/$id.css names block '$name', which no page emits"
       done
    done

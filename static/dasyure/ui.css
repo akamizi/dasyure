@@ -468,6 +468,10 @@ body.xeno-landing {
   }
 }
 
+#xeno-composer > .xeno-shell {
+  padding-top: 1.25rem;
+}
+
 #xeno-self > .xeno-shell {
   padding-top: 1rem;
 }
@@ -1712,7 +1716,7 @@ button.xeno-reaction {
 .xeno-admin-layout > .xeno-main,
 .xeno-admin-layout > .xeno-main.xeno-shell {
   max-width: 62rem;
-  margin: 0;
+  margin: 0 auto;
   padding: 1.25rem 1.5rem;
 }
 .xeno-admin-side.ui.vertical.menu {

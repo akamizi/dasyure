@@ -63,15 +63,23 @@ differently on a phone than on a desktop:
 | `#xeno-people-blocklists` | the people view only | the server |
 
 A block is a top-level element of `<body>` carrying the class `xeno-block`, and
-it carries nothing else: no width, no margin, no border, no padding, no
-background. The reading width lives on a `.xeno-shell` inside it, so a skin that
-arranges blocks only says where they go and does not fight a measure. An empty
-block paints nothing, which is why the composer and the card need no rule.
+it carries no measure of its own: no width, no margin. The reading width lives on
+a `.xeno-shell` inside it, so a skin that arranges blocks only says where they go
+and does not fight a number. Two blocks keep a look of their own, which is not a
+placement: `#xeno-nav` keeps the bar's band and colour (`xeno-top`), and
+`#xeno-people-blocklists` carries its measure in place, as it did before blocks
+existed. An empty block paints nothing, which is why the composer and the card
+need no rule.
 
-A block is there exactly when the page has it, and the server decides: the
-account view is the reader's own profile, so it is sent without `#xeno-self` at
-all. Key on presence, then, not on emptiness — `body:has(#xeno-self)` and not
-`#xeno-self:empty`.
+The app shell's body carries `xeno-app-page`, and that is what a skin's
+placement rules hang from. The settings family does not carry it yet: those
+pages are still built one by one, so a rule scoped to `body.xeno-app-page`
+cannot reach them by accident.
+
+A block is there exactly when the page has it, and the server decides: a
+profile view already shows the account it is about, so it is sent without
+`#xeno-self` at all. Key on presence, then, not on emptiness — `body:has(#xeno-self)`
+and not `#xeno-self:empty`.
 
 The default look is one column at every width. A skin that wants Pika's
 three columns writes this and nothing else:

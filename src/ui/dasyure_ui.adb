@@ -1584,8 +1584,8 @@ package body Dasyure_UI is
                      end if;
                   end;
                when Dasyure_Page_Skeletons.Self =>
-                  --  The account view is the reader's own profile, already
-                  --  in the view, so the card there would repeat it.
+                  --  A profile view already shows the account it is about,
+                  --  so the card beside it would be the same card twice.
                   if not In_Settings and then View /= "account" then
                      Dasyure_Page.Add
                        (Page,
