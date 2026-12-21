@@ -1387,7 +1387,7 @@ package body Dasyure_UI is
           | "followed-tags" | "tag" | "lists" | "list" | "search";
       pragma Unreferenced (UID, Host);
    begin
-      return "<header class=""xeno-top"">"
+      return "<header id=""xeno-nav"" class=""xeno-top xeno-block"">"
          & "<div class=""xeno-top-bar"">"
          & "<nav class=""ui inverted secondary menu xeno-nav-left"">"
          & "<details class=""xeno-nav-more"
@@ -1541,32 +1541,64 @@ package body Dasyure_UI is
                        (User, Config,
                         (if In_Settings then "settings" else View)));
                when Dasyure_Page_Skeletons.Composer =>
-                  null;
+                  --  Only the home view composes, so only the home view
+                  --  carries the block ui.js fills with the composer.
+                  if View = "home" and then not In_Settings then
+                     Dasyure_Page.Add
+                       (Page,
+                        "<section id=""xeno-composer"""
+                        & " class=""xeno-block""></section>");
+                  end if;
                when Dasyure_Page_Skeletons.Page_Body =>
-                  Dasyure_Page.Add
-                    (Page,
-                     "<main id=""xeno-app"" class=""xeno-shell xeno-main"""
-                     & " data-view=""" & Page_View & """"
-                     & " data-resource=""" & Page_Resource & """"
-                     & " data-actor=""" & Actor & """"
-                     & " data-uid=""" & UID & """"
-                     & " data-host=""" & Host & """"
-                     & " data-can-limit="""
-                     & (if Can_Limit then "true" else "false")
-                     & """><div class=""ui active centered inline loader""></div>"
-                     & "</main>");
+                  --  The measure lives inside the block, on the wrapper
+                  --  ui.js draws into, so a skin moves the block and does
+                  --  not fight a width the block carries itself.
+                  declare
+                     Attributes : constant String :=
+                       " data-view=""" & Page_View & """"
+                       & " data-resource=""" & Page_Resource & """"
+                       & " data-actor=""" & Actor & """"
+                       & " data-uid=""" & UID & """"
+                       & " data-host=""" & Host & """"
+                       & " data-can-limit="""
+                       & (if Can_Limit then "true" else "false")
+                       & """";
+                  begin
+                     if In_Settings then
+                        Dasyure_Page.Add
+                          (Page,
+                           "<main id=""xeno-app"""
+                           & " class=""xeno-shell xeno-main"""
+                           & Attributes
+                           & "><div class=""ui active centered"
+                           & " inline loader""></div></main>");
+                     else
+                        Dasyure_Page.Add
+                          (Page,
+                           "<main id=""xeno-app"""
+                           & " class=""xeno-main xeno-block"""
+                           & Attributes
+                           & "><div id=""xeno-view"" class=""xeno-shell"">"
+                           & "<div class=""ui active centered"
+                           & " inline loader""></div></div></main>");
+                     end if;
+                  end;
                when Dasyure_Page_Skeletons.Self =>
-                  Dasyure_Page.Add
-                    (Page,
-                     "<div id=""xeno-self-profile"" class=""xeno-shell"""
-                     & " aria-live=""polite""></div>");
+                  --  The account view is the reader's own profile, already
+                  --  in the view, so the card there would repeat it.
+                  if not In_Settings and then View /= "account" then
+                     Dasyure_Page.Add
+                       (Page,
+                        "<aside id=""xeno-self"" class=""xeno-block"""
+                        & " aria-live=""polite""></aside>");
+                  end if;
                when Dasyure_Page_Skeletons.People =>
                   if View = "people" then
                      Dasyure_Page.Add
                        (Page,
                         "<section id=""xeno-people-blocklists"""
                         & " class=""xeno-shell xeno-people-blocklists"""
-                        & " aria-label=""Followed groups"">");
+                        & " xeno-block"" aria-label=""Followed groups"">");
                      Dasyure_Page.Add
                        (Page, Followed_Groups_Card (Config, User));
                      Dasyure_Page.Add (Page, "</section>");

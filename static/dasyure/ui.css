@@ -69,9 +69,17 @@ textarea,
   color: #fff !important;
 }
 
+/* A block is a unit a skin places: it carries no width, no margin, no border,
+   no padding and no background of its own, and the measure lives on the
+   .xeno-shell inside it.  An empty block therefore paints nothing, which is
+   why the composer and the card need no :empty rule. */
+.xeno-block {
+  min-width: 0;
+}
+
 .xeno-shell {
   width: min(100%, 760px);
-  margin: 0 auto !important;
+  margin: 0 auto;
   padding: 0 1rem;
 }
 
@@ -460,15 +468,11 @@ body.xeno-landing {
   }
 }
 
-#xeno-self-profile {
+#xeno-self > .xeno-shell {
   padding-top: 1rem;
 }
 
-#xeno-self-profile:empty {
-  display: none;
-}
-
-#xeno-self-profile .xeno-profile {
+#xeno-self .xeno-profile {
   margin-bottom: 0 !important;
 }
 

@@ -1,17 +1,20 @@
 (() => {
   "use strict";
 
-  const app = document.getElementById("xeno-app");
-  if (!app) return;
+  // The data attributes stay on the block, the views are drawn into the
+  // measured wrapper inside it.
+  const root = document.getElementById("xeno-app");
+  if (!root) return;
+  const app = document.getElementById("xeno-view") || root;
 
   const siteURL = new URL(window.location.href);
   siteURL.username = "";
   siteURL.password = "";
-  const view = app.dataset.view || "home";
-  const resource = app.dataset.resource || "";
-  const actorURL = new URL(app.dataset.actor, siteURL);
+  const view = root.dataset.view || "home";
+  const resource = root.dataset.resource || "";
+  const actorURL = new URL(root.dataset.actor, siteURL);
   const actorPath = actorURL.pathname;
-  const canLimit = app.dataset.canLimit === "true";
+  const canLimit = root.dataset.canLimit === "true";
   const defaultAvatar = "/static/dasyure/default-icon.png";
   let currentAccountPromise;
   // Mirrors Dasyure_Html_Sanitizer_Helpers on the server: two lists,
@@ -2613,19 +2616,17 @@ function renderStatus(inputStatus, depth = 0) {
     }
   }
 
-  const selfProfile = document.getElementById("xeno-self-profile");
+  // The card block arrives empty and without a measure: the wrapper is ours.
+  // The account view has no block at all -- the server leaves it out, so the
+  // reader's own profile is not repeated beside itself.
+  const selfProfile = document.getElementById("xeno-self");
   if (selfProfile) {
+    const card = document.createElement("div");
+    card.className = "xeno-shell";
+    selfProfile.append(card);
     currentAccount()
-      .then(account => {
-        if (view === "account") {
-          selfProfile.replaceChildren();
-        } else {
-          selfProfile.replaceChildren(profileSummary(account, {}, {}));
-        }
-      })
-      .catch(() => {
-        selfProfile.replaceChildren();
-      });
+      .then(account => card.replaceChildren(profileSummary(account, {}, {})))
+      .catch(() => card.replaceChildren());
   }
 
   switch (view) {

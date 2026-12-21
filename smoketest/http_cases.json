@@ -80,5 +80,25 @@
   "test_users_endpoint_redirects": [
     {"path": "/users/dasyure", "status": 302, "headers_match": ["(?im)^Location: /dasyure\\r?$"], "body_equals": ""},
     {"path": "/users/dasyure/outbox", "status": 302, "headers_match": ["(?im)^Location: /dasyure/outbox\\r?$"], "body_equals": ""}
+  ],
+  "test_app_page_blocks": [
+    {"login": true},
+    {"path": "/loginuser/admin", "accept": "text/html", "status": 200,
+     "headers_contain": ["text/html"],
+     "body_contains": ["class=\"xeno-top xeno-block\"", "id=\"xeno-nav\"",
+                       "id=\"xeno-composer\"", "id=\"xeno-self\"",
+                       "class=\"xeno-main xeno-block\"", "id=\"xeno-app\""]}
+  ],
+  "test_app_page_no_composer": [
+    {"login": true},
+    {"path": "/loginuser/admin/notifications", "accept": "text/html", "status": 200,
+     "body_contains": ["id=\"xeno-nav\"", "id=\"xeno-app\"", "id=\"xeno-self\""],
+     "body_excludes": ["id=\"xeno-composer\""]}
+  ],
+  "test_account_view_has_no_card": [
+    {"login": true},
+    {"path": "/loginuser/admin/account/loginuser", "accept": "text/html", "status": 200,
+     "body_contains": ["id=\"xeno-app\""],
+     "body_excludes": ["id=\"xeno-self\"", "id=\"xeno-composer\""]}
   ]
 }
