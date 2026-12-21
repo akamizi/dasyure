@@ -28,6 +28,7 @@ with Dasyure_Greeting_Helpers;
 with Dasyure_Groups.Federation;
 with Dasyure_Group_Port;
 with Dasyure_Page;
+with Dasyure_Page_Skeletons;
 with Dasyure_Stats_Report;
 with Dasyure_UI_Panels;
 use type Dasyure_UI_Panels.Panel;
@@ -1506,62 +1507,84 @@ package body Dasyure_UI is
       declare
          Page   : Dasyure_Page.Page;
          Result : Dasyure_HTTP_Response.Data;
+
+         procedure Fill
+           (Which : Dasyure_Page_Skeletons.Slot;
+            Page  : in out Dasyure_Page.Page)
+         is
+         begin
+            case Which is
+               when Dasyure_Page_Skeletons.Head =>
+                  null;
+               when Dasyure_Page_Skeletons.Title =>
+                  Dasyure_Page.Add (Page, Title);
+               when Dasyure_Page_Skeletons.Uid =>
+                  Dasyure_Page.Add (Page, UID);
+               when Dasyure_Page_Skeletons.Host =>
+                  Dasyure_Page.Add (Page, Host);
+               when Dasyure_Page_Skeletons.Ui_Css =>
+                  Dasyure_Page.Add (Page, Dasyure_UI_CSS);
+               when Dasyure_Page_Skeletons.Emoji_Js =>
+                  Dasyure_Page.Add (Page, Dasyure_Emoji_JS);
+               when Dasyure_Page_Skeletons.Ui_Js =>
+                  Dasyure_Page.Add (Page, Asset ("ui.js"));
+               when Dasyure_Page_Skeletons.Pwa_Head =>
+                  Dasyure_Page.Add (Page, PWA_Head);
+               when Dasyure_Page_Skeletons.Style =>
+                  if In_Settings then
+                     Dasyure_Page.Add (Page, Admin_Styles);
+                  end if;
+               when Dasyure_Page_Skeletons.Nav =>
+                  Dasyure_Page.Add
+                    (Page,
+                     Top_Nav
+                       (User, Config,
+                        (if In_Settings then "settings" else View)));
+               when Dasyure_Page_Skeletons.Composer =>
+                  null;
+               when Dasyure_Page_Skeletons.Page_Body =>
+                  Dasyure_Page.Add
+                    (Page,
+                     "<main id=""xeno-app"" class=""xeno-shell xeno-main"""
+                     & " data-view=""" & Page_View & """"
+                     & " data-resource=""" & Page_Resource & """"
+                     & " data-actor=""" & Actor & """"
+                     & " data-uid=""" & UID & """"
+                     & " data-host=""" & Host & """"
+                     & " data-can-limit="""
+                     & (if Can_Limit then "true" else "false")
+                     & """><div class=""ui active centered inline loader""></div>"
+                     & "</main>");
+               when Dasyure_Page_Skeletons.Self =>
+                  Dasyure_Page.Add
+                    (Page,
+                     "<div id=""xeno-self-profile"" class=""xeno-shell"""
+                     & " aria-live=""polite""></div>");
+               when Dasyure_Page_Skeletons.People =>
+                  if View = "people" then
+                     Dasyure_Page.Add
+                       (Page,
+                        "<section id=""xeno-people-blocklists"""
+                        & " class=""xeno-shell xeno-people-blocklists"""
+                        & " aria-label=""Followed groups"">");
+                     Dasyure_Page.Add
+                       (Page, Followed_Groups_Card (Config, User));
+                     Dasyure_Page.Add (Page, "</section>");
+                  end if;
+               when Dasyure_Page_Skeletons.Sidebar =>
+                  Dasyure_Page.Add
+                    (Page, Settings_Sidebar (User, Config, Sidebar_Panel));
+            end case;
+         end Fill;
+
+         package Emit is
+           new Dasyure_Page_Skeletons.Emit (Fill => Fill);
       begin
-         Dasyure_Page.Add (Page, "<!doctype html><html lang=""en""><head>");
-         Dasyure_Page.Add
-           (Page, "<meta charset=""utf-8"">"
-            & "<meta name=""viewport"""
-            & " content=""width=device-width, initial-scale=1"">"
-            & "<meta name=""generator"" content=""dasyure"">"
-            & "<title>" & Title & " - @" & UID & "@" & Host & "</title>"
-            & "<link rel=""stylesheet"" type=""text/css"""
-            & " href=""/static/semantic-ui/semantic.journal.min.css"">"
-            & "<link rel=""stylesheet"" type=""text/css"""
-            & " href=""" & Dasyure_UI_CSS & """>"
-            & "<script defer src=""" & Dasyure_Emoji_JS & """></script>"
-            & "<script defer src=""" & Asset ("ui.js") & """></script>"
-            & PWA_Head);
          if In_Settings then
-            Dasyure_Page.Add (Page, Admin_Styles);
-         end if;
-         Dasyure_Page.Add (Page, "</head><body>");
-         Dasyure_Page.Add
-           (Page, Top_Nav (User, Config, (if In_Settings then "settings" else View)));
-         if In_Settings then
-            Dasyure_Page.Add (Page, "<div class=""xeno-admin-layout"">");
-            Dasyure_Page.Add
-              (Page, Settings_Sidebar (User, Config, Sidebar_Panel));
+            Emit.App_Settings (Page);
          else
-            Dasyure_Page.Add
-              (Page,
-               "<div id=""xeno-self-profile"" class=""xeno-shell"""
-               & " aria-live=""polite""></div>");
+            Emit.App_Shell (Page);
          end if;
-         Dasyure_Page.Add
-           (Page,
-            "<main id=""xeno-app"" class=""xeno-shell xeno-main"""
-            & " data-view=""" & Page_View & """"
-            & " data-resource=""" & Page_Resource & """"
-            & " data-actor=""" & Actor & """"
-            & " data-uid=""" & UID & """"
-            & " data-host=""" & Host & """"
-            & " data-can-limit=""" & (if Can_Limit then "true" else "false")
-            & """>"
-            & "<div class=""ui active centered inline loader""></div>"
-            & "</main>");
-         if In_Settings then
-            Dasyure_Page.Add (Page, "</div>");
-         end if;
-         if View = "people" then
-            Dasyure_Page.Add
-              (Page,
-               "<section id=""xeno-people-blocklists"""
-               & " class=""xeno-shell xeno-people-blocklists"""
-               & " aria-label=""Followed groups"">");
-            Dasyure_Page.Add (Page, Followed_Groups_Card (Config, User));
-            Dasyure_Page.Add (Page, "</section>");
-         end if;
-         Dasyure_Page.Add (Page, "</body></html>");
          Result := Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
          Dasyure_Auth.Set_UI_Session (Result, User, Config);
          return Result;
