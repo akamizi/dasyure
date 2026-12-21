@@ -5,7 +5,8 @@ with Dasyure_Page;
 package Dasyure_Page_Skeletons is
 
    type Slot is (Head, Title, Uid, Host, Ui_Css, Emoji_Js, Ui_Js, Pwa_Head,
-                 Style, Nav, Composer, Page_Body, Self, People, Sidebar);
+                 Style, Extra, Nav, Composer, Page_Body, Self, People,
+                 Sidebar);
 
    generic
       with procedure Fill (Which : Slot; Page : in out Dasyure_Page.Page) is <>;

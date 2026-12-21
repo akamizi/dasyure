@@ -1540,6 +1540,8 @@ package body Dasyure_UI is
                      Top_Nav
                        (User, Config,
                         (if In_Settings then "settings" else View)));
+               when Dasyure_Page_Skeletons.Extra =>
+                  null;
                when Dasyure_Page_Skeletons.Composer =>
                   --  Only the home view composes, so only the home view
                   --  carries the block ui.js fills with the composer.
@@ -2345,6 +2347,90 @@ package body Dasyure_UI is
       end;
    end Public_Page;
 
+   --  One page of the settings family.  The head, the bar and the admin
+   --  layout come from the settings skeleton; each page hands over its own
+   --  title, the markup only it needs in the head, its panel and the content
+   --  that sits inside the main element.  Nine copies of this shape had
+   --  already drifted apart once, which is what the skeleton is for.
+   generic
+      with procedure Content (Page : in out Dasyure_Page.Page);
+   function Settings_Frame
+     (User   : Dasyure_Storage.User;
+      Config : Dasyure_Server_Config.Server_Config;
+      Panel  : Dasyure_UI_Panels.Panel;
+      Title  : String;
+      Extra  : String) return Dasyure_HTTP_Response.Data;
+
+   function Settings_Frame
+     (User   : Dasyure_Storage.User;
+      Config : Dasyure_Server_Config.Server_Config;
+      Panel  : Dasyure_UI_Panels.Panel;
+      Title  : String;
+      Extra  : String) return Dasyure_HTTP_Response.Data
+   is
+      UID  : constant String := HTML_String (To_String (User.UID));
+      Host : constant String := HTML_String (To_String (Config.Host));
+   begin
+      declare
+         Page : Dasyure_Page.Page;
+
+         procedure Fill
+           (Which : Dasyure_Page_Skeletons.Slot;
+            Page  : in out Dasyure_Page.Page)
+         is
+         begin
+            case Which is
+               when Dasyure_Page_Skeletons.Head
+                  | Dasyure_Page_Skeletons.Composer
+                  | Dasyure_Page_Skeletons.Self
+                  | Dasyure_Page_Skeletons.People =>
+                  null;
+               when Dasyure_Page_Skeletons.Title =>
+                  Dasyure_Page.Add (Page, Title);
+               when Dasyure_Page_Skeletons.Uid =>
+                  Dasyure_Page.Add (Page, UID);
+               when Dasyure_Page_Skeletons.Host =>
+                  Dasyure_Page.Add (Page, Host);
+               when Dasyure_Page_Skeletons.Ui_Css =>
+                  Dasyure_Page.Add (Page, Dasyure_UI_CSS);
+               when Dasyure_Page_Skeletons.Emoji_Js =>
+                  Dasyure_Page.Add (Page, Dasyure_Emoji_JS);
+               when Dasyure_Page_Skeletons.Ui_Js =>
+                  --  These pages are served by their own script, not ui.js.
+                  Dasyure_Page.Add (Page, Asset ("settings.js"));
+               when Dasyure_Page_Skeletons.Pwa_Head =>
+                  Dasyure_Page.Add (Page, PWA_Head);
+               when Dasyure_Page_Skeletons.Style =>
+                  Dasyure_Page.Add (Page, Admin_Styles);
+               when Dasyure_Page_Skeletons.Extra =>
+                  Dasyure_Page.Add (Page, Extra);
+               when Dasyure_Page_Skeletons.Nav =>
+                  Dasyure_Page.Add (Page, Top_Nav (User, Config, "settings"));
+               when Dasyure_Page_Skeletons.Sidebar =>
+                  Dasyure_Page.Add
+                    (Page, Settings_Sidebar (User, Config, Panel));
+               when Dasyure_Page_Skeletons.Page_Body =>
+                  Dasyure_Page.Add
+                    (Page,
+                     "<main id=""xeno-app"" class=""xeno-shell xeno-main"">");
+                  Content (Page);
+                  Dasyure_Page.Add (Page, "</main>");
+            end case;
+         end Fill;
+
+         package Emit is new Dasyure_Page_Skeletons.Emit (Fill => Fill);
+      begin
+         Emit.App_Settings (Page);
+         declare
+            Result : Dasyure_HTTP_Response.Data :=
+              Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
+         begin
+            Dasyure_Auth.Set_UI_Session (Result, User, Config);
+            return Result;
+         end;
+      end;
+   end Settings_Frame;
+
    function Stats_Page
      (User   : Dasyure_Storage.User;
       Config : Dasyure_Server_Config.Server_Config)
@@ -2363,33 +2449,22 @@ package body Dasyure_UI is
 
       --  Built on the heap, a piece at a time (Dasyure_Page).
       declare
-         Page : Dasyure_Page.Page;
-      begin
-         Dasyure_Page.Add
-           (Page, Admin_Head ("Stats - @" & UID & "@" & Host)
-            --  At a glance means without pressing anything.
-            & "<meta http-equiv=""refresh"" content=""60"">"
-            & "</head><body>");
-         Dasyure_Page.Add (Page, Top_Nav (User, Config, "settings"));
-         Dasyure_Page.Add (Page, "<div class=""xeno-admin-layout"">");
-         Dasyure_Page.Add
-           (Page, Settings_Sidebar (User, Config, Dasyure_UI_Panels.Stats));
-         Dasyure_Page.Add
-           (Page, "<main class=""xeno-shell xeno-main"">"
-            & "<section class=""ui basic segment xeno-settings"">"
-            & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
-            & "<i class=""chart bar icon""></i>"
-            & "<span class=""content"">Stats<div class=""sub header"">"
-            & Host & "</div></span></h2></div>");
-         Dasyure_Stats_Report.Add_Body_HTML (Config, Page);
-         Dasyure_Page.Add (Page, "</section></main></div></body></html>");
-         declare
-            Result : Dasyure_HTTP_Response.Data :=
-              Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
+         procedure Content (Page : in out Dasyure_Page.Page) is
          begin
-            Dasyure_Auth.Set_UI_Session (Result, User, Config);
-            return Result;
-         end;
+            Dasyure_Page.Add
+              (Page, "<section class=""ui basic segment xeno-settings"">"
+               & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
+               & "<i class=""chart bar icon""></i>"
+               & "<span class=""content"">Stats<div class=""sub header"">"
+               & Host & "</div></span></h2></div>");
+            Dasyure_Stats_Report.Add_Body_HTML (Config, Page);
+            Dasyure_Page.Add (Page, "</section>");
+         end Content;
+         function Frame is new Settings_Frame (Content => Content);
+      begin
+         return Frame
+           (User, Config, Dasyure_UI_Panels.Stats,
+            "Stats", "<meta http-equiv=""refresh"" content=""60"">");
       end;
    end Stats_Page;
 
@@ -2468,69 +2543,62 @@ package body Dasyure_UI is
       Dasyure_Storage.For_Each_Local_User (Config, Row'Access);
 
       declare
-         Page   : Dasyure_Page.Page;
-         Result : Dasyure_HTTP_Response.Data;
-      begin
-         Dasyure_Page.Add
-           (Page, Admin_Head ("Users - @" & UID & "@" & Host)
-            & "</head><body>");
-         Dasyure_Page.Add (Page, Top_Nav (User, Config, "settings"));
-         Dasyure_Page.Add (Page, "<div class=""xeno-admin-layout"">");
-         Dasyure_Page.Add
-           (Page, Settings_Sidebar (User, Config, Dasyure_UI_Panels.Users));
-         Dasyure_Page.Add
-           (Page,
-            "<main class=""xeno-shell xeno-main"">"
-            & "<section class=""ui basic segment xeno-settings"">"
-            & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
-            & "<i class=""users icon""></i><span class=""content"">Users"
-            & "<div class=""sub header"">" & Host & "</div></span></h2>"
-            & "</div>");
-         if Notice /= "" then
+         procedure Content (Page : in out Dasyure_Page.Page) is
+         begin
+            Dasyure_Page.Add
+              (Page, "<section class=""ui basic segment xeno-settings"">"
+               & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
+               & "<i class=""users icon""></i><span class=""content"">Users"
+               & "<div class=""sub header"">" & Host & "</div></span></h2>"
+               & "</div>");
+            if Notice /= "" then
+               Dasyure_Page.Add
+                 (Page,
+                  "<div class=""ui message"">" & HTML_String (Notice) & "</div>");
+            end if;
             Dasyure_Page.Add
               (Page,
-               "<div class=""ui message"">" & HTML_String (Notice) & "</div>");
-         end if;
-         Dasyure_Page.Add
-           (Page,
-            "<div class=""xeno-settings-panel"">"
-            & "<h3 class=""ui dividing header"">"
-            & "<i class=""user plus icon""></i>"
-            & "<span class=""content"">Add an account</span></h3>"
-            & "<form method=""post"" class=""ui form"" action=""" & Actor
-            & "/admin/settings/users"">"
-            & "<input type=""hidden"" name=""action"" value=""create"">"
-            & "<div class=""fields"">"
-            & "<div class=""twelve wide field"">"
-            & "<input type=""text"" name=""uid"" placeholder=""username"""
-            & " required autocomplete=""off""></div>"
-            & "<div class=""four wide field"">"
-            & "<button class=""ui primary fluid button"" type=""submit"">"
-            & "Create</button></div></div>"
-            & "<p class=""hint"">The password is generated here and "
-            & "shown once.  It is not stored in a form that can be read "
-            & "back, so if it is lost it has to be reset.</p>"
-            & "</form>"
-            & "</div>"
-            & "<div class=""xeno-settings-panel"">"
-            & "<h3 class=""ui dividing header"">"
-            & "<i class=""users icon""></i>"
-            & "<span class=""content"">Accounts</span></h3>"
-            & "<div class=""ui relaxed divided list"">");
-         Dasyure_Page.Add (Page, Rows);
-         Dasyure_Page.Add
-           (Page,
-            "</div>"
-            & "<p class=""hint"">Deleting an account tells every "
-            & "instance it followed, writes a headstone that keeps the "
-            & "name from being reused, and then removes the files.  "
-            & "There is no undo and no archive: an account that cannot "
-            & "be erased is an account nobody can leave.</p>"
-            & "</div>"
-            & "</section></main></div></body></html>");
-         Result := Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
-         Dasyure_Auth.Set_UI_Session (Result, User, Config);
-         return Result;
+               "<div class=""xeno-settings-panel"">"
+               & "<h3 class=""ui dividing header"">"
+               & "<i class=""user plus icon""></i>"
+               & "<span class=""content"">Add an account</span></h3>"
+               & "<form method=""post"" class=""ui form"" action=""" & Actor
+               & "/admin/settings/users"">"
+               & "<input type=""hidden"" name=""action"" value=""create"">"
+               & "<div class=""fields"">"
+               & "<div class=""twelve wide field"">"
+               & "<input type=""text"" name=""uid"" placeholder=""username"""
+               & " required autocomplete=""off""></div>"
+               & "<div class=""four wide field"">"
+               & "<button class=""ui primary fluid button"" type=""submit"">"
+               & "Create</button></div></div>"
+               & "<p class=""hint"">The password is generated here and "
+               & "shown once.  It is not stored in a form that can be read "
+               & "back, so if it is lost it has to be reset.</p>"
+               & "</form>"
+               & "</div>"
+               & "<div class=""xeno-settings-panel"">"
+               & "<h3 class=""ui dividing header"">"
+               & "<i class=""users icon""></i>"
+               & "<span class=""content"">Accounts</span></h3>"
+               & "<div class=""ui relaxed divided list"">");
+            Dasyure_Page.Add (Page, Rows);
+            Dasyure_Page.Add
+              (Page,
+               "</div>"
+               & "<p class=""hint"">Deleting an account tells every "
+               & "instance it followed, writes a headstone that keeps the "
+               & "name from being reused, and then removes the files.  "
+               & "There is no undo and no archive: an account that cannot "
+               & "be erased is an account nobody can leave.</p>"
+               & "</div>"
+               & "</section>");
+         end Content;
+         function Frame is new Settings_Frame (Content => Content);
+      begin
+         return Frame
+           (User, Config, Dasyure_UI_Panels.Users,
+            "Users", "");
       end;
    end Users_Page;
 
@@ -2739,100 +2807,94 @@ package body Dasyure_UI is
       Dasyure_Storage.For_Each_Local_User (Config, Row'Access);
 
       declare
-         Page   : Dasyure_Page.Page;
-         Result : Dasyure_HTTP_Response.Data;
-      begin
-         Dasyure_Page.Add
-           (Page, Admin_Head ("Feeds - " & Host) & "</head><body>");
-         Dasyure_Page.Add (Page, Top_Nav (User, Config, "settings"));
-         Dasyure_Page.Add (Page, "<div class=""xeno-admin-layout"">");
-         Dasyure_Page.Add
-           (Page, Settings_Sidebar (User, Config, Dasyure_UI_Panels.Feeds));
-         Dasyure_Page.Add
-           (Page,
-            "<main class=""xeno-shell xeno-main"">"
-            & "<section class=""ui basic segment xeno-settings"">"
-            & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
-            & "<i class=""rss icon""></i><span class=""content"">Feeds"
-            & "<div class=""sub header"">" & Host & "</div></span></h2>"
-            & "</div>");
-         if Notice /= "" then
+         procedure Content (Page : in out Dasyure_Page.Page) is
+         begin
+            Dasyure_Page.Add
+              (Page, "<section class=""ui basic segment xeno-settings"">"
+               & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
+               & "<i class=""rss icon""></i><span class=""content"">Feeds"
+               & "<div class=""sub header"">" & Host & "</div></span></h2>"
+               & "</div>");
+            if Notice /= "" then
+               Dasyure_Page.Add
+                 (Page,
+                  "<div class=""ui message"">" & HTML_String (Notice) & "</div>");
+            end if;
             Dasyure_Page.Add
               (Page,
-               "<div class=""ui message"">" & HTML_String (Notice) & "</div>");
-         end if;
-         Dasyure_Page.Add
-           (Page,
-            "<div class=""xeno-settings-panel"">"
-            & "<h3 class=""ui dividing header""><i class=""clock icon""></i>"
-            & "<span class=""content"">Reading</span></h3>"
-            & "<form method=""post"" class=""ui form"" action=""" & Action & """>"
-            & "<input type=""hidden"" name=""action"" value=""settings"">"
-            & "<div class=""two fields"">"
-            & "<div class=""field""><label>Read every feed every (minutes)</label>"
-            & "<input type=""number"" name=""minutes"" min="""
-            & Number (Dasyure_Feeds.Min_Poll_Minutes) & """ max="""
-            & Number (Dasyure_Feeds.Max_Poll_Minutes) & """ value="""
-            & Number (Now_Settings.Poll_Minutes) & """></div>"
-            & "<div class=""field""><label>New entries one reading may post, "
-            & "per feed</label>"
-            & "<input type=""number"" name=""entries"" min="""
-            & Number (Dasyure_Feeds.Min_New_Entries) & """ max="""
-            & Number (Dasyure_Feeds.Max_New_Entries) & """ value="""
-            & Number (Now_Settings.New_Entries) & """></div></div>"
-            & "<p class=""hint"">A fast feed may have more new entries than "
-            & "this at one reading: the newest are posted, the older ones "
-            & "are passed over.</p>"
-            & "<button class=""ui primary button"" type=""submit"">Save</button>"
-            & "</form>"
-            & "<form method=""post"" class=""ui form"" action=""" & Action & """>"
-            & "<input type=""hidden"" name=""action"" value=""read"">"
-            & "<button class=""ui button"" type=""submit"">"
-            & "<i class=""sync icon""></i>Read every feed now</button>"
-            & "</form></div>"
-            & "<div class=""xeno-settings-panel"">"
-            & "<h3 class=""ui dividing header""><i class=""plus icon""></i>"
-            & "<span class=""content"">Add a feed</span></h3>"
-            & "<form method=""post"" class=""ui form"" action=""" & Action & """>"
-            & "<input type=""hidden"" name=""action"" value=""add"">"
-            & "<div class=""fields"">"
-            & "<div class=""twelve wide field"">"
-            & "<input type=""url"" name=""url"" placeholder=""https://..."""
-            & " required autocomplete=""off""></div>"
-            & "<div class=""four wide field"">"
-            & "<button class=""ui primary fluid button"" type=""submit"">"
-            & "Add</button></div></div>"
-            & "<div class=""field""><div class=""ui checkbox"">"
-            & "<input type=""checkbox"" name=""nsfw"" id=""feed-nsfw"">"
-            & "<label for=""feed-nsfw"">NSFW: its posts are marked sensitive"
-            & "</label></div></div>"
-            & "<p class=""hint"">The address of the feed, or of a page that "
-            & "names one.  The feed becomes an account here that anybody "
-            & "may follow, here or elsewhere; its posts are the feed's "
-            & "entries, the last " & Number (Dasyure_Feeds.Max_Posts)
-            & " kept.  What is in the feed already is not posted.</p>"
-            & "</form></div>"
-            & "<div class=""xeno-settings-panel"">"
-            & "<h3 class=""ui dividing header""><i class=""rss icon""></i>"
-            & "<span class=""content"">Feeds here</span></h3>");
-         if Count = 0 then
-            Dasyure_Page.Add (Page, "<p>None yet.</p>");
-         else
+               "<div class=""xeno-settings-panel"">"
+               & "<h3 class=""ui dividing header""><i class=""clock icon""></i>"
+               & "<span class=""content"">Reading</span></h3>"
+               & "<form method=""post"" class=""ui form"" action=""" & Action & """>"
+               & "<input type=""hidden"" name=""action"" value=""settings"">"
+               & "<div class=""two fields"">"
+               & "<div class=""field""><label>Read every feed every (minutes)</label>"
+               & "<input type=""number"" name=""minutes"" min="""
+               & Number (Dasyure_Feeds.Min_Poll_Minutes) & """ max="""
+               & Number (Dasyure_Feeds.Max_Poll_Minutes) & """ value="""
+               & Number (Now_Settings.Poll_Minutes) & """></div>"
+               & "<div class=""field""><label>New entries one reading may post, "
+               & "per feed</label>"
+               & "<input type=""number"" name=""entries"" min="""
+               & Number (Dasyure_Feeds.Min_New_Entries) & """ max="""
+               & Number (Dasyure_Feeds.Max_New_Entries) & """ value="""
+               & Number (Now_Settings.New_Entries) & """></div></div>"
+               & "<p class=""hint"">A fast feed may have more new entries than "
+               & "this at one reading: the newest are posted, the older ones "
+               & "are passed over.</p>"
+               & "<button class=""ui primary button"" type=""submit"">Save</button>"
+               & "</form>"
+               & "<form method=""post"" class=""ui form"" action=""" & Action & """>"
+               & "<input type=""hidden"" name=""action"" value=""read"">"
+               & "<button class=""ui button"" type=""submit"">"
+               & "<i class=""sync icon""></i>Read every feed now</button>"
+               & "</form></div>"
+               & "<div class=""xeno-settings-panel"">"
+               & "<h3 class=""ui dividing header""><i class=""plus icon""></i>"
+               & "<span class=""content"">Add a feed</span></h3>"
+               & "<form method=""post"" class=""ui form"" action=""" & Action & """>"
+               & "<input type=""hidden"" name=""action"" value=""add"">"
+               & "<div class=""fields"">"
+               & "<div class=""twelve wide field"">"
+               & "<input type=""url"" name=""url"" placeholder=""https://..."""
+               & " required autocomplete=""off""></div>"
+               & "<div class=""four wide field"">"
+               & "<button class=""ui primary fluid button"" type=""submit"">"
+               & "Add</button></div></div>"
+               & "<div class=""field""><div class=""ui checkbox"">"
+               & "<input type=""checkbox"" name=""nsfw"" id=""feed-nsfw"">"
+               & "<label for=""feed-nsfw"">NSFW: its posts are marked sensitive"
+               & "</label></div></div>"
+               & "<p class=""hint"">The address of the feed, or of a page that "
+               & "names one.  The feed becomes an account here that anybody "
+               & "may follow, here or elsewhere; its posts are the feed's "
+               & "entries, the last " & Number (Dasyure_Feeds.Max_Posts)
+               & " kept.  What is in the feed already is not posted.</p>"
+               & "</form></div>"
+               & "<div class=""xeno-settings-panel"">"
+               & "<h3 class=""ui dividing header""><i class=""rss icon""></i>"
+               & "<span class=""content"">Feeds here</span></h3>");
+            if Count = 0 then
+               Dasyure_Page.Add (Page, "<p>None yet.</p>");
+            else
+               Dasyure_Page.Add
+                 (Page, "<div class=""ui relaxed divided list"">");
+               Dasyure_Page.Add (Page, Rows);
+               Dasyure_Page.Add (Page, "</div>");
+            end if;
             Dasyure_Page.Add
-              (Page, "<div class=""ui relaxed divided list"">");
-            Dasyure_Page.Add (Page, Rows);
-            Dasyure_Page.Add (Page, "</div>");
-         end if;
-         Dasyure_Page.Add
-           (Page,
-            "<p class=""hint"">A feed is deleted on the Users page, like "
-            & "any account: its posts go with it, and whoever follows it "
-            & "is let go.</p>"
-            & "</div>"
-            & "</section></main></div></body></html>");
-         Result := Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
-         Dasyure_Auth.Set_UI_Session (Result, User, Config);
-         return Result;
+              (Page,
+               "<p class=""hint"">A feed is deleted on the Users page, like "
+               & "any account: its posts go with it, and whoever follows it "
+               & "is let go.</p>"
+               & "</div>"
+               & "</section>");
+         end Content;
+         function Frame is new Settings_Frame (Content => Content);
+      begin
+         return Frame
+           (User, Config, Dasyure_UI_Panels.Feeds,
+            "Feeds", "");
       end;
    end Feeds_Page;
 
@@ -3146,88 +3208,80 @@ package body Dasyure_UI is
       declare
          Title : constant String :=
            (if Instance then "Flag remote instances" else "Flag remote users");
-         Page : Dasyure_Page.Page;
-      begin
-         Dasyure_Page.Add
-           (Page, Admin_Head (Title & " - @" & UID & "@" & Host)
-            & "</head><body>");
-         Dasyure_Page.Add (Page, Top_Nav (User, Config, "settings"));
-         Dasyure_Page.Add (Page, "<div class=""xeno-admin-layout"">");
-         Dasyure_Page.Add (Page, Settings_Sidebar (User, Config, Which));
-         Dasyure_Page.Add
-           (Page, "<main class=""xeno-shell xeno-main"">"
-            & "<section class=""ui basic segment xeno-settings"">"
-            & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
-            & "<i class=""" & Dasyure_UI_Panels.Layout (Which).Icon.all
-            & " icon""></i><span class=""content"">" & Title
-            & "<div class=""sub header"">"
-            & (if Instance then Host else "@" & UID & "@" & Host)
-            & "</div></span></h2></div>"
-            & (if Notice = "" then ""
-               else "<div class=""ui message xeno-policy-notice"">"
-                 & HTML_String (Notice) & "</div>"));
-         Dasyure_Page.Add
-           (Page, "<div class=""xeno-settings-panel"">"
-            & "<h3 class=""ui dividing header"">"
-            & "<i class=""plus icon""></i>"
-            & "<span class=""content"">Add a flag</span></h3>"
-            & "<form method=""post"" class=""ui form xeno-policy-add"""
-            & " action=""" & Action & """>"
-            & "<input type=""hidden"" name=""action"" value=""add"">"
-            & "<div class=""fields"">"
-            & "<div class=""field""><label>"
-            & (if Instance then "Instance" else "Account") & "</label>"
-            & "<input type=""text"" name=""target"" required"
-            & " autocomplete=""off"" size=""28"" placeholder="""
-            & (if Instance then "instance.example"
-               else "@name@instance.example") & """ value="""
-            & HTML_String (Prefill) & """></div>"
-            & "<div class=""field""><label>Flag</label>"
-            & Policy_Level_Menu (Dasyure_Policy_Levels.Direct, "")
-            & "</div>"
-            & "<div class=""field""><label>&nbsp;</label>"
-            & Notify_Box ("") & "</div>"
-            & "<div class=""field""><label>&nbsp;</label>"
-            & Purge_Box ("", False) & "</div>"
-            & "<div class=""field""><label>&nbsp;</label>"
-            & "<button class=""ui primary button"" type=""submit"">"
-            & "Add</button></div></div>"
-            & "</form></div>");
-         Dasyure_Page.Add
-           (Page, "<div class=""xeno-settings-panel"">"
-            & "<h3 class=""ui dividing header"">"
-            & "<i class=""table icon""></i>"
-            & "<span class=""content"">Flags</span></h3>"
-            & (if not Scan_OK
-               then "<div class=""ui small warning message"">The table "
-                 & "could not be read completely.</div>"
-               else ""));
-         if Count = 0 then
+         procedure Content (Page : in out Dasyure_Page.Page) is
+         begin
             Dasyure_Page.Add
-              (Page, "<div class=""ui small message"">No rows.</div>");
-         else
-            Dasyure_Page.Add
-              (Page, "<table class=""ui compact celled table "
-               & "xeno-policy-table""><thead><tr><th>"
-               & (if Instance then "Instance" else "Account") & "</th>"
-               & "<th>Flag</th><th>Options</th><th></th></tr></thead><tbody>");
-            Dasyure_Page.Add (Page, Lines);
-            Dasyure_Page.Add (Page, "</tbody></table>");
-         end if;
-         Dasyure_Page.Add (Page, "</div>");
-         if Instance then
+              (Page, "<section class=""ui basic segment xeno-settings"">"
+               & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
+               & "<i class=""" & Dasyure_UI_Panels.Layout (Which).Icon.all
+               & " icon""></i><span class=""content"">" & Title
+               & "<div class=""sub header"">"
+               & (if Instance then Host else "@" & UID & "@" & Host)
+               & "</div></span></h2></div>"
+               & (if Notice = "" then ""
+                  else "<div class=""ui message xeno-policy-notice"">"
+                    & HTML_String (Notice) & "</div>"));
             Dasyure_Page.Add
               (Page, "<div class=""xeno-settings-panel"">"
-               & Authorized_Fetch_Card (User, Config) & "</div>");
-         end if;
-         Dasyure_Page.Add (Page, "</section></main></div></body></html>");
-         declare
-            Result : Dasyure_HTTP_Response.Data :=
-              Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
-         begin
-            Dasyure_Auth.Set_UI_Session (Result, User, Config);
-            return Result;
-         end;
+               & "<h3 class=""ui dividing header"">"
+               & "<i class=""plus icon""></i>"
+               & "<span class=""content"">Add a flag</span></h3>"
+               & "<form method=""post"" class=""ui form xeno-policy-add"""
+               & " action=""" & Action & """>"
+               & "<input type=""hidden"" name=""action"" value=""add"">"
+               & "<div class=""fields"">"
+               & "<div class=""field""><label>"
+               & (if Instance then "Instance" else "Account") & "</label>"
+               & "<input type=""text"" name=""target"" required"
+               & " autocomplete=""off"" size=""28"" placeholder="""
+               & (if Instance then "instance.example"
+                  else "@name@instance.example") & """ value="""
+               & HTML_String (Prefill) & """></div>"
+               & "<div class=""field""><label>Flag</label>"
+               & Policy_Level_Menu (Dasyure_Policy_Levels.Direct, "")
+               & "</div>"
+               & "<div class=""field""><label>&nbsp;</label>"
+               & Notify_Box ("") & "</div>"
+               & "<div class=""field""><label>&nbsp;</label>"
+               & Purge_Box ("", False) & "</div>"
+               & "<div class=""field""><label>&nbsp;</label>"
+               & "<button class=""ui primary button"" type=""submit"">"
+               & "Add</button></div></div>"
+               & "</form></div>");
+            Dasyure_Page.Add
+              (Page, "<div class=""xeno-settings-panel"">"
+               & "<h3 class=""ui dividing header"">"
+               & "<i class=""table icon""></i>"
+               & "<span class=""content"">Flags</span></h3>"
+               & (if not Scan_OK
+                  then "<div class=""ui small warning message"">The table "
+                    & "could not be read completely.</div>"
+                  else ""));
+            if Count = 0 then
+               Dasyure_Page.Add
+                 (Page, "<div class=""ui small message"">No rows.</div>");
+            else
+               Dasyure_Page.Add
+                 (Page, "<table class=""ui compact celled table "
+                  & "xeno-policy-table""><thead><tr><th>"
+                  & (if Instance then "Instance" else "Account") & "</th>"
+                  & "<th>Flag</th><th>Options</th><th></th></tr></thead><tbody>");
+               Dasyure_Page.Add (Page, Lines);
+               Dasyure_Page.Add (Page, "</tbody></table>");
+            end if;
+            Dasyure_Page.Add (Page, "</div>");
+            if Instance then
+               Dasyure_Page.Add
+                 (Page, "<div class=""xeno-settings-panel"">"
+                  & Authorized_Fetch_Card (User, Config) & "</div>");
+            end if;
+            Dasyure_Page.Add (Page, "</section>");
+         end Content;
+         function Frame is new Settings_Frame (Content => Content);
+      begin
+         return Frame
+           (User, Config, Which,
+            Title, "");
       end;
    end Policy_Page;
 
@@ -3599,37 +3653,31 @@ package body Dasyure_UI is
             & "</tr>");
       end loop;
       declare
-         Page   : Dasyure_Page.Page;
-         Result : Dasyure_HTTP_Response.Data;
+         procedure Content (Page : in out Dasyure_Page.Page) is
+         begin
+            Dasyure_Page.Add
+              (Page, "<section class=""ui basic segment xeno-settings"">"
+               & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
+               & "<i class=""" & Dasyure_UI_Panels.Layout (Which).Icon.all
+               & " icon""></i><span class=""content"">Flags"
+               & "<div class=""sub header"">" & Host
+               & "</div></span></h2></div>"
+               & "<div class=""xeno-settings-panel"">"
+               & "<p>A row on an account or an instance carries one of these"
+               & " five; the numbers are the same for everybody.</p>"
+               & "<table class=""ui compact celled table xeno-flags"">"
+               & "<thead><tr><th>Flag</th><th>Latency</th><th>Maximum</th>"
+               & "<th>Expires after</th></tr></thead><tbody>");
+            Dasyure_Page.Add (Page, Lines);
+            Dasyure_Page.Add
+              (Page, "</tbody></table></div>"
+               & "</section>");
+         end Content;
+         function Frame is new Settings_Frame (Content => Content);
       begin
-         Dasyure_Page.Add
-           (Page, Admin_Head ("Flags - @" & UID & "@" & Host)
-            & "</head><body>");
-         Dasyure_Page.Add (Page, Top_Nav (User, Config, "settings"));
-         Dasyure_Page.Add (Page, "<div class=""xeno-admin-layout"">");
-         Dasyure_Page.Add (Page, Settings_Sidebar (User, Config, Which));
-         Dasyure_Page.Add
-           (Page,
-            "<main class=""xeno-shell xeno-main"">"
-            & "<section class=""ui basic segment xeno-settings"">"
-            & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
-            & "<i class=""" & Dasyure_UI_Panels.Layout (Which).Icon.all
-            & " icon""></i><span class=""content"">Flags"
-            & "<div class=""sub header"">" & Host
-            & "</div></span></h2></div>"
-            & "<div class=""xeno-settings-panel"">"
-            & "<p>A row on an account or an instance carries one of these"
-            & " five; the numbers are the same for everybody.</p>"
-            & "<table class=""ui compact celled table xeno-flags"">"
-            & "<thead><tr><th>Flag</th><th>Latency</th><th>Maximum</th>"
-            & "<th>Expires after</th></tr></thead><tbody>");
-         Dasyure_Page.Add (Page, Lines);
-         Dasyure_Page.Add
-           (Page, "</tbody></table></div>"
-            & "</section></main></div></body></html>");
-         Result := Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
-         Dasyure_Auth.Set_UI_Session (Result, User, Config);
-         return Result;
+         return Frame
+           (User, Config, Which,
+            "Flags", "");
       end;
    end Flags_Page;
 
@@ -3761,34 +3809,26 @@ package body Dasyure_UI is
       end loop;
 
       declare
-         Page   : Dasyure_Page.Page;
-         Result : Dasyure_HTTP_Response.Data;
+         procedure Content (Page : in out Dasyure_Page.Page) is
+         begin
+            Dasyure_Page.Add
+              (Page, "<section class=""ui basic segment xeno-settings"">"
+               & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
+               & "<i class=""exchange icon""></i>"
+               & "<span class=""content"">Import / export"
+               & "<div class=""sub header"">"
+               & "@" & UID & "@" & Host & "</div></span></h2></div>"
+               & "<div class=""xeno-settings-panel xeno-csv-stack"">");
+            Dasyure_Page.Add (Page, Cards);
+            Dasyure_Page.Add
+              (Page, "</div>"
+               & "</section>");
+         end Content;
+         function Frame is new Settings_Frame (Content => Content);
       begin
-         Dasyure_Page.Add
-           (Page, Admin_Head ("Import / export - @" & UID & "@" & Host)
-            & "</head><body>");
-         Dasyure_Page.Add (Page, Top_Nav (User, Config, "settings"));
-         Dasyure_Page.Add (Page, "<div class=""xeno-admin-layout"">");
-         Dasyure_Page.Add
-           (Page,
-            Settings_Sidebar (User, Config, Dasyure_UI_Panels.Account_Lists));
-         Dasyure_Page.Add
-           (Page,
-            "<main class=""xeno-shell xeno-main"">"
-            & "<section class=""ui basic segment xeno-settings"">"
-            & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
-            & "<i class=""exchange icon""></i>"
-            & "<span class=""content"">Import / export"
-            & "<div class=""sub header"">"
-            & "@" & UID & "@" & Host & "</div></span></h2></div>"
-            & "<div class=""xeno-settings-panel xeno-csv-stack"">");
-         Dasyure_Page.Add (Page, Cards);
-         Dasyure_Page.Add
-           (Page, "</div>"
-            & "</section></main></div></body></html>");
-         Result := Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
-         Dasyure_Auth.Set_UI_Session (Result, User, Config);
-         return Result;
+         return Frame
+           (User, Config, Dasyure_UI_Panels.Account_Lists,
+            "Import / export", "");
       end;
    end Account_Lists_Page;
 
@@ -3865,58 +3905,51 @@ package body Dasyure_UI is
       end loop;
 
       declare
-         Page   : Dasyure_Page.Page;
-         Result : Dasyure_HTTP_Response.Data;
-      begin
-         Dasyure_Page.Add
-           (Page, Admin_Head ("Groups - @" & UID & "@" & Host)
-            & "</head><body>");
-         Dasyure_Page.Add (Page, Top_Nav (User, Config, "settings"));
-         Dasyure_Page.Add (Page, "<div class=""xeno-admin-layout"">");
-         Dasyure_Page.Add
-           (Page, Settings_Sidebar (User, Config, Dasyure_UI_Panels.Groups));
-         Dasyure_Page.Add
-           (Page,
-            "<main class=""xeno-shell xeno-main"">"
-            & "<section class=""ui basic segment xeno-settings"">"
-            & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
-            & "<i class=""comments outline icon""></i>"
-            & "<span class=""content"">Groups"
-            & "<div class=""sub header"">"
-            & "@" & UID & "@" & Host & "</div></span></h2></div>"
-            & "<div class=""xeno-settings-panel"">"
-            & "<p class=""hint"">Lemmy communities, NodeBB categories and "
-            & "other ActivityPub groups you follow.  Replies to a group's "
-            & "posts reach the group whether or not you follow it.</p>");
-         if Notice /= "" then
+         procedure Content (Page : in out Dasyure_Page.Page) is
+         begin
+            Dasyure_Page.Add
+              (Page, "<section class=""ui basic segment xeno-settings"">"
+               & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
+               & "<i class=""comments outline icon""></i>"
+               & "<span class=""content"">Groups"
+               & "<div class=""sub header"">"
+               & "@" & UID & "@" & Host & "</div></span></h2></div>"
+               & "<div class=""xeno-settings-panel"">"
+               & "<p class=""hint"">Lemmy communities, NodeBB categories and "
+               & "other ActivityPub groups you follow.  Replies to a group's "
+               & "posts reach the group whether or not you follow it.</p>");
+            if Notice /= "" then
+               Dasyure_Page.Add
+                 (Page,
+                  "<div class=""ui info message"">" & HTML_String (Notice)
+                  & "</div>");
+            end if;
             Dasyure_Page.Add
               (Page,
-               "<div class=""ui info message"">" & HTML_String (Notice)
-               & "</div>");
-         end if;
-         Dasyure_Page.Add
-           (Page,
-            "<form class=""ui form"" method=""post"" action="""
-            & Page_URL & "/follow"">"
-            & "<div class=""ui action input fluid"">"
-            & "<input type=""text"" name=""group"" required"
-            & " placeholder=""!community@instance"">"
-            & "<button type=""submit"" class=""ui primary button"">"
-            & "<i class=""plus icon""></i>Follow</button></div></form>");
-         if Count = 0 then
+               "<form class=""ui form"" method=""post"" action="""
+               & Page_URL & "/follow"">"
+               & "<div class=""ui action input fluid"">"
+               & "<input type=""text"" name=""group"" required"
+               & " placeholder=""!community@instance"">"
+               & "<button type=""submit"" class=""ui primary button"">"
+               & "<i class=""plus icon""></i>Follow</button></div></form>");
+            if Count = 0 then
+               Dasyure_Page.Add
+                 (Page, "<div class=""ui message"">You follow no groups.</div>");
+            else
+               Dasyure_Page.Add
+                 (Page, "<div class=""ui relaxed divided list"">");
+               Dasyure_Page.Add (Page, Rows);
+               Dasyure_Page.Add (Page, "</div>");
+            end if;
             Dasyure_Page.Add
-              (Page, "<div class=""ui message"">You follow no groups.</div>");
-         else
-            Dasyure_Page.Add
-              (Page, "<div class=""ui relaxed divided list"">");
-            Dasyure_Page.Add (Page, Rows);
-            Dasyure_Page.Add (Page, "</div>");
-         end if;
-         Dasyure_Page.Add
-           (Page, "</div></section></main></div></body></html>");
-         Result := Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
-         Dasyure_Auth.Set_UI_Session (Result, User, Config);
-         return Result;
+              (Page, "</div></section>");
+         end Content;
+         function Frame is new Settings_Frame (Content => Content);
+      begin
+         return Frame
+           (User, Config, Dasyure_UI_Panels.Groups,
+            "Groups", "");
       end;
    exception
       when Error : others =>
@@ -4625,95 +4658,89 @@ package body Dasyure_UI is
 
    begin
       declare
-         Page   : Dasyure_Page.Page;
-         Result : Dasyure_HTTP_Response.Data;
+         procedure Content (Page : in out Dasyure_Page.Page) is
+         begin
+            Dasyure_Page.Add
+              (Page, "<section class=""ui basic segment xeno-settings"">"
+               & "<form id=""xeno-settings-form"" class=""ui form"""
+               & " autocomplete=""off"" method=""post"""
+               & " enctype=""multipart/form-data"" action=""" & Action & """"
+               & " data-panel=""" & Dasyure_UI_Panels.Layout (Which).Slug.all
+               & """>"
+               & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
+               & "<i class=""sliders horizontal icon""></i>"
+               & "<span class=""content"">"
+               & Dasyure_UI_Panels.Layout (Which).Label.all
+               & "<div class=""sub header"">@" & UID & "@"
+               & Host & "</div></span></h2>"
+               & "</div>");
+            if Which = Dasyure_UI_Panels.Identity then
+               Dasyure_Page.Add
+                 (Page,
+                  "<div class=""ui tiny basic label xeno-build-info"">"
+                  & "<i class=""code branch icon""></i>Version <strong>"
+                  & HTML_String (Dasyure_Version.Product_Token)
+                  & "</strong> &middot; commit <code>"
+                  & HTML_String (Dasyure_Version.Build) & "</code></div>");
+            end if;
+            Dasyure_Page.Add (Page, "<div class=""xeno-settings-panel"">");
+            Add_Panel (Page);
+            Dasyure_Page.Add
+              (Page,
+               "</div>"
+               & "<div class=""xeno-settings-actions"">"
+               & "<div class=""ui message xeno-settings-result"" hidden>"
+               & "</div>"
+               & "<button type=""submit"" class=""ui primary labeled icon "
+               & "button""><i class=""save icon""></i>Save changes</button>"
+               & "</div>"
+               & "</form>");
+            if Which = Dasyure_UI_Panels.Identity then
+               Dasyure_Page.Add
+                 (Page,
+                  "<div class=""xeno-advanced-tools"">"
+                  & "<section class=""xeno-csv-card"">"
+                  & "<div class=""header""><i class=""people arrows icon""></i> "
+                  & "Resettling</div>"
+                  & "<p class=""hint"">Recover the account's previous "
+                  & "identity, then announce it again to remote instances.</p>"
+                  & "<div class=""xeno-resettling-grid"">"
+                  & "<div class=""xeno-resettling-step"">"
+                  & "<h4 class=""ui header"">Export identity</h4>"
+                  & "<p>Download the private and public key pair. Keep this "
+                  & "file secret: it can be used to impersonate the account."
+                  & "</p>"
+                  & "<a class=""ui fluid labeled icon button"" href="""
+                  & Resettle & "/key""><i class=""download icon""></i>"
+                  & "Download key.json</a></div>"
+                  & "<div class=""xeno-resettling-step"">"
+                  & "<h4 class=""ui header"">Import previous identity</h4>"
+                  & "<p>Replace this account's key pair with the one exported "
+                  & "from its previous installation. After validation, Dasyure "
+                  & "immediately sends the usual idempotent Follow and repair "
+                  & "to every contact.</p>"
+                  & "<form method=""post"" enctype=""multipart/form-data"""
+                  & " action=""" & Resettle & "/key"">"
+                  & "<div class=""field""><label>Identity file</label>"
+                  & "<input type=""file"" name=""key_json"""
+                  & " accept=""application/json,.json"" required></div>"
+                  & "<button type=""submit"" class=""ui orange fluid labeled "
+                  & "icon button""><i class=""upload icon""></i>"
+                  & "Import key and resettle</button></form></div></div>"
+                  & "<p class=""hint"">Remote instances verify the restored "
+                  & "identity through WebFinger and decide how to proceed."
+                  & "</p>");
+               Dasyure_Page.Add (Page, Moving_HTML);
+               Dasyure_Page.Add (Page, "</section></section></div>");
+            end if;
+            Dasyure_Page.Add
+              (Page, "</section>");
+         end Content;
+         function Frame is new Settings_Frame (Content => Content);
       begin
-         Dasyure_Page.Add
-           (Page, Admin_Head ("User Settings - @" & UID & "@" & Host)
-            & "</head><body>");
-         Dasyure_Page.Add (Page, Top_Nav (User, Config, "settings"));
-         Dasyure_Page.Add (Page, "<div class=""xeno-admin-layout"">");
-         Dasyure_Page.Add (Page, Settings_Sidebar (User, Config, Which));
-         Dasyure_Page.Add
-           (Page,
-            "<main class=""xeno-shell xeno-main"">"
-            & "<section class=""ui basic segment xeno-settings"">"
-            & "<form id=""xeno-settings-form"" class=""ui form"""
-            & " autocomplete=""off"" method=""post"""
-            & " enctype=""multipart/form-data"" action=""" & Action & """"
-            & " data-panel=""" & Dasyure_UI_Panels.Layout (Which).Slug.all
-            & """>"
-            & "<div class=""xeno-settings-head""><h2 class=""ui header"">"
-            & "<i class=""sliders horizontal icon""></i>"
-            & "<span class=""content"">"
-            & Dasyure_UI_Panels.Layout (Which).Label.all
-            & "<div class=""sub header"">@" & UID & "@"
-            & Host & "</div></span></h2>"
-            & "</div>");
-         if Which = Dasyure_UI_Panels.Identity then
-            Dasyure_Page.Add
-              (Page,
-               "<div class=""ui tiny basic label xeno-build-info"">"
-               & "<i class=""code branch icon""></i>Version <strong>"
-               & HTML_String (Dasyure_Version.Product_Token)
-               & "</strong> &middot; commit <code>"
-               & HTML_String (Dasyure_Version.Build) & "</code></div>");
-         end if;
-         Dasyure_Page.Add (Page, "<div class=""xeno-settings-panel"">");
-         Add_Panel (Page);
-         Dasyure_Page.Add
-           (Page,
-            "</div>"
-            & "<div class=""xeno-settings-actions"">"
-            & "<div class=""ui message xeno-settings-result"" hidden>"
-            & "</div>"
-            & "<button type=""submit"" class=""ui primary labeled icon "
-            & "button""><i class=""save icon""></i>Save changes</button>"
-            & "</div>"
-            & "</form>");
-         if Which = Dasyure_UI_Panels.Identity then
-            Dasyure_Page.Add
-              (Page,
-               "<div class=""xeno-advanced-tools"">"
-               & "<section class=""xeno-csv-card"">"
-               & "<div class=""header""><i class=""people arrows icon""></i> "
-               & "Resettling</div>"
-               & "<p class=""hint"">Recover the account's previous "
-               & "identity, then announce it again to remote instances.</p>"
-               & "<div class=""xeno-resettling-grid"">"
-               & "<div class=""xeno-resettling-step"">"
-               & "<h4 class=""ui header"">Export identity</h4>"
-               & "<p>Download the private and public key pair. Keep this "
-               & "file secret: it can be used to impersonate the account."
-               & "</p>"
-               & "<a class=""ui fluid labeled icon button"" href="""
-               & Resettle & "/key""><i class=""download icon""></i>"
-               & "Download key.json</a></div>"
-               & "<div class=""xeno-resettling-step"">"
-               & "<h4 class=""ui header"">Import previous identity</h4>"
-               & "<p>Replace this account's key pair with the one exported "
-               & "from its previous installation. After validation, Dasyure "
-               & "immediately sends the usual idempotent Follow and repair "
-               & "to every contact.</p>"
-               & "<form method=""post"" enctype=""multipart/form-data"""
-               & " action=""" & Resettle & "/key"">"
-               & "<div class=""field""><label>Identity file</label>"
-               & "<input type=""file"" name=""key_json"""
-               & " accept=""application/json,.json"" required></div>"
-               & "<button type=""submit"" class=""ui orange fluid labeled "
-               & "icon button""><i class=""upload icon""></i>"
-               & "Import key and resettle</button></form></div></div>"
-               & "<p class=""hint"">Remote instances verify the restored "
-               & "identity through WebFinger and decide how to proceed."
-               & "</p>");
-            Dasyure_Page.Add (Page, Moving_HTML);
-            Dasyure_Page.Add (Page, "</section></section></div>");
-         end if;
-         Dasyure_Page.Add
-           (Page, "</section></main></div></body></html>");
-         Result := Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
-         Dasyure_Auth.Set_UI_Session (Result, User, Config);
-         return Result;
+         return Frame
+           (User, Config, Which,
+            "User Settings", "");
       end;
    end Settings_Page;
 
@@ -4764,67 +4791,53 @@ package body Dasyure_UI is
              ((if Dasyure_Form_Helpers.Is_Email_Safe (Raw_Email)
                then Raw_Email
                else ""));
-         Page : Dasyure_Page.Page;
-         Result : Dasyure_HTTP_Response.Data;
+         procedure Content (Page : in out Dasyure_Page.Page) is
+         begin
+            Dasyure_Page.Add
+              (Page, "<section class=""ui basic segment xeno-editor"">"
+               & "<h1 class=""ui header""><i class=""home icon""></i>"
+               & "<span class=""content"">Landing page"
+               & "<span class=""sub header"">Public instance details</span>"
+               & "</span></h1>"
+               & "<p>These values are stored with the instance data and become "
+               & "visible immediately. The read-only startup configuration is "
+               & "left unchanged.</p>"
+               & "<form class=""ui form"" method=""post"" action="""
+               & Actor & "/admin/instance-setup"">"
+               & "<div class=""field""><label>About this instance</label>"
+               & "<textarea name=""instance_about"" rows=""8"" maxlength="""
+               & Dasyure_Number_Format_Helpers.Natural_Image
+                   (Dasyure_Greeting_Helpers.Max_Description_Length)
+               & """ required>");
+            Dasyure_Page.Add (Page, About);
+            Dasyure_Page.Add
+              (Page,
+               "</textarea>"
+               & "<div class=""ui pointing basic label"">Plain text, maximum "
+               & "700 characters.</div></div>"
+               & "<div class=""field""><label>Public contact email</label>"
+               & "<input type=""email"" name=""instance_admin_email"""
+               & " maxlength="""
+               & Dasyure_Number_Format_Helpers.Natural_Image
+                   (Dasyure_Form_Helpers.Max_Email_Length)
+               & """ value=""" & Email & """ required></div>"
+               & "<div class=""xeno-actions"">"
+               & "<button type=""submit"" class=""ui primary labeled icon "
+               & "button""><i class=""save icon""></i>Save landing details"
+               & "</button><a class=""ui basic labeled icon button"" href=""/"">"
+               & "<i class=""external alternate icon""></i>View public landing"
+               & "</a></div></form></section>");
+         end Content;
+         function Frame is new Settings_Frame (Content => Content);
       begin
-         Dasyure_Page.Add
-           (Page, Admin_Head ("Landing page - @" & UID & "@" & Host)
-            --  Plus the two rules this page alone needs.  Its own copy
-            --  set the strip narrower than every other panel, which is
-            --  why it looked like a different place.
-            & "<style>"
+         return Frame
+           (User, Config, Dasyure_UI_Panels.Instance,
+            "Landing page", "<style>"
             & ".xeno-editor{border:1px solid #ddd!important;"
             & "box-shadow:none!important;}"
             & ".xeno-actions{display:flex;gap:.75rem;flex-wrap:wrap;"
             & "align-items:center;margin-top:1.25rem;}"
-            & "</style></head><body>");
-         --  This page used to carry a bar of its own, with a back
-         --  arrow to wherever it had been reached from.  It is a
-         --  panel now and the sidebar says where it is, so it wears
-         --  the same top bar as everything else.
-         Dasyure_Page.Add (Page, Top_Nav (User, Config, "settings"));
-         Dasyure_Page.Add (Page, "<div class=""xeno-admin-layout"">");
-         Dasyure_Page.Add
-           (Page, Settings_Sidebar (User, Config, Dasyure_UI_Panels.Instance));
-         Dasyure_Page.Add
-           (Page,
-            "<main class=""xeno-shell xeno-main"">"
-            & "<section class=""ui basic segment xeno-editor"">"
-            & "<h1 class=""ui header""><i class=""home icon""></i>"
-            & "<span class=""content"">Landing page"
-            & "<span class=""sub header"">Public instance details</span>"
-            & "</span></h1>"
-            & "<p>These values are stored with the instance data and become "
-            & "visible immediately. The read-only startup configuration is "
-            & "left unchanged.</p>"
-            & "<form class=""ui form"" method=""post"" action="""
-            & Actor & "/admin/instance-setup"">"
-            & "<div class=""field""><label>About this instance</label>"
-            & "<textarea name=""instance_about"" rows=""8"" maxlength="""
-            & Dasyure_Number_Format_Helpers.Natural_Image
-                (Dasyure_Greeting_Helpers.Max_Description_Length)
-            & """ required>");
-         Dasyure_Page.Add (Page, About);
-         Dasyure_Page.Add
-           (Page,
-            "</textarea>"
-            & "<div class=""ui pointing basic label"">Plain text, maximum "
-            & "700 characters.</div></div>"
-            & "<div class=""field""><label>Public contact email</label>"
-            & "<input type=""email"" name=""instance_admin_email"""
-            & " maxlength="""
-            & Dasyure_Number_Format_Helpers.Natural_Image
-                (Dasyure_Form_Helpers.Max_Email_Length)
-            & """ value=""" & Email & """ required></div>"
-            & "<div class=""xeno-actions"">"
-            & "<button type=""submit"" class=""ui primary labeled icon "
-            & "button""><i class=""save icon""></i>Save landing details"
-            & "</button><a class=""ui basic labeled icon button"" href=""/"">"
-            & "<i class=""external alternate icon""></i>View public landing"
-            & "</a></div></form></section></main></div></body></html>");
-         Result := Dasyure_Page.Respond (Page, "text/html; charset=utf-8");
-         Dasyure_Auth.Set_UI_Session (Result, User, Config);
-         return Result;
+            & "</style>");
       end;
    end Instance_Profile_Page;
 

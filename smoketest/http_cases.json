@@ -108,5 +108,21 @@
     {"path": "/loginuser/admin/people", "accept": "text/html", "status": 200,
      "body_contains": ["id=\"xeno-people-blocklists\"", "xeno-block\""],
      "body_excludes": ["id=\"xeno-composer\""]}
+  ],
+  "test_settings_page_blocks": [
+    {"login": true},
+    {"path": "/loginuser/admin/settings", "accept": "text/html", "status": 200,
+     "headers_contain": ["text/html"],
+     "body_contains": ["id=\"xeno-nav\"", "class=\"xeno-top xeno-block\"",
+                       "class=\"xeno-admin-layout\"", "id=\"xeno-app\"",
+                       "class=\"ui basic segment xeno-settings\""],
+     "body_excludes": ["id=\"xeno-self\"", "id=\"xeno-composer\"",
+                       "xeno-app-page"]}
+  ],
+  "test_settings_meta_refresh_survives": [
+    {"login": true},
+    {"path": "/loginuser/admin/settings/stats", "accept": "text/html", "status": 200,
+     "body_contains": ["<meta http-equiv=\"refresh\" content=\"60\">",
+                       "id=\"xeno-app\"", "class=\"xeno-admin-layout\""]}
   ]
 }

@@ -17,12 +17,11 @@ package body Dasyure_Page_Skeletons is
          Dasyure_Page.Add (Page, "</title><link rel=""stylesheet"" type=""text/css"" href=""/static/semantic-ui/semantic.journal.min.css""><link rel=""stylesheet"" type=""text/css"" href=""");
          Fill (Ui_Css, Page);
          Dasyure_Page.Add (Page, """><script defer src=""");
-         Fill (Emoji_Js, Page);
-         Dasyure_Page.Add (Page, """></script><script defer src=""");
          Fill (Ui_Js, Page);
          Dasyure_Page.Add (Page, """></script>");
          Fill (Pwa_Head, Page);
          Fill (Style, Page);
+         Fill (Extra, Page);
          Dasyure_Page.Add (Page, "</head>" & ASCII.LF);
          Dasyure_Page.Add (Page, "<body>" & ASCII.LF);
          Fill (Nav, Page);
