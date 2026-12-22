@@ -351,6 +351,46 @@ def signer_is_the_actor(it: Instance, token: str) -> None:
     check("control: the author's Delete works", until(lambda: not it.status_of(token, original["id"])))
 
 
+def forwarded_edits(it: Instance, token: str) -> None:
+    """Somebody else's word that a post changed: ask its server, believe that."""
+    def serve(note: dict) -> None:
+        target = it.peer / (note["id"].removeprefix("https://") + ".json")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps({"@context": "https://www.w3.org/ns/activitystreams", **note}))
+
+    for number, path in enumerate(("/alice/inbox", "/inbox")):
+        post = it.note("bob", f"forwarded{number}", "first words")
+        uri = post["id"]
+        serve(post)
+        it.deliver("bob", it.activity("Create", BOB, post))
+        check(f"control: the post arrives ({path})", until(lambda: it.status_of(token, uri)))
+        serve({**post, "content": "edited words", "updated": "2026-01-02T10:00:00Z"})
+        lie = {**post, "content": "words bob never wrote", "updated": "2026-01-02T10:00:00Z"}
+        it.deliver("mallory", it.activity("Update", BOB, lie), path)
+        check(f"a forwarded edit is read from the author's server ({path})",
+              until(lambda: "edited words" in it.status_of(token, uri)), it.status_of(token, uri))
+        # Signed by one, said by another, about the signer's own post.
+        own = it.note("mallory", f"mixed{number}", "mallory first")
+        it.deliver("mallory", it.activity("Create", EVIL, own))
+        until(lambda: it.status_of(token, own["id"]))
+        it.deliver("mallory", it.activity("Update", BOB, {**own, "content": "mallory as bob"}), path)
+        # A post with no document at its address: nothing confirms the edit.
+        bare = it.note("bob", f"unserved{number}", "bare words")
+        it.deliver("bob", it.activity("Create", BOB, bare))
+        until(lambda: it.status_of(token, bare["id"]))
+        it.deliver("mallory", it.activity("Update", BOB, {**bare, "content": "never wrote this"}), path)
+        after = it.note("mallory", f"aftermixed{number}", "after")
+        it.deliver("mallory", it.activity("Create", EVIL, after))
+        until(lambda: it.status_of(token, after["id"]))
+        time.sleep(3)
+        check(f"an edit in another's name is dropped ({path})",
+              "mallory first" in it.status_of(token, own["id"]), it.status_of(token, own["id"]))
+        check(f"an edit its server does not confirm changes nothing ({path})",
+              "bare words" in it.status_of(token, bare["id"]), it.status_of(token, bare["id"]))
+        check(f"the forwarder's own words are never shown ({path})",
+              "never wrote" not in it.status_of(token, uri), it.status_of(token, uri))
+
+
 def own_domain_ids(it: Instance, token: str) -> None:
     """Nobody makes objects under another server's name."""
     planted = f"{BOB}/notes/planted"
@@ -567,6 +607,7 @@ def main() -> int:
             wanted = sys.argv[1:]
             for name, step in (
                     ("signer", lambda: signer_is_the_actor(it, alice)),
+                    ("forwarded", lambda: forwarded_edits(it, alice)),
                     ("domain", lambda: own_domain_ids(it, alice)),
                     ("visibility", lambda: visibility(it, app)),
                     ("scopes", lambda: scopes(it)),

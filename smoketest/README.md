@@ -118,5 +118,5 @@ obtain a user's token without an authorization code, post over the advertised
 limit.
 
 ```sh
-XENO_IMAGE=dasyure:counters-amd64 python3 smoketest/authz.py [signer domain visibility scopes grants length]
+XENO_IMAGE=dasyure:counters-amd64 python3 smoketest/authz.py [signer forwarded domain visibility scopes grants length]
 ```

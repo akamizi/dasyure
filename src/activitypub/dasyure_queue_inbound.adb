@@ -1143,9 +1143,17 @@ separate (Dasyure_Queue)
       --  A delivery speaks only for whoever signed it: else any actor with
       --  a key of its own could follow, boost or delete in another's name.
       --  A Block goes on: its own rules refuse a forged one, and tell the
-      --  user who tried it.
+      --  user who tried it.  So does an edit of somebody else's post, which
+      --  servers forward: nothing it says is stored, the post is read again
+      --  from its own address.
       if Signature_Verified and then Actor /= To_String (Key_ID)
         and then Type_Name /= "Block"
+        and then not
+          (Type_Name = "Update"
+           and then Matches
+             (Utype, "Note|Page|Article|Video|Audio|Event|Question")
+           and then Attributed_To (Object) /= ""
+           and then Attributed_To (Object) /= To_String (Key_ID))
       then
          Dasyure_Log.Warn_XULF
            (Context => "queue.input",
