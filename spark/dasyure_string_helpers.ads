@@ -130,6 +130,24 @@ is
             or else Ch = '.'
             or else Ch = '-');
 
+   --  The last character of the user name that starts at First, after its
+   --  "@".  Dots and dashes belong to it only inside a full address, as in
+   --  "@first.last@host": elsewhere they are the writer's punctuation.
+   function Mention_User_Last (Value : String; First : Positive) return Positive
+     with
+       Global => null,
+       Pre =>
+         First in Value'Range
+         and then Value'Last < Integer'Last
+         and then Is_Hashtag_Character (Value (First)),
+       Post =>
+         Mention_User_Last'Result in First .. Value'Last
+         and then Is_Hashtag_Character (Value (Mention_User_Last'Result))
+         and then
+           (for all Index in First .. Mention_User_Last'Result =>
+              Is_Hashtag_Character (Value (Index))
+              or else Value (Index) in '.' | '-');
+
    function Has_Non_ASCII (Value : String) return Boolean
      with
        Global => null,

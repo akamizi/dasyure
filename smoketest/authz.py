@@ -33,13 +33,14 @@ PUBLIC = "https://www.w3.org/ns/activitystreams#Public"
 ACTORS = {
     "mallory": "https://evil.example/users/mallory",
     "bob": "https://good.example/users/bob",
+    "anna.rossi-b": "https://good.example/users/anna.rossi-b",
 }
 EVIL, BOB = ACTORS["mallory"], ACTORS["bob"]
 ALICE = f"https://{HOST}/alice"
 OOB = "urn:ietf:wg:oauth:2.0:oob"
 
 PEER = r'''
-import http.client, http.server, json, ssl, sys
+import http.client, http.server, json, os, ssl, sys, urllib.parse
 INSTANCE = sys.argv[1]
 class H(http.server.BaseHTTPRequestHandler):
     def reply(s, code, body=b""):
@@ -66,8 +67,17 @@ class H(http.server.BaseHTTPRequestHandler):
         host = s.headers.get("host", "").split(":")[0]
         if host == "probe.example":
             return s.forward()
+        path, _, query = s.path.partition("?")
+        if path == "/.well-known/webfinger":
+            acct = urllib.parse.parse_qs(query)["resource"][0]
+            path = "/users/" + acct.removeprefix("acct:").split("@")[0]
+            if not os.path.exists("/peer/%s%s.json" % (host, path)):
+                return s.reply(404)
+            return s.reply(200, json.dumps({"subject": acct, "links": [
+                {"rel": "self", "type": "application/activity+json",
+                 "href": "https://" + host + path}]}).encode())
         try:
-            body = open("/peer/%s%s.json" % (host, s.path.split("?")[0]), "rb").read()
+            body = open("/peer/%s%s.json" % (host, path), "rb").read()
         except OSError:
             return s.reply(404)
         s.reply(200, body)
@@ -135,7 +145,7 @@ class Instance:
                 "publicKey": {"id": uri + "#main-key", "owner": uri, "publicKeyPem": public},
             }
             target = self.peer / host / (path + ".json")
-            target.parent.mkdir(parents=True)
+            target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(json.dumps(document))
         (self.peer / "peer.py").write_text(PEER)
 
@@ -391,6 +401,34 @@ def forwarded_edits(it: Instance, token: str) -> None:
               "never wrote" not in it.status_of(token, uri), it.status_of(token, uri))
 
 
+def reply_mentions(it: Instance, token: str) -> None:
+    """A reply that names its thread in the text: each one tagged once, addressed, linked."""
+    anna = ACTORS["anna.rossi-b"]
+    parent = it.note("bob", "thread", "a thread")
+    it.deliver("bob", it.activity("Create", BOB, parent))
+    until(lambda: it.status_of(token, parent["id"]))
+    text = "@bob@good.example @anna.rossi-b@good.example hello."
+    for kind in ("text/plain", "text/markdown"):
+        status, posted = it.api("POST", "/api/v1/statuses", token, {
+            "status": text, "in_reply_to_id": mid(parent["id"]), "visibility": "public",
+            "content_type": kind})
+        if status != 200:
+            check(f"a reply that names two people is taken ({kind})", False, (status, posted))
+            continue
+        _, _, raw = it.request("GET", urllib.parse.urlparse(posted["uri"]).path,
+                               {"Accept": "application/activity+json"})
+        note = json.loads(raw)
+        tagged = sorted(tag["href"] for tag in note["tag"] if tag["type"] == "Mention")
+        check(f"each one is tagged once ({kind})", tagged == sorted([BOB, anna]), tagged)
+        check(f"each one is addressed ({kind})",
+              {BOB, anna} <= {*note["to"], *note["cc"]}, (note["to"], note["cc"]))
+        content = it.status_of(token, posted["uri"]).replace(' class="u-url mention"', "")
+        check(f"each one is linked ({kind})",
+              f'<a href="{BOB}">@bob@good.example</a>' in content
+              and f'<a href="{anna}">@anna.rossi-b@good.example</a>' in content
+              and "mailto:" not in content, content)
+
+
 def own_domain_ids(it: Instance, token: str) -> None:
     """Nobody makes objects under another server's name."""
     planted = f"{BOB}/notes/planted"
@@ -608,6 +646,7 @@ def main() -> int:
             for name, step in (
                     ("signer", lambda: signer_is_the_actor(it, alice)),
                     ("forwarded", lambda: forwarded_edits(it, alice)),
+                    ("mentions", lambda: reply_mentions(it, alice)),
                     ("domain", lambda: own_domain_ids(it, alice)),
                     ("visibility", lambda: visibility(it, app)),
                     ("scopes", lambda: scopes(it)),

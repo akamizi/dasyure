@@ -483,6 +483,29 @@
     return text.split("\n").map(line => line ? `> ${line}` : ">").join("\n");
   }
 
+  // The people of some posts as "@user@host ", authors first: each one
+  // once, oneself never.  A mention may come without its host, which is
+  // then the one of its address.
+  function peopleOf(statuses) {
+    const names = new Map();
+    for (const status of statuses) {
+      for (const person of [status.account, ...(status.mentions || [])]) {
+        if (!person || isOwnAccount(person)) continue;
+        let name = String(person.acct || person.username || "").replace(/^@/, "");
+        if (name && !name.includes("@")) {
+          try {
+            name += `@${new URL(person.url, siteURL).host}`;
+          } catch (_) {
+            continue;
+          }
+        }
+        const key = name.toLowerCase();
+        if (/^[^\s@]+@[^\s@]+$/.test(name) && !names.has(key)) names.set(key, `@${name} `);
+      }
+    }
+    return [...names.values()].join("");
+  }
+
   // A reply, or with Quote -- for a post anyone may repost -- a new post
   // that quotes status: its text comes in as "> " lines to write under,
   // and it goes to the author's followers only.
@@ -515,9 +538,33 @@
     actions.append(submit);
     form.append(field, options, actions);
 
+    // The reply names the people of the conversation, in the text, where
+    // they can be taken out: those of the post at once, then those of the
+    // posts above it, unless the names were changed in the meantime.  Being
+    // named lets one read a post, so a reply to a post that is not public
+    // names the people of that post only.
     let quoting = false;
+    let people = peopleOf([status]);
+    textarea.value = people;
+    if (["public", "unlisted"].includes(status.visibility)) {
+      api(`/api/v1/statuses/${encodeURIComponent(status.id)}/context`)
+        .then(thread => {
+          if (quoting || !textarea.value.startsWith(people)) return;
+          const everyone = peopleOf([status, ...(thread.ancestors || [])]);
+          const { selectionStart, selectionEnd } = textarea;
+          const added = everyone.length - people.length;
+          textarea.value = everyone + textarea.value.slice(people.length);
+          textarea.setSelectionRange(selectionStart + added, selectionEnd + added);
+          people = everyone;
+        })
+        .catch(() => {}); // The people of the post are there already.
+    }
+
     quote.addEventListener("click", () => {
       quoting = true;
+      if (textarea.value.startsWith(people)) {
+        textarea.value = textarea.value.slice(people.length);
+      }
       quote.remove();
       submit.textContent = "Quote";
       format.select.value = "text/markdown";
@@ -532,7 +579,11 @@
     form.addEventListener("submit", async event => {
       event.preventDefault();
       const content = textarea.value.trim();
-      if (!content && !attachments.count()) return;
+      const empty = !content || (!quoting && content === people.trim());
+      if (empty && !attachments.count()) {
+        textarea.focus();
+        return;
+      }
 
     await perform(submit, async () => {
       const mediaIds = await attachments.upload();
@@ -561,7 +612,10 @@
       });
     });
 
-    window.setTimeout(() => textarea.focus(), 0);
+    window.setTimeout(() => {
+      textarea.focus();
+      textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+    }, 0);
     return form;
   }
 

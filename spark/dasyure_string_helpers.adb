@@ -295,6 +295,47 @@ is
         or else Ch = '-';
    end Is_Mention_Host_Character;
 
+   function Mention_User_Last (Value : String; First : Positive) return Positive
+   is
+      Plain : Positive := First;
+      Last  : Positive;
+   begin
+      while Plain < Value'Last
+        and then Is_Hashtag_Character (Value (Plain + 1))
+      loop
+         Plain := Plain + 1;
+         pragma Loop_Invariant (Plain in First .. Value'Last);
+         pragma Loop_Invariant
+           (for all Index in First .. Plain =>
+              Is_Hashtag_Character (Value (Index)));
+         pragma Loop_Variant (Increases => Plain);
+      end loop;
+
+      Last := Plain;
+      while Last < Value'Last
+        and then
+          (Is_Hashtag_Character (Value (Last + 1))
+           or else Value (Last + 1) in '.' | '-')
+      loop
+         Last := Last + 1;
+         pragma Loop_Invariant (Last in Plain .. Value'Last);
+         pragma Loop_Invariant
+           (for all Index in First .. Last =>
+              Is_Hashtag_Character (Value (Index))
+              or else Value (Index) in '.' | '-');
+         pragma Loop_Variant (Increases => Last);
+      end loop;
+
+      if Is_Hashtag_Character (Value (Last))
+        and then Last < Value'Last - 1
+        and then Value (Last + 1) = '@'
+        and then Is_Mention_Host_Character (Value (Last + 2))
+      then
+         return Last;
+      end if;
+      return Plain;
+   end Mention_User_Last;
+
    function Has_Non_ASCII (Value : String) return Boolean is
    begin
       for Index in Value'Range loop

@@ -521,14 +521,9 @@ package body Dasyure_Status_Projection is
              (Source (Pos + 1))
          then
             declare
-               Last : Natural := Pos + 1;
+               Last : constant Positive :=
+                 Dasyure_String_Helpers.Mention_User_Last (Source, Pos + 1) + 1;
             begin
-               while Last <= Source'Last
-                 and then Dasyure_String_Helpers.Is_Hashtag_Character
-                   (Source (Last))
-               loop
-                  Last := Last + 1;
-               end loop;
                if Last < Source'Last
                  and then Source (Last) = '@'
                  and then Dasyure_String_Helpers.Is_Mention_Host_Character
@@ -591,8 +586,10 @@ package body Dasyure_Status_Projection is
                Host_Last  : Natural := Mark + Mention_Mark'Length - 1;
             begin
                while User_First > Pos
-                 and then Dasyure_String_Helpers.Is_Hashtag_Character
-                   (HTML (User_First - 1))
+                 and then
+                   (Dasyure_String_Helpers.Is_Hashtag_Character
+                      (HTML (User_First - 1))
+                    or else HTML (User_First - 1) in '.' | '-')
                loop
                   User_First := User_First - 1;
                end loop;

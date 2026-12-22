@@ -976,6 +976,18 @@ package body Dasyure_Queue is
          return;
       end if;
 
+      --  Once each: a reply tags the author it answers, who is often
+      --  named in its text too.  Another name of the same actor stays,
+      --  because mentions are linked by the name they are written with.
+      for Index in 1 .. Length (Tags) loop
+         if String_Field (Get (Tags, Index), "type") = "Mention"
+           and then String_Field (Get (Tags, Index), "href") = Href
+           and then String_Field (Get (Tags, Index), "name") = Name
+         then
+            return;
+         end if;
+      end loop;
+
       Tag := Dasyure_JSON.With_Field (Tag, "type", Dasyure_JSON.Create ("Mention"));
       Dasyure_JSON.Set_Field (Tag, "href", Href);
       Dasyure_JSON.Set_Field (Tag, "name", Name);
@@ -1589,15 +1601,10 @@ package body Dasyure_Queue is
            and then Is_Hashtag_Character (Value (Pos + 1))
          then
             declare
-               Last     : Natural := Pos + 1;
+               Last     : Natural :=
+                 Dasyure_String_Helpers.Mention_User_Last (Value, Pos + 1) + 1;
                Host_Pos : Natural := 0;
             begin
-               while Last <= Value'Last
-                 and then Is_Hashtag_Character (Value (Last))
-               loop
-                  Last := Last + 1;
-               end loop;
-
                if Last <= Value'Last
                  and then Value (Last) = '@'
                  and then Last < Value'Last
