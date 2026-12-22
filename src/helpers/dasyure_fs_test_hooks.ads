@@ -32,4 +32,10 @@ package Dasyure_FS_Test_Hooks is
       Match   : String;
       Seconds : Duration);
    procedure Stall (Point : Stall_Point; Path : String);
+
+   --  Called by the spool's Move_File between a rename that found
+   --  "missing" and its look at the target folder: a selftest makes the
+   --  folder there, as another folder's thread can (doc/spool-threads.md).
+   type Hook_Procedure is access procedure;
+   After_Missed_Move : Hook_Procedure := null with Atomic;
 end Dasyure_FS_Test_Hooks;

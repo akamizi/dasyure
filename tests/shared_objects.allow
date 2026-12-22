@@ -77,6 +77,7 @@ src/helpers/dasyure_fault_hang.adb:Ended_Count  # [test-only] atomic
 src/helpers/dasyure_fs_test_hooks.adb:Any_Armed  # [test-only] atomic flag
 src/helpers/dasyure_fs_test_hooks.adb:Controller  # [test-only] entered only once Any_Armed
 src/helpers/dasyure_fs_test_hooks.adb:Stalls  # [test-only] entered only once Any_Armed
+src/helpers/dasyure_fs_test_hooks.ads:After_Missed_Move  # [test-only] atomic access, set by the spool phase-two selftest
 
 # --- the maildir timeline index ---------------------------------------
 src/storage/dasyure_timeline_index.adb:Cache  # [timeline-index] the live timeline states, their 32 MB cap, and the index file work guarded by that gate

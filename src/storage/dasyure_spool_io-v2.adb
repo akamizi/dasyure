@@ -678,7 +678,11 @@ package body Dasyure_Spool_IO.V2 is
 
    --  The one move of a control between folders.  A target folder found
    --  missing is made and the move tried once more; nothing else about
-   --  the move changes.
+   --  the move changes.  The rename says "missing" for a missing source
+   --  and for a missing target folder alike: while the source is still
+   --  there it was the folder, which another thread may have made since
+   --  (the first use of a bucket by two folders at once), and the move
+   --  is tried once more all the same.
    procedure Move_File
      (Partition   : Partition_Handle;
       Source      : String;
@@ -693,9 +697,22 @@ package body Dasyure_Spool_IO.V2 is
       Dasyure_FS.Durable_Move_Spool_File_Under
         (Base, Source, Target_Path, To_String (Partition.Generation), Value,
          Status);
+      if Status = Dasyure_FS.Source_Missing then
+         declare
+            use type Dasyure_FS_Test_Hooks.Hook_Procedure;
+            Hook : constant Dasyure_FS_Test_Hooks.Hook_Procedure :=
+              Dasyure_FS_Test_Hooks.After_Missed_Move;
+         begin
+            if Hook /= null then
+               Hook.all;
+            end if;
+         end;
+      end if;
       if Status = Dasyure_FS.Source_Missing
-        and then Folder_Missing (Partition, Target_Path)
-        and then Repair_Folder (Partition, Target, Due_Us, Target_Path)
+        and then Dasyure_FS.Probe_Path_Under (Base, Source) =
+          Dasyure_FS.Probe_Present
+        and then (not Folder_Missing (Partition, Target_Path)
+                  or else Repair_Folder (Partition, Target, Due_Us, Target_Path))
       then
          Dasyure_FS.Durable_Move_Spool_File_Under
            (Base, Source, Target_Path, To_String (Partition.Generation),
@@ -6056,6 +6073,67 @@ package body Dasyure_Spool_IO.V2 is
          return False;
    end Repair_On_Demand_Test;
 
+   --  Two folder threads end a control each into a sent bucket nobody
+   --  used yet (the four audience doors, 2026-12-22): one's rename finds
+   --  the bucket missing, and the other makes it before the first looks.
+   --  The hook makes it at that very point; the control must land in
+   --  sent all the same.
+   function Bucket_Race_Test (Base : String) return Boolean is
+      Generation : constant String := "1788361234567805-000";
+      Name : constant String :=
+        Dasyure_Spool_Helpers.V2_User_Partition ("phase-two-bucket-race");
+      Due : constant V2_Timestamp := 1_788_361_234_580_000;
+      --  A month no other test of this partition used.
+      Sent_Due : constant V2_Timestamp := Due + 40 * 86_400 * 1_000_000;
+      ID : constant String := "1788361234580001-0A1";
+      Opened : Partition_Handle;
+      Open_Result : Open_Status;
+      Job : Physical_Job;
+      Made : Boolean := False;
+
+      procedure Make_Bucket is
+      begin
+         Made := Ensure_State_Leaf
+           (Opened, Dasyure_Spool_Helpers.V2_Sent, Sent_Due);
+      end Make_Bucket;
+
+      OK : Boolean;
+   begin
+      Open_Partition (Base, Name, Generation, Opened, Open_Result);
+      if Open_Result /= Partition_Opened then
+         return False;
+      end if;
+      --  As Concurrent_Test publishes and readies a control.
+      OK := Publish
+          (Opened, ID, Due, Dasyure_Spool_Helpers.V2_Validation,
+           Dasyure_Spool_Helpers.V2_Publish_Trusted_Ready,
+           "{""race"":true}", Job)
+        and then Move
+          (Opened, Job, Dasyure_Spool_Helpers.V2_Validation,
+           Dasyure_Spool_Helpers.V2_Publish_Trusted_Ready, Due)
+        and then Move
+          (Opened, Job, Dasyure_Spool_Helpers.V2_Ready,
+           Dasyure_Spool_Helpers.V2_Validate_Passed, Due)
+        and then Move
+          (Opened, Job, Dasyure_Spool_Helpers.V2_Audience_0,
+           Dasyure_Spool_Helpers.V2_Dispatch_Audience, Due);
+      Dasyure_FS_Test_Hooks.After_Missed_Move :=
+        Make_Bucket'Unrestricted_Access;
+      OK := OK
+        and then Move
+          (Opened, Job, Dasyure_Spool_Helpers.V2_Sent,
+           Dasyure_Spool_Helpers.V2_Delivery_Sent, Sent_Due);
+      Dasyure_FS_Test_Hooks.After_Missed_Move := null;
+      return OK and then Made
+        and then Dasyure_FS.Probe_Path_Under
+          (Base, Queue_Path (Opened, Dasyure_Spool_Helpers.V2_Sent, ID,
+                             Sent_Due)) = Dasyure_FS.Probe_Present;
+   exception
+      when others =>
+         Dasyure_FS_Test_Hooks.After_Missed_Move := null;
+         return False;
+   end Bucket_Race_Test;
+
    function Run_Phase_Two_Selftest (Base : String) return Boolean is
    begin
       return Lifecycle_Test (Base)
@@ -6064,7 +6142,8 @@ package body Dasyure_Spool_IO.V2 is
         and then Shared_Disk_Test (Base)
         and then Startup_Repair_Test (Base)
         and then Concurrent_Test (Base)
-        and then Bucket_Due_Test (Base);
+        and then Bucket_Due_Test (Base)
+        and then Bucket_Race_Test (Base);
    exception
       when others =>
          Dasyure_FS_Test_Hooks.Reset;

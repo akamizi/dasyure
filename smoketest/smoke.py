@@ -5056,6 +5056,47 @@ def dead_instances(xeno: Dasyure, stub: PeerStub, token: str) -> None:
         raise AssertionError("a host whose row was removed was not delivered to")
 
 
+def named_reply_is_no_vote(xeno: Dasyure, stub: PeerStub, token: str) -> None:
+    """A reply that carries a name (a Page's title) to a post that is no
+    poll of ours is a reply: it shows in the thread, and the job does not
+    wait for a poll to update (prod 2026-12-21: retried for hours, each
+    retry an ERROR)."""
+    stamp = time.time_ns()
+    status, mine = xeno.api("POST", "/api/v1/statuses", token,
+                            urllib.parse.urlencode({"status": f"no poll here {stamp}", "visibility": "public"}))
+    if status != 200:
+        raise AssertionError(f"the post to answer: {status}")
+    marker = f"titled{stamp}"
+    stub.add_actor(marker)
+    reply = stub.note(marker, f"titled reply {stamp}", ident=f"{marker}-note", in_reply_to=mine["uri"])
+    reply["name"] = f"A title {stamp}"
+    reply["tag"] = [{"type": "Mention", "href": xeno.actor}]
+    reply["to"] = [PUBLIC, xeno.actor]
+    activity = stub.activity(marker, "Create", reply, ident=f"{marker}-create", to=[PUBLIC, xeno.actor])
+    code, _ = stub.deliver(marker, xeno.inbox, activity)
+    if code not in (200, 202):
+        raise AssertionError(f"the titled reply: {code}")
+
+    def shown() -> bool:
+        _, thread = xeno.api("GET", f"/api/v1/statuses/{mine['id']}/context", token)
+        return f"titled reply {stamp}" in json.dumps(thread)
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not shown():
+        time.sleep(0.5)
+    if not shown():
+        raise AssertionError("a titled reply to a post that is no poll is not in the thread")
+    # The reply shows before its job ends: the deferral, if any, is written
+    # after, so the log is read for a while, not once.
+    def waited() -> list[str]:
+        return [line for line in xeno.log().splitlines()
+                if '"update-question"' in line and activity["id"] in line]
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and not waited():
+        time.sleep(0.5)
+    if waited():
+        raise AssertionError(f"a titled reply waited for a poll: {waited()[0][:300]}")
+
+
 def known_stranger_gets_audience(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """Audience (doc/audience.md): a server we know -- we fetched one of its
     actors -- where nobody follows the author, is followed or is mentioned,
@@ -7405,6 +7446,9 @@ def main() -> int:
 
             known_stranger_gets_audience(xeno, stub, cookie)
             phase("audience: a public post and its Delete reach a known server where nobody follows, a followers-only post does not")
+
+            named_reply_is_no_vote(xeno, stub, cookie)
+            phase("a titled reply to a post that is no poll is a reply, not a vote")
 
             eight_lanes(xeno, stub, cookie)
             phase("four servers in four lanes are delivered to at once, each one at a time and in order")

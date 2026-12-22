@@ -2224,8 +2224,11 @@ separate (Dasyure_Queue)
                         end;
                      end if;
 
+                     --  A vote is a named reply to a poll of ours; a
+                     --  named reply to anything else (a Page, a title)
+                     --  is a reply, and nothing waits for a poll.
                      if String_Field (Object, "name") /= ""
-                       and then Reply_ID /= ""
+                       and then Is_Own_Question (Config, User, Reply_ID)
                        and then not Update_Question
                          (Config, User, Reply_ID, Parent_Job_ID, Parent_Order_Key)
                      then

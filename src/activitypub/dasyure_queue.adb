@@ -5223,6 +5223,21 @@ package body Dasyure_Queue is
       return Complete;
    end Collect_Outbox;
 
+   --  ID is a poll of User's, stored here: only a reply to one is a vote.
+   function Is_Own_Question
+     (Config : Dasyure_Server_Config.Server_Config;
+      User   : Dasyure_Storage.User;
+      ID     : String) return Boolean
+   is
+      Question : Dasyure_JSON.Value;
+   begin
+      return ID /= ""
+        and then Dasyure_Storage.Get_Object (Config, ID, Question)
+        and then Object_Type (Question) = "Question"
+        and then Attributed_To (Question) = To_String (User.Actor)
+        and then Is_Message_Mine (User, ID);
+   end Is_Own_Question;
+
    function Update_Question
      (Config : Dasyure_Server_Config.Server_Config;
       User   : Dasyure_Storage.User;
@@ -5309,11 +5324,8 @@ package body Dasyure_Queue is
          return Count;
       end Vote_Count;
    begin
-      if ID = ""
+      if not Is_Own_Question (Config, User, ID)
         or else not Dasyure_Storage.Get_Object (Config, ID, Question)
-        or else Object_Type (Question) /= "Question"
-        or else Attributed_To (Question) /= To_String (User.Actor)
-        or else not Is_Message_Mine (User, ID)
       then
          return False;
       end if;
