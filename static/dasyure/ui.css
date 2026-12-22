@@ -1734,6 +1734,9 @@ button.xeno-reaction {
 }
 .xeno-admin-side .brand {
   padding: 1rem 1.25rem;
+  /* The column is dark in every look; without this the title takes the
+     dark text of the page and vanishes into it. */
+  color: #fff;
   border-bottom: 1px solid rgba(255, 255, 255, 0.12);
 }
 .xeno-admin-side .brand strong {

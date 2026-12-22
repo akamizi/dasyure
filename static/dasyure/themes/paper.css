@@ -1,0 +1,368 @@
+/* Paper, a skin for Dasyure.
+
+   The palette and the intent are Paper's from snac-style by voron:
+   https://codeberg.org/voron/snac-style .  snac-style carries no licence, so
+   nothing here is copied from it: every rule below is written against
+   Dasyure's own markup.  Where a colour of the original was too faint to read,
+   it is a darker or lighter step of the same hue.
+
+   The original's cornflower blue, #6495ed, reaches 2.3:1 on the warm grey,
+   so links take a deeper step on the light page and a lighter one on the
+   dark.
+*/
+
+:root[data-skin="paper"] {
+  color-scheme: light;
+  --xeno-bg: #e2e0de;
+  --xeno-surface: #eae9e7;
+  --xeno-raised: #dedcd9;
+  --xeno-hover: #d3d1ce;
+  --xeno-line: #c1c1c1;
+  --xeno-line-strong: #8d8b89;
+  --xeno-text: #363533;
+  --xeno-muted: #4f4d4b;
+  --xeno-link: #1f4a9e;
+  --xeno-accent: #8a1526;
+  --xeno-paper-field: #6e6c6a;
+  --xeno-paper-name: #222120;
+  --xeno-toggle-bg: #eae9e7;
+  --xeno-toggle-hover: #d3d1ce;
+  --xeno-toggle-text: #363533;
+  --xeno-toggle-border: #6e6c6a;
+  --xeno-paper-bar: #363533;
+  --xeno-paper-bar-text: #e2e0de;
+  --xeno-paper-bar-rule: #8d8b89;
+  --xeno-paper-bar-active: #55534f;
+}
+
+:root[data-skin="paper"][data-theme="dark"] {
+  color-scheme: dark;
+  --xeno-bg: #17181a;
+  --xeno-surface: #1f2023;
+  --xeno-raised: #262626;
+  --xeno-hover: #3a3a3a;
+  --xeno-line: #333333;
+  --xeno-line-strong: #555555;
+  --xeno-text: #b1b1b1;
+  --xeno-muted: #a0a0a0;
+  --xeno-link: #7fa8f2;
+  --xeno-accent: #ff8b99;
+  --xeno-paper-field: #777777;
+  --xeno-paper-name: #dddddd;
+  --xeno-toggle-bg: #1f2023;
+  --xeno-toggle-hover: #3a3a3a;
+  --xeno-toggle-text: #b1b1b1;
+  --xeno-toggle-border: #777777;
+  --xeno-paper-bar: #b1b1b1;
+  --xeno-paper-bar-text: #17181a;
+  --xeno-paper-bar-rule: #55565a;
+  --xeno-paper-bar-active: #d0d0d0;
+}
+
+/* Colours on components.
+
+   The default look writes its light colours into ui.css as literals, so the
+   tokens alone would only reach the dark mode.  These rules put every surface,
+   edge and line of text back on the tokens, in both modes. */
+
+:root[data-skin="paper"],
+:root[data-skin="paper"] body,
+:root[data-skin="paper"] .pushable > .pusher {
+  background: var(--xeno-bg);
+  color: var(--xeno-text);
+}
+
+:root[data-skin="paper"] a:where(:not(.button):not(.item)) {
+  color: var(--xeno-link);
+}
+
+:root[data-skin="paper"] .ui.header,
+:root[data-skin="paper"] .ui.header .sub.header,
+:root[data-skin="paper"] .ui.form .field > label,
+:root[data-skin="paper"] .ui.checkbox label,
+:root[data-skin="paper"] .xeno-person-identity {
+  color: var(--xeno-text) !important;
+}
+
+:root[data-skin="paper"] .xeno-author,
+:root[data-skin="paper"] .xeno-author .xeno-display-name {
+  color: var(--xeno-paper-name);
+}
+
+:root[data-skin="paper"] .xeno-author:hover,
+:root[data-skin="paper"] .xeno-author:hover .xeno-display-name {
+  color: var(--xeno-link);
+}
+
+:root[data-skin="paper"] .xeno-acct,
+:root[data-skin="paper"] .xeno-time,
+:root[data-skin="paper"] .xeno-remote-profile,
+:root[data-skin="paper"] .xeno-boost-label,
+:root[data-skin="paper"] .xeno-filtered > summary,
+:root[data-skin="paper"] .xeno-poll-votes,
+:root[data-skin="paper"] .xeno-poll-footer,
+:root[data-skin="paper"] .xeno-attachment-hint,
+:root[data-skin="paper"] .xeno-emoji-picker-status,
+:root[data-skin="paper"] .xeno-notification-label,
+:root[data-skin="paper"] .xeno-notification-note,
+:root[data-skin="paper"] .xeno-account-block-card .hint,
+:root[data-skin="paper"] .ui.form .field > .hint,
+:root[data-skin="paper"] .xeno-profile-card .xeno-profile-handle {
+  color: var(--xeno-muted);
+}
+
+:root[data-skin="paper"] .xeno-notification-attempt .xeno-notification-label {
+  color: var(--xeno-accent);
+}
+
+:root[data-skin="paper"] .xeno-status,
+:root[data-skin="paper"] .xeno-notification,
+:root[data-skin="paper"] .xeno-person,
+:root[data-skin="paper"] .xeno-tag-row,
+:root[data-skin="paper"] .xeno-list-row,
+:root[data-skin="paper"] .xeno-feed,
+:root[data-skin="paper"] .xeno-search-tag,
+:root[data-skin="paper"] .xeno-quote {
+  border-color: var(--xeno-line);
+}
+
+:root[data-skin="paper"] .xeno-status.xeno-depth-1,
+:root[data-skin="paper"] .xeno-status.xeno-depth-2 {
+  border-left-color: var(--xeno-line-strong);
+}
+
+:root[data-skin="paper"] .xeno-profile-card,
+:root[data-skin="paper"] .xeno-settings-panel,
+:root[data-skin="paper"] .xeno-csv-card,
+:root[data-skin="paper"] .xeno-account-block-card,
+:root[data-skin="paper"] .xeno-oauth-form,
+:root[data-skin="paper"] .xeno-compose,
+:root[data-skin="paper"] .xeno-empty,
+:root[data-skin="paper"] .xeno-error,
+:root[data-skin="paper"] .xeno-status,
+:root[data-skin="paper"] .ui.segment:not(.basic),
+:root[data-skin="paper"] .ui.card,
+:root[data-skin="paper"] .ui.table {
+  background: var(--xeno-surface);
+  color: var(--xeno-text);
+}
+
+:root[data-skin="paper"] .xeno-profile-card,
+:root[data-skin="paper"] .xeno-settings-panel,
+:root[data-skin="paper"] .xeno-csv-card,
+:root[data-skin="paper"] .xeno-account-block-card,
+:root[data-skin="paper"] .xeno-compose,
+:root[data-skin="paper"] .xeno-empty,
+:root[data-skin="paper"] .xeno-error {
+  border-color: var(--xeno-line) !important;
+}
+
+:root[data-skin="paper"] .xeno-profile-card .xeno-profile-body > .xeno-avatar {
+  border-color: var(--xeno-surface);
+  background: var(--xeno-raised);
+}
+
+:root[data-skin="paper"] .xeno-public-profile-fields,
+:root[data-skin="paper"] .xeno-public-profile-fields dt,
+:root[data-skin="paper"] .xeno-public-profile-fields dd,
+:root[data-skin="paper"] .xeno-profile-fields,
+:root[data-skin="paper"] .xeno-profile-fields dt,
+:root[data-skin="paper"] .xeno-profile-fields dd {
+  border-color: var(--xeno-line);
+}
+
+:root[data-skin="paper"] .xeno-profile-card .xeno-profile-stats {
+  border-top-color: var(--xeno-line) !important;
+}
+
+:root[data-skin="paper"] .xeno-avatar {
+  background: var(--xeno-raised);
+}
+
+:root[data-skin="paper"] .xeno-quote:hover {
+  background: var(--xeno-hover);
+}
+
+:root[data-skin="paper"] .xeno-media img,
+:root[data-skin="paper"] .xeno-media video,
+:root[data-skin="paper"] .xeno-media audio {
+  border-color: var(--xeno-line);
+  background: var(--xeno-raised);
+}
+
+:root[data-skin="paper"] .xeno-attachment-row,
+:root[data-skin="paper"] .xeno-reply-form {
+  border-color: var(--xeno-line);
+  background: var(--xeno-raised);
+}
+
+:root[data-skin="paper"] .xeno-reply-form {
+  border-left-color: var(--xeno-muted);
+}
+
+:root[data-skin="paper"] .xeno-reaction {
+  border-color: var(--xeno-line-strong);
+  background: var(--xeno-raised);
+}
+
+:root[data-skin="paper"] button.xeno-reaction {
+  color: var(--xeno-text);
+}
+
+:root[data-skin="paper"] .xeno-reaction.active {
+  border-color: var(--xeno-accent);
+  color: var(--xeno-accent);
+}
+
+:root[data-skin="paper"] .xeno-status-menu,
+:root[data-skin="paper"] .xeno-emoji-picker-list,
+:root[data-skin="paper"] .xeno-list-membership-menu,
+:root[data-skin="paper"] .xeno-filter-menu {
+  border-color: var(--xeno-paper-field);
+  background: var(--xeno-surface);
+}
+
+:root[data-skin="paper"] .xeno-status-menu button,
+:root[data-skin="paper"] .xeno-emoji-picker-option {
+  color: var(--xeno-text);
+}
+
+:root[data-skin="paper"] .xeno-status-menu button:hover,
+:root[data-skin="paper"] .xeno-status-menu button:focus,
+:root[data-skin="paper"] .xeno-emoji-picker-option:hover,
+:root[data-skin="paper"] .xeno-emoji-picker-option:focus {
+  background: var(--xeno-hover);
+}
+
+:root[data-skin="paper"] .xeno-status-menu .xeno-danger {
+  color: var(--xeno-accent);
+}
+
+:root[data-skin="paper"] input:not([type="checkbox"]):not([type="radio"]),
+:root[data-skin="paper"] select,
+:root[data-skin="paper"] textarea {
+  background: var(--xeno-raised);
+  border-color: var(--xeno-paper-field);
+  color: var(--xeno-text);
+}
+
+:root[data-skin="paper"] input:focus,
+:root[data-skin="paper"] select:focus,
+:root[data-skin="paper"] textarea:focus {
+  border-color: var(--xeno-link);
+}
+
+:root[data-skin="paper"] input:focus-visible,
+:root[data-skin="paper"] select:focus-visible,
+:root[data-skin="paper"] textarea:focus-visible {
+  outline: 2px solid var(--xeno-link);
+  outline-offset: 1px;
+}
+
+
+/* Rich text.  A link in a paragraph is underlined: colour alone would not set
+   it apart from the words around it. */
+
+:root[data-skin="paper"] .xeno-content a {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: .15em;
+}
+
+:root[data-skin="paper"] .xeno-content a:hover {
+  text-decoration-thickness: 2px;
+}
+
+:root[data-skin="paper"] .xeno-content pre,
+:root[data-skin="paper"] .xeno-content code {
+  border-radius: 4px;
+  background: var(--xeno-raised);
+  font-size: .9em;
+}
+
+:root[data-skin="paper"] .xeno-content code {
+  padding: 0 .28em;
+}
+
+:root[data-skin="paper"] .xeno-content pre {
+  padding: 10px 15px;
+}
+
+:root[data-skin="paper"] .xeno-content pre code {
+  padding: 0;
+  background: transparent;
+  font-size: inherit;
+}
+
+:root[data-skin="paper"] .xeno-content blockquote {
+  margin: .5rem 0;
+  padding: .3rem .75rem;
+  border: 0;
+  border-left: 2px solid var(--xeno-link);
+  border-radius: 4px;
+  background: var(--xeno-raised);
+}
+
+/* Shapes: a wider column on warm grey, rounded avatars, and a bar that is the
+   page turned inside out, its entries parted by a thin rule. */
+
+:root[data-skin="paper"] .xeno-shell {
+  width: min(100%, 48rem);
+}
+
+:root[data-skin="paper"] .xeno-avatar {
+  border-radius: 8px;
+}
+
+:root[data-skin="paper"] .xeno-status {
+  background: var(--xeno-bg);
+}
+
+:root[data-skin="paper"] .xeno-top {
+  background: var(--xeno-paper-bar);
+  color: var(--xeno-paper-bar-text);
+}
+
+/* Semantic's inverted menu forces white items with five classes, so these
+   selectors name the menu too. */
+:root[data-skin="paper"] .xeno-top .item,
+:root[data-skin="paper"] .xeno-top .ui.inverted.menu .item {
+  color: var(--xeno-paper-bar-text) !important;
+  border-left: 1px solid var(--xeno-paper-bar-rule);
+  border-radius: 0 !important;
+}
+
+:root[data-skin="paper"] .xeno-top .menu > .item:first-child,
+:root[data-skin="paper"] .xeno-top .xeno-nav-more > summary.item {
+  border-left: 0;
+}
+
+:root[data-skin="paper"] .xeno-top .item:hover,
+:root[data-skin="paper"] .xeno-top .ui.inverted.menu a.item:hover {
+  color: var(--xeno-paper-bar-text) !important;
+  text-decoration: underline;
+}
+
+:root[data-skin="paper"] .xeno-top .active.item,
+:root[data-skin="paper"] .xeno-top .ui.inverted.menu .active.item,
+:root[data-skin="paper"] .xeno-top .ui.inverted.menu a.active.item:hover {
+  background: var(--xeno-paper-bar-active) !important;
+  color: var(--xeno-paper-bar-text) !important;
+}
+
+:root[data-skin="paper"] .xeno-nav-more.active > summary,
+:root[data-skin="paper"] .xeno-nav-more[open] > summary {
+  background: var(--xeno-paper-bar-active) !important;
+}
+
+/* The menu under "More" stays dark in both modes, and so must its links be
+   light: the link colour of the page is not meant for it. */
+:root[data-skin="paper"] .xeno-nav-menu a {
+  color: #fff;
+}
+
+@media (max-width: 500px) {
+  :root[data-skin="paper"] body {
+    font-size: 14px;
+  }
+}

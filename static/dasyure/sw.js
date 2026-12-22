@@ -2,7 +2,7 @@
    Authenticated HTML, API responses and form posts always go to the network. */
 "use strict";
 
-const CACHE_NAME = "dasyure-static-v3";
+const CACHE_NAME = "dasyure-static-v4";
 const PRECACHE = [
   "/manifest.webmanifest",
   "/static/dasyure/default-icon.png",
@@ -16,7 +16,11 @@ const PRECACHE = [
   "/static/dasyure/settings.js",
   "/static/dasyure/pwa.js",
   "/static/semantic-ui/semantic.journal.min.css",
-  "/static/dasyure/themes/pika.css"
+  "/static/dasyure/themes/pika.css",
+  "/static/dasyure/themes/next.css",
+  "/static/dasyure/themes/paper.css",
+  "/static/dasyure/themes/modern.css",
+  "/static/dasyure/themes/white.css"
 ];
 
 self.addEventListener("install", (event) => {

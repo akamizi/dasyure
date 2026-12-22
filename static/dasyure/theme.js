@@ -21,7 +21,15 @@
     { id: "dasyure", label: "Dasyure", modes: ["light", "dark"],
       themeColor: { light: "#000000", dark: "#121316" } },
     { id: "pika", label: "Pika", modes: ["dark"],
-      themeColor: { dark: "#22272b" } }
+      themeColor: { dark: "#22272b" } },
+    { id: "next", label: "Next", modes: ["light", "dark"],
+      themeColor: { light: "#ffffff", dark: "#1e1f22" } },
+    { id: "paper", label: "Paper", modes: ["light", "dark"],
+      themeColor: { light: "#363533", dark: "#b1b1b1" } },
+    { id: "modern", label: "Modern", modes: ["light", "dark"],
+      themeColor: { light: "#ffffff", dark: "#19191c" } },
+    { id: "white", label: "White", modes: ["light"],
+      themeColor: { light: "#ffffff" } }
   ];
   var root = document.documentElement;
   var media = window.matchMedia

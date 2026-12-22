@@ -119,7 +119,8 @@ var SKINS = [
   { id: "dasyure", label: "Dasyure", modes: ["light", "dark"],
     themeColor: { light: "#000000", dark: "#121316" } },
   { id: "pika", label: "Pika", modes: ["dark"],
-    themeColor: { dark: "#22272b" } }
+    themeColor: { dark: "#22272b" } },
+  // next, paper, modern, white
 ];
 ```
 
@@ -200,6 +201,22 @@ stub drops `document.currentScript` after the first run, as a browser does, so a
 marker read too late is caught rather than hidden. It needs `node`, so it skips
 itself where there is none — which is the case in the CI builder, where the lint
 still runs.
+
+## The skins shipped
+
+| Skin | Modes | What it looks like |
+| --- | --- | --- |
+| Dasyure | light, dark | the built-in look |
+| Pika | dark | three columns from 1200px |
+| Next | light, dark | narrow column, orange, small radii |
+| Paper | light, dark | warm grey, inverted bar |
+| Modern | light, dark | cards, two columns from 861px |
+| White | light | white cards, pill buttons |
+
+The default look keeps its light colours as literals in `ui.css`, so a skin with
+a light mode cannot rely on the tokens alone: it also has to put the components
+back on them. The "Colours on components" section of `next.css` is that set of
+rules, and is a good start for a new skin.
 
 ## What a skin does not reach
 

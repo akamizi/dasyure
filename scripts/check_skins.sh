@@ -121,7 +121,9 @@ if [ -d "$skins" ]; then
       # esattamente il selettore morto che questo controllo deve trovare.
       for name in $(grep -oE '\.(xeno|ui)-[a-z0-9-]+' "$file" | sort -u); do
          bare=$(printf '%s' "$name" | sed 's/^\.//')
-         pat=$(printf '(^|[^a-z0-9-])%s([^a-z0-9-]|$)' \
+         # A sinistra non serve un confine: il punto lo è già, e pretendere
+         # un altro carattere perderebbe i selettori composti (".a.b").
+         pat=$(printf '%s([^a-z0-9-]|$)' \
                   "$(printf '%s' "$name" | sed 's/\./\\./g')")
          # Due modi di esistere: una regola nei nostri fogli, oppure la classe
          # su un elemento del markup.  Un blocco che la pelle nomina sta nel

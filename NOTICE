@@ -34,3 +34,9 @@ Pika -- static/dasyure/themes/pika.css
     The upstream repository declares no licence.  Nothing is copied from it:
     the colours and what they mean were reused, and every CSS rule in the skin
     was written against Dasyure's own markup.
+
+Next, Paper, Modern, White -- static/dasyure/themes/next.css, paper.css,
+modern.css, white.css
+
+    Palette and intent from snac-style by voron, on the same terms as Pika:
+    colours and layout ideas reused, every CSS rule written anew.
