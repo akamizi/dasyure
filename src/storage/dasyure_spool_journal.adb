@@ -23,16 +23,15 @@ package body Dasyure_Spool_Journal is
    use type Ada.Real_Time.Time_Span;
    use type C.int;
    use type C.long;
+   use type System.Address;
 
    ---------------------------------------------------------------------
    --  The system calls the journal needs, and nothing else.
 
-   O_RDONLY    : constant C.int := 0;
    O_WRONLY    : constant C.int := 1;
    O_CREAT     : constant C.int := 8#100#;
    O_EXCL      : constant C.int := 8#200#;
    O_APPEND    : constant C.int := 8#2000#;
-   O_DIRECTORY : constant C.int := 8#200000#;
    O_CLOEXEC   : constant C.int := 8#2000000#;
    SEEK_END    : constant C.int := 2;
 
@@ -65,6 +64,15 @@ package body Dasyure_Spool_Journal is
    function C_Unlink (Path : C.Strings.chars_ptr) return C.int
      with Import, Convention => C, External_Name => "unlink";
 
+   --  A directory is opened through opendir: the value of O_DIRECTORY is not
+   --  the same on every architecture, and libc knows which is its own.
+   function C_Opendir (Path : C.Strings.chars_ptr) return System.Address
+     with Import, Convention => C, External_Name => "opendir";
+   function C_Dirfd (Stream : System.Address) return C.int
+     with Import, Convention => C, External_Name => "dirfd";
+   function C_Closedir (Stream : System.Address) return C.int
+     with Import, Convention => C, External_Name => "closedir";
+
    function Open_Path (Path : String; Flags : C.int) return C.int is
       Native : C.Strings.chars_ptr := C.Strings.New_String (Path);
       FD : constant C.int := C_Open (Native, Flags + O_CLOEXEC, 8#640#);
@@ -77,21 +85,24 @@ package body Dasyure_Spool_Journal is
       --  Which of the three steps refused: the answer belongs in the line,
       --  or the next reader has to guess it the way this one had to.
       type Step_Kind is (At_Open, At_Fsync, At_Close);
-      FD     : constant C.int := Open_Path (Path, O_RDONLY + O_DIRECTORY);
+      Native : C.Strings.chars_ptr := C.Strings.New_String (Path);
+      Stream : constant System.Address := C_Opendir (Native);
       Step   : Step_Kind := At_Open;
       Synced : Boolean := False;
       Closed : Boolean := True;
    begin
       Errno := 0;
-      if FD < 0 then
+      if Stream = System.Null_Address then
          Errno := GNAT.OS_Lib.Errno;
+         C.Strings.Free (Native);
       else
-         Synced := C_Fsync (FD) = 0;
+         C.Strings.Free (Native);
+         Synced := C_Fsync (C_Dirfd (Stream)) = 0;
          if not Synced then
             Step := At_Fsync;
             Errno := GNAT.OS_Lib.Errno;
          end if;
-         Closed := C_Close (FD) = 0;
+         Closed := C_Closedir (Stream) = 0;
          if not Closed and then Synced then
             Step := At_Close;
             Errno := GNAT.OS_Lib.Errno;
