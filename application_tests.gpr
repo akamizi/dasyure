@@ -28,6 +28,7 @@ project Application_Tests extends "dasyure.gpr" is
       "dasyure_rsa_verification_selftest.adb",
       "dasyure_http_helpers_selftest.adb",
       "dasyure_oauth_helpers_selftest.adb",
+      "dasyure_inbound_signature_helpers_selftest.adb",
       "dasyure_xulf_helpers_selftest.adb",
       "dasyure_status_projection_selftest.adb",
       "dasyure_status_timeline_selftest.adb",

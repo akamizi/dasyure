@@ -173,6 +173,8 @@ separate (Dasyure_Queue)
               or else not Is_Public (Candidate)
               or else Author = ""
               or else
+                not Dasyure_Inbound_Signature_Helpers.Same_Origin (ID, Author)
+              or else
                 (Expected_Author /= "" and then Author /= Expected_Author)
             then
                return Federated_Rejected;
@@ -331,7 +333,10 @@ separate (Dasyure_Queue)
             return Federated_Retry;
          end Delete_Content;
       begin
-         if Activity_Type = "Create" then
+         --  A delivery speaks only for whoever signed it.
+         if Verified_Key_ID /= "" and then Actor /= Verified_Key_ID then
+            return Federated_Rejected;
+         elsif Activity_Type = "Create" then
             return Store_Content (Object, Expected_Author => Actor);
          elsif Activity_Type = "Update" then
             return Store_Content
@@ -350,10 +355,17 @@ separate (Dasyure_Queue)
                    (Object_Type (Object))
                then
                   return Federated_Rejected;
+               --  A carried copy is believed only when the booster's own
+               --  server is the object's and its author's; else it is
+               --  asked for where its id says it lives.
                elsif Dasyure_JSON.Kind (Object) = Dasyure_JSON.Object_Value
                  and then Matches
                    (Object_Type (Object),
                     "Note|Article|Question|Audio|Video|Event")
+                 and then Dasyure_Inbound_Signature_Helpers.Same_Origin
+                   (Requested_ID, Actor)
+                 and then Dasyure_Inbound_Signature_Helpers.Same_Origin
+                   (Attributed_To (Object), Actor)
                then
                   Candidate := Object;
                elsif Dasyure_Storage.Get_Object
@@ -402,6 +414,11 @@ separate (Dasyure_Queue)
 
                if String_Field (Candidate, "type") = "Create" then
                   Candidate := Object_Field (Candidate, "object");
+               end if;
+               if not Dasyure_Inbound_Signature_Helpers.Same_Origin
+                 (String_Field (Candidate, "id"), Requested_ID)
+               then
+                  return Federated_Rejected;
                end if;
                return Store_Content (Candidate, Actor);
             end;

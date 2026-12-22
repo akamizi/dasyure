@@ -70,7 +70,13 @@ separate (Dasyure_Queue)
             end;
          end if;
 
-         if To_String (NID) = "" then
+         --  What another address gives is not stored under this server's
+         --  names, nor the other way round.
+         if To_String (NID) = ""
+           or else (To_String (NID) /= ID
+                    and then not Dasyure_Inbound_Signature_Helpers.Same_Origin
+                      (To_String (NID), ID))
+         then
             return 0;
          end if;
 

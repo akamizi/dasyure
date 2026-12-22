@@ -36,6 +36,7 @@ with Dasyure_Group_Port;
 with Dasyure_Instance_Policy_Helpers;
 with Dasyure_Instance_Policy_Probe;
 with Dasyure_Inbound_Disposition_Helpers;
+with Dasyure_Inbound_Signature_Helpers;
 with Dasyure_Log;
 with Dasyure_Markdown_Render;
 with Dasyure_Local_Delivery;
@@ -1134,6 +1135,14 @@ package body Dasyure_Queue is
       Result : Unbounded_String;
       Pos    : Positive := Value'First;
 
+      --  Where the last "://" and ")" start, looked up once: searching the
+      --  rest of the line again at every character costs the square of its
+      --  length.
+      Last_Scheme : constant Natural :=
+        Ada.Strings.Fixed.Index (Value, "://", Ada.Strings.Backward);
+      Last_Paren  : constant Natural :=
+        Ada.Strings.Fixed.Index (Value, ")", Ada.Strings.Backward);
+
       function Find_From (Pattern : String; From : Positive) return Natural is
       begin
          if From > Value'Last then
@@ -1249,7 +1258,9 @@ package body Dasyure_Queue is
            and then Value (Pos + 1) = '['
          then
             declare
-               Close_Pos : constant Natural := Find_From (")", Pos + 2);
+               Close_Pos : constant Natural :=
+                 (if Last_Paren < Pos + 2 then 0
+                  else Find_From (")", Pos + 2));
             begin
                if Close_Pos /= 0 then
                   Append
@@ -1264,7 +1275,9 @@ package body Dasyure_Queue is
             end;
          elsif Value (Pos) = '[' then
             declare
-               Close_Pos : constant Natural := Find_From (")", Pos + 1);
+               Close_Pos : constant Natural :=
+                 (if Last_Paren < Pos + 1 then 0
+                  else Find_From (")", Pos + 1));
             begin
                if Close_Pos /= 0 then
                   Append
@@ -1276,9 +1289,7 @@ package body Dasyure_Queue is
                   Pos := Pos + 1;
                end if;
             end;
-         elsif Value (Pos) in 'a' .. 'z'
-           and then Ada.Strings.Fixed.Index
-             (Value (Pos .. Value'Last), "://") /= 0
+         elsif Value (Pos) in 'a' .. 'z' and then Pos <= Last_Scheme
          then
             declare
                Last : Natural := Pos;

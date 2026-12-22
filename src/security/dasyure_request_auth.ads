@@ -11,6 +11,14 @@ package Dasyure_Request_Auth is
      (Request : Dasyure_HTTP_Request.Data;
       Config  : Dasyure_Server_Config.Server_Config) return String;
 
+   --  True when the request is made with a Bearer token whose scopes do
+   --  not cover it.  Reading is a GET; Path carries no query.
+   function Scope_Refused
+     (Request : Dasyure_HTTP_Request.Data;
+      Config  : Dasyure_Server_Config.Server_Config;
+      Reading : Boolean;
+      Path    : String) return Boolean;
+
    -- Validate credentials that were established before this request: OAuth
    -- Bearer token or UI session cookie. Unlike Authenticated_UID, this never
    -- performs a fresh HTTP Basic password check.

@@ -67,8 +67,10 @@ is
        Global => null,
        Post =>
          OAuth_Token_Arguments_OK'Result =
-           (Dasyure_String_Helpers.Is_Present (Grant_Type)
-            and then Dasyure_String_Helpers.Is_Present (Code)
+           ((Grant_Type = "client_credentials"
+             or else
+               (Grant_Type = "authorization_code"
+                and then Dasyure_String_Helpers.Is_Present (Code)))
             and then Dasyure_String_Helpers.Is_Present (Client_ID)
             and then Dasyure_String_Helpers.Is_Present (Client_Secret)
             and then Dasyure_String_Helpers.Is_Present (Redirect_URI));
@@ -165,6 +167,36 @@ is
                  (for all Index in OAuth_Redirect_Form_Source'Result'Range =>
                     Is_Form_Source_Character
                       (OAuth_Redirect_Form_Source'Result (Index)))));
+
+   --  What a token may do when nothing narrowed it: an app registered
+   --  before scopes were recorded, and the logins made with a password.
+   All_Scopes : constant String := "read write follow push profile";
+
+   --  Whether Name is one of the space-separated names in List.
+   function Has_Scope (List, Name : String) return Boolean
+     with Global => null;
+
+   --  Whether List grants Name, itself or as part of "read" or "write".
+   function Covers (List, Name : String) return Boolean
+     with Global => null;
+
+   --  The scopes of Requested that Allowed covers; all of Allowed when
+   --  nothing is requested.
+   function Narrow_Scopes (Requested, Allowed : String) return String
+     with
+       Global => null,
+       Subprogram_Variant => (Decreases => Requested'Length),
+       Post =>
+         (if Requested /= ""
+          then Narrow_Scopes'Result'Length <= Requested'Length);
+
+   --  Whether a token granted these scopes may make this Mastodon API
+   --  request.  Reading is a GET or HEAD; Path carries no query.
+   function Scope_Permits
+     (Granted : String;
+      Reading : Boolean;
+      Path    : String) return Boolean
+     with Global => null;
 
    function OAuth_State_Provided (State : String) return Boolean
      with

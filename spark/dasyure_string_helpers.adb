@@ -476,4 +476,28 @@ is
          return "application/octet-stream";
       end if;
    end Media_Type_By_Ext;
+
+   function Within_Status_Limit (Title, Text : String) return Boolean is
+      Count : Natural := 0;
+
+      procedure Add (Value : String)
+        with
+          Pre => Count <= Max_Status_Characters + 1,
+          Post => Count <= Max_Status_Characters + 1
+      is
+      begin
+         for Byte of Value loop
+            exit when Count > Max_Status_Characters;
+            pragma Loop_Invariant (Count <= Max_Status_Characters);
+            if Byte not in Character'Val (16#80#) .. Character'Val (16#BF#)
+            then
+               Count := Count + 1;
+            end if;
+         end loop;
+      end Add;
+   begin
+      Add (Title);
+      Add (Text);
+      return Count <= Max_Status_Characters;
+   end Within_Status_Limit;
 end Dasyure_String_Helpers;

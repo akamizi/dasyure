@@ -220,6 +220,86 @@ package body Dasyure_OAuth is
          return False;
    end App_Delete;
 
+   --  What an app registered for; everything, when it predates the record.
+   function App_Scopes (App : Dasyure_JSON.Value) return String is
+     (String_Field (App, "scope", All_Scopes));
+
+   --  Codes waiting to be exchanged are kept in the app's record, each
+   --  with the user and scopes it was issued for: ten minutes, and no
+   --  more than the newest sixteen.
+   Code_Lifetime : constant := 600;
+   Max_Pending_Codes : constant := 16;
+
+   function Is_Pending (Item : Dasyure_JSON.Value) return Boolean is
+     (Unix_Seconds - Long_Long_Integer (Dasyure_JSON.Natural_Field (Item, "at"))
+        <= Code_Lifetime);
+
+   function Pending_Code
+     (App  : Dasyure_JSON.Value;
+      Code : String;
+      Item : out Dasyure_JSON.Value) return Boolean
+   is
+      Codes : constant Dasyure_JSON.Value :=
+        Dasyure_JSON.Array_Field (App, "codes");
+   begin
+      for Index in 1 .. Dasyure_JSON.Length (Codes) loop
+         Item := Dasyure_JSON.Element (Codes, Index);
+         if Is_Pending (Item)
+           and then Authorization_Code_Valid
+             (String_Field (Item, "code"), Code)
+         then
+            return True;
+         end if;
+      end loop;
+      Item := Dasyure_JSON.Create_Null;
+      return False;
+   end Pending_Code;
+
+   --  Keeps the codes still good, leaving out Spent.
+   procedure Drop_Pending_Code
+     (App   : in out Dasyure_JSON.Value;
+      Spent : String)
+   is
+      Codes : constant Dasyure_JSON.Value :=
+        Dasyure_JSON.Array_Field (App, "codes");
+      Count : constant Natural := Dasyure_JSON.Length (Codes);
+      Kept : Dasyure_JSON.Value := Dasyure_JSON.Create_Array;
+   begin
+      for Index in 1 .. Count loop
+         declare
+            Item : constant Dasyure_JSON.Value :=
+              Dasyure_JSON.Element (Codes, Index);
+         begin
+            if Is_Pending (Item)
+              and then Index + Max_Pending_Codes > Count
+              and then String_Field (Item, "code") /= Spent
+            then
+               Dasyure_JSON.Append (Kept, Item);
+            end if;
+         end;
+      end loop;
+      Dasyure_JSON.Set_Field (App, "codes", Kept);
+   end Drop_Pending_Code;
+
+   procedure Add_Pending_Code
+     (App   : in out Dasyure_JSON.Value;
+      Code  : String;
+      UID   : String;
+      Scope : String)
+   is
+      Item : Dasyure_JSON.Value := Dasyure_JSON.Create_Object;
+      Codes : Dasyure_JSON.Value;
+   begin
+      Dasyure_JSON.Set_Field (Item, "code", Code);
+      Dasyure_JSON.Set_Field (Item, "uid", UID);
+      Dasyure_JSON.Set_Field (Item, "scope", Scope);
+      Dasyure_JSON.Set_Field (Item, "at", Integer (Unix_Seconds));
+      Drop_Pending_Code (App, "");
+      Codes := Dasyure_JSON.Array_Field (App, "codes");
+      Dasyure_JSON.Append (Codes, Item);
+      Dasyure_JSON.Set_Field (App, "codes", Codes);
+   end Add_Pending_Code;
+
    function Token_Path
      (Config : Dasyure_Server_Config.Server_Config;
       ID     : String) return String
@@ -238,7 +318,8 @@ package body Dasyure_OAuth is
       Client_ID     : String;
       Client_Secret : String;
       UID           : String;
-      Code          : String) return Boolean
+      Code          : String;
+      Scope         : String) return Boolean
    is
       Payload : constant String :=
         "{""token"":"
@@ -251,6 +332,8 @@ package body Dasyure_OAuth is
         & JSON_String (UID)
         & ",""code"":"
         & JSON_String (Code)
+        & ",""scope"":"
+        & JSON_String (Scope)
         & "}";
    begin
       return Write_File (Token_Path (Config, Token), Payload);
@@ -378,7 +461,8 @@ package body Dasyure_OAuth is
       Redir  : String;
       CID    : String;
       State  : String;
-      Nonce  : String) return String
+      Nonce  : String;
+      Scope  : String := "") return String
    is
       Host  : constant String := HTML_String (To_String (Config.Host));
       Proto : constant String := HTML_String (To_String (Config.Protocol));
@@ -445,6 +529,9 @@ package body Dasyure_OAuth is
         & """>" & ASCII.LF
         & "<input type=""hidden"" name=""state"" value="""
         & HTML_String (State)
+        & """>" & ASCII.LF
+        & "<input type=""hidden"" name=""scope"" value="""
+        & HTML_String (Scope)
         & """>" & ASCII.LF
         & "<input type=""hidden"" name=""xeno_ui_nonce"" value="""
         & HTML_String (Nonce)
@@ -522,6 +609,8 @@ package body Dasyure_OAuth is
               Dasyure_HTTP_Request.Parameter (Request, "response_type");
             State         : constant String :=
               Dasyure_HTTP_Request.Parameter (Request, "state");
+            Scope         : constant String :=
+              Dasyure_HTTP_Request.Parameter (Request, "scope");
             UI_Nonce      : constant String := Random_String ("oauth-ui-nonce");
             App           : Dasyure_JSON.Value;
          begin
@@ -584,7 +673,8 @@ package body Dasyure_OAuth is
                         Redirect_URI,
                         Client_ID,
                         State,
-                        UI_Nonce)),
+                        UI_Nonce,
+                        Scope)),
                   Config, Client_ID, Redirect_URI),
                Request, Config);
          end;
@@ -632,6 +722,8 @@ package body Dasyure_OAuth is
         Post_Parameter (Request, Payload, Data, "state");
       Nonce    : constant String :=
         Post_Parameter (Request, Payload, Data, "xeno_ui_nonce");
+      Asked_Scope : constant String :=
+        Post_Parameter (Request, Payload, Data, "scope");
       Default_Body : constant String :=
         OAuth_Login_Page
           (Config,
@@ -640,7 +732,8 @@ package body Dasyure_OAuth is
            Redir,
            CID,
            State,
-           Nonce);
+           Nonce,
+           Asked_Scope);
 
       function Failure (Reason : String) return Dasyure_HTTP_Response.Data is
       begin
@@ -776,8 +869,9 @@ package body Dasyure_OAuth is
          declare
             Code : constant String := Random_String ("oauth-code");
          begin
-            Dasyure_JSON.Set_Field (App, "uid", To_String (User.UID));
-            Dasyure_JSON.Set_Field (App, "code", Code);
+            Add_Pending_Code
+              (App, Code, To_String (User.UID),
+               Narrow_Scopes (Asked_Scope, App_Scopes (App)));
             App := Dasyure_JSON.With_Field (App, "ui_nonce", Dasyure_JSON.Create (""));
 
             if not App_Save (Config, CID, App) then
@@ -872,8 +966,10 @@ package body Dasyure_OAuth is
       Scope : constant String :=
         Post_Parameter (Request, Payload, Data, "scope");
       Code : constant String :=
-        (if Initial_Code /= "" then Initial_Code else Random_String ("code"));
+        (if Grant_Type = "authorization_code" then Initial_Code else "");
       App : Dasyure_JSON.Value;
+      UID : Unbounded_String;
+      Code_Scope : Unbounded_String;
    begin
       if not OAuth_Token_Arguments_OK
         (Grant_Type, Code, Client_ID, Client_Secret, Redirect_URI)
@@ -938,33 +1034,29 @@ package body Dasyure_OAuth is
          return HTML_Unauthorized;
       end if;
 
-      -- A client that omits "code" entirely (Basic-Auth client-credentials
-      -- style, no prior user login) is a separate, pre-existing pattern
-      -- this deliberately leaves alone -- Code is then a throwaway random
-      -- value with nothing stored to compare it against. The check only
-      -- applies when the client actually claims to be redeeming a specific
-      -- authorization code.
-      if Initial_Code /= ""
-        and then not Dasyure_OAuth_Helpers.Authorization_Code_Valid
-          (String_Field (App, "code"), Initial_Code)
-      then
-         Dasyure_Log.Debug_XULF
-           (Context => "oauth.token",
-            Event   => "failed",
-            Reason  => "code-mismatch-or-already-redeemed",
-            File    => "src/http/dasyure_oauth.adb",
-            Line    => 786,
-            Site    => "xulf-1f4a7b3e-6d9c-4a82-b5e1-3c7f9a2d6e48",
-            Extra   =>
-              Dasyure_Log.Field ("cid-bytes", Client_ID'Length)
-              & Dasyure_Log.Field ("code-bytes", Code'Length),
-            Required_Fields => "cid-bytes,code-bytes");
-         return HTML_Unauthorized;
+      --  client_credentials speaks for the app alone: the token names no
+      --  user.  A code names the user who signed in to obtain it.
+      if Grant_Type = "authorization_code" then
+         declare
+            Pending : Dasyure_JSON.Value;
+         begin
+            if not Pending_Code (App, Code, Pending) then
+               return HTML_Unauthorized;
+            end if;
+            UID := To_Unbounded_String (String_Field (Pending, "uid"));
+            Code_Scope :=
+              To_Unbounded_String (String_Field (Pending, "scope"));
+         end;
+      else
+         Code_Scope := To_Unbounded_String (App_Scopes (App));
       end if;
 
       declare
          Token : constant String := Random_String ("token");
-         UID : constant String := String_Field (App, "uid");
+         --  The request may narrow what was consented to, never widen it.
+         Granted : constant String :=
+           (if To_String (Code_Scope) = "" then ""
+            else Narrow_Scopes (Scope, To_String (Code_Scope)));
          Response_Payload : constant String :=
            "{""access_token"":"
            & JSON_String (Token)
@@ -972,20 +1064,21 @@ package body Dasyure_OAuth is
            & """created_at"":"
            & Integer_Image (Unix_Seconds)
            & ",""scope"":"
-           & JSON_String (Scope)
+           & JSON_String (Granted)
            & "}";
       begin
          -- The code is single-use: clear it before issuing the token so a
          -- second exchange attempt with the same code (or a replay of this
          -- same request) no longer satisfies Authorization_Code_Valid.
-         App := Dasyure_JSON.With_Field (App, "code", Dasyure_JSON.Create (""));
+         Drop_Pending_Code (App, Code);
          if not App_Save (Config, Client_ID, App) then
             return Dasyure_HTTP_Response.Acknowledge
               (Dasyure_HTTP_Messages.S500, "" & ASCII.LF, "application/json");
          end if;
 
          if Store_Token
-           (Config, Token, Client_ID, Client_Secret, UID, Code)
+           (Config, Token, Client_ID, Client_Secret,
+            To_String (UID), Code, Granted)
          then
             Dasyure_Log.Debug_XULF
               (Context => "oauth.token",
@@ -995,7 +1088,7 @@ package body Dasyure_OAuth is
                Line    => 813,
                Site    => "xulf-d87d2532-85cf-4448-801d-53152bbd1416",
                Extra   =>
-                 Dasyure_Log.Field ("uid", UID)
+                 Dasyure_Log.Field ("uid", To_String (UID))
                  & Dasyure_Log.Field ("cid-bytes", Client_ID'Length)
                  & Dasyure_Log.Field ("scope-bytes", Scope'Length)
                  & Dasyure_Log.Field ("code-bytes", Code'Length)
@@ -1175,7 +1268,8 @@ package body Dasyure_OAuth is
                "snac-client",
                "",
                To_String (User.UID),
-               "")
+               "",
+               All_Scopes)
             then
                return Dasyure_HTTP_Response.Build ("text/plain", Token);
             end if;

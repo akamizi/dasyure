@@ -1140,6 +1140,29 @@ separate (Dasyure_Queue)
          end;
       end if;
 
+      --  A delivery speaks only for whoever signed it: else any actor with
+      --  a key of its own could follow, boost or delete in another's name.
+      --  A Block goes on: its own rules refuse a forged one, and tell the
+      --  user who tried it.
+      if Signature_Verified and then Actor /= To_String (Key_ID)
+        and then Type_Name /= "Block"
+      then
+         Dasyure_Log.Warn_XULF
+           (Context => "queue.input",
+            Event   => "drop",
+            Reason  => "actor-is-not-the-signer",
+            File    => "src/activitypub/dasyure_queue_inbound.adb",
+            Line    => 6100,
+            Site    => "xulf-7c1f0f64-2a0e-4b0a-9a53-6f4f0f2b9d01",
+            Extra   =>
+              Dasyure_Log.Field ("actor", Actor)
+              & Dasyure_Log.Field ("key-id", To_String (Key_ID))
+              & Dasyure_Log.Field ("activity-id", Activity_ID)
+              & Dasyure_Log.Field ("retry", "false"),
+            Required_Fields => "actor,key-id,activity-id,retry");
+         return Processed;
+      end if;
+
       if not Has_User then
          return Propagate_To_Users;
       end if;
@@ -1923,6 +1946,23 @@ separate (Dasyure_Queue)
                         Required_Fields =>
                           "uid,actor,type,object-type,object-id,"
                           & "activity-id,retry");
+                  elsif not Dasyure_Inbound_Signature_Helpers.Same_Origin
+                    (ID, Actor)
+                  then
+                     Dasyure_Log.Warn_XULF
+                       (Context => "queue.input",
+                        Event   => "drop",
+                        Reason  => "object-id-of-another-origin",
+                        File    => "src/activitypub/dasyure_queue_inbound.adb",
+                        Line    => 6150,
+                        Site    => "xulf-7c1f0f64-2a0e-4b0a-9a53-6f4f0f2b9d02",
+                        Extra   =>
+                          Dasyure_Log.Field ("actor", Actor)
+                          & Dasyure_Log.Field ("object-id", ID)
+                          & Dasyure_Log.Field ("activity-id", Activity_ID)
+                          & Dasyure_Log.Field ("retry", "false"),
+                        Required_Fields =>
+                          "actor,object-id,activity-id,retry");
                   elsif Matches (Utype, "Note|Article")
                     and then Reply_ID /= ""
                     and then Dasyure_Storage.Is_Hidden

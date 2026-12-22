@@ -203,8 +203,10 @@ is
       Redirect_URI  : String) return Boolean
    is
    begin
-      return Dasyure_String_Helpers.Is_Present (Grant_Type)
-        and then Dasyure_String_Helpers.Is_Present (Code)
+      return (Grant_Type = "client_credentials"
+              or else
+                (Grant_Type = "authorization_code"
+                 and then Dasyure_String_Helpers.Is_Present (Code)))
         and then Dasyure_String_Helpers.Is_Present (Client_ID)
         and then Dasyure_String_Helpers.Is_Present (Client_Secret)
         and then Dasyure_String_Helpers.Is_Present (Redirect_URI);
@@ -332,4 +334,170 @@ is
    begin
       return Dasyure_String_Helpers.Is_Present (State);
    end OAuth_State_Provided;
+   function Has_Scope (List, Name : String) return Boolean is
+      First : Positive;
+   begin
+      if Name = "" or else Name'Length > List'Length then
+         return False;
+      end if;
+      First := List'First;
+      for Index in List'Range loop
+         pragma Loop_Invariant (First in List'First .. Index);
+         if (Index = List'Last or else List (Index + 1) = ' ')
+           and then Index - First + 1 = Name'Length
+           and then List (First .. Index) = Name
+         then
+            return True;
+         end if;
+         if List (Index) = ' ' and then Index < List'Last then
+            First := Index + 1;
+         end if;
+      end loop;
+      return False;
+   end Has_Scope;
+
+   function Covers (List, Name : String) return Boolean is
+   begin
+      return Has_Scope (List, Name)
+        or else
+          (Dasyure_String_Helpers.Starts_With (Name, "read:")
+           and then Has_Scope (List, "read"))
+        or else
+          (Dasyure_String_Helpers.Starts_With (Name, "write:")
+           and then Has_Scope (List, "write"));
+   end Covers;
+
+   function Narrow_Scopes (Requested, Allowed : String) return String is
+   begin
+      if Requested = "" then
+         return Allowed;
+      end if;
+      for Index in Requested'Range loop
+         if Requested (Index) = ' ' then
+            declare
+               Head : constant String :=
+                 (if Covers (Allowed, Requested (Requested'First .. Index - 1))
+                  then Requested (Requested'First .. Index - 1) else "");
+               Tail : constant String :=
+                 (if Index = Requested'Last then ""
+                  else Narrow_Scopes
+                    (Requested (Index + 1 .. Requested'Last), Allowed));
+            begin
+               return
+                 (if Head = "" then Tail
+                  elsif Tail = "" then Head
+                  else Head & " " & Tail);
+            end;
+         end if;
+      end loop;
+      return (if Covers (Allowed, Requested) then Requested else "");
+   end Narrow_Scopes;
+
+   function Scope_Permits
+     (Granted : String;
+      Reading : Boolean;
+      Path    : String) return Boolean
+   is
+      use Dasyure_String_Helpers;
+
+      function Under (Prefix : String) return Boolean is
+        (Starts_With (Path, Prefix));
+
+      function Ends (Suffix : String) return Boolean is
+        (Ends_With (Path, Suffix));
+
+      function Relationship return Boolean is
+        (Under ("/api/v1/accounts/")
+         and then (Ends ("/follow") or else Ends ("/unfollow")));
+      function Blocking return Boolean is
+        (Under ("/api/v1/blocks")
+         or else
+           (Under ("/api/v1/accounts/")
+            and then (Ends ("/block") or else Ends ("/unblock"))));
+      function Muting return Boolean is
+        (Under ("/api/v1/mutes")
+         or else
+           (Under ("/api/v1/accounts/")
+            and then (Ends ("/mute") or else Ends ("/unmute"))));
+      function Following return Boolean is
+        (Relationship
+         or else Under ("/api/v1/follow_requests")
+         or else Under ("/api/v1/follows")
+         or else Path = "/api/v1/accounts/relationships");
+
+      --  The area a request falls in, "" for the whole of read or write.
+      function Area return String
+        with Post => Area'Result'Length <= 16
+      is
+      begin
+         if Blocking then
+            return "blocks";
+         elsif Muting then
+            return "mutes";
+         elsif Following then
+            return "follows";
+         elsif Path = "/api/v1/media" or else Path = "/api/v2/media"
+           or else Under ("/api/v1/media/")
+         then
+            return "media";
+         elsif Ends ("/favourite") or else Ends ("/unfavourite")
+           or else Under ("/api/v1/favourites")
+         then
+            return "favourites";
+         elsif Ends ("/bookmark") or else Ends ("/unbookmark")
+           or else Under ("/api/v1/bookmarks")
+         then
+            return "bookmarks";
+         elsif Under ("/api/v1/statuses") or else Under ("/api/v1/polls/")
+           or else (Reading and then Under ("/api/v1/timelines/"))
+         then
+            return "statuses";
+         elsif Under ("/api/v1/accounts") then
+            return "accounts";
+         elsif Under ("/api/v1/notifications") then
+            return "notifications";
+         elsif Under ("/api/v1/lists") then
+            return "lists";
+         elsif Under ("/api/v1/filters") or else Under ("/api/v2/filters")
+         then
+            return "filters";
+         elsif Under ("/api/v1/search") or else Under ("/api/v2/search") then
+            return "search";
+         end if;
+         return "";
+      end Area;
+
+      Verb : constant String := (if Reading then "read" else "write");
+   begin
+      --  What needs no token at all needs no scope either.
+      if Reading
+        and then
+          (Path = "/api/v1/instance" or else Path = "/api/v2/instance"
+           or else Path = "/api/v1/custom_emojis"
+           or else Path = "/api/v1/apps/verify_credentials")
+      then
+         return True;
+      end if;
+      if Path = "/api/v1/push/subscription" then
+         return Has_Scope (Granted, "push");
+      end if;
+      if Reading and then Path = "/api/v1/accounts/verify_credentials"
+        and then Has_Scope (Granted, "profile")
+      then
+         return True;
+      end if;
+      if (Following or else Blocking or else Muting)
+        and then Has_Scope (Granted, "follow")
+      then
+         return True;
+      end if;
+
+      declare
+         Name : constant String := Area;
+      begin
+         return Has_Scope (Granted, Verb)
+           or else (Name /= "" and then Has_Scope (Granted, Verb & ":" & Name));
+      end;
+   end Scope_Permits;
+
 end Dasyure_OAuth_Helpers;

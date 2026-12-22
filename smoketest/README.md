@@ -108,3 +108,15 @@ stub actor and a note by it as the target; posted/reply ids captured at run
 time), expecting the recorded HTTP status and, for every response object,
 at least the keys that *all* recording peers returned — the Mastodon core a
 client can rely on, not one implementation's extras.
+
+## Access rules
+
+`authz.py` starts an instance of its own behind the same TLS proxy and checks
+what a peer or a client must not be able to do: sign for another actor or
+domain, read a followers-only or direct post, act beyond its token's scopes,
+obtain a user's token without an authorization code, post over the advertised
+limit.
+
+```sh
+XENO_IMAGE=dasyure:counters-amd64 python3 smoketest/authz.py [signer domain visibility scopes grants length]
+```

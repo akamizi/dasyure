@@ -108,4 +108,22 @@ is
               not Secure_Mode or else Local_Reader
               or else (Signature = Signature_Verified
                        and then not Signer_Blocked));
+
+   --  Where the authority of an absolute URI ends: the index of its last
+   --  character, 0 when it has no "scheme://authority".
+   function Origin_Last (URI : String) return Natural
+     with
+       Global => null,
+       Pre  => URI'Last < Positive'Last,
+       Post => Origin_Last'Result = 0
+         or else Origin_Last'Result in URI'Range;
+
+   --  Scheme and authority alike, ASCII case apart.  A server speaks for
+   --  the ids under its own name and for no other's: an object's id must
+   --  be of its author's origin, or whoever signs could take the id of a
+   --  post before its owner publishes it, or write one in their name.
+   function Same_Origin (Left, Right : String) return Boolean
+     with
+       Global => null,
+       Pre  => Left'Last < Positive'Last and then Right'Last < Positive'Last;
 end Dasyure_Inbound_Signature_Helpers;

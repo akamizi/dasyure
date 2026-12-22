@@ -80,7 +80,57 @@ procedure Dasyure_OAuth_Helpers_Selftest is
    Long_B : constant String (1 .. Over_Length) := (others => 'a');
    Long_C : constant String (1 .. Over_Length) :=
      Long_A (1 .. Over_Length - 1) & 'b';
+   use Dasyure_OAuth_Helpers;
 begin
+   Check ("a scope of the list", Has_Scope ("read write", "write"));
+   Check ("not part of a name", not Has_Scope ("read:blocks", "read"));
+   Check ("nothing from nothing", not Has_Scope ("", "read"));
+
+   Check ("narrowed to the app", Narrow_Scopes ("read write", "read") = "read");
+   Check ("within a wider one",
+          Narrow_Scopes ("write:media", "read write") = "write:media");
+   Check ("nothing asked, all of it",
+          Narrow_Scopes ("", "read write") = "read write");
+   Check ("nothing in common", Narrow_Scopes ("push", "read") = "");
+
+   Check ("read reads",
+          Scope_Permits ("read", True, "/api/v1/timelines/home"));
+   Check ("read does not write",
+          not Scope_Permits ("read", False, "/api/v1/statuses"));
+   Check ("write writes",
+          Scope_Permits ("write", False, "/api/v1/statuses"));
+   Check ("write does not read",
+          not Scope_Permits ("write", True, "/api/v1/timelines/home"));
+   Check ("an area of write",
+          Scope_Permits ("write:media", False, "/api/v2/media"));
+   Check ("only that area",
+          not Scope_Permits ("write:media", False, "/api/v1/statuses"));
+   Check ("an area of read",
+          not Scope_Permits ("read:accounts", True, "/api/v1/timelines/home"));
+   Check ("follow follows",
+          Scope_Permits ("follow", False, "/api/v1/accounts/1/follow"));
+   Check ("follow does not post",
+          not Scope_Permits ("follow", False, "/api/v1/statuses"));
+   Check ("profile is the own account",
+          Scope_Permits
+            ("profile", True, "/api/v1/accounts/verify_credentials"));
+   Check ("profile is nothing else",
+          not Scope_Permits ("profile", True, "/api/v1/notifications"));
+   Check ("push is its own",
+          Scope_Permits ("push", False, "/api/v1/push/subscription")
+          and then
+            not Scope_Permits ("write", False, "/api/v1/push/subscription"));
+   Check ("the instance is anybody's",
+          Scope_Permits ("write", True, "/api/v1/instance"));
+
+   Check ("client_credentials needs no code",
+          OAuth_Token_Arguments_OK ("client_credentials", "", "c", "s", "r"));
+   Check ("authorization_code needs one",
+          not OAuth_Token_Arguments_OK
+            ("authorization_code", "", "c", "s", "r"));
+   Check ("no other grant",
+          not OAuth_Token_Arguments_OK ("password", "x", "c", "s", "r"));
+
    Check_Authorization_Code_Valid
      ("matching code", Real_Code, Real_Code, True);
    Check_Authorization_Code_Valid

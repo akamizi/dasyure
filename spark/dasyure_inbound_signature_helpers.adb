@@ -67,4 +67,50 @@ is
          return Refuse_Unsigned;
       end if;
    end Authorized_Fetch_Verdict;
+
+   function Origin_Last (URI : String) return Natural is
+      Start : Natural := 0;
+   begin
+      for Index in URI'Range loop
+         if URI (Index) = ':' then
+            if URI'Last - Index >= 2
+              and then URI (Index + 1) = '/'
+              and then URI (Index + 2) = '/'
+              and then Index > URI'First
+            then
+               Start := Index + 3;
+            end if;
+            exit;
+         end if;
+         pragma Loop_Invariant (Start = 0);
+      end loop;
+
+      if Start = 0 or else Start > URI'Last
+        or else URI (Start) in '/' | '?' | '#'
+      then
+         return 0;
+      end if;
+
+      for Index in Start .. URI'Last loop
+         if URI (Index) in '/' | '?' | '#' then
+            return Index - 1;
+         end if;
+      end loop;
+      return URI'Last;
+   end Origin_Last;
+
+   function Lower (Ch : Character) return Character is
+     (if Ch in 'A' .. 'Z'
+      then Character'Val (Character'Pos (Ch) + 32) else Ch);
+
+   function Same_Origin (Left, Right : String) return Boolean is
+      Left_Last  : constant Natural := Origin_Last (Left);
+      Right_Last : constant Natural := Origin_Last (Right);
+   begin
+      return Left_Last /= 0 and then Right_Last /= 0
+        and then Left_Last - Left'First = Right_Last - Right'First
+        and then (for all Offset in 0 .. Left_Last - Left'First =>
+                    Lower (Left (Left'First + Offset)) =
+                      Lower (Right (Right'First + Offset)));
+   end Same_Origin;
 end Dasyure_Inbound_Signature_Helpers;

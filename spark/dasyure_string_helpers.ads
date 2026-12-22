@@ -245,4 +245,13 @@ is
    -- "application/octet-stream", never an empty string or an exception.
    function Media_Type_By_Ext (Value : String) return String
      with Global => null;
+
+   --  The longest post this server takes, in characters, counting the
+   --  content warning with the text.
+   Max_Status_Characters : constant := 50_000;
+
+   --  Title and Text are UTF-8: a character is a byte that does not
+   --  continue another.
+   function Within_Status_Limit (Title, Text : String) return Boolean
+     with Global => null;
 end Dasyure_String_Helpers;

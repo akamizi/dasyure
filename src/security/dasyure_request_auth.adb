@@ -11,6 +11,7 @@ with Dasyure_FS;
 with Dasyure_JSON_Boundary;
 with Dasyure_JSON_Helpers;
 with Dasyure_OAuth;
+with Dasyure_OAuth_Helpers;
 with Dasyure_String_Helpers;
 
 package body Dasyure_Request_Auth is
@@ -121,6 +122,31 @@ package body Dasyure_Request_Auth is
 
       return "";
    end Bearer_Token_UID;
+
+   function Scope_Refused
+     (Request : Dasyure_HTTP_Request.Data;
+      Config  : Dasyure_Server_Config.Server_Config;
+      Reading : Boolean;
+      Path    : String) return Boolean
+   is
+      Header : constant String :=
+        Dasyure_HTTP_Fields.Get_Values
+          (Dasyure_HTTP_Request.Header (Request), "authorization");
+      Prefix : constant String := "Bearer ";
+      Token : Dasyure_JSON.Value;
+   begin
+      if Bearer_Token_UID (Request, Config) = ""
+        or else not Token_Get
+          (Config, Header (Header'First + Prefix'Length .. Header'Last), Token)
+      then
+         return False;
+      end if;
+      --  A token issued before scopes were recorded keeps what it had.
+      return not Dasyure_OAuth_Helpers.Scope_Permits
+        (Dasyure_JSON.String_Field
+           (Token, "scope", Dasyure_OAuth_Helpers.All_Scopes),
+         Reading, Path);
+   end Scope_Refused;
 
    function Existing_Credential_UID
      (Request : Dasyure_HTTP_Request.Data;

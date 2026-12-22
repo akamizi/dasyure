@@ -1,3 +1,6 @@
+with Dasyure_Markdown_Render;
+with Dasyure_Html_Sanitizer_Helpers;
+with Dasyure_Sanitization_Helpers;
 with Ada.Calendar.Formatting;
 with Ada.Calendar.Time_Zones;
 with Ada.Characters.Handling;
@@ -752,6 +755,11 @@ package body Dasyure_MastoAPI is
    --  was settled; these four outbound refusals were left behind, and
    --  they answered 422 while logging at DEBUG, which production has
    --  off.  So the button did nothing and nothing said why.
+
+   Addressing : constant array (1 .. 5) of Unbounded_String :=
+     [To_Unbounded_String ("to"), To_Unbounded_String ("cc"),
+      To_Unbounded_String ("bto"), To_Unbounded_String ("bcc"),
+      To_Unbounded_String ("audience")];
 
    function Visibility (Object : Dasyure_JSON.Value) return String is
    begin
@@ -3525,6 +3533,80 @@ package body Dasyure_MastoAPI is
       return "";
    end In_Reply_ID;
 
+   --  Whether Viewer_UID, "" for nobody, is shown Object: a public or
+   --  unlisted post to anybody; otherwise to its author, to those it is
+   --  addressed to and, when it is addressed to the followers, to them.
+   function May_Read
+     (Config     : Dasyure_Server_Config.Server_Config;
+      Viewer_UID : String;
+      Object     : Dasyure_JSON.Value) return Boolean
+   is
+      Scope : constant String := Visibility (Object);
+      Owner : constant String := Actor_ID (Object);
+      Viewer : Dasyure_Storage.User;
+
+      function Addressed (To_Whom : String) return Boolean is
+      begin
+         for Name of Addressing loop
+            declare
+               Field : constant String := To_String (Name);
+            begin
+               if Dasyure_JSON.Has_Field (Object, Field)
+                 and then Value_Contains
+                   (Dasyure_JSON.Field (Object, Field), To_Whom)
+               then
+                  return True;
+               end if;
+            end;
+         end loop;
+         return False;
+      end Addressed;
+   begin
+      if Scope = "public" or else Scope = "unlisted" then
+         return True;
+      end if;
+      if Viewer_UID = ""
+        or else not Dasyure_Storage.Open_User (Config, Viewer_UID, Viewer)
+      then
+         return False;
+      end if;
+
+      declare
+         Me : constant String := To_String (Viewer.Actor);
+         Delivered : Dasyure_JSON.Value;
+      begin
+         if Owner = Me or else Addressed (Me) then
+            return True;
+         elsif Owner = "" or else not Addressed (Owner & "/followers") then
+            --  What reached the viewer's own timeline was sent to them.
+            return Dasyure_Storage.Get_Timeline_Object_By_MD5
+              (Viewer, GNAT.MD5.Digest (String_Field (Object, "id")),
+               Delivered);
+         end if;
+
+         declare
+            Author_UID : constant String :=
+              Local_UID_From_Actor (Config, Owner);
+            Author : Dasyure_Storage.User;
+            Follow : Dasyure_JSON.Value;
+         begin
+            --  A local author's own list says who follows them; for a
+            --  remote one, the Accept their server answered with.
+            if Author_UID /= ""
+              and then Dasyure_Storage.Open_User (Config, Author_UID, Author)
+            then
+               return Dasyure_Storage.Is_Follower (Author, Me);
+            end if;
+            return
+              (Dasyure_Storage.Get_Following (Viewer, Owner, Follow)
+               and then String_Field (Follow, "type") = "Accept")
+              or else Dasyure_Storage.Get_Timeline_Object_By_MD5
+                (Viewer, GNAT.MD5.Digest (String_Field (Object, "id")),
+                 Delivered);
+         end;
+      end;
+   end May_Read;
+
    function Status_Context
      (Config : Dasyure_Server_Config.Server_Config;
       UID    : String;
@@ -3540,8 +3622,10 @@ package body Dasyure_MastoAPI is
       --  Whom the viewer blocked is left out of the thread, for this
       --  viewer only; the replies to them stay.
       function Shown (Item : Dasyure_JSON.Value) return String is
-        (if Viewer_Ready
-           and then Dasyure_Storage.Is_Blocked (Viewer, Actor_ID (Item))
+        (if not May_Read (Config, UID, Item)
+           or else
+             (Viewer_Ready
+              and then Dasyure_Storage.Is_Blocked (Viewer, Actor_ID (Item)))
          then ""
          else Status (Config, Item, UID));
 
@@ -3844,13 +3928,17 @@ package body Dasyure_MastoAPI is
       MD5 : constant String := Masto_ID_MD5 (Status_ID_Text);
       Object : Dasyure_JSON.Value;
       User : Dasyure_Storage.User;
+      Signed_In : constant Boolean := Is_Authenticated (Auth_UID);
+      --  What nobody signed in may ask of a public post.
+      Public_Read : constant Boolean :=
+        Op = "" or else Op = "context" or else Op = "reblogged_by"
+        or else Op = "favourited_by";
    begin
-      if not Is_Authenticated (Auth_UID) then
-         return Dasyure_HTTP_Response.Acknowledge
-           (Dasyure_HTTP_Messages.S401, "" & ASCII.LF, "application/json");
-      end if;
-
-      if not Dasyure_Storage.Open_User (Config, Auth_UID, User) then
+      if (not Signed_In and then not Public_Read)
+        or else
+          (Signed_In
+           and then not Dasyure_Storage.Open_User (Config, Auth_UID, User))
+      then
          return Dasyure_HTTP_Response.Acknowledge
            (Dasyure_HTTP_Messages.S401, "" & ASCII.LF, "application/json");
       end if;
@@ -3879,8 +3967,10 @@ package body Dasyure_MastoAPI is
       --  cache remains a compatibility source only when no canonical object
       --  is available.
       if not Dasyure_Storage.Get_Object_By_MD5 (Config, MD5, Object)
-        and then not Dasyure_Storage.Get_Timeline_Object_By_MD5
-          (User, MD5, Object)
+        and then
+          (not Signed_In
+           or else not Dasyure_Storage.Get_Timeline_Object_By_MD5
+             (User, MD5, Object))
       then
          Dasyure_Log.Warn_XULF
            (Context => "mastoapi.status",
@@ -3904,7 +3994,10 @@ package body Dasyure_MastoAPI is
       --  Two other subprograms in this file open with the same prefix
       --  and serve other things; the check went on those first and the
       --  deleted post kept answering 200 here.
-      if Is_Tombstone (Object) then
+      --  Hidden and missing answer alike.
+      if Is_Tombstone (Object)
+        or else not May_Read (Config, Auth_UID, Object)
+      then
          return Dasyure_HTTP_Response.Acknowledge
            (Dasyure_HTTP_Messages.S404, "" & ASCII.LF, "application/json");
       end if;
@@ -3984,7 +4077,9 @@ package body Dasyure_MastoAPI is
       end if;
 
       ID := To_Unbounded_String (String_Field (Object, "id"));
-      if ID = Null_Unbounded_String then
+      if ID = Null_Unbounded_String
+        or else not May_Read (Config, Auth_UID, Object)
+      then
          return Dasyure_HTTP_Response.Acknowledge
            (Dasyure_HTTP_Messages.S404, "" & ASCII.LF, "application/json");
       end if;
@@ -5366,6 +5461,38 @@ package body Dasyure_MastoAPI is
          return "{""accounts"":[],""statuses"":[],""hashtags"":[]}";
    end Search_Result;
 
+   function Too_Long return Dasyure_HTTP_Response.Data is
+     (Dasyure_HTTP_Response.Acknowledge
+        (Dasyure_HTTP_Messages.S422,
+         "{""error"":""Validation failed: Text character limit exceeded""}",
+         "application/json"));
+
+   --  A stored document holds no string over the JSON boundary's limit, and
+   --  the sanitizer drops a longer text whole.  Markup and escaping make a
+   --  text several times longer than the characters counted: such a post is
+   --  refused, not answered "try again" nor shown empty.
+   function Fits_Storage (Note : Dasyure_JSON.Value) return Boolean is
+      Limit : constant := Dasyure_Sanitization_Helpers.Max_String_Value_Bytes;
+
+      function Fits (HTML : String) return Boolean is
+        (HTML'Length
+           <= Dasyure_Html_Sanitizer_Helpers.Max_Sanitize_Input_Length
+         and then Dasyure_Html_Sanitizer_Helpers.Sanitize_Content
+           (HTML)'Length <= Limit);
+
+      Source : constant String := String_Field (Note, "sourceContent");
+   begin
+      --  A local reader is served the source rendered again from Markdown
+      --  (Dasyure_Status_Projection), longer than what federates.
+      return Source'Length <= Limit
+        and then String_Field (Note, "summary")'Length <= Limit
+        and then Fits (String_Field (Note, "content"))
+        and then
+          (String_Field (Object_Field (Note, "source"), "mediaType")
+             /= "text/markdown"
+           or else Fits (Dasyure_Markdown_Render.To_HTML (Source)));
+   end Fits_Storage;
+
    function Create_Status_Once
      (Request  : Dasyure_HTTP_Request.Data;
       Payload  : String;
@@ -5622,6 +5749,12 @@ package body Dasyure_MastoAPI is
          return HTML_Unauthorized;
       end if;
 
+      if not Dasyure_String_Helpers.Within_Status_Limit
+        (Post_Parameter (Request, Payload, Data, "spoiler_text"), Content)
+      then
+         return Too_Long;
+      end if;
+
       if Initial_Reply /= "" and then Get_Reply_Parent (Initial_Reply, Parent) then
          In_Reply_To := To_Unbounded_String (String_Field (Parent, "id"));
       end if;
@@ -5775,28 +5908,6 @@ package body Dasyure_MastoAPI is
               Attachment_Text,
               Content_Type);
 
-         if not Dasyure_Storage.Enqueue_Close_Question
-           (User, Dasyure_Queue.Object_ID (Note), Integer (End_Seconds))
-         then
-            --  This answered 500 with an empty body and wrote nothing
-            --  down, so a poll that could not be created left no trace
-            --  at all: the page showed an empty error and the log was
-            --  silent.  Every other failure on this path says why.
-            Dasyure_Log.Error_XULF
-              (Context => "mastoapi.status",
-               Event   => "enqueue-failed",
-               Reason  => "close-question-enqueue-failed",
-               File    => "src/http/dasyure_mastoapi.adb",
-               Line    => 5158,
-               Extra   =>
-                 Dasyure_Log.Field ("uid", Auth_UID)
-                 & Dasyure_Log.Field
-                   ("object-id", Dasyure_Queue.Object_ID (Note))
-                 & Dasyure_Log.Field ("end-seconds", Integer (End_Seconds))
-                 & Dasyure_Log.Field ("retry", "true"));
-            return Dasyure_HTTP_Response.Acknowledge
-              (Dasyure_HTTP_Messages.S500, "" & ASCII.LF, "application/json");
-         end if;
       else
          Note :=
            Dasyure_Queue.Msg_Note
@@ -5818,6 +5929,34 @@ package body Dasyure_MastoAPI is
 
       if Summary /= "" then
          Dasyure_Queue.Set_Content_Warning (Note, Summary);
+      end if;
+
+      if not Fits_Storage (Note) then
+         return Too_Long;
+      end if;
+
+      if Poll_Options /= "" and then Poll_End_Text /= ""
+        and then not Dasyure_Storage.Enqueue_Close_Question
+        (User, Dasyure_Queue.Object_ID (Note), Integer (End_Seconds))
+      then
+         --  This answered 500 with an empty body and wrote nothing
+         --  down, so a poll that could not be created left no trace
+         --  at all: the page showed an empty error and the log was
+         --  silent.  Every other failure on this path says why.
+         Dasyure_Log.Error_XULF
+           (Context => "mastoapi.status",
+            Event   => "enqueue-failed",
+            Reason  => "close-question-enqueue-failed",
+            File    => "src/http/dasyure_mastoapi.adb",
+            Line    => 5158,
+            Extra   =>
+              Dasyure_Log.Field ("uid", Auth_UID)
+              & Dasyure_Log.Field
+                ("object-id", Dasyure_Queue.Object_ID (Note))
+              & Dasyure_Log.Field ("end-seconds", Integer (End_Seconds))
+              & Dasyure_Log.Field ("retry", "true"));
+         return Dasyure_HTTP_Response.Acknowledge
+           (Dasyure_HTTP_Messages.S500, "" & ASCII.LF, "application/json");
       end if;
 
       if Scheduled_At /= "" then
@@ -6084,6 +6223,10 @@ package body Dasyure_MastoAPI is
       Made_ID : Unbounded_String;
       Answer : Dasyure_HTTP_Response.Data;
    begin
+      if not Is_Authenticated (Auth_UID) then
+         return HTML_Unauthorized;
+      end if;
+
       Idem.Reserve (Base, Generation, Auth_UID, Key, Decided, Made);
       case Decided is
          when Idem.In_Flight =>
@@ -6258,8 +6401,10 @@ package body Dasyure_MastoAPI is
            (Dasyure_HTTP_Messages.S401, "" & ASCII.LF, "application/json");
       end if;
 
-      if not Dasyure_Storage.Get_Timeline_Object_By_MD5 (User, MD5, Question)
-        and then not Dasyure_Storage.Get_Object_By_MD5 (Config, MD5, Question)
+      if (not Dasyure_Storage.Get_Timeline_Object_By_MD5 (User, MD5, Question)
+          and then not Dasyure_Storage.Get_Object_By_MD5
+            (Config, MD5, Question))
+        or else not May_Read (Config, Auth_UID, Question)
       then
          return Dasyure_HTTP_Response.Acknowledge
            (Dasyure_HTTP_Messages.S404, "" & ASCII.LF, "application/json");
@@ -6487,6 +6632,12 @@ package body Dasyure_MastoAPI is
          return HTML_Unauthorized;
       end if;
 
+      if not Dasyure_String_Helpers.Within_Status_Limit
+        (Post_Parameter (Request, Payload, Data, "spoiler_text"), Content)
+      then
+         return Too_Long;
+      end if;
+
       --  Owner edits are based exclusively on the canonical object.  The
       --  materialized timeline is a projection, never an editing source.
       if not Dasyure_Storage.Get_Object_By_MD5 (Config, MD5, Msg)
@@ -6508,6 +6659,9 @@ package body Dasyure_MastoAPI is
       if String_Field (Msg, "type") = "Page" then
          Dasyure_Queue.Set_Content_Warning
            (Msg, Post_Parameter (Request, Payload, Data, "spoiler_text"));
+      end if;
+      if not Fits_Storage (Msg) then
+         return Too_Long;
       end if;
 
       declare
@@ -7572,6 +7726,11 @@ package body Dasyure_MastoAPI is
            (Dasyure_HTTP_Messages.S500, "" & ASCII.LF, "application/json");
    end Update_Credentials;
 
+   Max_Characters_Image : constant String :=
+     Ada.Strings.Fixed.Trim
+       (Integer'Image (Dasyure_String_Helpers.Max_Status_Characters),
+        Ada.Strings.Both);
+
    function Instance
      (Config : Dasyure_Server_Config.Server_Config) return String
    is
@@ -7627,7 +7786,8 @@ package body Dasyure_MastoAPI is
         & """invites_enabled"":false,"
         & """configuration"":{"
         & """statuses"":{""characters_reserved_per_url"":32,"
-        & """max_characters"":100000,""max_media_attachments"":4},"
+        & """max_characters"":" & Max_Characters_Image
+        & ",""max_media_attachments"":4},"
         & """accounts"":{""max_featured_tags"":0},"
         & """media_attachments"":{""image_matrix_limit"":33177600,"
         & """image_size_limit"":16777216,"
@@ -7692,7 +7852,7 @@ package body Dasyure_MastoAPI is
         & JSON_String (To_String (Config.VKey))
         & "},"
         & """accounts"":{""max_featured_tags"":0,""max_pinned_statuses"":5},"
-        & """statuses"":{""max_characters"":100000,"
+        & """statuses"":{""max_characters"":" & Max_Characters_Image & ","
         & """max_media_attachments"":4,""characters_reserved_per_url"":32},"
         & """media_attachments"":{""supported_mime_types"":[""image/jpeg"","
         & """image/png"",""image/gif"",""image/webp"",""video/mp4"","
@@ -9559,6 +9719,12 @@ package body Dasyure_MastoAPI is
          Dasyure_JSON.Write (Body_JSON), "application/json");
    end Moved_Refusal;
 
+   function Outside_Scopes return Dasyure_HTTP_Response.Data is
+     (Dasyure_HTTP_Response.Acknowledge
+        (Dasyure_HTTP_Messages.S403,
+         "{""error"":""This action is outside the authorized scopes""}",
+         "application/json"));
+
    function Handle_Get
      (Request : Dasyure_HTTP_Request.Data;
       Config  : Dasyure_Server_Config.Server_Config)
@@ -9568,6 +9734,12 @@ package body Dasyure_MastoAPI is
       Auth_UID : constant String :=
         Dasyure_Request_Auth.Authenticated_UID (Request, Config);
    begin
+      if Starts_With (URI, "/api/")
+        and then Dasyure_Request_Auth.Scope_Refused
+          (Request, Config, True, Strip_Query (URI))
+      then
+         return Outside_Scopes;
+      end if;
       if Starts_With (Strip_Query (URI), "/oauth/") then
          return Dasyure_OAuth.Handle_Get (Request, Config);
       elsif URI = "/api/v1/accounts/verify_credentials" then
@@ -10008,6 +10180,12 @@ package body Dasyure_MastoAPI is
       Auth_UID : constant String :=
         Dasyure_Request_Auth.Authenticated_UID (Request, Config);
    begin
+      if Starts_With (URI, "/api/")
+        and then Dasyure_Request_Auth.Scope_Refused
+          (Request, Config, False, Strip_Query (URI))
+      then
+         return Outside_Scopes;
+      end if;
       --  FEP-7628: a moved account is read-only.
       if Starts_With (URI, "/api/") and then Moved_To_Of (Config, Auth_UID) /= ""
       then
@@ -10146,10 +10324,8 @@ package body Dasyure_MastoAPI is
                     & ",""id"":"
                     & JSON_String (ID)
                     & ",""client_secret_expires_at"":0,"
-                    & """code"":"""""
-                    & (if Scope /= ""
-                       then ",""scope"":" & JSON_String (Scope)
-                       else "")
+                    & """scope"":"
+                    & JSON_String (if Scope /= "" then Scope else "read")
                     & "}";
                begin
                   if Write_File (App_Path (Config, CID), Stored_Payload) then
@@ -10301,6 +10477,12 @@ package body Dasyure_MastoAPI is
       Auth_UID : constant String :=
         Dasyure_Request_Auth.Authenticated_UID (Request, Config);
    begin
+      if Starts_With (URI, "/api/")
+        and then Dasyure_Request_Auth.Scope_Refused
+          (Request, Config, False, Strip_Query (URI))
+      then
+         return Outside_Scopes;
+      end if;
       --  FEP-7628: a moved account is read-only.
       if Starts_With (URI, "/api/") and then Moved_To_Of (Config, Auth_UID) /= ""
       then
@@ -10402,6 +10584,12 @@ package body Dasyure_MastoAPI is
       Auth_UID : constant String :=
         Dasyure_Request_Auth.Authenticated_UID (Request, Config);
    begin
+      if Starts_With (URI, "/api/")
+        and then Dasyure_Request_Auth.Scope_Refused
+          (Request, Config, False, Strip_Query (URI))
+      then
+         return Outside_Scopes;
+      end if;
       --  FEP-7628: a moved account is read-only.
       if Starts_With (URI, "/api/") and then Moved_To_Of (Config, Auth_UID) /= ""
       then
@@ -10509,6 +10697,12 @@ package body Dasyure_MastoAPI is
       Auth_UID : constant String :=
         Dasyure_Request_Auth.Authenticated_UID (Request, Config);
    begin
+      if Starts_With (URI, "/api/")
+        and then Dasyure_Request_Auth.Scope_Refused
+          (Request, Config, False, Strip_Query (URI))
+      then
+         return Outside_Scopes;
+      end if;
       --  FEP-7628: a moved account is read-only.
       if Starts_With (URI, "/api/") and then Moved_To_Of (Config, Auth_UID) /= ""
       then
