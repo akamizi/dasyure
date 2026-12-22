@@ -111,6 +111,8 @@ begin
              "head loads the theme resolver synchronously");
       Check (Has (Head, "/static/dasyure/pwa.js?v="),
              "head loads the versioned registration script");
+      Check (Has (Head, "/static/dasyure/viewer.js?v="),
+             "head loads the versioned picture viewer");
       Check (Has (Policy, "script-src 'self'"), "CSP allows the theme script");
       Check (Has (Policy, "manifest-src 'self'"), "CSP allows the manifest");
       Check (Has (Policy, "worker-src 'self'"), "CSP allows the worker");

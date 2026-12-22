@@ -15,6 +15,7 @@ const PRECACHE = [
   "/static/dasyure/emoji.js",
   "/static/dasyure/settings.js",
   "/static/dasyure/pwa.js",
+  "/static/dasyure/viewer.js",
   "/static/semantic-ui/semantic.journal.min.css",
   "/static/dasyure/themes/pika.css",
   "/static/dasyure/themes/next.css",

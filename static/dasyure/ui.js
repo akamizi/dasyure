@@ -588,6 +588,13 @@
         item.alt = attachment.description || "";
       }
       item.src = url;
+      if (item instanceof HTMLImageElement) {
+        // A link to the file, as on the public pages: viewer.js opens it.
+        const link = document.createElement("a");
+        link.href = url;
+        link.append(item);
+        item = link;
+      }
       media.append(item);
     }
 

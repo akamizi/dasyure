@@ -110,7 +110,8 @@ package body Dasyure_UI is
       & Asset ("icons/icon-192.png") & """>"
       & "<link rel=""apple-touch-icon"" href="""
       & Asset ("icons/apple-touch-icon.png") & """>"
-      & "<script defer src=""" & Asset ("pwa.js") & """></script>");
+      & "<script defer src=""" & Asset ("pwa.js") & """></script>"
+      & "<script defer src=""" & Asset ("viewer.js") & """></script>");
 
    function Read_File (Path : String) return String;
    procedure Write_File (Path, Data : String);
