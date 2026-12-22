@@ -62,6 +62,23 @@ package Dasyure_Queue_Publisher is
       No_Retry     : Boolean := False;
       Target_Actor : String := "") return Boolean;
 
+   --  One audience control for one door of one post (doc/audience.md):
+   --  the door's thread sends it to that door's servers in turn.  Inbox
+   --  is only where the envelope wants an address; Reached lists the
+   --  inboxes the social network took the post to.  Its stable id is the
+   --  parent's and the door's, so a parent replayed while it is queued
+   --  does not queue it again.
+   function Publish_Audience
+     (Base          : String;
+      UID           : String;
+      Signer_Actor  : String;
+      Message       : Dasyure_JSON.Value;
+      Inbox         : String;
+      Door          : Natural;
+      Reached       : Dasyure_JSON.Value;
+      Parent_Job_ID : String) return Boolean
+     with Pre => Door <= 3;
+
    function Publish_User_Message
      (Base    : String;
       UID     : String;

@@ -17,6 +17,7 @@ package Dasyure_Spool_Gauges is
       G_Egress_0, G_Egress_1, G_Egress_2, G_Egress_3,
       G_Egress_4, G_Egress_5, G_Egress_6, G_Egress_7,
       G_Local,
+      G_Audience_0, G_Audience_1, G_Audience_2, G_Audience_3,
       G_Deferred_0, G_Deferred_1, G_Deferred_2, G_Deferred_3,
       G_Deferred_4, G_Deferred_5, G_Deferred_6, G_Deferred_7,
       G_Stalled,

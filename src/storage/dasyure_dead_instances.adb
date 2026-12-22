@@ -103,6 +103,9 @@ package body Dasyure_Dead_Instances is
    package Bypass_Flag is new Ada.Task_Attributes
      (Attribute => Boolean, Initial_Value => False);
 
+   package Unrecorded_Flag is new Ada.Task_Attributes
+     (Attribute => Boolean, Initial_Value => False);
+
    function Now_Seconds return Natural is
       Raw : constant Long_Long_Integer :=
         Long_Long_Integer
@@ -281,6 +284,9 @@ package body Dasyure_Dead_Instances is
       Authority : constant String := Authority_Of (URL);
       Seized    : Boolean := False;
    begin
+      if Unrecorded_Flag.Value then
+         return;
+      end if;
       if Base = "" or else Host = "" then
          return;
       end if;
@@ -347,6 +353,9 @@ package body Dasyure_Dead_Instances is
       Host   : constant String := Host_Of (URL);
       Seized : Boolean := False;
    begin
+      if Unrecorded_Flag.Value then
+         return;
+      end if;
       if Base = "" or else Host = ""
         or else not Dasyure_FS.Exists_Under (Base, Suspect_Path (Base, Host))
       then
@@ -381,6 +390,13 @@ package body Dasyure_Dead_Instances is
    end Set_Bypass;
 
    function Bypassed return Boolean is (Bypass_Flag.Value);
+
+   procedure Set_Unrecorded (On : Boolean) is
+   begin
+      Unrecorded_Flag.Set_Value (On);
+   end Set_Unrecorded;
+
+   function Unrecorded return Boolean is (Unrecorded_Flag.Value);
 
    procedure Migrate (Config : Dasyure_Server_Config.Server_Config) is
       Base : constant String := Settings.Base;

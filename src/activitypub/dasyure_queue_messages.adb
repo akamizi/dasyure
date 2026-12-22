@@ -503,6 +503,47 @@ separate (Dasyure_Queue)
            and then Dasyure_Storage.Delete_Object (Config, ID);
       end Cleanup_Deleted_Status;
 
+      --  A post or reply of this instance that is Public, and the Delete
+      --  of one that was: Unlisted, followers-only,
+      --  direct and boosts are not for audience.  A Delete always names
+      --  the public, so the post it deletes says what it was; it is
+      --  still stored here, as the cleanup comes after the fanout.
+      function Audience_Wanted return Boolean is
+         function Is_Post (Object : Dasyure_JSON.Value) return Boolean is
+           (Object_Type (Object) in "Note" | "Question" | "Article" | "Page");
+      begin
+         --  Create and Delete only: an Update stays with the followers
+         --  (owner, 2026-12-20).
+         if Type_Name = "Create" then
+            return Is_Post (Object_Field (Message, "object"))
+              and then Is_Public_To (Message);
+         elsif Type_Name = "Delete" then
+            declare
+               Stored : Dasyure_JSON.Value;
+               ID : constant String :=
+                 Object_ID (Object_Field (Message, "object"));
+            begin
+               return ID /= ""
+                 and then Dasyure_Storage.Get_Object (Config, ID, Stored)
+                 and then Is_Post (Stored)
+                 and then Is_Public_To (Stored);
+            end;
+         end if;
+         return False;
+      exception
+         when Error : others =>
+            Dasyure_Log.Error_XULF
+              (Context => "queue.audience", Event => "check-failed",
+               Reason => Ada.Exceptions.Exception_Name (Error),
+               File => "src/activitypub/dasyure_queue_messages.adb", Line => 1,
+               Site => "xulf-81d5f2a3-6c47-4e09-b2d8-5a3e9f17c064",
+               Extra => Dasyure_Log.Field ("uid", To_String (User.UID))
+                 & Dasyure_Log.Field ("activity-id", Object_ID (Message))
+                 & Dasyure_Log.Field ("retry", "false"),
+               Required_Fields => "uid,activity-id,retry");
+            return False;
+      end Audience_Wanted;
+
       procedure Enqueue_Inbox (Inbox : String) is
       begin
          if Inbox = "" then
@@ -886,6 +927,67 @@ separate (Dasyure_Queue)
             return False;
          end if;
       end loop;
+
+      --  Best effort: a public post or reply of this instance, and its
+      --  Delete, also go to the servers audience knows that
+      --  the social network does not reach (doc/audience.md).  One
+      --  control per door: the door's thread picks its servers when it
+      --  sends, so nothing here reads the registry.  A control that
+      --  cannot be queued is said at ERR and the post goes on.
+      if Audience_Wanted then
+         declare
+            Reached : Dasyure_JSON.Value := Dasyure_JSON.Create_Array;
+            Queued  : Natural := 0;
+            --  Hosts, not inboxes: audience compares servers, and the
+            --  envelope holds at most 4096 of them; past that a server the
+            --  social network reached may get audience's copy too.
+            --  Each host once, within the envelope's 4096 and 128 KiB.
+            package Audience_Host_Sets is new
+              Ada.Containers.Indefinite_Hashed_Sets
+                (String, Ada.Strings.Hash, "=");
+            Seen  : Audience_Host_Sets.Set;
+            Bytes : Natural := 0;
+            procedure Add (Inbox : String) is
+               Host : constant String := Dasyure_Audience.Host (Inbox);
+            begin
+               if Host /= ""
+                 and then not Seen.Contains (Host)
+                 and then Dasyure_JSON.Length (Reached) < 4_096
+                 and then Bytes + Host'Length <= 131_072
+               then
+                  Seen.Insert (Host);
+                  Bytes := Bytes + Host'Length;
+                  Dasyure_JSON.Append (Reached, Dasyure_JSON.Create (Host));
+               end if;
+            end Add;
+         begin
+            for Inbox of Inboxes loop
+               Add (Inbox);
+            end loop;
+            for Inbox of Own_Inboxes loop
+               Add (Inbox);
+            end loop;
+            for Door in 0 .. 3 loop
+               if Dasyure_Storage.Enqueue_Audience
+                   (Config, User, Message_To_Send, Door, Reached, Parent_Job_ID)
+               then
+                  Queued := Queued + 1;
+               end if;
+            end loop;
+            if Queued < 4 then
+               Dasyure_Log.Error_XULF
+                 (Context => "queue.audience", Event => "enqueue-failed",
+                  Reason => "spool-write",
+                  File => "src/activitypub/dasyure_queue_messages.adb", Line => 1,
+                  Site => "xulf-c41e8a7d-2f93-4b06-9d5a-7b18e3f62a09",
+                  Extra => Dasyure_Log.Field ("uid", To_String (User.UID))
+                    & Dasyure_Log.Field ("activity-id", Object_ID (Message))
+                    & Dasyure_Log.Field ("doors-queued", Queued)
+                    & Dasyure_Log.Field ("retry", "false"),
+                  Required_Fields => "uid,activity-id,doors-queued,retry");
+            end if;
+         end;
+      end if;
 
       --  Outbound fanout above is enqueued first, so a local-delivery
       --  failure never keeps a post from leaving.  Every output job carries a

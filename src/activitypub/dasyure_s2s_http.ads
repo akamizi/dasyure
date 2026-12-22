@@ -71,6 +71,17 @@ package Dasyure_S2S_HTTP is
       Timeout : Duration := 0.0;
       Sync    : String := "") return HTTP_Result;
 
+   --  Audience's delivery (doc/audience.md): POST Payload to Inbox signed
+   --  draft-cavage, which every server verifies, and nothing else -- no
+   --  capability probe, nothing noted about the server.  Best effort
+   --  holds nothing against it and spends one request on it.
+   function Deliver_Audience
+     (Config  : Dasyure_Server_Config.Server_Config;
+      User    : Dasyure_Storage.User;
+      Inbox   : String;
+      Payload : String;
+      Timeout : Duration) return HTTP_Result;
+
    function Webfinger_Request_Signed
      (Config : Dasyure_Server_Config.Server_Config;
       User   : Dasyure_Storage.User;

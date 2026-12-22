@@ -6115,6 +6115,33 @@ package body Dasyure_Storage is
          Target_Actor);
    end Enqueue_Output;
 
+   function Enqueue_Audience
+     (Config        : Dasyure_Server_Config.Server_Config;
+      User          : Dasyure_Storage.User;
+      Message       : Dasyure_JSON.Value;
+      Door          : Natural;
+      Reached       : Dasyure_JSON.Value;
+      Parent_Job_ID : String) return Boolean
+   is
+   begin
+      if not Moved_Allows (User, Message) then
+         Note_Moved_Drop (User, Message);
+         return True;
+      end if;
+      --  The envelope wants an address; the door's thread chooses the
+      --  servers when it sends, so the author's own stands in, valid
+      --  wherever the signer is.
+      return Dasyure_Queue_Publisher.Publish_Audience
+        (To_String (Config.Basedir),
+         To_String (User.UID),
+         To_String (User.Actor),
+         Message,
+         To_String (User.Actor),
+         Door,
+         Reached,
+         Parent_Job_ID);
+   end Enqueue_Audience;
+
    function Enqueue_Webmention
      (Config  : Dasyure_Server_Config.Server_Config;
       Message : Dasyure_JSON.Value) return Boolean

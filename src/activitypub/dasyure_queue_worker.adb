@@ -2012,6 +2012,142 @@ separate (Dasyure_Queue)
                return;
             end if;
 
+            --  Audience (doc/audience.md): one control for one door of one
+            --  post.  The door's servers are chosen now, on this thread,
+            --  and each is sent the post once, in turn; whatever they
+            --  answer, the control is done.
+            if Boolean_Field (Item, "audience") then
+               Send_Audience :
+               declare
+                  Door : constant Integer :=
+                    Dasyure_JSON.Integer_Field (Item, "door", -1);
+                  Activity_Type : constant String :=
+                    String_Field (Message, "type");
+                  Reached : constant Dasyure_JSON.Value :=
+                    (if Dasyure_JSON.Has_Field (Item, "reached")
+                     then Dasyure_JSON.Field (Item, "reached")
+                     else Dasyure_JSON.Create_Array);
+                  Payload : constant String := Dasyure_JSON.Write (Message);
+                  Accepted, Refused : Natural := 0;
+                  Chosen : Dasyure_JSON.Value;
+                  Gauge : Dasyure_Spool_Gauges.Gauge;
+                  Stopped : Boolean := False;
+
+                  --  A Create whose post is no longer stored, or is a
+                  --  Tombstone.  A Delete is never withdrawn.
+                  function Withdrawn return Boolean is
+                     Stored : Dasyure_JSON.Value;
+                     ID : constant String :=
+                       Object_ID (Object_Field (Message, "object"));
+                  begin
+                     return Activity_Type = "Create"
+                       and then
+                         (ID = ""
+                          or else not Dasyure_Storage.Get_Object
+                            (Config, ID, Stored)
+                          or else Object_Type (Stored) = "Tombstone");
+                  end Withdrawn;
+               begin
+                  if Door not in 0 .. 3 then
+                     Outcome := Dasyure_Spool_Helpers.Invalid_Job;
+                     Count := Count + 1;
+                     return;
+                  end if;
+                  Gauge := Dasyure_Spool_Gauges.Of_State
+                    (Dasyure_Spool_Helpers.V2_Audience_Of
+                       (Dasyure_Spool_Helpers.V2_Lane (2 * Door)));
+                  --  A post deleted while its control waited, or while
+                  --  its door was sending, is not sent on: the author took
+                  --  it back (legal compliance first).  Asked before the
+                  --  first server and again before each next one.
+                  if Withdrawn then
+                     Dasyure_Log.Debug_XULF
+                       (Context => "queue.audience", Event => "withdrawn",
+                        Reason => "post-deleted",
+                        File => "src/activitypub/dasyure_queue_worker.adb",
+                        Line => 1,
+                        Site => "xulf-5d2e9c71-3a86-4f0b-b147-9e60c2a8d3f5",
+                        Extra => Dasyure_Log.Field ("activity-id",
+                                   String_Field (Message, "id"))
+                          & Dasyure_Log.Field ("door", Door)
+                          & Dasyure_Log.Field ("retry", "false"),
+                        Required_Fields => "activity-id,door,retry");
+                     Outcome := Dasyure_Spool_Helpers.Permanent_Error;
+                     Count := Count + 1;
+                     return;
+                  end if;
+
+                  Chosen := Dasyure_Audience.Recipients
+                    (Config, Reached, Door);
+                  --  Best effort holds nothing against a server: what
+                  --  these requests meet is not the dead-instance
+                  --  register's, and its lock is not taken.
+                  Dasyure_Dead_Instances.Set_Unrecorded (True);
+                  for I in 1 .. Dasyure_JSON.Length (Chosen) loop
+                     --  The thread moves at each server, not once a
+                     --  control: slow servers are not a stuck thread.
+                     Dasyure_Spool_Gauges.Advance (Gauge);
+                     if I > 1 and then Withdrawn then
+                        Stopped := True;
+                        exit;
+                     end if;
+                     declare
+                        Target : constant String := Dasyure_JSON.Get
+                          (Dasyure_JSON.Element (Chosen, I));
+                        Answer : Dasyure_S2S_HTTP.HTTP_Result;
+                     begin
+                        Answer := Dasyure_S2S_HTTP.Deliver_Audience
+                          (Config, Out_User, Target, Payload, Timeout);
+                        Dasyure_Audience.Note_Answer
+                          (Config, Target, Answer.Status in 200 .. 299);
+                        if Answer.Status in 200 .. 299 then
+                           Accepted := Accepted + 1;
+                        else
+                           Refused := Refused + 1;
+                        end if;
+                     exception
+                        when others =>
+                           Dasyure_Audience.Note_Answer
+                             (Config, Target, False);
+                           Refused := Refused + 1;
+                     end;
+                  end loop;
+                  Dasyure_Dead_Instances.Set_Unrecorded (False);
+                  if Stopped then
+                     --  Deleted in the middle of the turn: the rest of the
+                     --  door's servers do not get it, and the control ends
+                     --  in terminal like one withdrawn before it began.
+                     Outcome := Dasyure_Spool_Helpers.Permanent_Error;
+                  end if;
+                  Dasyure_Log.Info_XULF
+                    (Context => "queue.audience",
+                     Event => (if Stopped then "withdrawn" else "sent"),
+                     Reason => "best-effort",
+                     File => "src/activitypub/dasyure_queue_worker.adb",
+                     Line => 1,
+                     Site => "xulf-a83f1c06-7e2d-4b59-9c14-2f6d0b8e7a31",
+                     Extra => Dasyure_Log.Field ("uid", To_String (Out_User.UID))
+                       & Dasyure_Log.Field ("activity-type", Activity_Type)
+                       & Dasyure_Log.Field ("activity-id",
+                           String_Field (Message, "id"))
+                       & Dasyure_Log.Field ("door", Door)
+                       & Dasyure_Log.Field ("servers",
+                           Dasyure_JSON.Length (Chosen))
+                       & Dasyure_Log.Field ("accepted", Accepted)
+                       & Dasyure_Log.Field ("refused", Refused)
+                       & Dasyure_Log.Field ("retry", "false"),
+                     Required_Fields =>
+                       "uid,activity-type,activity-id,door,servers,accepted,"
+                       & "refused,retry");
+                  Count := Count + 1;
+                  return;
+               exception
+                  when others =>
+                     Dasyure_Dead_Instances.Set_Unrecorded (False);
+                     raise;
+               end Send_Audience;
+            end if;
+
             declare
                use type Ada.Real_Time.Time;
                Delivery_Message : constant Dasyure_JSON.Value := Message;

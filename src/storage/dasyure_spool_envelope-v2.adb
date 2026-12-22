@@ -448,6 +448,8 @@ package body Dasyure_Spool_Envelope.V2 is
                  --  collected shared inbox; read by nothing now, and kept
                  --  valid so such a copy still queued is delivered.
                  or else Name = "broadcast"
+                 or else Name = "audience" or else Name = "door"
+                 or else Name = "reached"
                  or else Name = "rate";  -- added by rate, see the policy gate
             when Dasyure_Spool_Envelope_Helpers.Message_Job
                | Dasyure_Spool_Envelope_Helpers.Notify_Webhook_Job =>
@@ -511,9 +513,9 @@ package body Dasyure_Spool_Envelope.V2 is
             --  message and req, plus "validation" and "rate" when set.
             return Count in 2 .. 4;
          when Dasyure_Spool_Envelope_Helpers.Output_Job =>
-            --  Five fields, plus "target_actor", "broadcast" and "rate"
-            --  when set.
-            return Count in 5 .. 8;
+            --  Five fields, plus "target_actor", "broadcast", "rate", and
+            --  "audience", "door" and "reached" when set.
+            return Count in 5 .. 11;
          when Dasyure_Spool_Envelope_Helpers.Message_Job
             | Dasyure_Spool_Envelope_Helpers.Actor_Refresh_Job
             | Dasyure_Spool_Envelope_Helpers.Verify_Links_Job
@@ -800,6 +802,44 @@ package body Dasyure_Spool_Envelope.V2 is
          return False;
    end Local_Action_Data_Valid;
 
+   --  Audience's "reached": the hosts the social network took the post
+   --  to, so audience skips them.  At most 4096, and 128 KiB in all, so
+   --  the control stays well within the spool's size.
+   function Strings_Array (Item : Dasyure_JSON.Value) return Boolean is
+      Bytes : Natural := 0;
+   begin
+      if Dasyure_JSON.Kind (Item) /= Array_Value
+        or else Dasyure_JSON.Length (Item) > 4_096
+      then
+         return False;
+      end if;
+      for I in 1 .. Dasyure_JSON.Length (Item) loop
+         if Dasyure_JSON.Kind (Dasyure_JSON.Element (Item, I))
+           /= String_Value
+         then
+            return False;
+         end if;
+         declare
+            Host : constant String :=
+              Dasyure_JSON.Get (Dasyure_JSON.Element (Item, I));
+         begin
+            if Host'Length not in 1 .. 253 then
+               return False;
+            end if;
+            for C of Host loop
+               if C not in 'a' .. 'z' | '0' .. '9' | '.' | '-' then
+                  return False;
+               end if;
+            end loop;
+            Bytes := Bytes + Host'Length;
+            if Bytes > 131_072 then
+               return False;
+            end if;
+         end;
+      end loop;
+      return True;
+   end Strings_Array;
+
    function Job_Data_Valid
      (Data  : Dasyure_JSON.Value;
       Kind  : Dasyure_Spool_Envelope_Helpers.Job_Kind;
@@ -831,6 +871,23 @@ package body Dasyure_Spool_Envelope.V2 is
               and then
                 (not Has_Field (Data, "broadcast")
                  or else Is_Boolean_Field (Data, "broadcast"))
+              and then
+                (not Has_Field (Data, "audience")
+                 or else Is_Boolean_Field (Data, "audience"))
+              --  An audience control names its door and the servers the
+              --  social network already reached (doc/audience.md).
+              and then
+                (not Has_Field (Data, "door")
+                 or else (Is_Integer_Field (Data, "door")
+                          and then Integer_64_Field (Data, "door") in 0 .. 3))
+              --  An audience control without its door has nowhere to go.
+              and then
+                (not Is_Boolean_Field (Data, "audience")
+                 or else not Get (Field (Data, "audience"))
+                 or else Has_Field (Data, "door"))
+              and then
+                (not Has_Field (Data, "reached")
+                 or else Strings_Array (Field (Data, "reached")))
               and then
                 (not Has_Field (Data, "rate")
                  or else Dasyure_JSON.Kind (Field (Data, "rate")) = Object_Value)
@@ -1817,9 +1874,30 @@ package body Dasyure_Spool_Envelope.V2 is
         and then Dasyure_JSON.Kind (Field (Fields, "inbox")) =
           String_Value
       then
+         --  An audience control goes through its door, and door k is
+         --  lanes 2k and 2k+1: it names the first.
+         if Is_Audience (Envelope) and then Has_Field (Fields, "door")
+           and then Dasyure_JSON.Kind (Field (Fields, "door")) =
+             Integer_Value
+           and then Integer_64_Field (Fields, "door") in 0 .. 3
+         then
+            return Dasyure_Spool_Helpers.V2_Lane
+              (2 * Integer_64_Field (Fields, "door"));
+         end if;
          return Lane_Of_Destination (Get (Field (Fields, "inbox")));
       end if;
       return Lane_Of_Destination
         (Host_Of_Last_Error (To_String (Envelope.Error_Text)));
    end Destination_Lane;
+
+   function Is_Audience (Envelope : Decoded_Envelope) return Boolean is
+      Fields : constant Dasyure_JSON.Value := Envelope.Canonical_Data;
+   begin
+      return Envelope.Job_Kind = Dasyure_Spool_Envelope_Helpers.Output_Job
+        and then Dasyure_JSON.Kind (Fields) = Object_Value
+        and then Has_Field (Fields, "audience")
+        and then Dasyure_JSON.Kind (Field (Fields, "audience")) =
+          Boolean_Value
+        and then Dasyure_JSON.Get (Field (Fields, "audience"));
+   end Is_Audience;
 end Dasyure_Spool_Envelope.V2;

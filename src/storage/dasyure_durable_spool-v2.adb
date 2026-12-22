@@ -1042,10 +1042,18 @@ package body Dasyure_Durable_Spool.V2 is
    --  destination.  delta(ready, sigma) uses it for the two cases that
    --  leave ready alive; a kind that names terminal is worked in ready
    --  and stops there.
+   --  A delivery marked for audience goes to audience's door, not to a
+   --  lane (doc/audience.md).
    function Kind_State (Job : Claimed_Job)
      return Dasyure_Spool_Helpers.V2_Spool_State
    is
-     (Dasyure_Spool_Envelope_Helpers.V2_State_For_Kind
+     (if Dasyure_Spool_Envelope.V2.Is_Audience (Job.Decoded)
+        and then Dasyure_Spool_Envelope_Helpers.V2_State_For_Kind
+          (Dasyure_Spool_Envelope.V2.Kind (Job.Decoded), 0)
+          in Dasyure_Spool_Helpers.V2_Egress_State
+      then Dasyure_Spool_Helpers.V2_Audience_Of
+        (Dasyure_Spool_Envelope.V2.Destination_Lane (Job.Decoded))
+      else Dasyure_Spool_Envelope_Helpers.V2_State_For_Kind
         (Dasyure_Spool_Envelope.V2.Kind (Job.Decoded),
          Dasyure_Spool_Envelope.V2.Destination_Lane (Job.Decoded)));
 
@@ -1055,7 +1063,8 @@ package body Dasyure_Durable_Spool.V2 is
         Dasyure_Spool_Helpers.V2_Ready | Dasyure_Spool_Helpers.V2_Scheduling
       and then Kind_State (Job) in
         Dasyure_Spool_Helpers.V2_Egress_State
-          | Dasyure_Spool_Helpers.V2_Local);
+          | Dasyure_Spool_Helpers.V2_Local
+          | Dasyure_Spool_Helpers.V2_Audience_State);
 
    --  The lane is chosen here, once, by the destination: the rename
    --  that puts a delivery at the door puts it in its lane, and nothing
@@ -1074,6 +1083,8 @@ package body Dasyure_Durable_Spool.V2 is
              Dasyure_Spool_Helpers.V2_Dispatch_Remote,
            when Dasyure_Spool_Helpers.V2_Local =>
              Dasyure_Spool_Helpers.V2_Dispatch_Local,
+           when Dasyure_Spool_Helpers.V2_Audience_State =>
+             Dasyure_Spool_Helpers.V2_Dispatch_Audience,
            when others =>
              Dasyure_Spool_Helpers.V2_Work_Transient);
    begin
@@ -1133,7 +1144,8 @@ package body Dasyure_Durable_Spool.V2 is
           (Dasyure_Spool_Envelope.V2.Kind (Job.Decoded));
       Reason : constant Dasyure_Spool_Helpers.V2_Transition_Reason :=
         (case From is
-           when Dasyure_Spool_Helpers.V2_Egress_State =>
+           when Dasyure_Spool_Helpers.V2_Egress_State
+              | Dasyure_Spool_Helpers.V2_Audience_State =>
              Dasyure_Spool_Helpers.V2_Delivery_Sent,
            when Dasyure_Spool_Helpers.V2_Local =>
              Dasyure_Spool_Helpers.V2_Delivery_Delivered,
@@ -1414,6 +1426,17 @@ package body Dasyure_Durable_Spool.V2 is
         (Queue, Job, Dasyure_Spool_Helpers.V2_Terminal,
          Dasyure_Spool_Helpers.V2_Work_Permanent, Now_Us, Status);
    end Fail;
+
+   procedure Expire
+     (Queue  : in out Queue_Handle;
+      Job    : in out Claimed_Job;
+      Now_Us : Dasyure_Spool_Helpers.V2_Timestamp;
+      Status : out Completion_Status) is
+   begin
+      Move_Terminal
+        (Queue, Job, Dasyure_Spool_Helpers.V2_Terminal,
+         Dasyure_Spool_Helpers.V2_Audience_Expired, Now_Us, Status);
+   end Expire;
 
    procedure Exhaust
      (Queue      : in out Queue_Handle;

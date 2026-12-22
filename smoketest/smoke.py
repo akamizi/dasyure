@@ -2729,9 +2729,9 @@ def feed_accounts(xeno: Dasyure, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"feeds: a reading of 3 new with a limit of 2 posted {sorted(got)}, wanted 4 and 5")
     five, four = got["5"], got["4"]
     for post in (five, four):
-        if post.get("visibility") != "unlisted" or post.get("language") != "it" \
+        if post.get("visibility") != "private" or post.get("language") != "it" \
                 or not post["account"].get("bot"):
-            raise AssertionError(f"feeds: post not unlisted/it/bot: {post.get('visibility')} {post.get('language')}")
+            raise AssertionError(f"feeds: post not followers-only/it/bot: {post.get('visibility')} {post.get('language')}")
     #  The article is the object's url, what other servers link to.
     stored = json.loads((xeno.data / "object" / (hashlib.md5(four["uri"].encode()).hexdigest() + ".json")).read_text())
     if stored.get("url") != f"{stub.base}/article/{stamp}/4" or len(four.get("media_attachments") or []) != 1:
@@ -5056,13 +5056,13 @@ def dead_instances(xeno: Dasyure, stub: PeerStub, token: str) -> None:
         raise AssertionError("a host whose row was removed was not delivered to")
 
 
-def known_stranger_not_delivered(xeno: Dasyure, stub: PeerStub, token: str) -> None:
-    """A public post goes to the author's followers, the accounts the author
-    follows, the groups it is sent to and the actors it mentions or answers,
-    and to nobody else.  A server that is known -- one of its actors has
-    delivered to us, and we fetched that actor -- but where nobody follows
-    the author, is followed, or is mentioned, does not get it; and no
-    shared inbox is kept to send it to (basedir/inbox)."""
+def known_stranger_gets_audience(xeno: Dasyure, stub: PeerStub, token: str) -> None:
+    """Audience (doc/audience.md): a server we know -- we fetched one of its
+    actors -- where nobody follows the author, is followed or is mentioned,
+    gets a public post at its shared inbox, best effort, once the lanes are
+    at one of audience's four doors, beside the lanes; the server that took
+    it becomes active.  A followers-only post
+    does not go there, and the Delete of the public post does."""
     host = LANE_HOSTS[6]
     port = stub.authority.rsplit(':', 1)[1]
     name = "stranger"
@@ -5093,27 +5093,53 @@ def known_stranger_not_delivered(xeno: Dasyure, stub: PeerStub, token: str) -> N
     if not fetched:
         raise AssertionError("the stranger's actor was never fetched: the server is not known")
 
-    marker = f"not-for-strangers-{time.time_ns()}"
+    met = xeno.data / "audience" / "new" / host
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and not met.exists():
+        time.sleep(0.5)
+    if not met.exists():
+        raise AssertionError(f"the stranger's server was not met: no {met}")
+    shared = f"/inbox/{name}-shared"
+
+    def arrived(path: str, marker: str, kind: str = "Create") -> bool:
+        with stub.lock:
+            return any(marker in item["raw"] and f'"type":"{kind}"' in item["raw"].replace('": "', '":"')
+                       for item in stub.inbox if item["path"] == path)
+
+    hidden = f"followers-only-{time.time_ns()}"
+    status, posted = xeno.api("POST", "/api/v1/statuses", token, f"status={hidden}&visibility=private")
+    if status != 200:
+        raise AssertionError(f"post {hidden}: {status} {posted!r}")
+    marker = f"for-the-audience-{time.time_ns()}"
     status, posted = xeno.api("POST", "/api/v1/statuses", token, f"status={marker}&visibility=public")
     if status != 200:
         raise AssertionError(f"post {marker}: {status} {posted!r}")
-
-    def arrived(path: str) -> bool:
-        with stub.lock:
-            return any(marker in item["raw"] for item in stub.inbox if item["path"] == path)
-
-    # The followers on the stub get it: then everything due went out.
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline and not arrived("/inbox"):
+    # Its own door, but on disk: the thread is woken by the move.
+    deadline = time.monotonic() + 150
+    while time.monotonic() < deadline and not arrived(shared, marker):
+        time.sleep(1)
+    if not arrived(shared, marker):
+        raise AssertionError("the public post did not reach the known server's shared inbox")
+    if arrived(shared, hidden) or arrived(f"/inbox/{name}", hidden):
+        raise AssertionError("a followers-only post went to a server nobody there follows")
+    if arrived(f"/inbox/{name}", marker):
+        raise AssertionError("audience used the actor's own inbox, not the shared one")
+    active = xeno.data / "audience" / "active" / host
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and not active.exists():
         time.sleep(0.5)
-    if not arrived("/inbox"):
-        raise AssertionError("the public post did not reach the followers on the stub")
-    time.sleep(5)
-    for path in (f"/inbox/{name}", f"/inbox/{name}-shared"):
-        if arrived(path):
-            raise AssertionError(f"a public post went to {path}, on a server nobody there follows")
+    if not active.exists() or met.exists():
+        raise AssertionError("the server that took the copy is not active")
+    status, _ = xeno.api("DELETE", f"/api/v1/statuses/{posted['id']}", token)
+    if status != 200:
+        raise AssertionError(f"delete {marker}: {status}")
+    deadline = time.monotonic() + 150
+    while time.monotonic() < deadline and not arrived(shared, posted["uri"], "Delete"):
+        time.sleep(1)
+    if not arrived(shared, posted["uri"], "Delete"):
+        raise AssertionError("the Delete of the public post did not reach the known server")
     if (xeno.data / "inbox").exists():
-        raise AssertionError("basedir/inbox is there: shared inboxes are still collected")
+        raise AssertionError("basedir/inbox is there: the old collected inboxes are back")
 
 
 def lane_follower(xeno: Dasyure, stub: PeerStub, host: str, owner: str) -> list[Path]:
@@ -6794,7 +6820,7 @@ def main() -> int:
                 # 16 shards, a few hundred files in the slow states.
                 spool = xeno.data / "spool"
                 states = ["tmp", "ingress", "validation", "ready", "local", "logical", "rate",
-                          "tarpit", "scheduling", "terminal"] + [f"egress-{k}" for k in range(8)]
+                          "tarpit", "scheduling", "terminal"] + [f"egress-{k}" for k in range(8)] + [f"audience-{k}" for k in range(4)]
                 for part in range(28):
                     for state in states:
                         for shard in "0123456789ABCDEF":
@@ -7377,8 +7403,8 @@ def main() -> int:
             dead_instances(xeno, stub, cookie)
             phase("a Missing Host is not contacted, what it sends is stopped, and its row is removed by hand")
 
-            known_stranger_not_delivered(xeno, stub, cookie)
-            phase("a public post does not go to a known server where nobody follows or is followed")
+            known_stranger_gets_audience(xeno, stub, cookie)
+            phase("audience: a public post and its Delete reach a known server where nobody follows, a followers-only post does not")
 
             eight_lanes(xeno, stub, cookie)
             phase("four servers in four lanes are delivered to at once, each one at a time and in order")

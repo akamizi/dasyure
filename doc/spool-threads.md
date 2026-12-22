@@ -68,6 +68,7 @@ and cannot lose anything.
 | `validation` | `Validation_Worker` | `ready` | the sender is acceptable |
 | `ready` | `Ready_Worker` | `egress-k` | it goes to a remote instance; *k* is a hash of its host, modulo 8 |
 | `ready` | `Ready_Worker` | `local` | it goes to a local reader |
+| `ready` | `Ready_Worker` | `audience-k` | a public post for the servers we know, one control per door ([audience.md](audience.md)) |
 | `ready` | `Ready_Worker` | `terminal` | otherwise |
 | `scheduling` | `Scheduling_Worker` | `ready` | the hour has passed |
 | `scheduling` | `Scheduling_Worker` | `scheduling` | it has not, it stays |
@@ -76,6 +77,9 @@ and cannot lose anything.
 | `egress-k` | `Egress_Worker (k)` | `terminal` | otherwise |
 | `deferred-k` | `Deferred_Worker (k)` | `egress-k` | the hour has passed |
 | `deferred-k` | `Deferred_Worker (k)` | `deferred-k` | it has not, it stays |
+| `audience-k` | `Audience_Workers (k)` | `terminal` | it waited three days, or its post was deleted |
+| `audience-k` | `Audience_Workers (k)` | `sent` | sent to the door's servers in turn, whatever they answered |
+| `audience-k` | `Audience_Workers (k)` | `terminal` | an error: one try |
 | `local` | `Local_Worker` | `delivered` | delivered |
 | `local` | `Local_Worker` | `stalled` | storage down, attempts remain |
 | `local` | `Local_Worker` | `terminal` | otherwise |
@@ -85,7 +89,7 @@ and cannot lose anything.
 | `delivered` | `Delivered_Worker` | deleted | it has been delivered |
 | `terminal` | `Terminal_Worker` | deleted | it has been there seven days |
 
-Thirty-two rules.
+Thirty-six rules.
 
 Read it as delta: for each state the rules are the case analysis of
 delta(q, sigma). They must be **disjoint** -- two cannot hold at once,
@@ -109,7 +113,7 @@ the outside -- `egress` and `local` -- each have their own timed state.
 The four timed states have two rules each, and the second is
 themselves. They read a clock and nothing else.
 
-Thirteen folders, thirteen threads. The log context of each thread is
+Seventeen folders, seventeen threads. The log context of each thread is
 `spool.<folder>`.
 
 Threads are named after their folder on purpose. A second thread on a
@@ -129,6 +133,7 @@ shows up at once.
 | `egress` | it is going out to a remote machine |
 | `deferred` | the remote machine did not answer |
 | `local` | it is going to a reader here |
+| `audience-k` | it is a public post for the servers we know, at its door |
 | `stalled` | the storage did not answer |
 | `sent` | it reached the remote machine |
 | `delivered` | it reached the reader's timeline |

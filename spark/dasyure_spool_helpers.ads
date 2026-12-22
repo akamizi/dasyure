@@ -73,6 +73,11 @@ is
       V2_Egress_0, V2_Egress_1, V2_Egress_2, V2_Egress_3,
       V2_Egress_4, V2_Egress_5, V2_Egress_6, V2_Egress_7,
       V2_Local,
+      --  Best effort: a public post's copy to a server we know and that
+      --  answers us, where nobody follows or is followed (doc/audience.md).
+      --  Four doors of their own, beside the lanes and never in them:
+      --  each copy is tried once, no room, no retry.
+      V2_Audience_0, V2_Audience_1, V2_Audience_2, V2_Audience_3,
       --  A delivery outward that did not get through, waiting to be
       --  tried again.  Not the same as waiting: that is a penalty this
       --  server chose to apply on the way in, this is a fault on the
@@ -142,6 +147,18 @@ is
         when 6 => V2_Egress_6, when 7 => V2_Egress_7)
      with Global => null;
 
+   --  Audience's four doors: lanes 2k and 2k+1 share door k, so a server
+   --  always goes through the same one.
+   subtype V2_Audience_State is
+     V2_Spool_State range V2_Audience_0 .. V2_Audience_3;
+
+   function V2_Audience_Of (Lane : V2_Lane) return V2_Audience_State
+   is
+     (case Lane is
+        when 0 | 1 => V2_Audience_0, when 2 | 3 => V2_Audience_1,
+        when 4 | 5 => V2_Audience_2, when 6 | 7 => V2_Audience_3)
+     with Global => null;
+
    function V2_Deferred_Of (Lane : V2_Lane) return V2_Deferred_State
    is
      (case Lane is
@@ -151,8 +168,10 @@ is
         when 6 => V2_Deferred_6, when 7 => V2_Deferred_7)
      with Global => null;
 
-   --  The lane a folder belongs to; a folder outside the lanes answers
-   --  0, which nothing in the table reads.
+   --  The lane a folder belongs to; an audience door answers the first
+   --  of its two lanes, so its door is the one V2_Audience_Of gives back;
+   --  any other folder outside the lanes answers 0, which nothing in the
+   --  table reads.
    function V2_Lane_Of (State : V2_Spool_State) return V2_Lane
    is
      (case State is
@@ -163,6 +182,9 @@ is
         when V2_Egress_5 | V2_Deferred_5 => 5,
         when V2_Egress_6 | V2_Deferred_6 => 6,
         when V2_Egress_7 | V2_Deferred_7 => 7,
+        when V2_Audience_1               => 2,
+        when V2_Audience_2               => 4,
+        when V2_Audience_3               => 6,
         when others                      => 0)
      with Global => null;
 
@@ -202,6 +224,8 @@ is
       --  control where the answer can be read off the directory.
       V2_Dispatch_Remote,
       V2_Dispatch_Local,
+      --  A copy for audience goes to its own door, outside the lanes.
+      V2_Dispatch_Audience,
       --  A delivery that did not get through, but might next time --
       --  one reason per door, because they wait in different places.
       --  A delivery to another server waits in its lane's room, and
@@ -262,6 +286,9 @@ is
       --  it to the door when the lane has room.  Not a retry: nothing
       --  was tried, so nothing counts it.
       V2_Lane_Full,
+      --  A copy that waited three days at audience's door stops there,
+      --  whatever it carries: best effort has an end.
+      V2_Audience_Expired,
       --  Not a payload, or not one any more.  Every folder can produce
       --  this and it always leads to terminal, because a payload is
       --  never deleted on a judgement -- only after it has reached the
@@ -705,6 +732,10 @@ is
       V2_Egress_6   => ("egress-6        ",  8, V2_Flat),
       V2_Egress_7   => ("egress-7        ",  8, V2_Flat),
       V2_Local      => ("local           ",  5, V2_Flat),
+      V2_Audience_0 => ("audience-0      ", 10, V2_Flat),
+      V2_Audience_1 => ("audience-1      ", 10, V2_Flat),
+      V2_Audience_2 => ("audience-2      ", 10, V2_Flat),
+      V2_Audience_3 => ("audience-3      ", 10, V2_Flat),
       --  Bucketed by the minute it is next due, like scheduling: all
       --  the timed folders are swept by the clock, and a flat
       --  directory of everything owed would be read in full every pass.
@@ -793,14 +824,15 @@ is
       Lane   : V2_Lane) return V2_Spool_State
      with Global => null;
 
-   --  The reasons whose destination is a lane's folder.  Asking for
-   --  one of them without the lane would put the control in lane 0
-   --  whatever its destination, so the short form refuses them.
+   --  The reasons whose destination the lane chooses: a lane's folder,
+   --  or the audience door of that lane.  Asking for one of them without
+   --  the lane would put the control in lane 0 whatever its destination,
+   --  so the short form refuses them.
    function V2_Picks_Lane (Reason : V2_Transition_Reason) return Boolean
    is
      (Reason in V2_Dispatch_Remote | V2_Deferred_Due
                 | V2_Delivery_Transient | V2_Remote_Work_Transient
-                | V2_Lane_Full)
+                | V2_Lane_Full | V2_Dispatch_Audience)
      with Global => null;
 
    function V2_Next_State
@@ -976,6 +1008,19 @@ is
                        V2_Egress_State | V2_Deferred_State
                    then V2_Lane_Of (V2_Next_State (R, L))
                           = V2_Lane_Of (S)))));
+
+   --  Audience is one try (doc/audience.md): from its doors a copy goes
+   --  only to sent or terminal, never to a room, a lane or back.
+   procedure Lemma_Audience_Is_One_Try
+     with
+       Ghost,
+       Global => null,
+       Post =>
+         (for all S in V2_Audience_State =>
+            (for all R in V2_Transition_Reason =>
+               (for all L in V2_Lane =>
+                  (if V2_Can_Leave (S, R, L)
+                   then V2_Next_State (R, L) in V2_Final_State))));
 
    --  A control refused a place at a lane's door waits in that lane's
    --  own room: V2_Lane_Full leads where V2_Dispatch_Remote would have

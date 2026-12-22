@@ -48,13 +48,56 @@ procedure Dasyure_Name_Resolver_Selftest is
       end Open;
    end Gate;
 
+   protected Spare_Gate is
+      entry Wait;
+      procedure Open;
+   private
+      Opened : Boolean := False;
+   end Spare_Gate;
+
+   protected body Spare_Gate is
+      entry Wait when Opened is
+      begin
+         null;
+      end Wait;
+
+      procedure Open is
+      begin
+         Opened := True;
+      end Open;
+   end Spare_Gate;
+
+   --  Counts the spare names that reached a resolver task, so the test
+   --  waits for that and not for a guess of how long it takes.
+   protected Spare_Count is
+      procedure Add;
+      function Value return Natural;
+   private
+      N : Natural := 0;
+   end Spare_Count;
+
+   protected body Spare_Count is
+      procedure Add is
+      begin
+         N := N + 1;
+      end Add;
+
+      function Value return Natural is (N);
+   end Spare_Count;
+
    --  A name that starts with "hang" is a resolver that does not answer
-   --  until the gate opens.
+   --  until the gate opens; one that starts with "spare", until the
+   --  spare gate does.
    procedure Hook (Host : String) is
    begin
       if Host'Length >= 4 and then Host (Host'First .. Host'First + 3) = "hang"
       then
          Gate.Wait;
+      elsif Host'Length >= 5
+        and then Host (Host'First .. Host'First + 4) = "spare"
+      then
+         Spare_Count.Add;
+         Spare_Gate.Wait;
       end if;
    end Hook;
 
@@ -83,6 +126,23 @@ procedure Dasyure_Name_Resolver_Selftest is
          & ".test");
       Hung (Mine).Spent := Seconds_Since (Started);
    end Hanger;
+
+   Spare_Hung : array (1 .. Resolver.Spare_Max) of Result;
+
+   task type Spare_Hanger is
+      entry Start (Index : Positive);
+   end Spare_Hanger;
+
+   task body Spare_Hanger is
+      Mine : Positive;
+   begin
+      accept Start (Index : Positive) do
+         Mine := Index;
+      end Start;
+      Spare_Hung (Mine).Got := Resolver.Lookup
+        ("spare-" & Positive'Image (Mine) (2 .. Positive'Image (Mine)'Last)
+         & ".test", Spare => True);
+   end Spare_Hanger;
 
    Started : Ada.Real_Time.Time;
    Got     : Resolver.Answer;
@@ -145,6 +205,55 @@ begin
              "lookup" & Positive'Image (I) & " after the stuck ones ended");
       exit when Got.Count = 0;
    end loop;
+
+   --  Best effort (audience): with Spare_Max names stuck, the next spare
+   --  lookup waits for a place and comes back at the deadline -- also
+   --  after its stuck ones were abandoned, as they still hold their
+   --  tasks -- while an ordinary lookup resolves at once.  Once they end,
+   --  spare lookups work.  Every wait is for a condition, bounded.
+   declare
+      Stuck : array (1 .. Resolver.Spare_Max) of Spare_Hanger;
+      Until_Time : Ada.Real_Time.Time;
+   begin
+      for I in Stuck'Range loop
+         Stuck (I).Start (I);
+      end loop;
+      Until_Time := Ada.Real_Time.Clock + Ada.Real_Time.Seconds (30);
+      while Spare_Count.Value < Resolver.Spare_Max
+        and then Ada.Real_Time.Clock < Until_Time
+      loop
+         delay 0.05;
+      end loop;
+      Check (Spare_Count.Value = Resolver.Spare_Max,
+             "the stuck spare names reached their resolver tasks");
+      Started := Ada.Real_Time.Clock;
+      Got := Resolver.Lookup ("localhost");
+      Check (Got.Count > 0, "an ordinary lookup resolves beside stuck spares");
+      Started := Ada.Real_Time.Clock;
+      Got := Resolver.Lookup ("localhost", Spare => True);
+      Check (Got.Timed_Out
+               and then Seconds_Since (Started) >= Resolver.Deadline - 0.1,
+             "a spare lookup past Spare_Max waits for a place, to the deadline");
+   end;
+   for I in Spare_Hung'Range loop
+      Check (Spare_Hung (I).Got.Timed_Out,
+             "stuck spare" & Positive'Image (I) & " times out");
+   end loop;
+   Got := Resolver.Lookup ("localhost", Spare => True);
+   Check (Got.Timed_Out,
+          "abandoned spares still stuck in libc keep their places");
+   Spare_Gate.Open;
+   declare
+      Until_Time : constant Ada.Real_Time.Time :=
+        Ada.Real_Time.Clock + Ada.Real_Time.Seconds (30);
+   begin
+      loop
+         Got := Resolver.Lookup ("localhost", Spare => True);
+         exit when Got.Count > 0 or else Ada.Real_Time.Clock >= Until_Time;
+      end loop;
+   end;
+   Check (Got.Count > 0 and then not Got.Timed_Out,
+          "a spare lookup resolves once the stuck ones ended");
    Resolver.Before_Lookup := null;
 
    if Failures = 0 then

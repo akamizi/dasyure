@@ -340,6 +340,39 @@ package body Dasyure_Queue_Publisher is
       return Published_OK (Status);
    end Publish_Output;
 
+   function Publish_Audience
+     (Base          : String;
+      UID           : String;
+      Signer_Actor  : String;
+      Message       : Dasyure_JSON.Value;
+      Inbox         : String;
+      Door          : Natural;
+      Reached       : Dasyure_JSON.Value;
+      Parent_Job_ID : String) return Boolean
+   is
+      Data : Dasyure_JSON.Value := Create_Object;
+      Status : V2_Publication_Status;
+      Digest : constant GNAT.SHA256.Message_Digest :=
+        GNAT.SHA256.Digest
+          ("audience" & ASCII.NUL & Parent_Job_ID & ASCII.NUL & UID
+           & ASCII.NUL & Natural'Image (Door));
+   begin
+      Dasyure_JSON.Set_Field (Data, "message", Message);
+      Dasyure_JSON.Set_Field (Data, "p_status", Integer'(0));
+      Dasyure_JSON.Set_Field (Data, "no_retry", True);
+      Dasyure_JSON.Set_Field (Data, "inbox", Inbox);
+      Dasyure_JSON.Set_Field (Data, "keyid", Signer_Actor);
+      Dasyure_JSON.Set_Field (Data, "audience", True);
+      Dasyure_JSON.Set_Field (Data, "door", Integer (Door));
+      Dasyure_JSON.Set_Field (Data, "reached", Reached);
+      V2_Runtime.Publish
+        (Base, Dasyure_Spool_Envelope_Helpers.Global_Scope, "",
+         Dasyure_Spool_Envelope_Helpers.Output_Job, UID, Data,
+         (if Parent_Job_ID = "" then "" else String (Digest)),
+         V2_Due_After (0), Status);
+      return Published_OK (Status);
+   end Publish_Audience;
+
    function Publish_User_Message
      (Base    : String;
       UID     : String;

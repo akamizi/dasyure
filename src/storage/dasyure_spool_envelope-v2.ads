@@ -152,6 +152,10 @@ package Dasyure_Spool_Envelope.V2 is
    function Destination_Lane
      (Envelope : Decoded_Envelope) return Dasyure_Spool_Helpers.V2_Lane;
 
+   --  A delivery marked "audience": true goes to audience's door, best
+   --  effort, outside the lanes (doc/audience.md).
+   function Is_Audience (Envelope : Decoded_Envelope) return Boolean;
+
 private
    subtype Text is Ada.Strings.Unbounded.Unbounded_String;
 

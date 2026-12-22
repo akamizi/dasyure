@@ -29,12 +29,16 @@ package body Dasyure_Name_Resolver is
       Host   : String (1 .. Max_Host);
       Length : Natural := 0;
       Result : Answer;
+      Spare  : Boolean := False;
    end record;
    type Slot_Array is array (Slot_Index) of Slot;
 
    protected Board is
       --  A slot for Host; blocks while every slot is in use.
       entry Submit (Host : String; Id : out Slot_Index);
+      --  As Submit for a spare caller: waits while every slot is in use
+      --  or Spare_Max spare names are held.
+      entry Submit_Spare (Host : String; Id : out Slot_Index);
       --  The oldest pending name; blocks while there is none.
       entry Take (Id : out Slot_Index; Host : out String; Length : out Natural);
       procedure Complete (Id : Slot_Index; Result : Answer);
@@ -52,9 +56,44 @@ package body Dasyure_Name_Resolver is
       Free_N  : Natural := Slots;
       Waiting : Natural := 0;
       Next    : Natural := 0;
+      Spare_N : Natural := 0;
    end Board;
 
    protected body Board is
+      --  A slot goes back to Free here and nowhere else.
+      procedure Release (Id : Slot_Index) is
+      begin
+         if Table (Id).Spare then
+            Table (Id).Spare := False;
+            Spare_N := Spare_N - 1;
+         end if;
+         Table (Id).State := Free;
+         Free_N := Free_N + 1;
+      end Release;
+
+      entry Submit_Spare (Host : String; Id : out Slot_Index)
+        when Free_N > 0 and then Spare_N < Spare_Max
+      is
+      begin
+         Id := Slot_Index'First;
+         for I in Table'Range loop
+            if Table (I).State = Free then
+               Id := I;
+               exit;
+            end if;
+         end loop;
+         Next := (if Next = Natural'Last then 0 else Next + 1);
+         Table (Id).State := Pending;
+         Table (Id).Ticket := Next;
+         Table (Id).Length := Host'Length;
+         Table (Id).Host (1 .. Host'Length) := Host;
+         Table (Id).Result := (others => <>);
+         Table (Id).Spare := True;
+         Spare_N := Spare_N + 1;
+         Free_N := Free_N - 1;
+         Waiting := Waiting + 1;
+      end Submit_Spare;
+
       entry Submit (Host : String; Id : out Slot_Index) when Free_N > 0 is
       begin
          Id := Slot_Index'First;
@@ -70,6 +109,7 @@ package body Dasyure_Name_Resolver is
          Table (Id).Length := Host'Length;
          Table (Id).Host (1 .. Host'Length) := Host;
          Table (Id).Result := (others => <>);
+         Table (Id).Spare := False;
          Free_N := Free_N - 1;
          Waiting := Waiting + 1;
       end Submit;
@@ -104,8 +144,7 @@ package body Dasyure_Name_Resolver is
                Table (Id).Result := Result;
                Table (Id).State := Done;
             when Abandoned =>
-               Table (Id).State := Free;
-               Free_N := Free_N + 1;
+               Release (Id);
             when Free | Pending | Done =>
                null;
          end case;
@@ -116,8 +155,7 @@ package body Dasyure_Name_Resolver is
       is
       begin
          Result := Table (Id).Result;
-         Table (Id).State := Free;
-         Free_N := Free_N + 1;
+         Release (Id);
       end Collect;
 
       procedure Abandon (Id : Slot_Index) is
@@ -125,11 +163,9 @@ package body Dasyure_Name_Resolver is
          case Table (Id).State is
             when Pending =>
                Waiting := Waiting - 1;
-               Table (Id).State := Free;
-               Free_N := Free_N + 1;
+               Release (Id);
             when Done =>
-               Table (Id).State := Free;
-               Free_N := Free_N + 1;
+               Release (Id);
             when Taken =>
                Table (Id).State := Abandoned;
             when Free | Abandoned =>
@@ -261,7 +297,7 @@ package body Dasyure_Name_Resolver is
       end Start;
    end Crew;
 
-   function Lookup (Host : String) return Answer is
+   function Lookup (Host : String; Spare : Boolean := False) return Answer is
       Limit : constant Ada.Real_Time.Time :=
         Ada.Real_Time.Clock + Ada.Real_Time.To_Time_Span (Deadline);
       Late  : constant Answer := (Timed_Out => True, others => <>);
@@ -272,12 +308,21 @@ package body Dasyure_Name_Resolver is
       if Host'Length = 0 or else Host'Length > Max_Host then
          return (others => <>);
       end if;
-      select
-         Board.Submit (Host, Id);
-      or
-         delay until Limit;
-         return Late;
-      end select;
+      if Spare then
+         select
+            Board.Submit_Spare (Host, Id);
+         or
+            delay until Limit;
+            return Late;
+         end select;
+      else
+         select
+            Board.Submit (Host, Id);
+         or
+            delay until Limit;
+            return Late;
+         end select;
+      end if;
       --  After the name is on the board: a task that retired before it
       --  is missing from Live, one that did not will find the name.
       Board.Hire (Count);

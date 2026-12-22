@@ -337,7 +337,7 @@ package Dasyure_Queue is
       Content_Warning : String := "") return Boolean;
 
    --  One entry of a feed, posted by its feed account
-   --  (doc/feed-actors.md): unlisted, its url the article, its date the
+   --  (doc/feed-actors.md): followers only, its url the article, its date the
    --  entry's when one is given (RFC 3339, UTC), sensitive when the feed
    --  is.  No webmention: the article's site is not told.  ID is the new
    --  post's id.

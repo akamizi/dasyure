@@ -37,7 +37,7 @@ Also, it is fun.
 
 ## Current Status
 
-Current version: `Dasyure/1.4.34+tracker`.
+Current version: `Dasyure/1.4.35+kerambit`.
 
 Dasyure runs live instances and is the software behind the author's own.
 

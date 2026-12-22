@@ -386,6 +386,8 @@ package body Dasyure_Delivery_Receipts is
       V2.Decode (Payload, Folder, Queue_ID, Decoded, Status);
       if Status /= V2.Envelope_OK
         or else V2.Kind (Decoded) /= Dasyure_Spool_Envelope_Helpers.Output_Job
+        --  Audience is best effort and has no receipt (doc/audience.md).
+        or else V2.Is_Audience (Decoded)
       then
          return;
       end if;

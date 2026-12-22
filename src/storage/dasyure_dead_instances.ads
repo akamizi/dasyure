@@ -49,4 +49,11 @@ package Dasyure_Dead_Instances is
    procedure Set_Bypass (On : Boolean);
    function Bypassed return Boolean;
 
+   --  Task-local: what this task's requests meet is not recorded, here
+   --  nor in the recent timeouts the lanes read, and no lock is taken
+   --  for it.  Audience's doors set it: best
+   --  effort holds nothing against a server (doc/audience.md).
+   procedure Set_Unrecorded (On : Boolean);
+   function Unrecorded return Boolean;
+
 end Dasyure_Dead_Instances;

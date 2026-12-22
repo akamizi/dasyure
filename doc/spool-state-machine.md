@@ -109,6 +109,11 @@ and each gets its own queue for when that thing is not there:
 | `egress` | the remote instance | `deferred` |
 | `local` | the storage, which on a shared filesystem is a remote machine too | `stalled` |
 
+The audience doors, `audience-0` .. `audience-3`, have no waiting
+room: they are best effort, one try, so a control there ends in `sent`
+or `terminal` and nowhere else (`Lemma_Audience_Is_One_Try`, and
+[audience.md](audience.md)).
+
 `deferred` also holds work that is not a delivery but could not reach
 another machine: an announced post or an actor to fetch, an outbox to
 collect.  The outbound HTTP layer notes, for the task running a job,

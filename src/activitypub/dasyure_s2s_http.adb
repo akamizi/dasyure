@@ -45,7 +45,43 @@ with Dasyure_Signing_Keystore;
 with Dasyure_String_Helpers;
 with Dasyure_URL_Helpers;
 
+with Dasyure_Audience;
 package body Dasyure_S2S_HTTP is
+
+   --  The shared inbox an actor names, if any, is a server met
+   --  (doc/audience.md).
+   --  Fetched is the URL we fetched: the document's own id must be on
+   --  its host, and the shared inbox too (Dasyure_Audience.Meet).
+   procedure Meet_Audience
+     (Config  : Dasyure_Server_Config.Server_Config;
+      Fetched : String;
+      Data    : Dasyure_JSON.Value)
+   is
+      use type Dasyure_JSON.Value_Kind;
+   begin
+      if Dasyure_JSON.Kind (Data) = Dasyure_JSON.Object_Value
+        and then Dasyure_JSON.Has_Field (Data, "endpoints")
+        and then Dasyure_JSON.Kind (Dasyure_JSON.Field (Data, "endpoints"))
+          = Dasyure_JSON.Object_Value
+      then
+         declare
+            Endpoints : constant Dasyure_JSON.Value :=
+              Dasyure_JSON.Field (Data, "endpoints");
+         begin
+            if Dasyure_JSON.Has_Field (Endpoints, "sharedInbox")
+              and then Dasyure_JSON.Kind
+                (Dasyure_JSON.Field (Endpoints, "sharedInbox")) =
+                  Dasyure_JSON.String_Value
+            then
+               Dasyure_Audience.Meet
+                 (Config, Fetched,
+                  (if Dasyure_JSON.Is_String_Field (Data, "id")
+                   then Dasyure_JSON.Get (Data, "id") else ""),
+                  Dasyure_JSON.Get (Endpoints, "sharedInbox"));
+            end if;
+         end;
+      end if;
+   end Meet_Audience;
 
    use Ada.Strings.Unbounded;
    use type Ada.Calendar.Time;
@@ -510,7 +546,10 @@ package body Dasyure_S2S_HTTP is
       Started : constant Ada.Real_Time.Time := Ada.Real_Time.Clock;
       Found   : constant Dasyure_Name_Resolver.Answer :=
         Dasyure_Name_Resolver.Lookup
-          (Dasyure_URL_Helpers.Strip_Port (Host));
+          (Dasyure_URL_Helpers.Strip_Port (Host),
+           --  Audience's names never hold more than Spare_Max of the
+           --  resolver tasks the lanes need (doc/audience.md).
+           Spare => Dasyure_Dead_Instances.Unrecorded);
       Have_IPv4 : Boolean := False;
    begin
       Dasyure_Outbound_Timing.Add_Resolve
@@ -639,20 +678,40 @@ package body Dasyure_S2S_HTTP is
          if Is_ActivityPub_Operation (Operation) then
             Dasyure_Dead_Instances.Record_Failure (URL, "dns-unresolved");
          end if;
-         Dasyure_Log.Warn_XULF
-           (Context => "s2s.http",
-            Event   => "url-unreachable",
-            Reason  => "dns-unresolved",
-            File    => "src/activitypub/dasyure_s2s_http.adb",
-            Line    => 1,
-            Extra   =>
-              Dasyure_Log.Field ("operation", Operation)
-              & Dasyure_Log.Field ("url", URL)
-              & Dasyure_Log.Field ("host", Host)
-              & Dasyure_Log.Field
-                ("lookup", (if Timed_Out then "timed-out" else "no-address"))
-              & Dasyure_Log.Field ("retry", "true"),
-            Required_Fields => "operation,url,host,lookup,retry");
+         --  Audience's names that do not resolve are many and say
+         --  nothing about the lanes: at debug (doc/audience.md).
+         if Dasyure_Dead_Instances.Unrecorded then
+            Dasyure_Log.Debug_XULF
+              (Context => "s2s.http",
+               Event   => "url-unreachable",
+               Reason  => "dns-unresolved",
+               File    => "src/activitypub/dasyure_s2s_http.adb",
+               Line    => 1,
+               Site    => "xulf-3c8e5a19-7d24-4b6f-a091-e2d47f6b5c83",
+               Extra   =>
+                 Dasyure_Log.Field ("operation", Operation)
+                 & Dasyure_Log.Field ("url", URL)
+                 & Dasyure_Log.Field ("host", Host)
+                 & Dasyure_Log.Field
+                   ("lookup", (if Timed_Out then "timed-out" else "no-address"))
+                 & Dasyure_Log.Field ("retry", "true"),
+               Required_Fields => "operation,url,host,lookup,retry");
+         else
+            Dasyure_Log.Warn_XULF
+              (Context => "s2s.http",
+               Event   => "url-unreachable",
+               Reason  => "dns-unresolved",
+               File    => "src/activitypub/dasyure_s2s_http.adb",
+               Line    => 1,
+               Extra   =>
+                 Dasyure_Log.Field ("operation", Operation)
+                 & Dasyure_Log.Field ("url", URL)
+                 & Dasyure_Log.Field ("host", Host)
+                 & Dasyure_Log.Field
+                   ("lookup", (if Timed_Out then "timed-out" else "no-address"))
+                 & Dasyure_Log.Field ("retry", "true"),
+               Required_Fields => "operation,url,host,lookup,retry");
+         end if;
          return;
       end if;
 
@@ -806,7 +865,11 @@ package body Dasyure_S2S_HTTP is
                  & Dasyure_Log.Field ("retry", "false"));
             return (Rebind_Blocked => True, others => <>);
          elsif Raw.Status = Native_HTTP_Client.Timed_Out then
-            Recent_Timeouts.Note (Dasyure_URL_Helpers.Hostname_From_URL (URL));
+            --  Audience's requests leave no trace the lanes read.
+            if not Dasyure_Dead_Instances.Unrecorded then
+               Recent_Timeouts.Note
+                 (Dasyure_URL_Helpers.Hostname_From_URL (URL));
+            end if;
             Dasyure_Remote_Failure.Note
               ("timeout", Dasyure_URL_Helpers.Hostname_From_URL (URL));
             if Counted then
@@ -860,7 +923,10 @@ package body Dasyure_S2S_HTTP is
             --  is there.
             Dasyure_Dead_Instances.Record_Answer (URL);
          end if;
-         Recent_Timeouts.Forget (Dasyure_URL_Helpers.Hostname_From_URL (URL));
+         if not Dasyure_Dead_Instances.Unrecorded then
+            Recent_Timeouts.Forget
+              (Dasyure_URL_Helpers.Hostname_From_URL (URL));
+         end if;
          return
            (Rebind_Blocked => False, Fetched => True,
             Raw_Status => Raw.HTTP_Status,
@@ -1369,6 +1435,17 @@ package body Dasyure_S2S_HTTP is
          return Again;
       end;
    end Deliver;
+
+   function Deliver_Audience
+     (Config  : Dasyure_Server_Config.Server_Config;
+      User    : Dasyure_Storage.User;
+      Inbox   : String;
+      Payload : String;
+      Timeout : Duration) return HTTP_Result is
+   begin
+      return Signed_Request
+        (Config, User, "POST", Inbox, Payload, Timeout, RFC9421 => False);
+   end Deliver_Audience;
 
    function Webfinger_Request_Signed
      (Config : Dasyure_Server_Config.Server_Config;
@@ -2942,6 +3019,8 @@ package body Dasyure_S2S_HTTP is
             Carried := Carry_Counts (Config, Actor, Data);
          end if;
 
+         --  Its server is met: audience may send it public posts.
+         Meet_Audience (Config, Actor, Data);
          if not Dasyure_Storage.Overwrite_Object (Config, Actor, Data) then
             Dasyure_Log.Error_XULF
               (Context => "s2s.actor",
@@ -3114,6 +3193,8 @@ package body Dasyure_S2S_HTTP is
             Carried := Carry_Counts (Config, Actor, Data);
          end if;
 
+         --  Its server is met: audience may send it public posts.
+         Meet_Audience (Config, Actor, Data);
          if not Dasyure_Storage.Overwrite_Object (Config, Actor, Data) then
             Dasyure_Log.Error_XULF
               (Context => "s2s.actor",

@@ -1,6 +1,6 @@
 name = "dasyure"
 description = "Tiny and safe ActivityPub server inspired by snac2, written in Ada"
-version = "1.4.34"
+version = "1.4.35"
 
 authors = ["Uriel Fanelli", "Maurizio Cavalletti"]
 maintainers = ["Maurizio Cavalletti <drupal@akabit.it>"]

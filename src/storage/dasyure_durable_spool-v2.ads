@@ -241,6 +241,14 @@ package Dasyure_Durable_Spool.V2 is
       Now_Us : Dasyure_Spool_Helpers.V2_Timestamp;
       Status : out Completion_Status);
 
+   --  An audience control that waited three days at its door, whatever
+   --  it carries: best effort has an end, in terminal (doc/audience.md).
+   procedure Expire
+     (Queue  : in out Queue_Handle;
+      Job    : in out Claimed_Job;
+      Now_Us : Dasyure_Spool_Helpers.V2_Timestamp;
+      Status : out Completion_Status);
+
    procedure Exhaust
      (Queue      : in out Queue_Handle;
       Job        : in out Claimed_Job;

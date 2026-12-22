@@ -27,7 +27,14 @@ package Dasyure_Name_Resolver is
       Timed_Out : Boolean := False;
    end record;
 
-   function Lookup (Host : String) return Answer;
+   --  Spare: best effort (audience, doc/audience.md).  At most
+   --  Spare_Max names of such callers are on the board at once, waiting,
+   --  resolving, or abandoned and still stuck in libc; past that a spare
+   --  caller waits for a place, within the same Deadline, and only it
+   --  waits.  The other tasks stay the lanes'.
+   Spare_Max : constant := 2;
+
+   function Lookup (Host : String; Spare : Boolean := False) return Answer;
 
    --  For the tests only: called on the resolver task, before libc, with
    --  the name about to be looked up; a hook that waits is a resolver

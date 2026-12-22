@@ -617,6 +617,87 @@ procedure Dasyure_Spool_V2_Envelope_Selftest is
              "an overlong last_error is not written");
    end Check_Last_Error;
 
+   --  "audience": true marks a best-effort copy (doc/audience.md); a
+   --  delivery without it, or with it false, is a lane's as before, and
+   --  a value that is not a boolean is no valid envelope.
+   procedure Check_Audience is
+      --  Door < 0 leaves "door" out; Reached null leaves "reached" out.
+      procedure One (Value : Dasyure_JSON.Value; Valid, Marked : Boolean;
+                     Label : String; Door : Integer := -1;
+                     Reached : Dasyure_JSON.Value :=
+                       Dasyure_JSON.Create_Null)
+      is
+         Data    : Dasyure_JSON.Value := Data_For (E.Output_Job);
+         Payload : Unbounded_String;
+         Decoded : V2.Decoded_Envelope;
+         Status  : V2.Envelope_Status;
+         use type Dasyure_JSON.Value_Kind;
+         use type Q.V2_Lane;
+      begin
+         if Dasyure_JSON.Kind (Value) /= Dasyure_JSON.Null_Value then
+            Dasyure_JSON.Set_Field (Data, "audience", Value);
+         end if;
+         if Door >= 0 then
+            Dasyure_JSON.Set_Field (Data, "door", Door);
+         end if;
+         if Dasyure_JSON.Kind (Reached) /= Dasyure_JSON.Null_Value then
+            Dasyure_JSON.Set_Field (Data, "reached", Reached);
+         end if;
+         V2.Encode_Canonical
+           (State => Q.V2_Ready, Queue_ID => Queue_ID, Logical_ID => "",
+            Scope => Scope_For (E.Output_Job),
+            Kind => E.Output_Job,
+            UID => UID_For (E.Output_Job, Scope_For (E.Output_Job)),
+            Source => E.Internal_Source, Verified_Key_ID => "",
+            Created_Us => Created_Us, Due_Us => Created_Us,
+            Retry_Count => 0, Sanitization_Attempts => 0,
+            Last_Result => S.Result_None, Data => Data,
+            Payload => Payload, Status => Status);
+         Check ((Status = V2.Envelope_OK) = Valid, "audience encode " & Label);
+         if Status = V2.Envelope_OK then
+            V2.Decode (To_String (Payload), Q.V2_Ready, Queue_ID, Decoded, Status);
+            Check (Status = V2.Envelope_OK
+                     and then V2.Is_Audience (Decoded) = Marked,
+                   "audience decode " & Label);
+            --  A door's control goes through the door's first lane.
+            if Marked and then Door in 0 .. 3 then
+               Check (V2.Destination_Lane (Decoded) = Q.V2_Lane (2 * Door),
+                      "audience door lane " & Label);
+            end if;
+         end if;
+      end One;
+
+      Inboxes : Dasyure_JSON.Value := Dasyure_JSON.Create_Array;
+      Bad     : Dasyure_JSON.Value := Dasyure_JSON.Create_Array;
+   begin
+      Dasyure_JSON.Append
+        (Inboxes, Dasyure_JSON.Create ("friend.example"));
+      Dasyure_JSON.Append (Bad, Dasyure_JSON.Create (True));
+      One (Dasyure_JSON.Create_Null, True, False, "absent");
+      One (Dasyure_JSON.Create (True), False, False, "true without door");
+      One (Dasyure_JSON.Create (False), True, False, "false");
+      One (Dasyure_JSON.Create ("yes"), False, False, "string");
+      for Door in 0 .. 3 loop
+         One (Dasyure_JSON.Create (True), True, True,
+              "door" & Integer'Image (Door), Door, Inboxes);
+      end loop;
+      One (Dasyure_JSON.Create (True), False, False, "door 4", 4);
+      One (Dasyure_JSON.Create (True), True, True, "empty reached", 1,
+           Dasyure_JSON.Create_Array);
+      One (Dasyure_JSON.Create (True), False, False, "reached not urls", 1,
+           Bad);
+      One (Dasyure_JSON.Create (True), False, False, "reached a string", 1,
+           Dasyure_JSON.Create ("friend.example"));
+      declare
+         URLs : Dasyure_JSON.Value := Dasyure_JSON.Create_Array;
+      begin
+         Dasyure_JSON.Append
+           (URLs, Dasyure_JSON.Create ("https://friend.example/inbox"));
+         One (Dasyure_JSON.Create (True), False, False,
+              "reached holds hosts, not URLs", 1, URLs);
+      end;
+   end Check_Audience;
+
    --  The encoders validate the values directly instead of decoding the
    --  bytes they have just written.  The statuses are the same ones the
    --  read boundary returns for a control carrying the same values.
@@ -708,6 +789,7 @@ procedure Dasyure_Spool_V2_Envelope_Selftest is
    end Check_Encoder_Metadata;
 
 begin
+   Check_Audience;
    for Kind in E.Job_Kind loop
       if Kind /= E.Unknown_Job then
          Check_Canonical_Kind (Kind);

@@ -63,6 +63,8 @@ with Dasyure_Spool_Envelope.V2;
 with Dasyure_Requested_Content_Helpers;
 with Dasyure_Spool_Envelope_Helpers;
 with Dasyure_Spool_Helpers;
+with Dasyure_Audience;
+with Dasyure_Spool_Gauges;
 with Dasyure_Spool_V2_Runtime;
 with Dasyure_Status_Projection;
 with Dasyure_Stats;
@@ -2095,9 +2097,11 @@ package body Dasyure_Queue is
       Max : Natural := Config.Max_Poll_Options;
       Max_Line : constant Natural := Config.Max_Poll_Option_Length;
       Start : Positive := Options_Text'First;
+      --  A poll is for the followers (owner, 2026-12-20): what it is and
+      --  where it goes are one decision.
       Msg : Dasyure_JSON.Value :=
         Msg_Note
-          (Config, User, Content, "public", "", "", "", Attachments,
+          (Config, User, Content, "followers", "", "", "", Attachments,
            Content_Type);
 
       function Truncated (Value : String) return String is
@@ -4568,7 +4572,7 @@ package body Dasyure_Queue is
    is
       Note : Dasyure_JSON.Value :=
         Msg_Note
-          (Config, User, Content, "unlisted", "", "", Lang, Attachments);
+          (Config, User, Content, "followers", "", "", Lang, Attachments);
       Note_ID : constant String := Object_ID (Note);
    begin
       ID := Ada.Strings.Unbounded.Null_Unbounded_String;
@@ -6879,6 +6883,23 @@ package body Dasyure_Queue is
       Remote_Retry_Interval_Us : constant
         Dasyure_Spool_Helpers.V2_Timestamp := 4 * 3_600 * 1_000_000;
 
+      --  An audience copy that has waited three days, of any kind: the
+      --  bound that makes every copy leave its door (doc/audience.md).
+      function Audience_Stale
+        (Envelope : Dasyure_Spool_Envelope.V2.Decoded_Envelope)
+         return Boolean
+      is
+         use type Dasyure_Spool_Helpers.V2_Timestamp;
+         Limit_Us : constant Dasyure_Spool_Helpers.V2_Timestamp :=
+           3 * 24 * 3_600 * 1_000_000;
+         Now : constant Dasyure_Spool_Helpers.V2_Timestamp :=
+           Dasyure_Durable_Spool.V2.Current_Unix_Microseconds;
+         Created : constant Dasyure_Spool_Helpers.V2_Timestamp :=
+           Dasyure_Spool_Envelope.V2.Created_Us (Envelope);
+      begin
+         return Now > Created and then Now - Created > Limit_Us;
+      end Audience_Stale;
+
       --  A step that failed leaves its control where it is, and the
       --  folder's next pass reads it from there.  Nothing is held in
       --  memory to forget.
@@ -7000,6 +7021,14 @@ package body Dasyure_Queue is
                exit Stages;
             end if;
             Taken := Taken + 1;
+            --  An audience door sends on the network inside its turn: it
+            --  says it moves at each copy, not once a turn, or a turn of
+            --  slow servers looks to the watchdog like a stuck thread.
+            if Taken > 1 and then Folder in Dasyure_Spool_Helpers.V2_Audience_State
+            then
+               Dasyure_Spool_Gauges.Advance
+                 (Dasyure_Spool_Gauges.Of_State (Folder));
+            end if;
             declare
                Claim_Status : Dasyure_Durable_Spool.V2.Business_Claim_Status;
             begin
@@ -7031,114 +7060,211 @@ package body Dasyure_Queue is
                then
                   Count := Count + 1;
                elsif Claim_Status = Dasyure_Durable_Spool.V2.Job_Ready then
-                  declare
-                     Envelope : constant
-                       Dasyure_Spool_Envelope.V2.Decoded_Envelope :=
-                         Dasyure_Durable_Spool.V2.Envelope (Job);
-                     Item : Dasyure_JSON.Value :=
-                       Dasyure_Spool_Envelope.V2.Data (Envelope);
-                     Outcome : Dasyure_Spool_Helpers.Job_Result;
-                     Retry : constant Natural :=
-                       Dasyure_Spool_Envelope.V2.Retry_Count (Envelope);
-                     Decision : Dasyure_Spool_Helpers.Completion_Decision;
-                     Completion : Dasyure_Durable_Spool.V2.Completion_Status :=
-                       Dasyure_Durable_Spool.V2.Completion_Invalid;
+                  --  An audience door ends every copy in a final state,
+                  --  whatever is raised while it is worked: one left in
+                  --  place would be taken first on every pass and block
+                  --  its door (doc/audience.md).
                   begin
-                     --  A delivery that has not reached its door
-                     --  yet -- scheduled for later and now due, or
-                     --  left in ready by an older version -- moves
-                     --  there and is taken by the stage that reads
-                     --  that door, on this same pass.
-                     if Dasyure_Durable_Spool.V2.Needs_Dispatch (Job)
-                     then
-                        Dasyure_Durable_Spool.V2.Dispatch
-                          (Queue, Job, Completion);
-                        if Completion /=
-                          Dasyure_Durable_Spool.V2.Completion_Succeeded
+                     declare
+                        Envelope : constant
+                          Dasyure_Spool_Envelope.V2.Decoded_Envelope :=
+                            Dasyure_Durable_Spool.V2.Envelope (Job);
+                        Item : Dasyure_JSON.Value :=
+                          Dasyure_Spool_Envelope.V2.Data (Envelope);
+                        Outcome : Dasyure_Spool_Helpers.Job_Result;
+                        Retry : constant Natural :=
+                          Dasyure_Spool_Envelope.V2.Retry_Count (Envelope);
+                        Decision : Dasyure_Spool_Helpers.Completion_Decision;
+                        Completion : Dasyure_Durable_Spool.V2.Completion_Status :=
+                          Dasyure_Durable_Spool.V2.Completion_Invalid;
+                     begin
+                        --  A delivery that has not reached its door
+                        --  yet -- scheduled for later and now due, or
+                        --  left in ready by an older version -- moves
+                        --  there and is taken by the stage that reads
+                        --  that door, on this same pass.
+                        if Dasyure_Durable_Spool.V2.Needs_Dispatch (Job)
                         then
-                           Invalidate_Current ("dispatch-failed");
-                           exit Stages;
-                        end if;
-                     else
-                        Dasyure_JSON.Set_Field (Item, "type",
-                           Dasyure_Spool_Envelope_Helpers.Kind_Name
-                             (Dasyure_Spool_Envelope.V2.Kind (Envelope)));
-                        Dasyure_JSON.Set_Field (Item, "retries", Integer (Retry));
-                        --  What this job learns about unreachable remotes
-                        --  is its own, not the previous job's.
-                        Dasyure_Remote_Failure.Clear;
-                        Started := Ada.Calendar.Clock;
-                        Process_Queue_Item
-                          (Config,
-                           Item,
-                           Has_User,
-                           User,
-                           Dasyure_Spool_Envelope.V2.UID (Envelope),
-                           Dasyure_Spool_Envelope.V2.Verified_Key_ID (Envelope),
-                           Dasyure_Spool_Envelope.V2.Source (Envelope),
-                           Dasyure_Queue_Worker_Helpers.Parent_Identity
-                             (Dasyure_Spool_Envelope.V2.Logical_ID (Envelope),
-                              "spool-v2:"
-                              & (if Has_User then "user:" & UID else "global")
-                              & ":" & Dasyure_Durable_Spool.V2.Queue_ID (Job)),
-                           Dasyure_Durable_Spool.V2.Queue_ID (Job),
-                           Count,
-                           Outcome);
-                        if Is_Local
-                          and then Folder in Dasyure_Spool_Helpers.V2_Local
-                        then
-                           Note_Local_Timing
-                             ((if Has_User then User_Timing else Federated_Timing),
-                              UID & "/"
-                              & Dasyure_Spool_Helpers.V2_Local_Timeline'Image
-                                  (Timeline),
-                              Dasyure_Durable_Spool.V2.Queue_ID (Job),
-                              Ada.Calendar.Clock - Started);
-                        end if;
-                        Decision := Dasyure_Spool_Helpers.Decide_Completion
-                          (Outcome, Retry, Retry_Max,
-                           Remote => Dasyure_Remote_Failure.Noted);
-
-                        if Decision.Disposition =
-                          Dasyure_Spool_Helpers.Acknowledge
-                        then
-                           Dasyure_Durable_Spool.V2.Finish
+                           Dasyure_Durable_Spool.V2.Dispatch
                              (Queue, Job, Completion);
-                        elsif Decision.Disposition =
-                          Dasyure_Spool_Helpers.Defer_For_Retry
+                           if Completion /=
+                             Dasyure_Durable_Spool.V2.Completion_Succeeded
+                           then
+                              Invalidate_Current ("dispatch-failed");
+                              exit Stages;
+                           end if;
+                        elsif Folder in Dasyure_Spool_Helpers.V2_Audience_State
+                          and then Audience_Stale (Envelope)
                         then
+                           --  Best effort has an end: three days, whatever
+                           --  the copy carries (doc/audience.md).
                            declare
-                              Retry_Delay : constant Natural :=
-                                Dasyure_Queue_Worker_Helpers.Retry_Delay_Seconds
-                                  (Decision.Retry_Count,
-                                   Config.Queue_Retry_Minutes);
-                              Now : constant
-                                Dasyure_Spool_Helpers.V2_Timestamp :=
-                                  Dasyure_Durable_Spool.V2
-                                    .Current_Unix_Microseconds;
-                              Delay_Us : constant
-                                Dasyure_Spool_Helpers.V2_Timestamp :=
-                                  Dasyure_Spool_Helpers.V2_Timestamp
-                                    (Retry_Delay) * 1_000_000;
-                              Due : constant
-                                Dasyure_Spool_Helpers.V2_Timestamp :=
-                                  (if Delay_Us >
-                                        Dasyure_Spool_Helpers.V2_Timestamp'Last
-                                          - Now
-                                   then Dasyure_Spool_Helpers.V2_Timestamp'Last
-                                   else Now + Delay_Us);
+                              Expired_ID : constant String :=
+                                Dasyure_Durable_Spool.V2.Queue_ID (Job);
                            begin
-                              --  A delivery says itself why it failed; any
-                              --  other job would be retried in silence until
-                              --  it was given up.
-                              if String_Field (Item, "type") /= "output" then
+                              Dasyure_Durable_Spool.V2.Expire
+                                (Queue, Job,
+                                 Dasyure_Durable_Spool.V2.Current_Unix_Microseconds,
+                                 Completion);
+                              if Completion /=
+                                Dasyure_Durable_Spool.V2.Completion_Succeeded
+                              then
+                                 Invalidate_Current ("audience-expire-failed");
+                                 exit Stages;
+                              end if;
+                              Dasyure_Log.Info_XULF
+                                (Context => "queue.audience",
+                                 Event   => "expired",
+                                 Reason  => "waited-three-days",
+                                 File    => "src/activitypub/dasyure_queue.adb",
+                                 Line    => 1,
+                                 Site    => "xulf-6e1a8f35-c27b-4d90-a3e4-0b75d29f8c16",
+                                 Extra   =>
+                                   Dasyure_Log.Field
+                                     ("folder",
+                                      Dasyure_Spool_Helpers.V2_State_Directory_Name
+                                        (Folder))
+                                   & Dasyure_Log.Field ("queue-id", Expired_ID)
+                                   & Dasyure_Log.Field ("retry", "false"),
+                                 Required_Fields => "folder,queue-id,retry");
+                           end;
+                        else
+                           Dasyure_JSON.Set_Field (Item, "type",
+                              Dasyure_Spool_Envelope_Helpers.Kind_Name
+                                (Dasyure_Spool_Envelope.V2.Kind (Envelope)));
+                           Dasyure_JSON.Set_Field (Item, "retries", Integer (Retry));
+                           --  What this job learns about unreachable remotes
+                           --  is its own, not the previous job's.
+                           Dasyure_Remote_Failure.Clear;
+                           Started := Ada.Calendar.Clock;
+                           Process_Queue_Item
+                             (Config,
+                              Item,
+                              Has_User,
+                              User,
+                              Dasyure_Spool_Envelope.V2.UID (Envelope),
+                              Dasyure_Spool_Envelope.V2.Verified_Key_ID (Envelope),
+                              Dasyure_Spool_Envelope.V2.Source (Envelope),
+                              Dasyure_Queue_Worker_Helpers.Parent_Identity
+                                (Dasyure_Spool_Envelope.V2.Logical_ID (Envelope),
+                                 "spool-v2:"
+                                 & (if Has_User then "user:" & UID else "global")
+                                 & ":" & Dasyure_Durable_Spool.V2.Queue_ID (Job)),
+                              Dasyure_Durable_Spool.V2.Queue_ID (Job),
+                              Count,
+                              Outcome);
+                           if Is_Local
+                             and then Folder in Dasyure_Spool_Helpers.V2_Local
+                           then
+                              Note_Local_Timing
+                                ((if Has_User then User_Timing else Federated_Timing),
+                                 UID & "/"
+                                 & Dasyure_Spool_Helpers.V2_Local_Timeline'Image
+                                     (Timeline),
+                                 Dasyure_Durable_Spool.V2.Queue_ID (Job),
+                                 Ada.Calendar.Clock - Started);
+                           end if;
+                           --  Audience has one try: whatever went wrong, even
+                           --  an exception, ends in terminal, never a deferral
+                           --  the table refuses (doc/audience.md).
+                           Decision := Dasyure_Spool_Helpers.Decide_Completion
+                             (Outcome, Retry,
+                              (if Folder in Dasyure_Spool_Helpers.V2_Audience_State
+                               then 0 else Retry_Max),
+                              Remote => Folder not in Dasyure_Spool_Helpers.V2_Audience_State
+                                and then Dasyure_Remote_Failure.Noted);
+
+                           if Decision.Disposition =
+                             Dasyure_Spool_Helpers.Acknowledge
+                           then
+                              Dasyure_Durable_Spool.V2.Finish
+                                (Queue, Job, Completion);
+                           elsif Decision.Disposition =
+                             Dasyure_Spool_Helpers.Defer_For_Retry
+                           then
+                              declare
+                                 Retry_Delay : constant Natural :=
+                                   Dasyure_Queue_Worker_Helpers.Retry_Delay_Seconds
+                                     (Decision.Retry_Count,
+                                      Config.Queue_Retry_Minutes);
+                                 Now : constant
+                                   Dasyure_Spool_Helpers.V2_Timestamp :=
+                                     Dasyure_Durable_Spool.V2
+                                       .Current_Unix_Microseconds;
+                                 Delay_Us : constant
+                                   Dasyure_Spool_Helpers.V2_Timestamp :=
+                                     Dasyure_Spool_Helpers.V2_Timestamp
+                                       (Retry_Delay) * 1_000_000;
+                                 Due : constant
+                                   Dasyure_Spool_Helpers.V2_Timestamp :=
+                                     (if Delay_Us >
+                                           Dasyure_Spool_Helpers.V2_Timestamp'Last
+                                             - Now
+                                      then Dasyure_Spool_Helpers.V2_Timestamp'Last
+                                      else Now + Delay_Us);
+                              begin
+                                 --  A delivery says itself why it failed; any
+                                 --  other job would be retried in silence until
+                                 --  it was given up.
+                                 if String_Field (Item, "type") /= "output" then
+                                    Dasyure_Log.Warn_XULF
+                                      (Context => "queue.worker",
+                                       Event   => "deferred",
+                                       Reason  => "transient-error",
+                                       File    => "src/activitypub/dasyure_queue.adb",
+                                       Line    => 1,
+                                       Site    => "xulf-dc7ba6e8-0dd9-497e-ad16-150b84ee02dc",
+                                       Extra   =>
+                                         Dasyure_Log.Field
+                                           ("queue-id",
+                                            Dasyure_Durable_Spool.V2.Queue_ID (Job))
+                                         & Dasyure_Log.Field
+                                           ("type", String_Field (Item, "type"))
+                                         & Dasyure_Log.Field
+                                           ("uid", (if Has_User then UID else "n/a"))
+                                         & Dasyure_Log.Field
+                                           ("retry-count", Integer (Decision.Retry_Count))
+                                         & Dasyure_Log.Field
+                                           ("delay-seconds", Retry_Delay)
+                                         & Dasyure_Log.Field ("retry", "true"),
+                                       Required_Fields =>
+                                         "queue-id,type,uid,retry-count,delay-seconds,retry");
+                                 end if;
+                                 Dasyure_Durable_Spool.V2.Defer
+                                   (Queue, Job, Due, Decision.Retry_Count, Completion,
+                                    Output_Status =>
+                                      (Known => String_Field (Item, "type") = "output",
+                                       Code => Natural_Field (Item, "p_status")));
+                              end;
+                           elsif Decision.Disposition =
+                             Dasyure_Spool_Helpers.Defer_For_Remote
+                           then
+                              --  The quick retries are spent and the remote
+                              --  is still not answering: wait with the
+                              --  unreachable peers and look again in four
+                              --  hours, for as long as the decision allows.
+                              declare
+                                 Now : constant
+                                   Dasyure_Spool_Helpers.V2_Timestamp :=
+                                     Dasyure_Durable_Spool.V2
+                                       .Current_Unix_Microseconds;
+                                 Delay_Us : constant
+                                   Dasyure_Spool_Helpers.V2_Timestamp :=
+                                     Remote_Retry_Interval_Us;
+                                 Due : constant
+                                   Dasyure_Spool_Helpers.V2_Timestamp :=
+                                     (if Delay_Us >
+                                           Dasyure_Spool_Helpers.V2_Timestamp'Last
+                                             - Now
+                                      then Dasyure_Spool_Helpers.V2_Timestamp'Last
+                                      else Now + Delay_Us);
+                              begin
                                  Dasyure_Log.Warn_XULF
                                    (Context => "queue.worker",
                                     Event   => "deferred",
-                                    Reason  => "transient-error",
+                                    Reason  => "remote-unreachable",
                                     File    => "src/activitypub/dasyure_queue.adb",
                                     Line    => 1,
-                                    Site    => "xulf-dc7ba6e8-0dd9-497e-ad16-150b84ee02dc",
                                     Extra   =>
                                       Dasyure_Log.Field
                                         ("queue-id",
@@ -7146,175 +7272,197 @@ package body Dasyure_Queue is
                                       & Dasyure_Log.Field
                                         ("type", String_Field (Item, "type"))
                                       & Dasyure_Log.Field
-                                        ("uid", (if Has_User then UID else "n/a"))
+                                        ("remote", Dasyure_Remote_Failure.Reason)
                                       & Dasyure_Log.Field
-                                        ("retry-count", Integer (Decision.Retry_Count))
-                                      & Dasyure_Log.Field
-                                        ("delay-seconds", Retry_Delay)
+                                        ("retry-count", Decision.Retry_Count)
                                       & Dasyure_Log.Field ("retry", "true"),
                                     Required_Fields =>
-                                      "queue-id,type,uid,retry-count,delay-seconds,retry");
-                              end if;
-                              Dasyure_Durable_Spool.V2.Defer
-                                (Queue, Job, Due, Decision.Retry_Count, Completion,
-                                 Output_Status =>
-                                   (Known => String_Field (Item, "type") = "output",
-                                    Code => Natural_Field (Item, "p_status")));
-                           end;
-                        elsif Decision.Disposition =
-                          Dasyure_Spool_Helpers.Defer_For_Remote
-                        then
-                           --  The quick retries are spent and the remote
-                           --  is still not answering: wait with the
-                           --  unreachable peers and look again in four
-                           --  hours, for as long as the decision allows.
-                           declare
-                              Now : constant
-                                Dasyure_Spool_Helpers.V2_Timestamp :=
-                                  Dasyure_Durable_Spool.V2
-                                    .Current_Unix_Microseconds;
-                              Delay_Us : constant
-                                Dasyure_Spool_Helpers.V2_Timestamp :=
-                                  Remote_Retry_Interval_Us;
-                              Due : constant
-                                Dasyure_Spool_Helpers.V2_Timestamp :=
-                                  (if Delay_Us >
-                                        Dasyure_Spool_Helpers.V2_Timestamp'Last
-                                          - Now
-                                   then Dasyure_Spool_Helpers.V2_Timestamp'Last
-                                   else Now + Delay_Us);
-                           begin
-                              Dasyure_Log.Warn_XULF
-                                (Context => "queue.worker",
-                                 Event   => "deferred",
-                                 Reason  => "remote-unreachable",
-                                 File    => "src/activitypub/dasyure_queue.adb",
-                                 Line    => 1,
-                                 Extra   =>
-                                   Dasyure_Log.Field
-                                     ("queue-id",
-                                      Dasyure_Durable_Spool.V2.Queue_ID (Job))
-                                   & Dasyure_Log.Field
-                                     ("type", String_Field (Item, "type"))
-                                   & Dasyure_Log.Field
-                                     ("remote", Dasyure_Remote_Failure.Reason)
-                                   & Dasyure_Log.Field
-                                     ("retry-count", Decision.Retry_Count)
-                                   & Dasyure_Log.Field ("retry", "true"),
-                                 Required_Fields =>
-                                   "queue-id,type,remote,retry-count,retry");
-                              Dasyure_Durable_Spool.V2.Defer
-                                (Queue, Job, Due, Decision.Retry_Count, Completion,
-                                 Remote     => True,
-                                 Last_Error => Dasyure_Remote_Failure.Reason);
-                           end;
-                        else
-                           if Decision.Disposition =
-                             Dasyure_Spool_Helpers.Quarantine_Exhausted
-                             and then Dasyure_Remote_Failure.Noted
-                           then
-                              --  Three days of a remote that never
-                              --  answered: given up, and said so.  The
-                              --  remote failed, not Dasyure: a warning.
-                              Dasyure_Log.Warn_XULF
-                                (Context => "queue.worker",
-                                 Event   => "exhausted",
-                                 Reason  => "remote-unreachable",
-                                 File    => "src/activitypub/dasyure_queue.adb",
-                                 Line    => 1,
-                                 Extra   =>
-                                   Dasyure_Log.Field
-                                     ("queue-id",
-                                      Dasyure_Durable_Spool.V2.Queue_ID (Job))
-                                   & Dasyure_Log.Field
-                                     ("type", String_Field (Item, "type"))
-                                   & Dasyure_Log.Field
-                                     ("remote", Dasyure_Remote_Failure.Reason)
-                                   & Dasyure_Log.Field ("retry", "false"),
-                                 Required_Fields =>
-                                   "queue-id,type,remote,retry");
-                           end if;
-                           --  Every job that stops in terminal says so once,
-                           --  with why: the move alone left no trace.  A
-                           --  permanent result is a decision -- a blocked
-                           --  actor, a Reject of nothing -- so a warning,
-                           --  and so is a remote that never answered;
-                           --  an invalid or exhausted one is a failure.
-                           declare
-                              Extra : constant String :=
-                                Dasyure_Log.Field
-                                  ("queue-id", Dasyure_Durable_Spool.V2.Queue_ID (Job))
-                                & Dasyure_Log.Field
-                                  ("type",
-                                   Dasyure_Spool_Envelope_Helpers.Kind_Name
-                                     (Dasyure_Spool_Envelope.V2.Kind (Envelope)))
-                                & Dasyure_Log.Field ("uid", (if UID = "" then "n/a" else UID))
-                                & Dasyure_Log.Field ("retry", "false");
-                              Why : constant String :=
-                                Dasyure_Spool_Helpers.Completion_Disposition'Image
-                                  (Decision.Disposition);
-                           begin
+                                      "queue-id,type,remote,retry-count,retry");
+                                 Dasyure_Durable_Spool.V2.Defer
+                                   (Queue, Job, Due, Decision.Retry_Count, Completion,
+                                    Remote     => True,
+                                    Last_Error => Dasyure_Remote_Failure.Reason);
+                              end;
+                           else
                               if Decision.Disposition =
-                                Dasyure_Spool_Helpers.Quarantine_Permanent
-                                or else
-                                  (Decision.Disposition =
-                                     Dasyure_Spool_Helpers.Quarantine_Exhausted
-                                   and then
-                                     (Dasyure_Remote_Failure.Noted
-                                      or else Dasyure_Remote_Failure
-                                                .Not_Contacted))
+                                Dasyure_Spool_Helpers.Quarantine_Exhausted
+                                and then Dasyure_Remote_Failure.Noted
+                                and then Folder not in
+                                  Dasyure_Spool_Helpers.V2_Audience_State
                               then
+                                 --  Three days of a remote that never
+                                 --  answered: given up, and said so.  The
+                                 --  remote failed, not Dasyure: a warning.
                                  Dasyure_Log.Warn_XULF
-                                   (Context => "queue.worker", Event => "job-stopped",
-                                    Reason => Why,
-                                    File => "src/activitypub/dasyure_queue.adb", Line => 1,
-                                    Site => "xulf-1e6a9c3d-48b2-4f7e-9d05-a3c7e2b6f418",
-                                    Extra => Extra,
-                                    Required_Fields => "queue-id,type,uid,retry");
-                              else
-                                 Dasyure_Log.Error_XULF
-                                   (Context => "queue.worker", Event => "job-stopped",
-                                    Reason => Why,
-                                    File => "src/activitypub/dasyure_queue.adb", Line => 1,
-                                    Site => "xulf-b4c81e2a-9d57-4f03-a6e2-5f19c8d0b734",
-                                    Extra => Extra,
-                                    Required_Fields => "queue-id,type,uid,retry");
+                                   (Context => "queue.worker",
+                                    Event   => "exhausted",
+                                    Reason  => "remote-unreachable",
+                                    File    => "src/activitypub/dasyure_queue.adb",
+                                    Line    => 1,
+                                    Extra   =>
+                                      Dasyure_Log.Field
+                                        ("queue-id",
+                                         Dasyure_Durable_Spool.V2.Queue_ID (Job))
+                                      & Dasyure_Log.Field
+                                        ("type", String_Field (Item, "type"))
+                                      & Dasyure_Log.Field
+                                        ("remote", Dasyure_Remote_Failure.Reason)
+                                      & Dasyure_Log.Field ("retry", "false"),
+                                    Required_Fields =>
+                                      "queue-id,type,remote,retry");
                               end if;
-                           end;
-                           case Decision.Disposition is
-                              when Dasyure_Spool_Helpers.Quarantine_Permanent =>
-                                 Dasyure_Durable_Spool.V2.Fail
-                                   (Queue, Job,
-                                    Dasyure_Durable_Spool.V2
-                                      .Current_Unix_Microseconds,
-                                    Completion);
-                              when Dasyure_Spool_Helpers.Quarantine_Exhausted =>
-                                 Dasyure_Durable_Spool.V2.Exhaust
-                                   (Queue, Job,
-                                    Dasyure_Durable_Spool.V2
-                                      .Current_Unix_Microseconds,
-                                    Completion,
-                                    Last_Error =>
-                                      Dasyure_Remote_Failure.Reason);
-                              when Dasyure_Spool_Helpers.Quarantine_Invalid =>
-                                 Dasyure_Durable_Spool.V2.Quarantine
-                                   (Queue, Job,
-                                    Dasyure_Durable_Spool.V2
-                                      .Current_Unix_Microseconds,
-                                    Completion);
-                              when others =>
-                                 Completion :=
-                                   Dasyure_Durable_Spool.V2.Completion_Invalid;
-                           end case;
-                        end if;
+                              --  Every job that stops in terminal says so once,
+                              --  with why: the move alone left no trace.  A
+                              --  permanent result is a decision -- a blocked
+                              --  actor, a Reject of nothing -- so a warning,
+                              --  and so is a remote that never answered;
+                              --  an invalid or exhausted one is a failure.
+                              declare
+                                 Extra : constant String :=
+                                   Dasyure_Log.Field
+                                     ("queue-id", Dasyure_Durable_Spool.V2.Queue_ID (Job))
+                                   & Dasyure_Log.Field
+                                     ("type",
+                                      Dasyure_Spool_Envelope_Helpers.Kind_Name
+                                        (Dasyure_Spool_Envelope.V2.Kind (Envelope)))
+                                   & Dasyure_Log.Field ("uid", (if UID = "" then "n/a" else UID))
+                                   & Dasyure_Log.Field ("retry", "false");
+                                 Why : constant String :=
+                                   Dasyure_Spool_Helpers.Completion_Disposition'Image
+                                     (Decision.Disposition);
+                              begin
+                                 if Folder in Dasyure_Spool_Helpers.V2_Audience_State
+                                   and then Decision.Disposition =
+                                     Dasyure_Spool_Helpers.Quarantine_Invalid
+                                 then
+                                    --  An audience control we wrote and
+                                    --  cannot read: ours to fix.
+                                    Dasyure_Log.Error_XULF
+                                      (Context => "queue.audience", Event => "invalid",
+                                       Reason => Why,
+                                       File => "src/activitypub/dasyure_queue.adb", Line => 1,
+                                       Site => "xulf-9f4b2d60-18ce-4a7e-b3d5-7c0e61a2f948",
+                                       Extra => Extra,
+                                       Required_Fields => "queue-id,type,uid,retry");
+                                 elsif Folder in Dasyure_Spool_Helpers.V2_Audience_State
+                                 then
+                                    --  Withdrawn (said by the worker) or
+                                    --  an exception (said at ERR by the
+                                    --  worker): once more at debug.
+                                    Dasyure_Log.Debug_XULF
+                                      (Context => "queue.worker", Event => "audience-stopped",
+                                       Reason => Why,
+                                       File => "src/activitypub/dasyure_queue.adb", Line => 1,
+                                       Site => "xulf-5a0c7e19-3b64-4d2f-8e91-c6d2a74b0f35",
+                                       Extra => Extra,
+                                       Required_Fields => "queue-id,type,uid,retry");
+                                 elsif Decision.Disposition =
+                                   Dasyure_Spool_Helpers.Quarantine_Permanent
+                                   or else
+                                     (Decision.Disposition =
+                                        Dasyure_Spool_Helpers.Quarantine_Exhausted
+                                      and then
+                                        (Dasyure_Remote_Failure.Noted
+                                         or else Dasyure_Remote_Failure
+                                                   .Not_Contacted))
+                                 then
+                                    Dasyure_Log.Warn_XULF
+                                      (Context => "queue.worker", Event => "job-stopped",
+                                       Reason => Why,
+                                       File => "src/activitypub/dasyure_queue.adb", Line => 1,
+                                       Site => "xulf-1e6a9c3d-48b2-4f7e-9d05-a3c7e2b6f418",
+                                       Extra => Extra,
+                                       Required_Fields => "queue-id,type,uid,retry");
+                                 else
+                                    Dasyure_Log.Error_XULF
+                                      (Context => "queue.worker", Event => "job-stopped",
+                                       Reason => Why,
+                                       File => "src/activitypub/dasyure_queue.adb", Line => 1,
+                                       Site => "xulf-b4c81e2a-9d57-4f03-a6e2-5f19c8d0b734",
+                                       Extra => Extra,
+                                       Required_Fields => "queue-id,type,uid,retry");
+                                 end if;
+                              end;
+                              case Decision.Disposition is
+                                 when Dasyure_Spool_Helpers.Quarantine_Permanent =>
+                                    Dasyure_Durable_Spool.V2.Fail
+                                      (Queue, Job,
+                                       Dasyure_Durable_Spool.V2
+                                         .Current_Unix_Microseconds,
+                                       Completion);
+                                 when Dasyure_Spool_Helpers.Quarantine_Exhausted =>
+                                    Dasyure_Durable_Spool.V2.Exhaust
+                                      (Queue, Job,
+                                       Dasyure_Durable_Spool.V2
+                                         .Current_Unix_Microseconds,
+                                       Completion,
+                                       Last_Error =>
+                                         Dasyure_Remote_Failure.Reason);
+                                 when Dasyure_Spool_Helpers.Quarantine_Invalid =>
+                                    Dasyure_Durable_Spool.V2.Quarantine
+                                      (Queue, Job,
+                                       Dasyure_Durable_Spool.V2
+                                         .Current_Unix_Microseconds,
+                                       Completion);
+                                 when others =>
+                                    Completion :=
+                                      Dasyure_Durable_Spool.V2.Completion_Invalid;
+                              end case;
+                           end if;
 
-                        if Completion /=
-                          Dasyure_Durable_Spool.V2.Completion_Succeeded
-                        then
-                           Invalidate_Current ("completion-transition-failed");
-                           exit Stages;
+                           if Completion /=
+                             Dasyure_Durable_Spool.V2.Completion_Succeeded
+                           then
+                              Invalidate_Current ("completion-transition-failed");
+                              exit Stages;
+                           end if;
                         end if;
-                     end if;
+                     end;
+                  exception
+                     when Error : others =>
+                        if Folder not in Dasyure_Spool_Helpers.V2_Audience_State
+                          or else not Dasyure_Durable_Spool.V2.Is_Claimed (Job)
+                        then
+                           raise;
+                        end if;
+                        declare
+                           Completion : Dasyure_Durable_Spool.V2.Completion_Status;
+                        begin
+                           Dasyure_Durable_Spool.V2.Exhaust
+                             (Queue, Job,
+                              Dasyure_Durable_Spool.V2.Current_Unix_Microseconds,
+                              Completion,
+                              Ada.Exceptions.Exception_Name (Error));
+                           Dasyure_Log.Error_XULF
+                             (Context => "queue.audience",
+                              Event   => "job-failed",
+                              Reason  => "exception",
+                              File    => "src/activitypub/dasyure_queue.adb",
+                              Line    => 1,
+                              Site    => "xulf-2b7c4e91-d06a-4f38-8e25-61a9f3c07db4",
+                              Extra   =>
+                                Dasyure_Log.Field
+                                  ("folder",
+                                   Dasyure_Spool_Helpers.V2_State_Directory_Name
+                                     (Folder))
+                                & Dasyure_Log.Field
+                                  ("exception", Ada.Exceptions.Exception_Name (Error))
+                                & Dasyure_Log.Field
+                                  ("terminal",
+                                   (if Dasyure_Durable_Spool.V2."="
+                                         (Completion,
+                                          Dasyure_Durable_Spool.V2.Completion_Succeeded)
+                                    then "true" else "false"))
+                                & Dasyure_Log.Field ("retry", "false"),
+                              Required_Fields => "folder,exception,terminal,retry");
+                           if Dasyure_Durable_Spool.V2."/="
+                               (Completion,
+                                Dasyure_Durable_Spool.V2.Completion_Succeeded)
+                           then
+                              Invalidate_Current ("audience-terminal-failed");
+                              exit Stages;
+                           end if;
+                        end;
                   end;
                end if;
             end;
@@ -7363,8 +7511,10 @@ package body Dasyure_Queue is
            False,
            Empty_User,
            Folder);
+      --  Audience's doors hold global controls only (doc/audience.md).
       Local_Count : constant Natural :=
-        Process_Durable_Partition
+        (if Folder in Dasyure_Spool_Helpers.V2_Audience_State then 0
+         else Process_Durable_Partition
           (Config,
            Dasyure_Spool_Envelope_Helpers.Global_Scope,
            "",
@@ -7372,7 +7522,7 @@ package body Dasyure_Queue is
            Empty_User,
            Folder,
            Is_Local => True,
-           Timeline => Dasyure_Spool_Helpers.V2_Local_Federated);
+           Timeline => Dasyure_Spool_Helpers.V2_Local_Federated));
    begin
       return Work_Count + Local_Count;
    end Process_Global;
@@ -7476,7 +7626,7 @@ package body Dasyure_Queue is
       --  A one-shot run from the command line is not a thread, so it
       --  does the three folders where work happens, in turn.
       for Folder in Dasyure_Spool_Helpers.V2_Ready
-                 .. Dasyure_Spool_Helpers.V2_Local
+                 .. Dasyure_Spool_Helpers.V2_Audience_3
       loop
          if not (Folder in Dasyure_Spool_Helpers.V2_Scheduling) then
             Count := Count + Process_Global (Config, Folder);
@@ -7556,6 +7706,11 @@ package body Dasyure_Queue is
       Search_Open : Boolean := False;
    begin
       User_Count := 0;
+      --  Audience's doors hold global controls only: no user partition
+      --  is listed for them (doc/audience.md).
+      if Folder in Dasyure_Spool_Helpers.V2_Audience_State then
+         return 0;
+      end if;
       if Dasyure_FS.Exists (User_Root) then
          Dasyure_FS.Start_Search (Search, User_Root, "*", Filter);
          Search_Open := True;
@@ -7633,7 +7788,7 @@ package body Dasyure_Queue is
       Count : Natural := 0;
    begin
       for Folder in Dasyure_Spool_Helpers.V2_Ready
-                 .. Dasyure_Spool_Helpers.V2_Local
+                 .. Dasyure_Spool_Helpers.V2_Audience_3
       loop
          if not (Folder in Dasyure_Spool_Helpers.V2_Scheduling) then
             Count := Count + Process_Users (Config, Folder);

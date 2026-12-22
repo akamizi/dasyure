@@ -786,6 +786,17 @@ package Dasyure_Storage is
       No_Retry : Boolean := False;
       Target_Actor : String := "") return Boolean;
 
+   --  One audience control per door for a public post (doc/audience.md);
+   --  nothing for an account that has moved, like any delivery.
+   function Enqueue_Audience
+     (Config        : Dasyure_Server_Config.Server_Config;
+      User          : Dasyure_Storage.User;
+      Message       : Dasyure_JSON.Value;
+      Door          : Natural;
+      Reached       : Dasyure_JSON.Value;
+      Parent_Job_ID : String) return Boolean
+     with Pre => Door <= 3;
+
    function Enqueue_Webmention
      (Config  : Dasyure_Server_Config.Server_Config;
       Message : Dasyure_JSON.Value) return Boolean;

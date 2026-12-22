@@ -68,6 +68,7 @@ project Application_Tests extends "dasyure.gpr" is
        "dasyure_delivery_receipts_selftest.adb",
        "dasyure_purge_retry_selftest.adb",
        "dasyure_recipients_selftest.adb",
+       "dasyure_audience_selftest.adb",
        "dasyure_storage_stall_selftest.adb");
    package Compiler is
       for Default_Switches ("Ada") use

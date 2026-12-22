@@ -557,6 +557,16 @@ procedure Dasyure is
          entry Start;
       end Local_Worker;
 
+      --  Best effort to the servers we know (doc/audience.md): four
+      --  doors on disk, audience-0 .. audience-3, a thread each, beside
+      --  the lanes and never in their way.
+      task type Audience_Worker is
+         entry Start (Folder : Dasyure_Spool_Helpers.V2_Audience_State);
+      end Audience_Worker;
+
+      Audience_Workers : array (Dasyure_Spool_Helpers.V2_Audience_State)
+        of Audience_Worker;
+
       --  Moves each timeline from the earlier store into its Maildir, one
       --  at a time, the newest posts first; doc/timeline-maildir.md.
       task Migration_Worker is
@@ -781,6 +791,20 @@ procedure Dasyure is
          Run_Memory_Folder (Dasyure_Spool_Helpers.V2_Local, "spool.local");
       end Local_Worker;
 
+      task body Audience_Worker is
+         Door : Dasyure_Spool_Helpers.V2_Audience_State :=
+           Dasyure_Spool_Helpers.V2_Audience_0;
+      begin
+         accept Start (Folder : Dasyure_Spool_Helpers.V2_Audience_State)
+         do
+            Door := Folder;
+         end Start;
+         Run_Work_Folder
+           (Door,
+            "spool." & Dasyure_Spool_Helpers.V2_State_Directory_Name
+                         (Door));
+      end Audience_Worker;
+
       task body Migration_Worker is
          User_Root : constant String :=
            Ada.Directories.Compose
@@ -878,6 +902,9 @@ procedure Dasyure is
          Egress_Workers (Lane).Start (Lane);
       end loop;
       Local_Worker.Start;
+      for Door in Dasyure_Spool_Helpers.V2_Audience_State loop
+         Audience_Workers (Door).Start (Door);
+      end loop;
 
       loop
          begin

@@ -882,6 +882,45 @@ begin
    pragma Assert
      (not Q.V2_Transition_Allowed
         (Q.V2_Deferred_2, Q.V2_Egress_1, Q.V2_Deferred_Due));
+   --  Audience (doc/audience.md): four doors beside the lanes, routed
+   --  from where a delivery is routed, out to sent or terminal only.
+   pragma Assert (Q.V2_State_Directory_Name (Q.V2_Audience_0) = "audience-0");
+   pragma Assert (Q.V2_State_Directory_Name (Q.V2_Audience_3) = "audience-3");
+   for L in Q.V2_Lane loop
+      pragma Assert (Q.V2_Audience_Of (Q.V2_Lane_Of (Q.V2_Audience_Of (L)))
+                     = Q.V2_Audience_Of (L));
+      pragma Assert
+        (Q.V2_Transition_Allowed
+           (Q.V2_Ready, Q.V2_Audience_Of (L), Q.V2_Dispatch_Audience));
+   end loop;
+   for D in Q.V2_Audience_State loop
+      pragma Assert (D in Q.V2_Worker_Folder and then not Q.V2_Is_Timed (D));
+      pragma Assert
+        (Q.V2_Transition_Allowed (Q.V2_Scheduling, D, Q.V2_Dispatch_Audience)
+         and then Q.V2_Transition_Allowed (D, Q.V2_Sent, Q.V2_Delivery_Sent)
+         and then Q.V2_Transition_Allowed
+           (D, Q.V2_Terminal, Q.V2_Work_Permanent)
+         and then Q.V2_Transition_Allowed
+           (D, Q.V2_Terminal, Q.V2_Work_Exhausted)
+         and then Q.V2_Transition_Allowed
+           (D, Q.V2_Terminal, Q.V2_Audience_Expired)
+         and then Q.V2_Transition_Allowed (D, Q.V2_Terminal, Q.V2_Invalid)
+         and then Q.V2_Transition_Allowed
+           (D, Q.V2_Terminal, Q.V2_Startup_Invalid));
+      pragma Assert
+        (not Q.V2_Transition_Allowed (D, Q.V2_Deferred_0, Q.V2_Delivery_Transient)
+         and then not Q.V2_Transition_Allowed
+           (D, Q.V2_Egress_0, Q.V2_Dispatch_Remote)
+         and then not Q.V2_Transition_Allowed
+           (D, Q.V2_Scheduling, Q.V2_Work_Transient));
+   end loop;
+   pragma Assert
+     (not Q.V2_Transition_Allowed
+        (Q.V2_Ready, Q.V2_Terminal, Q.V2_Audience_Expired)
+      and then not Q.V2_Transition_Allowed
+        (Q.V2_Egress_0, Q.V2_Terminal, Q.V2_Audience_Expired)
+      and then not Q.V2_Transition_Allowed
+        (Q.V2_Ready, Q.V2_Audience_1, Q.V2_Dispatch_Remote));
    --  The lanes are eight folders with their own names.
    pragma Assert (Q.V2_State_Directory_Name (Q.V2_Egress_0) = "egress-0");
    pragma Assert

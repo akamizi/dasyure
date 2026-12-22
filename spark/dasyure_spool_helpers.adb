@@ -657,6 +657,7 @@ is
            | V2_Deferred_Due => V2_Egress_Of (Lane),
         when V2_Dispatch_Local
            | V2_Stalled_Due => V2_Local,
+        when V2_Dispatch_Audience => V2_Audience_Of (Lane),
         when V2_Delivery_Transient
            | V2_Remote_Work_Transient
            | V2_Lane_Full => V2_Deferred_Of (Lane),
@@ -671,6 +672,7 @@ is
            | V2_Work_Invalid
            | V2_Startup_Invalid
            | V2_Rate_Refused
+           | V2_Audience_Expired
            | V2_Invalid => V2_Terminal);
 
    function V2_Next_State
@@ -710,7 +712,8 @@ is
         when V2_Deferred_Work_Due => From_State in V2_Deferred_State,
         when V2_Stalled_Due     => From_State = V2_Stalled,
         --  Success leaves by the door it was going out of.
-        when V2_Delivery_Sent      => From_State in V2_Egress_State,
+        when V2_Delivery_Sent      =>
+          From_State in V2_Egress_State | V2_Audience_State,
         --  local, when a delivery succeeded; ready, when a payload
         --  finished expanding and its children carry what it had.
         when V2_Delivery_Delivered =>
@@ -722,7 +725,7 @@ is
           From_State in V2_Tmp | V2_Tarpit | V2_Rate | V2_Ingress
                         | V2_Validation
                         | V2_Ready | V2_Scheduling
-                        | V2_Egress_State | V2_Local
+                        | V2_Egress_State | V2_Local | V2_Audience_State
                         | V2_Deferred_State | V2_Stalled,
         when V2_Sanitize_Validation => From_State = V2_Ingress,
         when V2_Validate_Passed
@@ -739,8 +742,11 @@ is
         --  from ready, which is how a control published by an older
         --  version finds its door after an upgrade.
         when V2_Dispatch_Remote
-           | V2_Dispatch_Local =>
+           | V2_Dispatch_Local
+           | V2_Dispatch_Audience =>
           From_State in V2_Tmp | V2_Ingress | V2_Ready | V2_Scheduling,
+        --  Only audience's own doors stop their copies for age.
+        when V2_Audience_Expired => From_State in V2_Audience_State,
         --  Each lane's door waits in that lane's room.  The door's
         --  thread reads its door alone, so a delivery fails only there.
         when V2_Delivery_Transient =>
@@ -760,14 +766,14 @@ is
            | V2_Work_Exhausted
            | V2_Work_Invalid =>
           From_State in V2_Ready | V2_Scheduling
-                        | V2_Egress_State | V2_Local
+                        | V2_Egress_State | V2_Local | V2_Audience_State
                         | V2_Deferred_State | V2_Stalled,
         --  Recovery reaches anything not already finished and not
         --  still being written.
         when V2_Startup_Invalid =>
           From_State in V2_Ingress | V2_Validation | V2_Ready
                         | V2_Scheduling | V2_Egress_State | V2_Local
-                        | V2_Deferred_State | V2_Stalled);
+                        | V2_Audience_State | V2_Deferred_State | V2_Stalled);
 
    --  One line, because the table now lives in the two functions
    --  above and nowhere else.  It was written out in full here while
@@ -792,6 +798,7 @@ is
    procedure Lemma_Final_Is_One_Move_Away is null;
    procedure Lemma_Invalid_Stops_And_Does_Not_Destroy is null;
    procedure Lemma_A_Control_Keeps_Its_Lane is null;
+   procedure Lemma_Audience_Is_One_Try is null;
    procedure Lemma_Lane_Full_Waits_In_Its_Lane is null;
    procedure Lemma_Overflow_Once is null;
 
