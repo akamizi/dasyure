@@ -13,6 +13,32 @@ an Ada/SPARK ActivityPub server by Uriel Fanelli, forked on 2026-12-16.
 The original project's history, copyright and licence notices are retained;
 see [LICENSE.md](LICENSE.md) and [NOTICE](NOTICE).
 
+## Differences From Stabbypossum
+
+Dasyure follows Stabbypossum's releases (currently 1.4.36+puntilla) and reads
+its data unchanged. On top of that:
+
+- **Skins.** Pika, Next, Paper, Modern and White, besides the default look,
+  chosen in the browser; pages are built from blocks that a skin can move with
+  CSS alone. See [docs/themes.md](docs/themes.md).
+- **Installable web app.** A manifest and a service worker that caches static
+  files only.
+- **Stricter federation.** A signature speaks only for its own actor, and an
+  object is believed only from its author's origin.
+- **Stricter API.** Followers-only and direct posts are hidden from whoever
+  they do not address, token scopes are enforced, and authorization codes work
+  once.
+- **Bounded input.** Each kind of request has its own body limit, and a post holds
+  at most 50,000 characters, as advertised.
+- **Storage.** The timeline has an index, the queue journal commits in groups,
+  and its directory is synced on arm64 too.
+- **Published images.** GitHub Actions tests and publishes `akamizi/dasyure`
+  for amd64 and arm64.
+
+Clients written for Stabbypossum's own extensions need one change: the old
+`/api/v1/stabbypossum/` paths still work, but the form fields are now named
+`dasyure_*` (`dasyure_draft`, `dasyure_group`, `dasyure_attachment_urls`,
+`dasyure_attachment_descriptions`).
 
 ## Why
 
