@@ -1547,7 +1547,7 @@ def forum(xeno: Dasyure, stub: PeerStub, token: str) -> None:
         if tags:
             note["tag"] = [{"type": "Hashtag", "name": f"#{tag}", "href": f"{stub.base}/tags/{tag}"}]
         code, answer = stub.deliver(who, xeno.inbox, stub.activity(
-            who, "Create", note, ident=f"{marker}-{ident}-create", to=[PUBLIC, xeno.actor]))
+            who, "Create", note, ident=f"{marker}-{ident}-create", to=[PUBLIC]))
         if code not in (200, 202):
             raise AssertionError(f"{ident}: {code} {answer!r}")
         return note["id"]
