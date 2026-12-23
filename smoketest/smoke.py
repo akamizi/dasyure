@@ -7645,6 +7645,9 @@ def main() -> int:
             quote_consent(xeno, stub, cookie)
             phase("a quote is shown with its author's consent, asked for, given and withdrawn both ways (FEP-044f)")
 
+            forum(xeno, stub, cookie)
+            phase("Home and a hashtag grouped by discussion, with the replies that are new")
+
             like_once(xeno, stub, cookie)
             phase("a post liked twice by one account notifies once, and the Undo removes it")
 
