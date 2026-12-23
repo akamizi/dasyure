@@ -1182,6 +1182,35 @@ def remote_emoji(xeno: Dasyure, stub: PeerStub, token: str) -> None:
             raise AssertionError(f"{name} is not in the registry")
 
 
+def refused_delivery(xeno: Dasyure, stub: PeerStub) -> None:
+    """A peer that answers our delivery with 403 refuses us: one warning,
+    "remote-refused", no error and no second try."""
+    stub.add_actor("fern", shared_inbox=False)
+    stub.inbox_status["fern"] = 403
+    start = time.time()
+    follow = stub.activity("fern", "Follow", xeno.actor, ident=f"fern-follow-{time.time_ns()}",
+                           to=[xeno.actor], cc=[])
+    stub.deliver("fern", xeno.inbox, follow)
+
+    def failed() -> list[dict]:
+        return [item for item in log_lines_since(start - 1)
+                if item.get("context") == "queue.output" and item.get("info") == "delivery-failed"
+                and str(item.get("inbox", "")).endswith("/inbox/fern")]
+
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline and not failed():
+        time.sleep(0.5)
+    time.sleep(3)
+    said = [(item.get("level"), item.get("reason"), str(item.get("status")), str(item.get("retry")).lower())
+            for item in failed()]
+    if said != [("warn", "remote-refused", "403", "false")]:
+        raise AssertionError(f"a delivery refused with 403 is not one warning: {said!r}")
+    stub.inbox_status.pop("fern")
+    stub.deliver("fern", xeno.inbox,
+                 stub.activity("fern", "Undo", follow, ident=f"fern-undo-{time.time_ns()}",
+                               to=[xeno.actor], cc=[]))
+
+
 def quotes(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A post that quotes another, both ways and with no permission asked.
     One from elsewhere names the quoted post under Mastodon's "quote": the
@@ -7242,6 +7271,11 @@ def main() -> int:
 
             rfc9421_deliveries(xeno, stub, cookie)
             phase("deliveries are signed RFC 9421 where the peer declares it, and again the older way when refused")
+
+            #  After the signatures: a 403 also has the server sign the
+            #  older way for that host from then on.
+            refused_delivery(xeno, stub)
+            phase("a delivery refused with 403 is one warning, not an error")
 
             followers_sync(xeno, stub, cookie)
             phase("a digest of followers that differs has the list read and the follows mended (FEP-8fcf)")

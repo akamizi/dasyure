@@ -2354,6 +2354,18 @@ separate (Dasyure_Queue)
                      Site    => "xulf-4d7b2e93-6a1c-4f58-9e0b-3c8d5a7f1e26",
                      Extra   => Delivery_Extra,
                      Required_Fields => Delivery_Required);
+               elsif Status = 403 then
+                  --  The peer refuses us: its choice, not our error; one
+                  --  try, no retry.
+                  Dasyure_Log.Warn_XULF
+                    (Context => "queue.output",
+                     Event   => "delivery-failed",
+                     Reason  => "remote-refused",
+                     File    => "src/activitypub/dasyure_queue_worker.adb",
+                     Line    => 1,
+                     Site    => "xulf-8b3e5d17-2c9a-4f60-b4d1-7e6a0c9f3b52",
+                     Extra   => Delivery_Extra,
+                     Required_Fields => Delivery_Required);
                else
                   Dasyure_Log.Error_XULF
                     (Context => "queue.output",
