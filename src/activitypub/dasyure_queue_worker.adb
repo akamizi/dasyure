@@ -1366,14 +1366,31 @@ separate (Dasyure_Queue)
             Initial_Evidence : Dasyure_Delete_Evidence.Evidence_State :=
               Dasyure_Delete_Evidence.Evidence_Absent;
             Initial_Action : Dasyure_Delete_Evidence_Helpers.Upsert_Action;
+            --  Why the job was found invalid: the quarantine line says
+            --  only that it was.
+            Why : Unbounded_String;
 
-            function Content_Is_Valid return Boolean is
-              (Dasyure_JSON.Kind (Data) = Dasyure_JSON.Object_Value
-               and then Object_ID (Data) = Target
-               and then Matches
+            function Invalid (Cause : String)
+              return Dasyure_Spool_Helpers.Job_Result is
+            begin
+               Why := To_Unbounded_String (Cause);
+               return Dasyure_Spool_Helpers.Invalid_Job;
+            end Invalid;
+
+            --  "" when the fetched content may be kept, else why not.
+            function Content_Fault return String is
+              (if Dasyure_JSON.Kind (Data) /= Dasyure_JSON.Object_Value
+               then "content-not-object"
+               elsif Object_ID (Data) /= Target then "content-id-differs"
+               elsif not Matches
                  (Object_Type (Data), "Note|Article|Question|Audio|Video|Event")
-               and then Dasyure_ActivityPub_Helpers.Is_Safe_Actor_Or_ID_URI
-                 (Attributed_To (Data)));
+               then "content-type-" & Object_Type (Data)
+               elsif not Dasyure_ActivityPub_Helpers.Is_Safe_Actor_Or_ID_URI
+                 (Attributed_To (Data))
+               then "content-author-unsafe"
+               else "");
+
+            function Content_Is_Valid return Boolean is (Content_Fault = "");
 
             function Publish_Requested_Home
               return Dasyure_Spool_Helpers.Job_Result
@@ -1413,7 +1430,9 @@ separate (Dasyure_Queue)
                   when Policy.Refresh_Only =>
                      return Dasyure_Spool_Helpers.Job_Succeeded;
                   when Policy.Reject_Content =>
-                     return Dasyure_Spool_Helpers.Invalid_Job;
+                     return Invalid
+                       ((if Content_Fault /= "" then Content_Fault
+                         else "projection-rejected"));
                   when Policy.Retry_Projection =>
                      return Dasyure_Spool_Helpers.Transient_Error;
                   when Policy.Publish_Home =>
@@ -1433,11 +1452,11 @@ separate (Dasyure_Queue)
                   elsif Evidence =
                     Dasyure_Delete_Evidence.Evidence_Deleted
                   then
-                     return Dasyure_Spool_Helpers.Invalid_Job;
+                     return Invalid ("home-object-deleted");
                   elsif Dasyure_Delete_Evidence.Owner_Of (Current) /=
                     Attributed_To (Data)
                   then
-                     return Dasyure_Spool_Helpers.Invalid_Job;
+                     return Invalid ("home-owner-differs");
                   end if;
                end;
                if Dasyure_Queue_Publisher.Publish_Local_Delivery
@@ -1467,7 +1486,7 @@ separate (Dasyure_Queue)
                Fetched_Owner : constant String := Attributed_To (Data);
             begin
                if not Content_Is_Valid then
-                  return Dasyure_Spool_Helpers.Invalid_Job;
+                  return Invalid (Content_Fault);
                end if;
 
                --  The network fetch is an asynchronous boundary.  Probe
@@ -1485,12 +1504,12 @@ separate (Dasyure_Queue)
                elsif Action =
                  Dasyure_Delete_Evidence_Helpers.Reject_Upsert
                then
-                  return Dasyure_Spool_Helpers.Invalid_Job;
+                  return Invalid ("deleted-before-store");
                elsif Evidence = Dasyure_Delete_Evidence.Evidence_Live then
                   if Dasyure_Delete_Evidence.Owner_Of (Current) /=
                     Fetched_Owner
                   then
-                     return Dasyure_Spool_Helpers.Invalid_Job;
+                     return Invalid ("stored-owner-differs");
                   elsif Initial_Evidence =
                     Dasyure_Delete_Evidence.Evidence_Absent
                   then
@@ -1499,7 +1518,7 @@ separate (Dasyure_Queue)
                      Data := Current;
                   elsif Initial_Owner = "" or else Initial_Owner /= Fetched_Owner
                   then
-                     return Dasyure_Spool_Helpers.Invalid_Job;
+                     return Invalid ("first-owner-differs");
                   elsif Dasyure_Delete_Evidence_Helpers.Preserve_Local_Canonical
                     (Evidence,
                      Starts_With
@@ -1556,7 +1575,7 @@ separate (Dasyure_Queue)
                elsif Initial_Action =
                  Dasyure_Delete_Evidence_Helpers.Reject_Upsert
                then
-                  Outcome := Dasyure_Spool_Helpers.Invalid_Job;
+                  Outcome := Invalid ("deleted-before-fetch");
                elsif (Deliver_Home
                       or else Dasyure_Delete_Evidence_Helpers.Preserve_Local_Canonical
                         (Initial_Evidence,
@@ -1640,6 +1659,24 @@ separate (Dasyure_Queue)
                          ("retry",
                           (if Outcome = Dasyure_Spool_Helpers.Transient_Error
                            then "true" else "false")),
+                     Required_Fields => "action,uid,object-id,status,retry");
+               end if;
+               --  A remote's object we keep out says which and why; the
+               --  quarantine line that follows names neither.
+               if Outcome = Dasyure_Spool_Helpers.Invalid_Job then
+                  Dasyure_Log.Warn_XULF
+                    (Context => "queue.object-request",
+                     Event   => "rejected",
+                     Reason  => To_String (Why),
+                     File    => "src/activitypub/dasyure_queue_worker.adb",
+                     Line    => 1,
+                     Site    => "xulf-6d2a9f41-8c3e-4b57-a1d0-3e9c7b5f2a84",
+                     Extra   =>
+                       Dasyure_Log.Field ("action", "object-request")
+                       & Dasyure_Log.Field ("uid", To_String (User.UID))
+                       & Dasyure_Log.Field ("object-id", Target)
+                       & Dasyure_Log.Field ("status", Status)
+                       & Dasyure_Log.Field ("retry", "false"),
                      Required_Fields => "action,uid,object-id,status,retry");
                end if;
             end if;

@@ -67,7 +67,11 @@ procedure Dasyure_Maildir_Selftest is
       & "T00:00:00.000Z");
 
    function Projection_For
-     (N : Natural; Created : String := "") return Dasyure_JSON.Value
+     (N : Natural; Created : String := ""; Stars : Natural := 0;
+      Text : String := ""; Inner_Boosts : Natural := 0; Inner_Text : String := "";
+      Quote_State : String := ""; Reply_Account : String := "";
+      Searchable : Boolean := False)
+      return Dasyure_JSON.Value
    is
       P : Dasyure_JSON.Value := Create_Object;
    begin
@@ -75,6 +79,35 @@ procedure Dasyure_Maildir_Selftest is
       Set_Field (P, "uri", "object-" & Ada.Strings.Fixed.Trim (Natural'Image (N), Ada.Strings.Both));
       if Created /= "" then
          Set_Field (P, "created_at", Created);
+      end if;
+      if Stars > 0 then
+         Set_Field (P, "favourites_count", Integer (Stars));
+         Set_Field (P, "favourited", True);
+      end if;
+      Set_Field (P, "instance_searchable", Searchable);
+      if Text /= "" then
+         Set_Field (P, "content", Text);
+      end if;
+      if Inner_Text /= "" then
+         declare
+            Inner : Dasyure_JSON.Value := Create_Object;
+         begin
+            Set_Field (Inner, "content", Inner_Text);
+            Set_Field (Inner, "instance_searchable", Searchable);
+            Set_Field (Inner, "reblogs_count", Integer (Inner_Boosts));
+            Set_Field (P, "reblog", Inner);
+         end;
+      end if;
+      if Quote_State /= "" then
+         declare
+            Quote : Dasyure_JSON.Value := Create_Object;
+         begin
+            Set_Field (Quote, "state", Quote_State);
+            Set_Field (P, "quote", Quote);
+         end;
+      end if;
+      if Reply_Account /= "" then
+         Set_Field (P, "in_reply_to_account_id", Reply_Account);
       end if;
       return P;
    end Projection_For;
@@ -95,14 +128,23 @@ procedure Dasyure_Maildir_Selftest is
       Object    : String := "";
       Notification : Boolean := False;
       Counter   : Dasyure_Local_Delivery_Helpers.Counter_Delta_Kind :=
-        Dasyure_Local_Delivery_Helpers.No_Counter) return Apply_Status
+        Dasyure_Local_Delivery_Helpers.No_Counter;
+      Stars     : Natural := 0;
+      Text      : String := "";
+      Inner_Boosts : Natural := 0;
+      Inner_Text  : String := "";
+      Quote_State : String := "";
+      Reply_Account : String := "";
+      Searchable : Boolean := False) return Apply_Status
    is
       use type Dasyure_Local_Delivery_Helpers.Counter_Delta_Kind;
       Delta_Or_Delete : constant Boolean :=
         Operation = Delete_Operation
         or else Counter /= Dasyure_Local_Delivery_Helpers.No_Counter;
       P : constant Dasyure_JSON.Value :=
-        (if Delta_Or_Delete then Create_Object else Projection_For (N, Created));
+        (if Delta_Or_Delete then Create_Object
+         else Projection_For (N, Created, Stars, Text, Inner_Boosts, Inner_Text,
+                              Quote_State, Reply_Account, Searchable));
       Mutation : Timeline_Mutation;
       Decode   : Decode_Status;
       Applied  : Apply_Status := Apply_Invalid_Mutation;
@@ -298,6 +340,58 @@ begin
                   Counter => Dasyure_Local_Delivery_Helpers.Remove_Reblog)
              = Mutation_Stale,
              "a counter for an entry not here is acknowledged, not retried");
+
+      --  A delivery tried again with the same key, its counts and marks
+      --  of another moment, is the same delivery; other words are not.
+      declare
+         Rita : constant Dasyure_Storage.User := New_User ("rita");
+         Feed : constant Delivery_Target := User_Target (Rita, Home_Timeline);
+      begin
+         Check (Put (Feed, 3, Key_At (2, 3), Key_At (2, 3), Text => "hello")
+                = Mutation_Applied, "deliver 3");
+         Check (Put (Feed, 3, Key_At (2, 3), Key_At (2, 3), Stars => 4, Text => "hello")
+                = Mutation_Replayed, "other counts under the same key are a replay");
+         Check (Put (Feed, 3, Key_At (2, 3), Key_At (2, 3), Text => "changed")
+                = Mutation_Conflict, "other words under the same key are a conflict");
+         Check (Put (Feed, 3, Key_At (2, 3), Key_At (0, 14),
+                     Counter => Dasyure_Local_Delivery_Helpers.Add_Star)
+                = Mutation_Applied, "a star on it applies");
+         Check (Put (Feed, 3, Key_At (2, 3), Key_At (2, 3), Stars => 2, Text => "hello")
+                = Mutation_Stale,
+                "the delivery tried again after the star is older, not a conflict");
+
+         --  A boost, a quote and a reply, tried again: what other stored
+         --  posts said at each try is not what the status says.
+         Check (Put (Feed, 4, Key_At (2, 4), Key_At (2, 4), Inner_Text => "inner")
+                = Mutation_Applied, "deliver a boost");
+         Check (Put (Feed, 4, Key_At (2, 4), Key_At (2, 4), Inner_Text => "inner",
+                     Inner_Boosts => 7)
+                = Mutation_Replayed, "a boost with other inner counts is a replay");
+         Check (Put (Feed, 4, Key_At (2, 4), Key_At (2, 4), Inner_Text => "other")
+                = Mutation_Conflict, "a boost of other words is a conflict");
+         Check (Put (Feed, 5, Key_At (2, 5), Key_At (2, 5), Quote_State => "deleted")
+                = Mutation_Applied, "deliver a quote");
+         Check (Put (Feed, 5, Key_At (2, 5), Key_At (2, 5), Quote_State => "accepted")
+                = Mutation_Replayed, "a quote whose quoted post came is a replay");
+         Check (Put (Feed, 6, Key_At (2, 6), Key_At (2, 6), Text => "re")
+                = Mutation_Applied, "deliver a reply");
+         Check (Put (Feed, 6, Key_At (2, 6), Key_At (2, 6), Text => "re",
+                     Reply_Account => "parent-author")
+                = Mutation_Replayed, "a reply whose parent came is a replay");
+
+         --  Whether a search may find it follows the author's profile,
+         --  which may have been fetched between the two tries.
+         Check (Put (Feed, 7, Key_At (2, 7), Key_At (2, 7), Text => "found")
+                = Mutation_Applied, "deliver before the author's profile came");
+         Check (Put (Feed, 7, Key_At (2, 7), Key_At (2, 7), Text => "found",
+                     Searchable => True)
+                = Mutation_Replayed, "an author now indexable is a replay");
+         Check (Put (Feed, 8, Key_At (2, 8), Key_At (2, 8), Inner_Text => "inner")
+                = Mutation_Applied, "deliver a boost before the profile came");
+         Check (Put (Feed, 8, Key_At (2, 8), Key_At (2, 8), Inner_Text => "inner",
+                     Searchable => True)
+                = Mutation_Replayed, "a boost of an author now indexable is a replay");
+      end;
 
       --  A conflict: the same entry bound to another object.
       Check (Put (Home, 2, Key_At (2, 2), Key_At (2, 2)) = Mutation_Applied, "deliver 2");

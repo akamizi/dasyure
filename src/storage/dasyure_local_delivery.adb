@@ -666,6 +666,136 @@ package body Dasyure_Local_Delivery is
       return Item;
    end Make_Item;
 
+   --  What a status says, not what happened to it since (owner,
+   --  2026-12-22): a delivery tried again with the same key carries the
+   --  counts, the reader's marks and the author's block of its own
+   --  moment, none of which tells whether the post changed; nor does
+   --  what is worked out from other stored posts -- the quote block and
+   --  the account a reply answers -- (owner, 2026-12-23).  A boost's
+   --  inner status is read the same way.  Both sides of a comparison
+   --  are read this way when compared, so an entry an older build wrote
+   --  compares the same.
+   function Content_Of (Projection : Dasyure_JSON.Value)
+     return Dasyure_JSON.Value
+   is
+      Kinds : constant array (1 .. 4) of Counter_Delta_Kind :=
+        [Dasyure_Local_Delivery_Helpers.Add_Star,
+         Dasyure_Local_Delivery_Helpers.Add_Reblog,
+         Dasyure_Local_Delivery_Helpers.Add_Reply,
+         Dasyure_Local_Delivery_Helpers.Add_Dislike];
+
+      function Strip (Status : Dasyure_JSON.Value)
+        return Dasyure_JSON.Value
+      is
+         Item : Dasyure_JSON.Value := Status;
+      begin
+         Unset_Field (Item, "favourites_count");
+         Unset_Field (Item, "favourited");
+         Unset_Field (Item, "reblogs_count");
+         Unset_Field (Item, "reblogged");
+         Unset_Field (Item, "replies_count");
+         Unset_Field (Item, "dislikes_count");
+         Unset_Field (Item, "disliked");
+         Unset_Field (Item, "bookmarked");
+         Unset_Field (Item, "pinned");
+         Unset_Field (Item, "reactions");
+         Unset_Field (Item, "account");
+         --  Worked out from the author's profile as well as the post.
+         Unset_Field (Item, "instance_searchable");
+         Unset_Field (Item, "quote");
+         Unset_Field (Item, "in_reply_to_account_id");
+         for Kind of Kinds loop
+            Unset_Field
+              (Item, Dasyure_Local_Delivery_Helpers.Counter_Array_Name (Kind));
+         end loop;
+         if Has_Field (Item, "poll")
+           and then Kind (Field (Item, "poll")) = Object_Value
+         then
+            declare
+               Poll : Dasyure_JSON.Value := Field (Item, "poll");
+               Options : Dasyure_JSON.Value := Create_Array;
+            begin
+               Unset_Field (Poll, "votes_count");
+               Unset_Field (Poll, "voters_count");
+               if Has_Field (Poll, "options")
+                 and then Kind (Field (Poll, "options")) = Array_Value
+               then
+                  declare
+                     Arr : constant Dasyure_JSON.Value :=
+                       Field (Poll, "options");
+                  begin
+                     for Index in 1 .. Length (Arr) loop
+                        Append (Options, Without_Field (Get (Arr, Index), "votes_count"));
+                     end loop;
+                  end;
+                  Set_Field (Poll, "options", Options);
+               end if;
+               Set_Field (Item, "poll", Poll);
+            end;
+         end if;
+         return Item;
+      end Strip;
+
+      Item : Dasyure_JSON.Value := Strip (Projection);
+   begin
+      if Has_Field (Item, "reblog")
+        and then Kind (Field (Item, "reblog")) = Object_Value
+      then
+         Set_Field (Item, "reblog", Strip (Field (Item, "reblog")));
+      end if;
+      return Item;
+   end Content_Of;
+
+   function Content_Revision (Projection : Dasyure_JSON.Value) return String is
+     (Text_Digest (Write (Content_Of (Projection))));
+
+   --  The fields in which two statuses' contents differ, a boost's inner
+   --  ones as reblog.<name>: what a conflict log line names.
+   function Differing_Fields (Left, Right : Dasyure_JSON.Value) return String is
+      L : constant Dasyure_JSON.Value := Content_Of (Left);
+      R : constant Dasyure_JSON.Value := Content_Of (Right);
+      Names : Unbounded_String;
+
+      procedure Add (Name : String) is
+      begin
+         if Length (Names) < 512 then
+            Append (Names, (if Length (Names) = 0 then "" else ",") & Name);
+         end if;
+      end Add;
+
+      procedure Compare (A, B : Dasyure_JSON.Value; Prefix : String) is
+         procedure Left_Field (Name : String; Data : Dasyure_JSON.Value) is
+         begin
+            if not Has_Field (B, Name) then
+               Add (Prefix & Name);
+            elsif Write (Data) /= Write (Field (B, Name)) then
+               if Prefix = "" and then Name = "reblog"
+                 and then Kind (Data) = Object_Value
+                 and then Kind (Field (B, Name)) = Object_Value
+               then
+                  Compare (Data, Field (B, Name), "reblog.");
+               else
+                  Add (Prefix & Name);
+               end if;
+            end if;
+         end Left_Field;
+
+         procedure Right_Field (Name : String; Data : Dasyure_JSON.Value) is
+            pragma Unreferenced (Data);
+         begin
+            if not Has_Field (A, Name) then
+               Add (Prefix & Name);
+            end if;
+         end Right_Field;
+      begin
+         Iterate (A, Left_Field'Access);
+         Iterate (B, Right_Field'Access);
+      end Compare;
+   begin
+      Compare (L, R, "");
+      return (if Length (Names) = 0 then "none" else To_String (Names));
+   end Differing_Fields;
+
    function Source_Revision (Item : Dasyure_JSON.Value) return String is
      (if Dasyure_JSON.Has_Field (Item, "source_revision")
       then String_Field (Item, "source_revision")
@@ -1403,8 +1533,21 @@ package body Dasyure_Local_Delivery is
          end if;
 
          declare
+            --  Only a status delivered again under the same key is
+            --  compared by its content: a delta never reads revisions,
+            --  and other keys are decided by order alone.
+            By_Content : constant Boolean :=
+              not Is_Delta and then not Was_Gone
+              and then Placed.Operation = Upsert_Operation
+              and then Placed.Projection_Type = Status_Projection
+              and then To_String (Current.Name.Version) =
+                To_String (Placed.Mutation_Key)
+              and then Has_Field (Existing, "projection");
             Existing_Revision : constant String :=
-              (if Was_Gone then "" else Source_Revision (Existing));
+              (if Was_Gone then ""
+               elsif By_Content
+               then Content_Revision (Field (Existing, "projection"))
+               else Source_Revision (Existing));
             Decision : constant
               Dasyure_Local_Delivery_Helpers.Mutation_Decision :=
                 Dasyure_Local_Delivery_Helpers.Decide_Mutation
@@ -1417,6 +1560,8 @@ package body Dasyure_Local_Delivery is
                    Incoming_Key       => To_String (Placed.Mutation_Key),
                    Incoming_Revision  =>
                      (if Is_Delta then Existing_Revision
+                      elsif By_Content
+                      then Content_Revision (Placed.Projection)
                       else To_String (Placed.Revision)));
          begin
             case Decision is
@@ -1425,6 +1570,34 @@ package body Dasyure_Local_Delivery is
                when Dasyure_Local_Delivery_Helpers.Acknowledge_Stale =>
                   Status := Mutation_Stale;
                when Dasyure_Local_Delivery_Helpers.Reject_Conflict =>
+                  --  The same status under the same key saying other
+                  --  things: which fields, for the quarantine that follows.
+                  if By_Content then
+                     Dasyure_Log.Warn_XULF
+                       (Context => "local.delivery",
+                        Event   => "conflict",
+                        Reason  => "content-differs",
+                        File    => "src/storage/dasyure_local_delivery.adb",
+                        Line    => 1,
+                        Site    => "xulf-2f7c9e14-6a3b-4d85-b0e1-9c4d7a2f6e38",
+                        Extra   =>
+                          Dasyure_Log.Field
+                            ("timeline", Timeline_Name (Target.Timeline))
+                          & Dasyure_Log.Field
+                            ("owner", (if Target.Owner = "" then "n/a"
+                                       else To_String (Target.Owner)))
+                          & Dasyure_Log.Field
+                            ("entry-id", To_String (Placed.Entry_ID))
+                          & Dasyure_Log.Field
+                            ("mutation-key", To_String (Placed.Mutation_Key))
+                          & Dasyure_Log.Field
+                            ("fields",
+                             Differing_Fields
+                               (Field (Existing, "projection"),
+                                Placed.Projection)),
+                        Required_Fields =>
+                          "timeline,owner,entry-id,mutation-key,fields");
+                  end if;
                   Status := Mutation_Conflict;
                when Dasyure_Local_Delivery_Helpers.Apply_Mutation =>
                   if Placed.Operation = Delete_Operation then
