@@ -161,6 +161,19 @@ await Promise.all(skins.map(async skin => {
       }).map(item => item.getAttribute("aria-label") || item.textContent.trim()));
     check(`${skin} at ${width}: the whole bar is in reach`, hidden.length === 0, hidden.join(", "));
     if (shots) await page.screenshot({ path: join(shots, `bar-${skin}-${width}.png`) });
+    // Playwright scrolls to what it clicks, so where the pencil is has to be
+    // asked of the page, not shown by a click that works.
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await page.waitForTimeout(100);
+    const place = await page.evaluate(() => {
+      const link = document.querySelector(".xeno-nav-compose");
+      const box = link.getBoundingClientRect();
+      const at = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      return { down: scrollY, top: Math.round(box.top), seen: link.contains(at) };
+    });
+    check(`${skin} at ${width}: at the end of the page the pencil is still there`,
+      place.down > 1000 && place.seen, JSON.stringify(place));
+    if (shots) await page.screenshot({ path: join(shots, `end-${skin}-${width}.png`) });
     await page.context().close();
   }
 }));

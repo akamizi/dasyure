@@ -34,6 +34,13 @@ body {
   font-family: "Atkinson Hyperlegible Mono", "OpenDyslexic", Arial, Helvetica, sans-serif;
 }
 
+/* As tall as the page, not as the window: what sticks to the top of the
+   window sticks only for as long as its parent lasts. */
+body {
+  height: auto;
+  min-height: 100%;
+}
+
 button,
 input,
 optgroup,
