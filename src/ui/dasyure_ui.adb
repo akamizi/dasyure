@@ -1369,6 +1369,12 @@ package body Dasyure_UI is
       return "<header id=""xeno-nav"" class=""xeno-top xeno-block"">"
          & "<div class=""xeno-top-bar"">"
          & "<nav class=""ui inverted secondary menu xeno-nav-left"">"
+         --  ui.js puts the caret in the box; the fragment asks for it when
+         --  the box is on another page.
+         & "<a class=""item xeno-nav-compose"" title=""New post"""
+         & " aria-label=""New post"" href=""" & Actor
+         & "/admin#xeno-composer""><i class=""edit outline icon""></i>"
+         & "<span class=""xeno-nav-label"">New post</span></a>"
          & "<details class=""xeno-nav-more"
          & (if More_Active then " active" else "")
          & """><summary class=""item"" title=""More"" aria-label=""More"">"

@@ -391,7 +391,16 @@
     align-items: stretch;
     gap: .1rem;
     margin: 0;
+    padding: 0;
     min-height: 0;
+  }
+
+  :root[data-skin="pika"] body.xeno-app-page #xeno-nav .xeno-nav-compose .xeno-nav-label {
+    display: inline;
+  }
+
+  :root[data-skin="pika"] body.xeno-app-page #xeno-nav .xeno-nav-compose > .icon {
+    margin: 0 .35714286em 0 0 !important;
   }
 
   :root[data-skin="pika"] body.xeno-app-page #xeno-nav .item {
@@ -424,6 +433,7 @@
      the whole column. */
   :root[data-skin="pika"] body.xeno-app-page #xeno-nav .xeno-nav-more > summary {
     height: auto;
+    margin: 0;
   }
 
   :root[data-skin="pika"] body.xeno-app-page #xeno-nav .xeno-nav-menu {

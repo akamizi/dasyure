@@ -1692,6 +1692,28 @@ function renderStatus(inputStatus, depth = 0) {
     return segment;
   }
 
+  // Goes to the box a post is written in, clear of the bar that stays on
+  // top.  False when this page has none.
+  function goToComposer() {
+    const textarea = document.querySelector(".xeno-compose textarea");
+    if (!textarea) return false;
+    textarea.focus({ preventScroll: true });
+    textarea.scrollIntoView({ block: "center" });
+    return true;
+  }
+
+  // The pencil in the bar.  Where there is no box its link leads to the home
+  // page, which finds the fragment and does the same.
+  document.addEventListener("click", event => {
+    if (event.button !== 0 || event.ctrlKey || event.metaKey
+        || event.shiftKey || event.altKey) {
+      return;
+    }
+    if (event.target.closest(".xeno-nav-compose") && goToComposer()) {
+      event.preventDefault();
+    }
+  });
+
   function moreButton(load) {
     const button = node("button", "ui basic button xeno-more", "More");
     button.type = "button";
@@ -1717,6 +1739,10 @@ function renderStatus(inputStatus, depth = 0) {
         // Announcements are optional and must not block the timeline.
       }
       composeInto.append(composeBox());
+      if (window.location.hash === "#xeno-composer") {
+        history.replaceState(null, "", window.location.pathname);
+        goToComposer();
+      }
     } else if (composerBlock) {
       composerBlock.replaceChildren();
     }
