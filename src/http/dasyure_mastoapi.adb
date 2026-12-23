@@ -1,6 +1,7 @@
 with Dasyure_Markdown_Render;
 with Dasyure_Html_Sanitizer_Helpers;
 with Dasyure_Sanitization_Helpers;
+with Ada.Calendar.Conversions;
 with Ada.Calendar.Formatting;
 with Ada.Calendar.Time_Zones;
 with Ada.Characters.Handling;
@@ -30,6 +31,9 @@ with Dasyure_Emoji_Helpers;
 with Dasyure_Escaping_Helpers;
 with Dasyure_Form_Boundary;
 with Dasyure_Form_Helpers;
+with Dasyure_Forum;
+with Dasyure_Forum_Helpers;
+with Dasyure_Forum_Marks;
 with Dasyure_Delivery_Receipts;
 with Dasyure_FS;
 with Dasyure_HTTP_In_Boundary;
@@ -4265,6 +4269,86 @@ package body Dasyure_MastoAPI is
       Suffix : String;
       Actor  : String) return Boolean;
 
+   --  A post written in a language the "only" list does not take is
+   --  left out: its own language, or a boosted post's.  "de" takes
+   --  de-AT too, "de_AT" only de-AT.  A post that names no language
+   --  stays, and so does one the reader wrote,
+   --  boosted, or is named in, or a direct one.
+   function Language_Excluded
+     (Item     : Dasyure_JSON.Value;
+      Only, Me : String) return Boolean
+   is
+      use Dasyure_JSON;
+      Boosted : constant Boolean :=
+        String_Field (Object_Field (Item, "reblog"), "id") /= "";
+      Shown   : constant Dasyure_JSON.Value :=
+        (if Boosted then Object_Field (Item, "reblog") else Item);
+
+      function Normal (Code : String) return String is
+         Result : String := Lower (Code);
+      begin
+         for C of Result loop
+            if C = '_' then
+               C := '-';
+            end if;
+         end loop;
+         return Result;
+      end Normal;
+
+      Lang    : constant String := Normal (String_Field (Shown, "language"));
+      Dash    : constant Natural := Ada.Strings.Fixed.Index (Lang, "-");
+      Primary : constant String :=
+        (if Dash = 0 then Lang else Lang (Lang'First .. Dash - 1));
+
+      --  The language is in this list.
+      function Listed (List : String) return Boolean is
+         First : Positive := List'First;
+      begin
+         for Index in List'Range loop
+            if List (Index) in ' ' | ',' | ';' | ASCII.HT
+              or else Index = List'Last
+            then
+               declare
+                  Last : constant Natural :=
+                    (if List (Index) in ' ' | ',' | ';' | ASCII.HT
+                     then Index - 1 else Index);
+                  Code : constant String := List (First .. Last);
+               begin
+                  if Code /= ""
+                    and then (Code = Lang
+                              or else (Ada.Strings.Fixed.Index (Code, "-") = 0
+                                       and then Code = Primary))
+                  then
+                     return True;
+                  end if;
+               end;
+               First := Index + 1;
+            end if;
+         end loop;
+         return False;
+      end Listed;
+
+      Only_List : constant String := Normal (Only);
+      Mentions : constant Dasyure_JSON.Value := Field (Shown, "mentions");
+   begin
+      if Lang = ""
+        or else String_Field (Object_Field (Item, "account"), "uri") = Me
+        or else String_Field (Object_Field (Shown, "account"), "uri") = Me
+        or else String_Field (Shown, "visibility") = "direct"
+      then
+         return False;
+      end if;
+      if Kind (Mentions) = Array_Value then
+         for Index in 1 .. Length (Mentions) loop
+            if String_Field (Get (Mentions, Index), "url") = Me then
+               return False;
+            end if;
+         end loop;
+      end if;
+      return Ada.Strings.Fixed.Trim (Only_List, Ada.Strings.Both) /= ""
+        and then not Listed (Only_List);
+   end Language_Excluded;
+
    function Materialized_Timeline_Response
      (Request              : Dasyure_HTTP_Request.Data;
       Config               : Dasyure_Server_Config.Server_Config;
@@ -4345,83 +4429,6 @@ package body Dasyure_MastoAPI is
       --  Home and the federated timeline; "" for the others, and for all.
       Only          : Unbounded_String;
       Reader_Actor  : Unbounded_String;
-
-      --  A post written in a language the "only" list does not take is
-      --  left out: its own language, or a boosted post's.  "de" takes
-      --  de-AT too, "de_AT" only de-AT.  A post that names no language
-      --  stays, and so does one the reader wrote,
-      --  boosted, or is named in, or a direct one.
-      function Language_Excluded (Item : Dasyure_JSON.Value) return Boolean is
-         Boosted : constant Boolean :=
-           String_Field (Object_Field (Item, "reblog"), "id") /= "";
-         Shown   : constant Dasyure_JSON.Value :=
-           (if Boosted then Object_Field (Item, "reblog") else Item);
-         Me      : constant String := To_String (Reader_Actor);
-
-         function Normal (Code : String) return String is
-            Result : String := Lower (Code);
-         begin
-            for C of Result loop
-               if C = '_' then
-                  C := '-';
-               end if;
-            end loop;
-            return Result;
-         end Normal;
-
-         Lang    : constant String := Normal (String_Field (Shown, "language"));
-         Dash    : constant Natural := Ada.Strings.Fixed.Index (Lang, "-");
-         Primary : constant String :=
-           (if Dash = 0 then Lang else Lang (Lang'First .. Dash - 1));
-
-         --  The language is in this list.
-         function Listed (List : String) return Boolean is
-            First : Positive := List'First;
-         begin
-            for Index in List'Range loop
-               if List (Index) in ' ' | ',' | ';' | ASCII.HT
-                 or else Index = List'Last
-               then
-                  declare
-                     Last : constant Natural :=
-                       (if List (Index) in ' ' | ',' | ';' | ASCII.HT
-                        then Index - 1 else Index);
-                     Code : constant String := List (First .. Last);
-                  begin
-                     if Code /= ""
-                       and then (Code = Lang
-                                 or else (Ada.Strings.Fixed.Index (Code, "-") = 0
-                                          and then Code = Primary))
-                     then
-                        return True;
-                     end if;
-                  end;
-                  First := Index + 1;
-               end if;
-            end loop;
-            return False;
-         end Listed;
-
-         Only_List : constant String := Normal (To_String (Only));
-         Mentions : constant Dasyure_JSON.Value := Field (Shown, "mentions");
-      begin
-         if Lang = ""
-           or else String_Field (Object_Field (Item, "account"), "uri") = Me
-           or else String_Field (Object_Field (Shown, "account"), "uri") = Me
-           or else String_Field (Shown, "visibility") = "direct"
-         then
-            return False;
-         end if;
-         if Kind (Mentions) = Array_Value then
-            for Index in 1 .. Length (Mentions) loop
-               if String_Field (Get (Mentions, Index), "url") = Me then
-                  return False;
-               end if;
-            end loop;
-         end if;
-         return Ada.Strings.Fixed.Trim (Only_List, Ada.Strings.Both) /= ""
-           and then not Listed (Only_List);
-      end Language_Excluded;
 
       --  The federated timeline is one for everybody and nothing is left
       --  out of it: a post by whom the viewer blocked, as author or
@@ -4880,7 +4887,8 @@ package body Dasyure_MastoAPI is
             Item : Dasyure_JSON.Value := Get (Items, Index);
          begin
             if not Home_Filter.Shown (Filters, Kind_Of (Item))
-              or else (Length (Only) > 0 and then Language_Excluded (Item))
+              or else (Length (Only) > 0 and then Language_Excluded
+                (Item, To_String (Only), To_String (Reader_Actor)))
             then
                null;
             elsif (if List_ID /= "" then List_Selected (Item)
@@ -9062,6 +9070,433 @@ package body Dasyure_MastoAPI is
       return Dasyure_Timeline_Filter_Helpers.Timeline_Filter_Name (Mode);
    end Timeline_Filter_Name;
 
+   --  The forum view's rule on who sees a post: that of a conversation,
+   --  and whom and what the reader left out of Home.
+   function Forum_Shows
+     (Config : Dasyure_Server_Config.Server_Config;
+      UID    : String;
+      Reader : Dasyure_Storage.User;
+      Object : Dasyure_JSON.Value) return Boolean
+   is
+      ID     : constant String := String_Field (Object, "id");
+      Kind   : constant String := String_Field (Object, "type");
+      Author : constant String := Actor_ID (Object);
+   begin
+      return Is_Timeline_Status_Type (Kind)
+        --  A Note with a name is a vote in a poll.
+        and then (String_Field (Object, "name") = ""
+                  or else Kind in "Page" | "Video" | "Audio" | "Event"
+                                | "Article" | "Question")
+        and then not Dasyure_Storage.Is_Blocked (Reader, Author)
+        and then not Dasyure_Storage.Is_Silenced (Reader, Author)
+        and then not Dasyure_Storage.Is_Hidden (Reader, ID)
+        and then not Dasyure_Storage.Is_Instance_Blocked (Config, ID)
+        and then May_Read (Config, UID, Object);
+   end Forum_Shows;
+
+   function Unix_Now return Long_Long_Integer is
+     (Long_Long_Integer
+        (Ada.Calendar.Conversions.To_Unix_Time (Ada.Calendar.Clock)));
+
+   --  A page of the forum view, of Home or of a hashtag by Path; the next
+   --  one is in the Link header.
+   function Forum_Page
+     (Request : Dasyure_HTTP_Request.Data;
+      Config  : Dasyure_Server_Config.Server_Config;
+      UID     : String;
+      Path    : String) return Dasyure_HTTP_Response.Data
+   is
+      use Dasyure_JSON;
+      Of_Tag : constant String := "/api/v1/dasyure/forum/tag/";
+      Wire   : constant String :=
+        Dasyure_HTTP_Request.Parameter (Request, "cursor");
+      Reader : Dasyure_Storage.User;
+      Failed : exception;
+      Code   : Dasyure_HTTP_Messages.Status_Code :=
+        Dasyure_HTTP_Messages.S503;
+
+      procedure Fail (Status : Dasyure_HTTP_Messages.Status_Code)
+        with No_Return
+      is
+      begin
+         Code := Status;
+         raise Failed;
+      end Fail;
+
+      function Shown (Object : Dasyure_JSON.Value) return Boolean is
+        (Forum_Shows (Config, UID, Reader, Object));
+
+      function Nullable (Text : String) return Dasyure_JSON.Value is
+        (if Text = "" then Create_Null else Create (Text));
+
+      function Account_Of (Actor : String) return Dasyure_JSON.Value is
+         Text : constant String :=
+           (if Actor = "" then ""
+            else Account_For_Actor (Config, Actor, UID));
+      begin
+         return (if Text = "" then Create_Null else Read (Text));
+      end Account_Of;
+
+      function Media_Of (Post : Dasyure_JSON.Value)
+        return Dasyure_Forum_Helpers.Media_Kind
+      is
+         List : constant Dasyure_JSON.Value :=
+           Array_Field (Post, "media_attachments");
+         Kind : constant String :=
+           (if Length (List) = 0 then ""
+            else String_Field (Get (List, 1), "type"));
+      begin
+         return
+           (if Kind in "image" | "gifv" then Dasyure_Forum_Helpers.Image
+            elsif Kind = "video" then Dasyure_Forum_Helpers.Video
+            elsif Kind = "audio" then Dasyure_Forum_Helpers.Audio
+            elsif String_Field (Object_Field (Post, "poll"), "id") /= ""
+            then Dasyure_Forum_Helpers.Poll
+            else Dasyure_Forum_Helpers.None);
+      end Media_Of;
+
+      --  Null when the post cannot be shown after all.
+      function Row (Item : Dasyure_Forum.Discussion)
+        return Dasyure_JSON.Value
+      is
+         Object, Last : Dasyure_JSON.Value;
+         Result       : Dasyure_JSON.Value := Create_Object;
+      begin
+         if not Dasyure_Storage.Get_Object
+           (Config, To_String (Item.Lead), Object)
+         then
+            return Create_Null;
+         end if;
+         declare
+            Text : constant String := Status (Config, Object, UID);
+            Post : constant Dasyure_JSON.Value :=
+              (if Text = "" then Create_Null else Read (Text));
+         begin
+            if Text = "" then
+               return Create_Null;
+            end if;
+            Set_Field (Result, "id", String_Field (Post, "id"));
+            Set_Field
+              (Result, "title",
+               Dasyure_Forum_Helpers.Title_Of
+                 (Warning => String_Field (Post, "spoiler_text"),
+                  HTML    => String_Field (Post, "content"),
+                  Media   => Media_Of (Post)));
+            Set_Field (Result, "account", Object_Field (Post, "account"));
+            Set_Field (Result, "emojis", Array_Field (Post, "emojis"));
+            Set_Field
+              (Result, "created_at", String_Field (Post, "created_at"));
+         end;
+         Set_Field
+           (Result, "boosted_by", Account_Of (To_String (Item.Boosted_By)));
+         Set_Field (Result, "replies_count", Item.Replies);
+         Set_Field (Result, "replies_more", Item.More);
+         Set_Field (Result, "new_count", Item.New_Count);
+         if Item.Last_Reply /= ""
+           and then Dasyure_Storage.Get_Object
+             (Config, To_String (Item.Last_Reply), Last)
+         then
+            Set_Field (Result, "last_account", Account_Of (Actor_ID (Last)));
+            Set_Field
+              (Result, "last_at",
+               Nullable (String_Field (Last, "published")));
+         else
+            Set_Field (Result, "last_account", Create_Null);
+            Set_Field (Result, "last_at", Create_Null);
+         end if;
+         return Result;
+      end Row;
+
+      --  The rows of what Next hands out; Next_Wire is asked for only when
+      --  others follow.
+      function Answer
+        (Next      : not null access procedure
+           (Limit   : Positive;
+            Entries : out Dasyure_Forum.Entry_Vectors.Vector;
+            More    : out Boolean);
+         Next_Wire : not null access function return String)
+         return Dasyure_HTTP_Response.Data
+      is
+         Items  : Dasyure_Forum.Discussion_Vectors.Vector;
+         More   : Boolean;
+         Rows   : Dasyure_JSON.Value := Create_Array;
+         Result : Dasyure_HTTP_Response.Data;
+      begin
+         Dasyure_Forum.Collect
+           (Config, To_String (Reader.Actor),
+            Dasyure_Forum_Marks.Start (Config, UID, Unix_Now),
+            Shown'Access, Next, Items, More);
+         for Item of Items loop
+            declare
+               One : constant Dasyure_JSON.Value := Row (Item);
+            begin
+               if Kind (One) = Object_Value then
+                  Append (Rows, One);
+               end if;
+            end;
+         end loop;
+         Result := Dasyure_HTTP_Response.Build
+           ("application/json", String'(Write (Rows)));
+         Dasyure_HTTP_Response.Add_Header
+           (Result, "Cache-Control", "private, no-cache");
+         if More then
+            Dasyure_HTTP_Response.Add_Header
+              (Result, "Link",
+               "<" & To_String (Config.Baseurl) & Path & "?cursor="
+               & Dasyure_Escaping_Helpers.URL_Query_Encode (Next_Wire.all)
+               & ">; rel=""next""");
+         end if;
+         return Result;
+      end Answer;
+
+      function Of_Home return Dasyure_HTTP_Response.Data is
+         use all type Dasyure_Local_Delivery.Cursor_Status;
+         use all type Dasyure_Local_Delivery.Window_Status;
+         Target : constant Dasyure_Local_Delivery.Delivery_Target :=
+           Dasyure_Local_Delivery.User_Target
+             (Reader, Dasyure_Local_Delivery.Home_Timeline);
+         Secret : constant String := Dasyure_Keystore.Read_Master_Key (Config);
+         Cursor : Dasyure_Local_Delivery.Timeline_Cursor;
+         State  : Dasyure_Local_Delivery.Cursor_Status;
+
+         procedure Next
+           (Limit   : Positive;
+            Entries : out Dasyure_Forum.Entry_Vectors.Vector;
+            More    : out Boolean)
+         is
+            Items      : Dasyure_JSON.Value;
+            Following  : Dasyure_Local_Delivery.Timeline_Cursor;
+            ETag       : Unbounded_String;
+            Generation : Natural;
+            Window     : Dasyure_Local_Delivery.Window_Status;
+         begin
+            Entries.Clear;
+            Dasyure_Local_Delivery.Read_Window
+              (Target, Cursor, Limit, Items, Following, More, ETag,
+               Generation, Window);
+            case Window is
+               when Window_Read =>
+                  null;
+               when Window_Empty =>
+                  More := False;
+                  return;
+               when Window_Invalid_Cursor | Window_Invalid_Limit =>
+                  Fail (Dasyure_HTTP_Messages.S400);
+               when Window_Invalid_Target =>
+                  Fail (Dasyure_HTTP_Messages.S404);
+               when Window_Corrupt =>
+                  Fail (Dasyure_HTTP_Messages.S500);
+               when Window_IO_Error =>
+                  Fail (Dasyure_HTTP_Messages.S503);
+            end case;
+            Cursor := Following;
+            for Index in 1 .. Length (Items) loop
+               declare
+                  Item    : constant Dasyure_JSON.Value := Get (Items, Index);
+                  Boosted : constant String :=
+                    String_Field (Object_Field (Item, "reblog"), "uri");
+               begin
+                  if not Language_Excluded
+                    (Item, To_String (Reader.Only_Langs),
+                     To_String (Reader.Actor))
+                  then
+                     Entries.Append
+                       (if Boosted = ""
+                        then Dasyure_Forum.Entry_Item'
+                          (URI        => To_Unbounded_String
+                             (String_Field (Item, "uri")),
+                           Boosted_By => Null_Unbounded_String)
+                        else Dasyure_Forum.Entry_Item'
+                          (URI        => To_Unbounded_String (Boosted),
+                           Boosted_By => To_Unbounded_String
+                             (String_Field
+                                (Object_Field (Item, "account"), "uri"))));
+                  end if;
+               end;
+            end loop;
+         end Next;
+
+         function Next_Wire return String is
+            Result : Unbounded_String;
+         begin
+            Dasyure_Local_Delivery.Encode_Cursor
+              (Target, Secret, Cursor, Result, State);
+            if State /= Cursor_Ready or else Result = "" then
+               Fail (Dasyure_HTTP_Messages.S503);
+            end if;
+            return To_String (Result);
+         end Next_Wire;
+      begin
+         if Secret = "" then
+            Fail (Dasyure_HTTP_Messages.S503);
+         elsif Wire = "" then
+            Cursor := Dasyure_Local_Delivery.First_Cursor (Target);
+         else
+            Dasyure_Local_Delivery.Decode_Cursor
+              (Target, Secret, Wire, Cursor, State);
+            case State is
+               when Cursor_Ready =>
+                  null;
+               when Cursor_Invalid_Target =>
+                  Fail (Dasyure_HTTP_Messages.S404);
+               when Cursor_Invalid_Wire =>
+                  Fail (Dasyure_HTTP_Messages.S400);
+               when Cursor_Invalid_Secret | Cursor_Operational_Error =>
+                  Fail (Dasyure_HTTP_Messages.S503);
+            end case;
+         end if;
+         return Answer (Next'Access, Next_Wire'Access);
+      end Of_Home;
+
+      --  Its index has a post's md5 on each line, the newest last; a "-" in
+      --  the place of the first digit is a post taken away.  The cursor is
+      --  the md5 on the last line read.
+      function Of_Hashtag (Tag : String) return Dasyure_HTTP_Response.Data is
+         Lines   : constant String_Vectors.Vector :=
+           Read_Trimmed_Lines (Timeline_Index_Path (Config, Tag));
+         Left    : Natural := Natural (Lines.Length);  --  to read, from 0
+         Last_At : Unbounded_String;
+
+         function Same (Line, MD5 : String) return Boolean is
+           (Line'Length = MD5'Length
+            and then Line (Line'First + 1 .. Line'Last)
+              = MD5 (MD5'First + 1 .. MD5'Last));
+
+         procedure Next
+           (Limit   : Positive;
+            Entries : out Dasyure_Forum.Entry_Vectors.Vector;
+            More    : out Boolean) is
+         begin
+            Entries.Clear;
+            for Count in 1 .. Limit loop
+               exit when Left = 0;
+               Left := Left - 1;
+               Last_At := Lines (Left);
+               declare
+                  Object : Dasyure_JSON.Value;
+               begin
+                  if Element (Last_At, 1) /= '-'
+                    and then Dasyure_Storage.Get_Object_By_MD5
+                      (Config, Lower (To_String (Last_At)), Object)
+                    and then Is_Public (Object)
+                    and then not Is_From_Private_Local_User (Config, Object)
+                    and then Shown (Object)
+                  then
+                     Entries.Append
+                       (Dasyure_Forum.Entry_Item'
+                          (URI        => To_Unbounded_String
+                             (String_Field (Object, "id")),
+                           Boosted_By => Null_Unbounded_String));
+                  end if;
+               end;
+            end loop;
+            More := Left > 0;
+         end Next;
+
+         --  A post taken away has lost its first digit: any will do.
+         function Next_Wire return String is
+            Result : String := To_String (Last_At);
+         begin
+            if Result (Result'First) = '-' then
+               Result (Result'First) := '0';
+            end if;
+            return Result;
+         end Next_Wire;
+      begin
+         if Wire /= "" then
+            if Wire'Length /= 32 or else not Is_Hex_String (Wire) then
+               Fail (Dasyure_HTTP_Messages.S400);
+            end if;
+            while Left > 0 and then not Same (To_String (Lines (Left - 1)), Wire)
+            loop
+               Left := Left - 1;
+            end loop;
+            Left := Natural'Max (Left, 1) - 1;
+         end if;
+         return Answer (Next'Access, Next_Wire'Access);
+      end Of_Hashtag;
+   begin
+      if not Is_Authenticated (UID)
+        or else not Dasyure_Storage.Open_User (Config, UID, Reader)
+      then
+         return HTML_Unauthorized;
+      end if;
+      return
+        (if Starts_With (Path, Of_Tag)
+         then Of_Hashtag (Path (Path'First + Of_Tag'Length .. Path'Last))
+         else Of_Home);
+   exception
+      when Failed =>
+         return Dasyure_HTTP_Response.Acknowledge
+           (Code, "{}", "application/json");
+   end Forum_Page;
+
+   --  {"id": the post opened, "shown": [the posts on its page]}: they are
+   --  read from now on.  Answers which of them were new until now.
+   function Forum_Read
+     (Config : Dasyure_Server_Config.Server_Config;
+      UID    : String;
+      Data   : Dasyure_JSON.Value) return Dasyure_HTTP_Response.Data
+   is
+      use Dasyure_JSON;
+      Reader : Dasyure_Storage.User;
+      Object : Dasyure_JSON.Value;
+
+      function Shows (Item : Dasyure_JSON.Value) return Boolean is
+        (Forum_Shows (Config, UID, Reader, Item));
+
+      --  A post's id in the API ends with its md5.
+      On_Page : String_Sets.Set;
+      Fresh   : Dasyure_JSON.Value := Create_Array;
+      Result  : Dasyure_JSON.Value := Create_Object;
+   begin
+      if not Is_Authenticated (UID)
+        or else not Dasyure_Storage.Open_User (Config, UID, Reader)
+      then
+         return HTML_Unauthorized;
+      elsif Kind (Data) /= Object_Value
+        or else not Dasyure_Storage.Get_Object_By_MD5
+          (Config, Masto_ID_MD5 (String_Field (Data, "id")), Object)
+        or else not Shows (Object)
+      then
+         return Dasyure_HTTP_Response.Acknowledge
+           (Dasyure_HTTP_Messages.S404, "{}", "application/json");
+      end if;
+
+      declare
+         List  : constant Dasyure_JSON.Value := Array_Field (Data, "shown");
+         Lead  : constant String := Dasyure_Forum.Lead_Of
+           (Config, String_Field (Object, "id"), Shows'Access);
+         Known : constant Dasyure_Forum_Marks.ID_Vectors.Vector :=
+           Dasyure_Forum.Replies_Of (Config, Lead, Shows'Access);
+         Marks : constant Dasyure_Forum_Marks.Marks :=
+           Dasyure_Forum_Marks.Load (Config, UID);
+         Shown : Dasyure_Forum_Marks.ID_Vectors.Vector;
+      begin
+         for Index in 1 .. Length (List) loop
+            if Kind (Get (List, Index)) = String_Value then
+               On_Page.Include (Masto_ID_MD5 (As_String (Get (List, Index))));
+            end if;
+         end loop;
+         for ID of Known loop
+            if On_Page.Contains (GNAT.MD5.Digest (To_String (ID))) then
+               Shown.Append (ID);
+               if Dasyure_Forum.Is_New_Reply
+                 (Config, To_String (Reader.Actor), Lead, To_String (ID),
+                  Marks)
+               then
+                  Append
+                    (Fresh, Create (Status_ID (Config, To_String (ID))));
+               end if;
+            end if;
+         end loop;
+         Dasyure_Forum_Marks.Mark (Config, UID, Lead, Shown, Known, Unix_Now);
+      end;
+      Set_Field (Result, "new", Fresh);
+      return Dasyure_HTTP_Response.Build
+        ("application/json", String'(Write (Result)));
+   end Forum_Read;
+
    function Timeline
      (Request : Dasyure_HTTP_Request.Data;
       Config  : Dasyure_Server_Config.Server_Config;
@@ -9333,7 +9768,6 @@ package body Dasyure_MastoAPI is
               "index-path,scanned,files-read,emitted,error");
          return "[]";
    end Timeline;
-
 
    function Conversations
      (Request : Dasyure_HTTP_Request.Data;
@@ -9876,6 +10310,10 @@ package body Dasyure_MastoAPI is
             Timeline => Dasyure_Local_Delivery.Home_Timeline,
             Endpoint => "/api/v1/timelines/home",
             Home_Filtering => True);
+      elsif Strip_Query (URI) = "/api/v1/dasyure/forum/home"
+        or else Starts_With (URI, "/api/v1/dasyure/forum/tag/")
+      then
+         return Forum_Page (Request, Config, Auth_UID, Strip_Query (URI));
       elsif Strip_Query (URI) = "/api/v1/dasyure/groups/followed" then
          if not Is_Authenticated (Auth_UID) then
             return HTML_Unauthorized;
@@ -10384,6 +10822,8 @@ package body Dasyure_MastoAPI is
             return Create_Media (Request, Payload, Data, Config, Auth_UID);
          elsif URI = "/api/v1/push/subscription" then
             return Push_Subscription_Post (Request, Payload, Data, Auth_UID);
+         elsif URI = "/api/v1/dasyure/forum/read" then
+            return Forum_Read (Config, Auth_UID, Data);
          elsif Starts_With
            (Strip_Query (URI), "/api/v1/dasyure/")
          then

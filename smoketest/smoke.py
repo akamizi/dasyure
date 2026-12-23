@@ -1488,6 +1488,151 @@ def quote_consent(xeno: Dasyure, stub: PeerStub, token: str) -> None:
         setting("everyone")
 
 
+def forum(xeno: Dasyure, stub: PeerStub, token: str) -> None:
+    """The discussions of Home and of a hashtag, one row each: a reply
+    counts without the hashtag, is new until it is read, and is not
+    counted once its author is blocked.  Pages lead to the end, and two
+    posts that answer each other stop nothing."""
+    marker = f"forum-{time.time_ns()}"
+    tag = f"tag{time.time_ns()}"
+    people = {}
+    for who in ("forumfan", "forumfoe"):
+        stub.add_actor(who, shared_inbox=False)
+        status, found = xeno.api("GET", f"/api/v2/search?q={who}@{stub.authority}&type=accounts&resolve=true", token)
+        if status != 200 or not found.get("accounts"):
+            raise AssertionError(f"account search: {status} {found!r}")
+        people[who] = found["accounts"][0]["id"]
+        status, _ = xeno.api("POST", f"/api/v1/accounts/{people[who]}/follow", token, "")
+        if status != 200:
+            raise AssertionError(f"follow {who}: {status}")
+
+    def ask(method: str, path: str, body=None, signed_in: bool = True):
+        headers = {"Host": xeno.host, "Accept": "application/json"}
+        if signed_in:
+            headers["Authorization"] = f"Bearer {token}"
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        status, answer, data = http_json(method, xeno.base + path, headers,
+                                         json.dumps(body).encode() if body is not None else None)
+        parsed = json.loads(data) if data.strip().startswith((b"{", b"[")) else data
+        return status, {k.lower(): v for k, v in dict(answer).items()}, parsed
+
+    home, tagged, read = (f"/api/v1/dasyure/forum/{one}" for one in ("home", f"tag/{tag}", "read"))
+    for method, path in (("GET", home), ("GET", tagged), ("POST", read)):
+        status, _, _ = ask(method, path, {} if method == "POST" else None, signed_in=False)
+        if status != 401:
+            raise AssertionError(f"{path} without access answers {status}, not 401")
+
+    def rows(path: str) -> list[dict]:
+        status, _, items = ask("GET", path)
+        if status != 200 or not isinstance(items, list):
+            raise AssertionError(f"{path}: {status} {items!r}")
+        return items
+
+    def until(what: str, check, timeout: float = 45):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            got = check()
+            if got:
+                return got
+            time.sleep(0.5)
+        raise AssertionError(f"forum: {what}")
+
+    def send(who: str, text: str, ident: str, parent: str = "", tags: bool = False) -> str:
+        note = stub.note(who, f"{text} {marker}", ident=f"{marker}-{ident}")
+        if parent:
+            note["inReplyTo"] = parent
+        if tags:
+            note["tag"] = [{"type": "Hashtag", "name": f"#{tag}", "href": f"{stub.base}/tags/{tag}"}]
+        code, answer = stub.deliver(who, xeno.inbox, stub.activity(
+            who, "Create", note, ident=f"{marker}-{ident}-create", to=[PUBLIC, xeno.actor]))
+        if code not in (200, 202):
+            raise AssertionError(f"{ident}: {code} {answer!r}")
+        return note["id"]
+
+    def row(path: str, text: str):
+        found = [item for item in rows(path) if text in item.get("title", "")]
+        if len(found) > 1:
+            raise AssertionError(f"one discussion on {len(found)} rows of {path}")
+        return found[0] if found else None
+
+    rows(home)  # the first use: what comes later is new
+    time.sleep(1.1)
+    question = send("forumfan", "question", "question", tags=True)
+    first = until("the discussion of the hashtag never came", lambda: row(tagged, f"question {marker}"))
+    if (first["replies_count"], first["new_count"], first["last_account"]) != (0, 0, None):
+        raise AssertionError(f"a post without replies: {first!r}")
+    send("forumfoe", "answer", "answer", parent=question)
+    got = until("the reply is not counted", lambda: next(
+        (one for one in [row(tagged, f"question {marker}")] if one and one["replies_count"]), None))
+    if (got["replies_count"], got["new_count"], got["replies_more"]) != (1, 1, False) \
+            or got["last_account"]["id"] != people["forumfoe"] or got["account"]["id"] != people["forumfan"]:
+        raise AssertionError(f"the row of a post with a new reply: {got!r}")
+    at_home = until("the discussion is not in Home", lambda: row(home, f"question {marker}"))
+    if at_home["id"] != got["id"] or at_home["replies_count"] != 1:
+        raise AssertionError(f"Home and the hashtag differ: {at_home!r}")
+
+    status, context = xeno.api("GET", f"/api/v1/statuses/{got['id']}/context", token)
+    answers = [one["id"] for one in context["descendants"]] if status == 200 else []
+    for expected in (answers, []):
+        status, _, said = ask("POST", read, {"id": got["id"], "shown": [got["id"], *answers]})
+        if status != 200 or len(answers) != 1 or said != {"new": expected}:
+            raise AssertionError(f"reading {answers!r} answers {status} {said!r}, not {expected!r}")
+    if row(tagged, f"question {marker}")["new_count"] != 0:
+        raise AssertionError("a reply that was read is still new")
+    status, _, _ = ask("POST", read, {"id": "0" * 32, "shown": []})
+    if status != 404:
+        raise AssertionError(f"reading a post that is not here answers {status}, not 404")
+
+    status, _ = xeno.api("POST", f"/api/v1/accounts/{people['forumfoe']}/block", token, "")
+    if status != 200:
+        raise AssertionError(f"block: {status}")
+    until("a blocked author's reply is still counted",
+          lambda: row(tagged, f"question {marker}")["replies_count"] == 0)
+
+    many = [f"many-{index}" for index in range(25)]
+    for text in many:
+        send("forumfan", text, text, tags=True)
+
+    def everything(path: str) -> list[list[dict]]:
+        pages, following = [], path
+        while following:
+            status, headers, items = ask("GET", following)
+            if status != 200 or len(pages) > 50:
+                raise AssertionError(f"{following}: {status} after {len(pages)} pages")
+            pages.append(items)
+            link = re.search(r'<([^>]+)>; rel="next"', headers.get("link", ""))
+            following = link.group(1).removeprefix(f"https://{xeno.host}") if link else ""
+            if following and not following.startswith("/"):
+                raise AssertionError(f"the next page is elsewhere: {following}")
+        return pages
+
+    for path in (home, tagged):
+        def all_there() -> bool:
+            pages = everything(path)
+            titles = [item["title"] for page in pages for item in page]
+            return (len(pages[0]) == 20 and len(pages) > 1
+                    and all(titles.count(f"{text} {marker}") == 1 for text in many))
+        until(f"25 discussions are not all in the pages of {path}", all_there)
+        status, _, _ = ask("GET", f"{path}?cursor=xxx")
+        if status != 400:
+            raise AssertionError(f"a wrong cursor answers {status}, not 400: {path}")
+
+    # Two posts that answer each other.
+    ring = [f"{stub.base}/objects/{marker}-ring-{index}" for index in (0, 1)]
+    for index in (0, 1):
+        note = stub.note("forumfan", f"ring {marker}", ident=f"{marker}-ring-{index}")
+        if note["id"] != ring[index]:
+            raise AssertionError(f"the id of a post is {note['id']}, not {ring[index]}")
+    for index in (0, 1):
+        send("forumfan", "ring", f"ring-{index}", parent=ring[1 - index])
+    entry = until("the ring never reached the forum", lambda: row(home, f"ring {marker}"))
+    began = time.monotonic()
+    status, context = xeno.api("GET", f"/api/v1/statuses/{entry['id']}/context", token)
+    if status != 200 or time.monotonic() - began > 5 or not (context["ancestors"] or context["descendants"]):
+        raise AssertionError(f"a ring of replies: {status} {context!r} in {time.monotonic() - began:.1f} s")
+
+
 def notification_dismiss(xeno: Dasyure, token: str) -> None:
     """Mastodon's dismiss takes one notification away and leaves the rest;
     a second dismiss of it, or of one that never was, is 404."""
@@ -6965,6 +7110,7 @@ def main() -> int:
     parser.add_argument("--only-feeds", action="store_true",
                         help="only the check of feed accounts")
     parser.add_argument("--only-quotes", action="store_true", help="run only the checks of the quotes")
+    parser.add_argument("--only-forum", action="store_true", help="run only the check of the forum view")
     parser.add_argument("--only-likes", action="store_true",
                         help="only the check that likes and boosts survive reading Home again")
     parser.add_argument("--only-big-payload", type=int, default=0,
@@ -7058,6 +7204,10 @@ def main() -> int:
                 quotes(xeno, stub, cookie)
                 quote_consent(xeno, stub, cookie)
                 print("PASS quotes-only", flush=True)
+                return 0
+            if args.only_forum:
+                forum(xeno, stub, cookie)
+                print("PASS forum-only", flush=True)
                 return 0
             if args.only_big_payload:
                 big_payload_rounds(xeno, stub, cookie, args.only_big_payload)
