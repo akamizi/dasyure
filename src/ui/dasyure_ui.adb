@@ -676,6 +676,13 @@ package body Dasyure_UI is
                   end if;
                   Cursor := Cursor + 10;
                elsif Dasyure_String_Helpers.Starts_With
+                 (Tail, "?v=%version%")
+               then
+                  --  An asset link, not text to read: it carries the build
+                  --  as Asset does. Done here and not in the template so a
+                  --  node's own copy of the greeting gets it too.
+                  Consume ("?v=%version%", "?v=" & Dasyure_Version.Build);
+               elsif Dasyure_String_Helpers.Starts_With
                  (Tail, "%version%")
                then
                   Consume ("%version%", Version);

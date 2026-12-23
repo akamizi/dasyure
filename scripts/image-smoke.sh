@@ -113,6 +113,21 @@ else
    fail "/static/stabbypossum/theme.css answered ${code}, expected 301"
 fi
 
+# Versioned assets are cached for a year, so every one the landing page links
+# must carry this image's build: a marker that outlives a deploy leaves
+# returning visitors on the old stylesheet.
+build=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${image}" |
+   sed -n 's/^DASYURE_BUILD=//p')
+landing=$(curl -s -m 10 "${base}/" || true)
+markers=$(grep -o '?v=[^"]*' <<<"${landing}" | sort -u || true)
+if ! grep -q 'ui\.css?v=' <<<"${landing}"; then
+   fail "/ does not link a versioned ui.css"
+elif [ -n "${build}" ] && [ "${markers}" = "?v=${build}" ]; then
+   echo "  ok   / links its assets with build ${build}"
+else
+   fail "/ links assets with '$(tr '\n' ' ' <<<"${markers}")', expected only '?v=${build}'"
+fi
+
 if [ "${failed}" -ne 0 ]; then
    echo "smoke: ${failed} failure(s), not publishing this image" >&2
    exit 1
