@@ -1705,10 +1705,28 @@ package body Dasyure_Local_Delivery is
       Generation  : out Natural;
       Status      : out Window_Status)
    is
+      Once : Timeline_Names;
+   begin
+      Read_Window
+        (Target, Once, Cursor, Limit, Items, Next_Cursor, Has_More, ETag,
+         Generation, Status);
+   end Read_Window;
+
+   procedure Read_Window
+     (Target      : Delivery_Target;
+      Names       : in out Timeline_Names;
+      Cursor      : Timeline_Cursor;
+      Limit       : Positive;
+      Items       : out Dasyure_JSON.Value;
+      Next_Cursor : out Timeline_Cursor;
+      Has_More    : out Boolean;
+      ETag        : out Unbounded_String;
+      Generation  : out Natural;
+      Status      : out Window_Status)
+   is
       Before   : constant String := To_String (Cursor.Before_Key);
       Material : Unbounded_String;
       Last_Key : Unbounded_String;
-      List     : Maildir.Listing;
    begin
       Items := Dasyure_JSON.Create_Array;
       Next_Cursor := Null_Cursor;
@@ -1733,46 +1751,50 @@ package body Dasyure_Local_Delivery is
          return;
       end if;
 
-      List := Read_Listing (Target, Include_Gone => False);
-      if not List.Complete then
-         Status := Window_IO_Error;
-         return;
+      if Names.Target /= Target then
+         Names.Target := (others => <>);
+         Names.List := Read_Listing (Target, Include_Gone => False);
+         if not Names.List.Complete then
+            Status := Window_IO_Error;
+            return;
+         end if;
+         Names.Order.Clear;
+         for Position of Live_Order (Names.List) loop
+            Names.Order.Append (Position);
+         end loop;
+         Names.Target := Target;
       end if;
       Material := To_Unbounded_String
         (Timeline_Name (Target.Timeline) & ASCII.NUL & To_String (Target.Owner)
          & ASCII.NUL & Before & ASCII.NUL & Positive'Image (Limit));
-      declare
-         Order : constant Index_Array := Live_Order (List);
-      begin
-         Generation := Order'Length;
-         for Position of Order loop
-            declare
-               C : constant Maildir.Copy := List.Copies (Position);
-               Key : constant String := To_String (C.Name.Arrival);
-            begin
-               if Shown (Target, C) and then (Before = "" or else Key < Before)
-               then
-                  if Length (Items) = Limit then
-                     Has_More := True;
-                     exit;
-                  end if;
-                  declare
-                     Opened : Boolean;
-                     Item : constant Dasyure_JSON.Value :=
-                       Item_Of (Target, C, Opened);
-                  begin
-                     --  A copy replaced since the names were read has a
-                     --  newer version, which the next read shows.
-                     if Opened then
-                        Append (Items, Dasyure_JSON.Field (Item, "projection"));
-                        Append (Material, ASCII.NUL & To_String (C.File));
-                        Last_Key := To_Unbounded_String (Key);
-                     end if;
-                  end;
+      Generation := Natural (Names.Order.Length);
+      for Position of Names.Order loop
+         declare
+            C : constant Maildir.Copy := Names.List.Copies (Position);
+            Key : constant String := To_String (C.Name.Arrival);
+         begin
+            if Shown (Target, C) and then (Before = "" or else Key < Before)
+            then
+               if Length (Items) = Limit then
+                  Has_More := True;
+                  exit;
                end if;
-            end;
-         end loop;
-      end;
+               declare
+                  Opened : Boolean;
+                  Item : constant Dasyure_JSON.Value :=
+                    Item_Of (Target, C, Opened);
+               begin
+                  --  A copy replaced since the names were read has a
+                  --  newer version, which the next read shows.
+                  if Opened then
+                     Append (Items, Dasyure_JSON.Field (Item, "projection"));
+                     Append (Material, ASCII.NUL & To_String (C.File));
+                     Last_Key := To_Unbounded_String (Key);
+                  end if;
+               end;
+            end if;
+         end;
+      end loop;
       if Has_More then
          Next_Cursor :=
            (Target_Timeline => Target.Timeline,

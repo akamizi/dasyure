@@ -9258,6 +9258,8 @@ package body Dasyure_MastoAPI is
          Secret : constant String := Dasyure_Keystore.Read_Master_Key (Config);
          Cursor : Dasyure_Local_Delivery.Timeline_Cursor;
          State  : Dasyure_Local_Delivery.Cursor_Status;
+         --  A page can take several windows.
+         Names  : Dasyure_Local_Delivery.Timeline_Names;
 
          procedure Next
            (Limit   : Positive;
@@ -9272,7 +9274,7 @@ package body Dasyure_MastoAPI is
          begin
             Entries.Clear;
             Dasyure_Local_Delivery.Read_Window
-              (Target, Cursor, Limit, Items, Following, More, ETag,
+              (Target, Names, Cursor, Limit, Items, Following, More, ETag,
                Generation, Window);
             case Window is
                when Window_Read =>

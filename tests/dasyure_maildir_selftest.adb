@@ -473,6 +473,38 @@ begin
          Check (Tag /= Tag2 and then Length (Tag) = 66, "another window, another ETag");
       end;
 
+      --  Windows that share the names read them once, and show the
+      --  timeline as it was at the first.
+      declare
+         Names : Timeline_Names;
+         Items : Dasyure_JSON.Value;
+         Here, Next : Timeline_Cursor := First_Cursor (Home);
+         More : Boolean := True;
+         Tag : Unbounded_String;
+         Gen, Seen : Natural := 0;
+         Read : Window_Status;
+         Before : constant Natural := Listings_Read;
+      begin
+         while More loop
+            Read_Window (Home, Names, Here, 7, Items, Next, More, Tag, Gen, Read);
+            Check (Read = Window_Read and then Gen = 26, "a window of shared names");
+            for Index in 1 .. Length (Items) loop
+               Check (Seen >= 25
+                      or else String_Field (Get (Items, Index), "id")
+                        = "status-" & Ada.Strings.Fixed.Trim
+                            (Natural'Image (34 - Seen), Ada.Strings.Both),
+                      "shared names, entry" & Natural'Image (Seen + 1));
+               Seen := Seen + 1;
+            end loop;
+            Here := Next;
+         end loop;
+         Check (Seen = 26, "every entry once");
+         Check (Listings_Read = Before + 1, "four windows, one listing");
+         Read_Window (Notes, Names, First_Cursor (Notes), 7, Items, Next, More, Tag, Gen, Read);
+         Check (Read = Window_Empty and then Gen = 0,
+                "the names of one timeline are not another's");
+      end;
+
       --  Notifications: clearing renames new/ into cur/.
       for N in 50 .. 52 loop
          Check (Put (Notes, N, Key_At (1, N), Key_At (1, N), Notification => True)

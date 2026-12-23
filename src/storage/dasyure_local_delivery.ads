@@ -7,6 +7,8 @@ with Dasyure_Local_Delivery_Helpers;
 with Dasyure_Object_Keys;
 with Dasyure_Server_Config;
 with Dasyure_Storage;
+private with Ada.Containers.Vectors;
+private with Dasyure_Maildir;
 
 package Dasyure_Local_Delivery is
    subtype Timeline_Kind is
@@ -216,6 +218,24 @@ package Dasyure_Local_Delivery is
    --  opened.
    procedure Read_Window
      (Target      : Delivery_Target;
+      Cursor      : Timeline_Cursor;
+      Limit       : Positive;
+      Items       : out Dasyure_JSON.Value;
+      Next_Cursor : out Timeline_Cursor;
+      Has_More    : out Boolean;
+      ETag        : out Ada.Strings.Unbounded.Unbounded_String;
+      Generation  : out Natural;
+      Status      : out Window_Status);
+
+   --  The names of a timeline as they were at its first window: reading
+   --  and ordering them is most of what a window costs.  Windows of one
+   --  answer that share a variable of this type read them once; a copy
+   --  that arrives in between is not in them.
+   type Timeline_Names is limited private;
+
+   procedure Read_Window
+     (Target      : Delivery_Target;
+      Names       : in out Timeline_Names;
       Cursor      : Timeline_Cursor;
       Limit       : Positive;
       Items       : out Dasyure_JSON.Value;
@@ -437,6 +457,15 @@ private
       Before_Key      : Text;
       Page_Hint       : Text;
       Valid           : Boolean := False;
+   end record;
+
+   package Position_Vectors is new Ada.Containers.Vectors
+     (Index_Type => Positive, Element_Type => Positive);
+
+   type Timeline_Names is limited record
+      Target : Delivery_Target;  --  not valid: nothing was read
+      List   : Dasyure_Maildir.Listing;
+      Order  : Position_Vectors.Vector;  --  live copies, newest first
    end record;
 
 end Dasyure_Local_Delivery;
