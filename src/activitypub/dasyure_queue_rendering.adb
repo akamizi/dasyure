@@ -1,3 +1,5 @@
+with Dasyure_Quote_Helpers;
+with Dasyure_Quotes;
 with Dasyure_JSON;
 separate (Dasyure_Queue)
    function Msg_Note
@@ -528,6 +530,16 @@ separate (Dasyure_Queue)
            ("Collection"));
          Dasyure_JSON.Set_Field (Replies_Summary, "first", Msg_Replies (User, ID));
          Dasyure_JSON.Set_Field (Msg, "replies", Replies_Summary);
+      end if;
+
+      if not Private_Scope then
+         Dasyure_JSON.Set_Field (Msg, "@context", Dasyure_Quotes.Context);
+         Dasyure_JSON.Set_Field
+           (Msg, "interactionPolicy",
+            Dasyure_Quotes.Interaction_Policy
+              (To_String (User.Actor),
+               Dasyure_Quote_Helpers.Policy_Of
+                 (To_String (User.Quote_Policy))));
       end if;
 
       if Attachments /= "" then

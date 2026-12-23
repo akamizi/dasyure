@@ -36,6 +36,9 @@ package Dasyure_Storage is
       Show_Contact_Metrics : Boolean := False;
       --  FEP-5feb: other servers may index this account's public posts.
       Indexable : Boolean := False;
+      --  FEP-044f: who may quote the public posts, by the names of
+      --  Dasyure_Quote_Helpers; "" is everyone.
+      Quote_Policy : Text;
       Basedir   : Text;
       Actor     : Text;
       Actor_Alt : Text;

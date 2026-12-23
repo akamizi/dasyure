@@ -45,6 +45,7 @@ with Dasyure_Remote_Policy_Follows;
 with Dasyure_Sweep_Schedule;
 with Dasyure_Account_Tarpit;
 with Dasyure_Followers_Sync;
+with Dasyure_Quote_Consent;
 with Dasyure_Graph_Repair;
 with Dasyure_Blog_Retirement;
 with Dasyure_Group_Refresh;
@@ -928,6 +929,9 @@ procedure Dasyure is
 
                --  FEP-8fcf headers noted at the inbox.
                Dasyure_Followers_Sync.Run (Config);
+
+               --  Quotes: consent to ask for, or to read.
+               Dasyure_Quote_Consent.Run (Config);
 
                --  Asked of the disk, not of a counter that a restart
                --  would reset: a server redeployed every few minutes

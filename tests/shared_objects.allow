@@ -110,6 +110,8 @@ src/activitypub/dasyure_fetch_pool.adb:Crew  # tasks: the fetch pool's workers
 src/activitypub/dasyure_flag_notice.adb:Jobs  # [no-io] flag notices waiting for their task
 src/activitypub/dasyure_followers_sync.adb:Followers_Cache  # [no-io] FEP-8fcf headers noted at the inbox
 src/activitypub/dasyure_followers_sync.adb:Last_Run  # [no-io] when the sync last ran
+src/activitypub/dasyure_quote_consent.adb:Last_Reread  # [no-io] when old consents were last put up to be read again
+src/activitypub/dasyure_quote_consent.adb:Last_Run  # [no-io] when the quote step last ran
 src/activitypub/dasyure_protocol_health.adb:Pending  # [no-io] protocol checks noted, written by the queue loop
 src/activitypub/dasyure_s2s_http.adb:Public_Verdict_Cache  # [no-io] DNS public/private verdicts
 src/activitypub/dasyure_s2s_http.adb:Recent_Timeouts  # [no-io] hosts that timed out lately

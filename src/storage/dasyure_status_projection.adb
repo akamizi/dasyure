@@ -13,6 +13,8 @@ with Dasyure_Html_Sanitizer_Helpers;
 with Dasyure_Markdown_Render;
 with Dasyure_Mastoapi_Classification_Helpers;
 with Dasyure_Queue_Common;
+with Dasyure_Quote_Helpers;
+with Dasyure_Quotes;
 with Dasyure_URL_Helpers;
 with Dasyure_String_Helpers;
 with Dasyure_Log;
@@ -879,46 +881,17 @@ package body Dasyure_Status_Projection is
       end;
    end Overlay_Viewer;
 
-   --  The post a status quotes, under the first name the software that
-   --  wrote it uses: FEP-044f (Mastodon), Fedibird, Misskey.
-   function Quoted_ID (Object : Dasyure_JSON.Value) return String is
-      Names : constant array (1 .. 4) of Unbounded_String :=
-        [To_Unbounded_String ("quote"), To_Unbounded_String ("quoteUri"),
-         To_Unbounded_String ("quoteUrl"),
-         To_Unbounded_String ("_misskey_quote")];
-   begin
-      if Dasyure_JSON.Kind (Object) /= Dasyure_JSON.Object_Value then
-         return "";
-      end if;
-      for Name of Names loop
-         declare
-            Item : constant Dasyure_JSON.Value :=
-              Object_Field (Object, To_String (Name));
-            ID : constant String :=
-              (if Dasyure_JSON.Kind (Item) = Dasyure_JSON.String_Value
-               then String'(Dasyure_JSON.Get (Item))
-               else String_Field (Item, "id"));
-         begin
-            if Ada.Strings.Fixed.Head (ID, 8) = "https://"
-              or else Ada.Strings.Fixed.Head (ID, 7) = "http://"
-            then
-               return ID;
-            end if;
-         end;
-      end loop;
-      return "";
-   end Quoted_ID;
-
    --  A quote shows the quoted post as it is in the store when the
    --  status is built, and is not updated afterwards.  One level: the
    --  quoted post's own quote stays a link in its text.  A post that is
-   --  not public or unlisted is not shown inside someone else's.
+   --  not public or unlisted is not shown inside someone else's, nor is
+   --  one whose author has not agreed to it (Dasyure_Quotes).
    function With_Quote
      (Config     : Dasyure_Server_Config.Server_Config;
       Projection : Dasyure_JSON.Value;
       Object     : Dasyure_JSON.Value) return Dasyure_JSON.Value
    is
-      ID     : constant String := Quoted_ID (Object);
+      ID     : constant String := Dasyure_Quotes.Quoted_ID (Object);
       Quoted : Dasyure_JSON.Value := Dasyure_JSON.Create_Null;
       Shown  : Dasyure_JSON.Value := Dasyure_JSON.Create_Null;
       State  : Unbounded_String := To_Unbounded_String ("deleted");
@@ -935,11 +908,29 @@ package body Dasyure_Status_Projection is
         and then Actor_ID (Quoted) /= ""
       then
          if Visibility (Quoted) in "public" | "unlisted" then
-            Shown := Build_Base
-              (Quoted, Build_Remote_Account (Config, Actor_ID (Quoted)));
-            if Dasyure_JSON.Kind (Shown) = Dasyure_JSON.Object_Value then
-               State := To_Unbounded_String ("accepted");
-            end if;
+            declare
+               use Dasyure_Quote_Helpers;
+               Quote_ID : constant String := String_Field (Object, "id");
+               Author   : constant String := Actor_ID (Object);
+               Consent  : Quote_State;
+            begin
+               Dasyure_Quotes.Expect
+                 (Config, Quote_ID, ID, Author, Actor_ID (Quoted),
+                  String_Field (Object, "quoteAuthorization"));
+               Consent := Dasyure_Quotes.Current_State
+                 (Config, Quote_ID, ID, Author, Actor_ID (Quoted));
+               if Consent /= Accepted then
+                  State := To_Unbounded_String (Shown_Name (Consent));
+               else
+                  Shown := Build_Base
+                    (Quoted,
+                     Build_Remote_Account (Config, Actor_ID (Quoted)));
+                  if Dasyure_JSON.Kind (Shown) = Dasyure_JSON.Object_Value
+                  then
+                     State := To_Unbounded_String ("accepted");
+                  end if;
+               end if;
+            end;
          else
             State := To_Unbounded_String ("unauthorized");
          end if;
@@ -990,6 +981,62 @@ package body Dasyure_Status_Projection is
       Dasyure_JSON.Set_Field (Result, "quote", Quote);
       return Result;
    end Without_Blocked_Quote;
+
+   procedure Refresh_Quote
+     (Config     : Dasyure_Server_Config.Server_Config;
+      Reader     : Dasyure_Storage.User;
+      Projection : in out Dasyure_JSON.Value;
+      Changes    : in out Unbounded_String)
+   is
+      use Dasyure_Quote_Helpers;
+      ID    : constant String := String_Field (Projection, "uri");
+      Quote : Dasyure_JSON.Value := Object_Field (Projection, "quote");
+      Shown : constant String := String_Field (Quote, "state");
+      Item  : Dasyure_Quotes.Quote_Record;
+
+      procedure Inside (Name : String) is
+         Inner : Dasyure_JSON.Value := Object_Field (Projection, Name);
+      begin
+         if Dasyure_JSON.Kind (Inner) = Dasyure_JSON.Object_Value then
+            Refresh_Quote (Config, Reader, Inner, Changes);
+            Dasyure_JSON.Set_Field (Projection, Name, Inner);
+         end if;
+      end Inside;
+   begin
+      if Dasyure_JSON.Kind (Projection) /= Dasyure_JSON.Object_Value then
+         return;
+      end if;
+      Inside ("reblog");
+      Inside ("status");
+      --  The other states say something else than the author's consent.
+      if ID = ""
+        or else Shown not in "pending" | "accepted" | "rejected" | "revoked"
+        or else not Dasyure_Quotes.Find (Config, ID, Item)
+        or else Shown = Shown_Name (Item.State)
+      then
+         return;
+      end if;
+      if Item.State = Accepted then
+         declare
+            Object : Dasyure_JSON.Value;
+         begin
+            if not Dasyure_Storage.Get_Object (Config, ID, Object) then
+               return;
+            end if;
+            Projection := Without_Blocked_Quote
+              (Config, Reader, With_Quote (Config, Projection, Object));
+         end;
+      else
+         Dasyure_JSON.Set_Field (Quote, "state", Shown_Name (Item.State));
+         Dasyure_JSON.Set_Field
+           (Quote, "quoted_status", Dasyure_JSON.Create_Null);
+         Dasyure_JSON.Set_Field (Projection, "quote", Quote);
+      end if;
+      Append
+        (Changes,
+         ID & " "
+         & String_Field (Object_Field (Projection, "quote"), "state") & ";");
+   end Refresh_Quote;
 
    --  The account a reply answers, as Mastodon gives it: the id of the
    --  parent's author, when the parent is stored here.  Unknown, it

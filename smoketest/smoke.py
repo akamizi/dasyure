@@ -1212,7 +1212,7 @@ def refused_delivery(xeno: Dasyure, stub: PeerStub) -> None:
 
 
 def quotes(xeno: Dasyure, stub: PeerStub, token: str) -> None:
-    """A post that quotes another, both ways and with no permission asked.
+    """A post that quotes one of the same author, which needs no permission.
     One from elsewhere names the quoted post under Mastodon's "quote": the
     reader's Home shows it with the quoted post inside.  One written here
     with quoted_status_id goes to the author's followers only, carries the
@@ -1298,6 +1298,194 @@ def quotes(xeno: Dasyure, stub: PeerStub, token: str) -> None:
                          urllib.parse.urlencode({"status": f"leak {marker}", "quoted_status_id": private["id"]}))
     if status != 422:
         raise AssertionError(f"quoting a followers-only post answers {status}, not 422")
+
+
+def quote_consent(xeno: Dasyure, stub: PeerStub, token: str) -> None:
+    """FEP-044f, both ways.  Somebody else's quote shows the quoted post
+    only with its author's stamp, and no longer once that is deleted.  Ours
+    asks the author, carries the stamp it is given, and hands the deletion
+    of that stamp on to its own readers.  A quote of our post is answered
+    as the account's setting says; the stamp is served until the post is
+    withdrawn from the quote, and is not given again."""
+    marker = f"consent-{time.time_ns()}"
+    name = f"@{UID}@xeno.example"
+    for who in ("quoted", "quoter", "quotefan"):
+        stub.add_actor(who, shared_inbox=False)
+
+    def deliver(who: str, kind: str, obj, ident: str, **extra) -> None:
+        act = stub.activity(who, kind, obj, ident=f"{marker}-{ident}", to=[PUBLIC, xeno.actor])
+        act.update(extra)
+        code, answer = stub.deliver(who, xeno.inbox, act)
+        if code not in (200, 202):
+            raise AssertionError(f"{ident}: {code} {answer!r}")
+
+    def until(what: str, check, timeout: float = 45):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            got = check()
+            if got:
+                return got
+            time.sleep(0.5)
+        raise AssertionError(f"quote consent: {what}")
+
+    def in_home(text: str):
+        status, home = xeno.api("GET", "/api/v1/timelines/home?limit=80", token)
+        return next((i for i in (home if status == 200 else []) if text in i.get("content", "")), None)
+
+    def state_is(text: str, state: str, shown: bool):
+        quote = (in_home(text) or {}).get("quote") or {}
+        return quote.get("state") == state and bool(quote.get("quoted_status")) == shown
+
+    def stamp_for(ident: str, quote: str, target: str) -> str:
+        return stub.add_object({"id": f"{stub.base}/objects/{marker}-{ident}", "type": "QuoteAuthorization",
+                                "attributedTo": stub.actor_id("quoted"),
+                                "interactingObject": quote, "interactionTarget": target})
+
+    def mentioning(who: str, text: str, ident: str) -> dict:
+        note = stub.note(who, f"hi {name} {text} {marker}", ident=f"{marker}-{ident}")
+        note["tag"] = [{"type": "Mention", "href": xeno.actor, "name": name}]
+        note["to"] = [PUBLIC, xeno.actor]
+        return note
+
+    def answers(kind: str, quote: str) -> list[dict]:
+        return [i["activity"] for i in stub.received(kind, actor=xeno.actor)
+                if isinstance(i["activity"].get("object"), dict)
+                and i["activity"]["object"].get("instrument") == quote]
+
+    def stored(uri: str) -> dict:
+        return json.loads((xeno.data / "object" / (hashlib.md5(uri.encode()).hexdigest() + ".json")).read_text())
+
+    # Read here: no stamp, somebody else's stamp, the right one, deleted.
+    target = mentioning("quoted", "original", "target")
+    deliver("quoted", "Create", target, "target-create")
+    until("the post to quote never reached Home", lambda: in_home(f"original {marker}"))
+    for ident in ("bare", "forged", "right"):
+        note = mentioning("quoter", ident, ident)
+        note["quote"] = target["id"]
+        if ident == "forged":
+            note["quoteAuthorization"] = stamp_for("stamp-forged", f"{stub.base}/objects/another", target["id"])
+        elif ident == "right":
+            note["quoteAuthorization"] = stamp_for("stamp-right", note["id"], target["id"])
+        deliver("quoter", "Create", note, f"{ident}-create")
+    until("a stamped quote is not shown", lambda: state_is(f"right {marker}", "accepted", True))
+    until("a stamp for another quote is not refused", lambda: state_is(f"forged {marker}", "rejected", False))
+    if not state_is(f"bare {marker}", "pending", False):
+        raise AssertionError(f"a quote without a stamp is not pending: {in_home(f'bare {marker}')!r}")
+    stamp = f"{stub.base}/objects/{marker}-stamp-right"
+    stub.objects.pop(stamp)
+    deliver("quoted", "Delete", stamp, "stamp-delete")
+    until("a deleted stamp still shows the post", lambda: state_is(f"right {marker}", "revoked", False))
+
+    # Written here.
+    deliver("quotefan", "Follow", xeno.actor, "follow")
+    until("the follower was not accepted", lambda: stub.received("Accept", actor=xeno.actor)
+          and any(i["path"] == "/inbox/quotefan" for i in stub.received("Accept", actor=xeno.actor)))
+    status, mine = xeno.api("POST", "/api/v1/statuses", token, urllib.parse.urlencode(
+        {"status": f"my view {marker}", "quoted_status_id": in_home(f"original {marker}")["id"]}))
+    if status != 200:
+        raise AssertionError(f"quoting a remote post: {status} {mine!r}")
+    asked = until("no QuoteRequest was sent", lambda: next(
+        (i["activity"] for i in stub.received("QuoteRequest", actor=xeno.actor)
+         if (i["activity"].get("instrument") or {}).get("id") == mine["uri"]), None))
+    if asked.get("object") != target["id"] or asked["instrument"].get("quote") != target["id"]:
+        raise AssertionError(f"the QuoteRequest does not say what it asks: {asked!r}")
+    if not state_is(f"my view {marker}", "pending", False):
+        raise AssertionError(f"our quote is not pending before the answer: {in_home(f'my view {marker}')!r}")
+    given = stamp_for("stamp-given", mine["uri"], target["id"])
+    deliver("quoted", "Accept", asked, "accept", result=given)
+    until("the Accept does not show the post", lambda: state_is(f"my view {marker}", "accepted", True))
+    until("our quote does not carry the stamp", lambda: stored(mine["uri"]).get("quoteAuthorization") == given)
+    until("the follower was not sent the stamp", lambda: any(
+        i["path"] == "/inbox/quotefan" and i["activity"]["object"].get("quoteAuthorization") == given
+        for i in stub.received("Update", actor=xeno.actor) if isinstance(i["activity"].get("object"), dict)))
+    stub.objects.pop(given)
+    deliver("quoted", "Delete", given, "given-delete")
+    until("our quote still shows the withdrawn post", lambda: state_is(f"my view {marker}", "revoked", False))
+    until("our quote still carries the stamp", lambda: "quoteAuthorization" not in stored(mine["uri"]))
+    until("the Delete of the stamp was not handed on", lambda: any(
+        i["path"] == "/inbox/quotefan" and i["activity"].get("object") == given
+        for i in stub.received("Delete", actor=stub.actor_id("quoted"))))
+
+    # Of a post written here.
+    status, own = xeno.api("POST", "/api/v1/statuses", token, urllib.parse.urlencode(
+        {"status": f"quote me {marker}", "visibility": "public"}))
+    if status != 200:
+        raise AssertionError(f"post to be quoted: {status}")
+    policy = until("our post is not stored", lambda: stored(own["uri"])).get("interactionPolicy")
+    if (policy or {}).get("canQuote", {}).get("automaticApproval") not in (PUBLIC, [PUBLIC]):
+        raise AssertionError(f"our post does not say who may quote it: {policy!r}")
+
+    def ask(ident: str) -> dict:
+        note = mentioning("quoter", ident, ident)
+        note["quote"] = own["uri"]
+        deliver("quoter", "QuoteRequest", own["uri"], f"{ident}-request", instrument=note)
+        return note
+
+    quote = ask("quoting-you")
+    yes = until("the QuoteRequest was not accepted", lambda: answers("Accept", quote["id"]))[0]
+    stamp = yes.get("result", "")
+
+    def served():
+        code, _, data = http_json("GET", xeno.base + urllib.parse.urlsplit(stamp).path,
+                                  {"Host": xeno.host, "Accept": "application/activity+json"})
+        return code, data
+
+    code, data = served()
+    said = json.loads(data) if code == 200 else {}
+    if (said.get("type"), said.get("id"), said.get("attributedTo"), said.get("interactingObject"),
+            said.get("interactionTarget")) != ("QuoteAuthorization", stamp, xeno.actor, quote["id"], own["uri"]):
+        raise AssertionError(f"the stamp is not served as one: {code} {said!r}")
+    quote["quoteAuthorization"] = stamp
+    deliver("quoter", "Create", quote, "quoting-you-create")
+    until("the quote of our post does not show it", lambda: state_is(f"quoting-you {marker}", "accepted", True))
+
+    def noticed():
+        status, items = xeno.api("GET", "/api/v1/notifications?limit=40", token)
+        return any(i.get("type") == "quote" and f"quoting-you {marker}" in (i.get("status") or {}).get("content", "")
+                   for i in (items if status == 200 else []))
+
+    until("nobody was told of the quote", noticed)
+    shown = in_home(f"quoting-you {marker}")
+    path = f"/api/v1/statuses/{own['id']}/quotes/{shown['id']}/revoke"
+    status, _ = xeno.api("POST", f"/api/v1/statuses/{own['id']}/quotes/{own['id']}/revoke", token, "")
+    if status == 200:
+        raise AssertionError("a post that quotes nothing was withdrawn from")
+    status, answer = xeno.api("POST", path, token, "")
+    if status != 200 or (answer.get("quote") or {}).get("state") != "revoked":
+        raise AssertionError(f"withdraw from a quote: {status} {answer!r}")
+    until("the quote's author was not told", lambda: any(
+        (i["activity"].get("object") or {}).get("id") == stamp
+        for i in stub.received("Delete", actor=xeno.actor) if isinstance(i["activity"].get("object"), dict)))
+    if served()[0] not in (404, 410):
+        raise AssertionError(f"the withdrawn stamp is still served: {served()[0]}")
+    until("Home still shows our post in the quote", lambda: state_is(f"quoting-you {marker}", "revoked", False))
+    deliver("quoter", "QuoteRequest", own["uri"], "again-request", instrument=quote)
+    until("a withdrawn quote was not refused", lambda: answers("Reject", quote["id"]))
+
+    # The account's setting.
+    def setting(value: str) -> None:
+        # A box left out is a box unticked: the others stay as they are.
+        before = json.loads((xeno.data / "user" / UID / "user.json").read_text())
+        ticked = {box: "on" for box, unset in (("auto_boost", False), ("repair_follows", True))
+                  if before.get(box, unset)}
+        status, _, _ = http_json(
+            "POST", f"{xeno.base}/{UID}/admin/settings/publishing",
+            {"Host": xeno.host,
+             "Authorization": "Basic " + base64.b64encode(f"{UID}:{xeno.password}".encode()).decode(),
+             "Cookie": xeno.guard, "Content-Type": "application/x-www-form-urlencoded"},
+            urllib.parse.urlencode({**ticked, "quote_policy": value}).encode())
+        kept = json.loads((xeno.data / "user" / UID / "user.json").read_text()).get("quote_policy")
+        if status not in (200, 302, 303) or kept != value:
+            raise AssertionError(f"set who may quote: {status}")
+
+    setting("nobody")
+    try:
+        refused = ask("not-you")
+        until("nobody may quote, and one did", lambda: answers("Reject", refused["id"]))
+        if answers("Accept", refused["id"]):
+            raise AssertionError("a refused quote was accepted too")
+    finally:
+        setting("everyone")
 
 
 def notification_dismiss(xeno: Dasyure, token: str) -> None:
@@ -6776,6 +6964,7 @@ def main() -> int:
                              "measured apart (e.g. 6000,6000)")
     parser.add_argument("--only-feeds", action="store_true",
                         help="only the check of feed accounts")
+    parser.add_argument("--only-quotes", action="store_true", help="run only the checks of the quotes")
     parser.add_argument("--only-likes", action="store_true",
                         help="only the check that likes and boosts survive reading Home again")
     parser.add_argument("--only-big-payload", type=int, default=0,
@@ -6864,6 +7053,11 @@ def main() -> int:
             if args.only_likes:
                 likes_survive_reload(xeno, stub, cookie)
                 print("PASS likes-only", flush=True)
+                return 0
+            if args.only_quotes:
+                quotes(xeno, stub, cookie)
+                quote_consent(xeno, stub, cookie)
+                print("PASS quotes-only", flush=True)
                 return 0
             if args.only_big_payload:
                 big_payload_rounds(xeno, stub, cookie, args.only_big_payload)
@@ -7297,6 +7491,9 @@ def main() -> int:
 
             quotes(xeno, stub, cookie)
             phase("a quote shows the quoted post, and one written here goes to followers only")
+
+            quote_consent(xeno, stub, cookie)
+            phase("a quote is shown with its author's consent, asked for, given and withdrawn both ways (FEP-044f)")
 
             like_once(xeno, stub, cookie)
             phase("a post liked twice by one account notifies once, and the Undo removes it")

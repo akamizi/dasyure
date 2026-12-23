@@ -16,6 +16,8 @@ with Ada.Text_IO;
 
 with Dasyure_JSON; use Dasyure_JSON;
 with Dasyure_Queue;
+with Dasyure_Quote_Helpers;
+with Dasyure_Quotes;
 with Dasyure_Server_Config;
 with Dasyure_Status_Projection.Timeline;
 with Dasyure_Storage;
@@ -186,6 +188,55 @@ begin
    Result := Dasyure_Status_Projection.Timeline.For_Timeline
      (Config, Reader, Quoting ("https://forum.example/post/gone"));
    Check (Quote_State (Result) = "deleted", "quote: a post not stored");
+
+   --  Somebody else's post waits for its author's consent (FEP-044f),
+   --  and what the reader sees follows it, both ways.
+   declare
+      Q      : constant String := "https://forum.example/post/q";
+      Target : constant String := "https://other.example/post/1";
+      Whose  : constant String := "https://other.example/user/7";
+      Item   : Dasyure_Quotes.Quote_Record;
+      Seen   : Unbounded_String;
+
+      procedure Now (State : Dasyure_Quote_Helpers.Quote_State) is
+      begin
+         Check (Dasyure_Quotes.Find (Config, Q, Item), "consent: recorded");
+         Item.State := State;
+         Check (Dasyure_Quotes.Save (Config, Item), "consent: saved");
+         Dasyure_Status_Projection.Refresh_Quote
+           (Config, Reader, Result, Seen);
+      end Now;
+   begin
+      Store (Whose,
+             "{""id"":""" & Whose & """,""type"":""Person"","
+             & """preferredUsername"":""ann"","
+             & """inbox"":""" & Whose & "/inbox""}");
+      Store (Target,
+             "{""id"":""" & Target & """,""type"":""Note"","
+             & """attributedTo"":""" & Whose & ""","
+             & """to"":[""https://www.w3.org/ns/activitystreams#Public""],"
+             & """content"":""her text"","
+             & """published"":""2026-10-15T09:00:00Z""}");
+      Store (Q, Write (Quoting (Target)));
+      Result := Dasyure_Status_Projection.Timeline.For_Timeline
+        (Config, Reader, Quoting (Target));
+      Check (Quote_State (Result) = "pending"
+             and then Kind (Get (Get (Result, "quote"), "quoted_status"))
+               = Null_Value,
+             "consent: waited for, the post is not shown");
+      Now (Dasyure_Quote_Helpers.Accepted);
+      Check (Quote_State (Result) = "accepted"
+             and then Field (Get (Get (Result, "quote"), "quoted_status"),
+                             "content") = "her text",
+             "consent: given, the post is shown");
+      Now (Dasyure_Quote_Helpers.Revoked);
+      Check (Quote_State (Result) = "revoked"
+             and then Kind (Get (Get (Result, "quote"), "quoted_status"))
+               = Null_Value,
+             "consent: taken back, the post is gone");
+      Dasyure_Quotes.Forget (Config, Q);
+   end;
+
    Check (not Has_Field (Known, "quote")
           and then not Has_Field
             (Dasyure_Status_Projection.Timeline.For_Timeline

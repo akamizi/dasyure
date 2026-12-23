@@ -48,6 +48,7 @@ with Dasyure_PEM_Boundary;
 with Dasyure_PEM_Helpers;
 with Dasyure_Account_Expiry;
 with Dasyure_Queue;
+with Dasyure_Quote_Helpers;
 with Dasyure_Account_Import_Helpers;
 with Dasyure_Instance_Policy_Helpers;
 with Dasyure_Flag_Notice;
@@ -4407,6 +4408,14 @@ package body Dasyure_UI is
                 Dasyure_Account_Expiry.Incomplete_Profile);
       end Account_Expiry_Fields;
 
+      function Quote_Choice (Name, Label : String) return String is
+        ("<option value=""" & Name & """"
+         & (if Dasyure_Quote_Helpers.Name_Of
+                 (Dasyure_Quote_Helpers.Policy_Of
+                    (String_Field (JSON, "quote_policy"))) = Name
+            then " selected" else "")
+         & ">" & Label & "</option>");
+
       --  One subject per window.  The groups below are the panels the
       --  one big form used to stack together, moved rather than
       --  rewritten: every field keeps the markup it had.
@@ -4503,6 +4512,17 @@ package body Dasyure_UI is
                   & Checked (CW = "open") & ">"
                   & "<label for=""cw"">Always show sensitive content"
                   & "</label></div></div>"
+                  & "<div class=""field"">"
+                  & "<label for=""quote_policy"">Who may quote my public "
+                  & "posts</label>"
+                  & "<select id=""quote_policy"" name=""quote_policy"">"
+                  & Quote_Choice ("everyone", "Everyone")
+                  & Quote_Choice ("followers", "My followers")
+                  & Quote_Choice ("nobody", "Nobody")
+                  & "</select>"
+                  & "<div class=""hint"">For quotes made from now on. One "
+                  & "already made is withdrawn from the quote itself."
+                  & "</div></div>"
                   & "<div class=""grouped fields"">"
                   & "<div class=""field"">"
                   & "<div class=""ui toggle checkbox"">"
@@ -5060,6 +5080,13 @@ package body Dasyure_UI is
             JSON := Dasyure_JSON.With_Field (JSON, "cw", Dasyure_JSON.Create ("open"));
          else
             JSON := Dasyure_JSON.With_Field (JSON, "cw", Dasyure_JSON.Create (""));
+         end if;
+         if Dasyure_HTTP_Parameters.Exist (P, "quote_policy") then
+            Dasyure_JSON.Set_Field
+              (JSON, "quote_policy",
+               Dasyure_Quote_Helpers.Name_Of
+                 (Dasyure_Quote_Helpers.Policy_Of
+                    (Dasyure_HTTP_Parameters.Get (P, "quote_policy"))));
          end if;
       end if;
 

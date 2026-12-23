@@ -3,6 +3,8 @@ with Dasyure_JSON;
 with Dasyure_Counter_Delivery;
 with Dasyure_HTTP_Out_Helpers;
 with Dasyure_Notification_Ref_Helpers;
+with Dasyure_Quote_Consent;
+with Dasyure_Quotes;
 separate (Dasyure_Queue)
    function Process_Input_Message
      (Config  : Dasyure_Server_Config.Server_Config;
@@ -36,6 +38,17 @@ separate (Dasyure_Queue)
         String_Field (Request, "method") /= ""
         or else String_Field (Request, "signature") /= "";
       Signature_Verified : Boolean := Verified_Key_ID /= "";
+
+      --  A Delete of a consent to quote (FEP-044f) that is known here.
+      function Is_Withdrawal return Boolean is
+         Item : Dasyure_Quotes.Quote_Record;
+      begin
+         return Type_Name = "Delete"
+           and then Dasyure_Quotes.Find_By_Stamp
+             (Config, Object_ID (Object), Item);
+      end Is_Withdrawal;
+
+      Withdraws_Consent : constant Boolean := Is_Withdrawal;
 
       procedure Mark_Notify
         (Event_Type : String := Type_Name;
@@ -500,6 +513,8 @@ separate (Dasyure_Queue)
             return "unfollow";
          elsif To_String (Notify_Type) = "Create" then
             return "mention";
+         elsif To_String (Notify_Type) = "QuoteRequest" then
+            return "quote";
          elsif To_String (Notify_Type) = "Update"
            and then To_String (Notify_Utype) = "Question"
          then
@@ -557,7 +572,7 @@ separate (Dasyure_Queue)
          Identity : constant String :=
            (if Kind = "mention" and then To_String (Notify_Objid) /= ""
             then Post_Identity ("", To_String (Notify_Objid), Kind)
-            elsif Kind in "favourite" | "reblog"
+            elsif Kind in "favourite" | "reblog" | "quote"
               and then To_String (Notify_Objid) /= ""
             then Post_Identity
               (To_String (Notify_Actor), To_String (Notify_Objid), Kind)
@@ -723,7 +738,7 @@ separate (Dasyure_Queue)
            Matches
              (Type_Name,
               "Accept|Announce|Block|Create|Delete|EmojiReact|Flag|Follow|"
-              & "Like|Move|Undo|Update");
+              & "Like|Move|QuoteRequest|Undo|Update");
          Required_Fields : constant Boolean :=
            Dasyure_ActivityPub_Helpers.Has_Required_Activity_Fields
              (Type_Name      => Type_Name,
@@ -970,7 +985,8 @@ separate (Dasyure_Queue)
          begin
             if not Dasyure_Storage.Object_Exists (Config, Actor)
               or else Target = ""
-              or else not Dasyure_Storage.Object_Exists (Config, Target)
+              or else (not Dasyure_Storage.Object_Exists (Config, Target)
+                       and then not Withdraws_Consent)
             then
                Dasyure_Log.Info_XULF
                  (Context => "queue.input",
@@ -1154,6 +1170,8 @@ separate (Dasyure_Queue)
              (Utype, "Note|Page|Article|Video|Audio|Event|Question")
            and then Attributed_To (Object) /= ""
            and then Attributed_To (Object) /= To_String (Key_ID))
+        --  FEP-044f has it forwarded: the stamp is read again.
+        and then not Withdraws_Consent
       then
          Dasyure_Log.Warn_XULF
            (Context => "queue.input",
@@ -2068,16 +2086,8 @@ separate (Dasyure_Queue)
                         --  is sealed, and shows only what it found.
                         if Matches (Utype, "Note|Article") then
                            declare
-                              --  The names the quote goes by: FEP-044f
-                              --  (Mastodon), Fedibird, Misskey.
                               Quoted_ID : constant String :=
-                                (if String_Field (Object, "quote") /= ""
-                                 then String_Field (Object, "quote")
-                                 elsif String_Field (Object, "quoteUri") /= ""
-                                 then String_Field (Object, "quoteUri")
-                                 elsif String_Field (Object, "quoteUrl") /= ""
-                                 then String_Field (Object, "quoteUrl")
-                                 else String_Field (Object, "_misskey_quote"));
+                                Dasyure_Quotes.Quoted_ID (Object);
                            begin
                               --  A quoted post already stored is not asked
                               --  for again: the copy of this Create for the
@@ -2267,7 +2277,14 @@ separate (Dasyure_Queue)
                  and then Is_Local_URL (Config, Object_ID_Value)
                  and then Ends_With (Object_ID_Value, "/Follow"));
          begin
-            if Is_Follow_Accept then
+            if Dasyure_Quote_Consent.Asked_Quote (Object) /= "" then
+               if not Dasyure_Quote_Consent.Take_Answer
+                 (Config, User, Actor, Message)
+               then
+                  Deferred ("quote-accept", "in-49");
+                  return Transient_Error;
+               end if;
+            elsif Is_Follow_Accept then
                if Dasyure_Storage.Is_Following (User, Actor)
                  and then
                    (not Dasyure_Storage.Add_Following
@@ -2332,7 +2349,14 @@ separate (Dasyure_Queue)
                  and then Is_Local_URL (Config, Object_ID_Value)
                  and then Ends_With (Object_ID_Value, "/Follow"));
          begin
-            if Is_Follow_Reject
+            if Dasyure_Quote_Consent.Asked_Quote (Object) /= "" then
+               if not Dasyure_Quote_Consent.Take_Answer
+                 (Config, User, Actor, Message)
+               then
+                  Deferred ("quote-reject", "in-50");
+                  return Transient_Error;
+               end if;
+            elsif Is_Follow_Reject
               and then Dasyure_Storage.Is_Following (User, Actor)
             then
                if not Dasyure_Storage.Delete_Following (User, Actor) then
@@ -3161,6 +3185,28 @@ separate (Dasyure_Queue)
                end if;
             end;
          end if;
+      elsif Withdraws_Consent then
+         if not Dasyure_Quote_Consent.Take_Withdrawal
+           (Config, Actor,
+            Signed  => Signature_Verified and then Actor = To_String (Key_ID),
+            Message => Message)
+         then
+            Deferred ("quote-withdrawal", "in-51");
+            return Transient_Error;
+         end if;
+      elsif Type_Name = "QuoteRequest" then
+         declare
+            Granted : Dasyure_Storage.Text;
+         begin
+            if not Dasyure_Quote_Consent.Answer_Request
+              (Config, User, Actor, Message, Granted)
+            then
+               Deferred ("quote-request", "in-52");
+               return Transient_Error;
+            elsif Granted /= Null_Unbounded_String then
+               Mark_Notify (Objid => To_String (Granted));
+            end if;
+         end;
       elsif Type_Name = "Delete" then
          declare
             Target : constant String := Object_ID (Object);

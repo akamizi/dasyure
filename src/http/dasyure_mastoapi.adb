@@ -39,6 +39,8 @@ with Dasyure_Keystore;
 with Dasyure_Local_Delivery;
 with Dasyure_Local_Purge_Publisher;
 with Dasyure_Queue_Publisher;
+with Dasyure_Quote_Consent;
+with Dasyure_Quotes;
 with Dasyure_Local_Timeline_Query;
 with Dasyure_Log;
 with Dasyure_Mental_Health;
@@ -4121,6 +4123,31 @@ package body Dasyure_MastoAPI is
          OK := Dasyure_Queue.Boost_Object (Config, User, To_String (ID));
       elsif Op = "unreblog" then
          OK := Dasyure_Queue.Unboost_Object (Config, User, To_String (ID));
+      elsif Op = "quotes" then
+         --  quotes/<id of the quote>/revoke, answered with the quote.
+         declare
+            Slash : constant Natural :=
+              Ada.Strings.Fixed.Index (Emoji, "/revoke");
+            Known : Boolean := False;
+         begin
+            if Slash > Emoji'First
+              and then Slash + 6 = Emoji'Last
+              and then Dasyure_Storage.Get_Object_By_MD5
+                (Config, Masto_ID_MD5 (Emoji (Emoji'First .. Slash - 1)),
+                 Out_Object)
+              and then May_Read (Config, Auth_UID, Out_Object)
+              and then Dasyure_Quotes.Quoted_ID (Out_Object) = To_String (ID)
+            then
+               OK := Dasyure_Quote_Consent.Withdraw
+                 (Config, User, String_Field (Out_Object, "id"), Known);
+            end if;
+            if OK and then not Known then
+               OK := False;
+            elsif OK then
+               return Dasyure_HTTP_Response.Build
+                 ("application/json", Status (Config, Out_Object, Auth_UID));
+            end if;
+         end;
       elsif Op = "bookmark" then
          if not Dasyure_Storage.Bookmark_Object
            (Config, User, To_String (ID))
@@ -4849,6 +4876,9 @@ package body Dasyure_MastoAPI is
             then
                Dasyure_Status_Projection.Overlay_Viewer (Item, Viewer_Handle);
                Overlay_Indexes (Item);
+               Dasyure_Status_Projection.Refresh_Quote
+                 (Config, (if Viewer_Ready then Viewer else User), Item,
+                  Applied);
                Mark_Blocked (Item);
                Append (Visible_Items, Item);
             end if;

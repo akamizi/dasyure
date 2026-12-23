@@ -21,7 +21,7 @@ is
       elsif Name = "Block" then
          return Block_Activity;
       elsif Name in "Accept" | "Reject" | "Flag" | "Follow" | "Move"
-        | "Ping" | "Pong" | "Undo"
+        | "Ping" | "Pong" | "QuoteRequest" | "Undo"
       then
          return Protocol_Activity;
       end if;

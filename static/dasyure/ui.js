@@ -888,6 +888,18 @@ function quoteBlock(quote) {
   return box;
 }
 
+// Why a quoted post is not shown.  Its link stays in the text.
+const quoteStateWords = {
+  pending: "The quoted post appears here once its author agrees.",
+  rejected: "The author of the quoted post did not agree to this quote.",
+  revoked: "The author of the quoted post withdrew it from this quote."
+};
+
+function quoteNote(quote) {
+  const words = quote && quoteStateWords[quote.state];
+  return words ? node("p", "xeno-quote-note", words) : null;
+}
+
 const deliveryWords = [
   ["sent", "sent to"],
   ["rate", "waiting in rate"],
@@ -1007,8 +1019,35 @@ function renderStatus(inputStatus, depth = 0) {
     header.append(authorLink, identity, when);
     article.append(header);
 
-    const quoted = quoteBlock(status.quote);
-    const text = quoted ? withoutQuoteInline(status.content) : status.content;
+    const quoted = quoteBlock(status.quote) || quoteNote(status.quote);
+    const quotedPost = status.quote && status.quote.quoted_status;
+    if (
+      quotedPost
+      && isOwnAccount(quotedPost.account)
+      && !isOwnAccount(status.account)
+    ) {
+      const withdraw = node("button", "ui basic button xeno-quote-withdraw",
+        "Withdraw my post from this quote");
+      withdraw.type = "button";
+      withdraw.addEventListener("click", event => {
+        event.stopPropagation();
+        if (!window.confirm(
+          "Withdraw your post from this quote? It cannot be given back."
+        )) return;
+        perform(withdraw, async () => {
+          const updated = await api(
+            `/api/v1/statuses/${encodeURIComponent(quotedPost.id)}/quotes/`
+              + `${encodeURIComponent(status.id)}/revoke`,
+            { method: "POST", body: "{}" }
+          );
+          status.quote = updated.quote;
+          quoted.replaceWith(quoteNote(updated.quote) || "");
+          toast("Withdrawn");
+        });
+      });
+      quoted.append(withdraw);
+    }
+    const text = quotedPost ? withoutQuoteInline(status.content) : status.content;
     const content = node("div", "xeno-content");
     if (status.spoiler_text) {
       const details = document.createElement("details");
@@ -1785,6 +1824,7 @@ function renderStatus(inputStatus, depth = 0) {
       follow: "followed you",
       follow_request: "requested to follow you",
       mention: "mentioned you",
+      quote: "quoted your post",
       status: "posted",
       update: "edited a post",
       reaction: "reacted to your post",
@@ -1860,7 +1900,7 @@ function renderStatus(inputStatus, depth = 0) {
       wrapper.append(answers);
     }
     if (
-      notification.type === "mention"
+      (notification.type === "mention" || notification.type === "quote")
       && notification.status
       && hasText(notification.status.content)
     ) {
@@ -1898,6 +1938,7 @@ function renderStatus(inputStatus, depth = 0) {
     const filterBody = node("form", "xeno-filter-menu");
     const notificationTypes = [
       ["mention", "Mentions"],
+      ["quote", "Quotes"],
       ["favourite", "Likes"],
       ["reaction", "Emoji reactions"],
       ["reblog", "Reposts"],

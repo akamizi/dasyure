@@ -102,6 +102,8 @@ project Spark_Helpers is
       "dasyure_emoji_helpers.adb",
       "dasyure_account_block_helpers.ads",
       "dasyure_account_block_helpers.adb",
+      "dasyure_quote_helpers.ads",
+      "dasyure_quote_helpers.adb",
       "dasyure_follow_maturity_helpers.ads",
       "dasyure_follow_maturity_helpers.adb",
       "dasyure_mental_health_helpers.ads",

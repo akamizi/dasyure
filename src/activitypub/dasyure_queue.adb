@@ -9,6 +9,7 @@ with Ada.Exceptions;
 with Ada.Strings.Fixed;
 with Ada.Strings.Maps;
 with Dasyure_Purge;
+with Dasyure_Quote_Consent;
 with Dasyure_Remote_Policy_Rows;
 with Ada.Strings.Hash;
 with Ada.Strings.Unbounded;
@@ -5526,6 +5527,13 @@ package body Dasyure_Queue is
       elsif Type_Name = "Undo" then
          return Dasyure_Storage.Is_Follower (User, Actor)
            or else Dasyure_Storage.Is_Following (User, Actor);
+      elsif Type_Name = "QuoteRequest" then
+         return Is_Message_Mine (User, Object_ID (Object));
+      elsif Type_Name in "Accept" | "Reject"
+        and then Dasyure_Quote_Consent.Asked_Quote (Object) /= ""
+      then
+         return Is_Message_Mine
+           (User, Dasyure_Quote_Consent.Asked_Quote (Object));
       elsif Type_Name = "Accept" then
          return Dasyure_Storage.Is_Following (User, Actor);
       elsif Type_Name = "Ping" then

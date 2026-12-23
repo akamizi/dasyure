@@ -891,6 +891,17 @@ body.xeno-landing {
   cursor: pointer;
 }
 
+.xeno-quote-note {
+  margin-top: .65rem;
+  font-size: .92rem;
+  opacity: .75;
+}
+
+.xeno-quote-withdraw.ui.button {
+  margin-top: .5rem;
+  padding-left: 0;
+}
+
 .xeno-quote:hover {
   background: rgba(0, 0, 0, .03);
 }

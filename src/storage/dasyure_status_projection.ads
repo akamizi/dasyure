@@ -1,3 +1,5 @@
+with Ada.Strings.Unbounded;
+
 with Dasyure_JSON;
 
 with Dasyure_Server_Config;
@@ -96,6 +98,15 @@ package Dasyure_Status_Projection is
      (Config     : Dasyure_Server_Config.Server_Config;
       Reader     : Dasyure_Storage.User;
       Projection : Dasyure_JSON.Value) return Dasyure_JSON.Value;
+
+   --  A stored status whose quote was agreed to, refused or taken back
+   --  since it was stored, shown as it is now; Changes gets what changed,
+   --  for the entity tag.  Nested statuses too.
+   procedure Refresh_Quote
+     (Config     : Dasyure_Server_Config.Server_Config;
+      Reader     : Dasyure_Storage.User;
+      Projection : in out Dasyure_JSON.Value;
+      Changes    : in out Ada.Strings.Unbounded.Unbounded_String);
 
 private
 

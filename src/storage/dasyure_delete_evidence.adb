@@ -1,5 +1,6 @@
 with Dasyure_JSON; use Dasyure_JSON;
 
+with Dasyure_Quotes;
 with Dasyure_Storage;
 
 package body Dasyure_Delete_Evidence is
@@ -114,8 +115,12 @@ package body Dasyure_Delete_Evidence is
       Dasyure_JSON.Set_Field (Tombstone, "attributedTo", Owner);
       Dasyure_JSON.Set_Field (Tombstone, "deleted", Deleted_At);
       Dasyure_JSON.Set_Field (Tombstone, "instanceMutationKey", Mutation_Key);
-      return Dasyure_Storage.Overwrite_Object_Durable
-        (Config, ID, Tombstone);
+      if not Dasyure_Storage.Overwrite_Object_Durable (Config, ID, Tombstone)
+      then
+         return False;
+      end if;
+      Dasyure_Quotes.Forget (Config, ID);
+      return True;
    exception
       when others =>
          return False;

@@ -429,8 +429,8 @@ package Dasyure_Queue is
    --  Note made to quote Quoted_ID, an object id: the three names the
    --  quote goes by (FEP-044f, Fedibird, Misskey), a Link tag (FEP-e232)
    --  and, first in the content, "RE: <link>" for software that shows
-   --  no quotes.  No QuoteRequest is sent.  Applying it twice changes
-   --  nothing more.
+   --  no quotes.  Its author is asked afterwards, by Dasyure_Quote_Consent.
+   --  Applying it twice changes nothing more.
    function Msg_Quote
      (Note      : Dasyure_JSON.Value;
       Quoted_ID : String) return Dasyure_JSON.Value;

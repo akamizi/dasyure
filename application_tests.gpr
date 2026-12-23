@@ -32,6 +32,8 @@ project Application_Tests extends "dasyure.gpr" is
       "dasyure_xulf_helpers_selftest.adb",
       "dasyure_status_projection_selftest.adb",
       "dasyure_status_timeline_selftest.adb",
+      "dasyure_quotes_selftest.adb",
+      "dasyure_quote_consent_selftest.adb",
       "dasyure_stats_selftest.adb",
       "dasyure_memory_samples_selftest.adb",
       "dasyure_graph_repair_selftest.adb",

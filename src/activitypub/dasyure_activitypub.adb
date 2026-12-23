@@ -38,6 +38,8 @@ with Dasyure_Mental_Health;
 with Dasyure_Path_Safety_Helpers;
 with Dasyure_Queue;
 with Dasyure_Queue_Publisher;
+with Dasyure_Quote_Helpers;
+with Dasyure_Quotes;
 with Dasyure_Spool_IO.V2;
 with Dasyure_Spool_Journal;
 with Dasyure_Rate_Limit;
@@ -1938,6 +1940,25 @@ package body Dasyure_ActivityPub is
                           ("application/activity+json", Payload_JSON);
                      end if;
                   end;
+               end if;
+            end;
+         elsif Starts_With (P, "q/") and then P'Length > 2 then
+            --  Our consent to a quote (FEP-044f), for as long as it holds
+            --  and the quoted post is there for everybody.
+            declare
+               use type Dasyure_Quote_Helpers.Quote_State;
+               Item   : Dasyure_Quotes.Quote_Record;
+               Object : Dasyure_JSON.Value;
+            begin
+               if Dasyure_Quotes.Find_By_Stamp (Config, Actor & "/" & P, Item)
+                 and then Item.State = Dasyure_Quote_Helpers.Accepted
+                 and then Dasyure_Storage.Get_Object
+                   (Config, To_String (Item.Target), Object)
+                 and then Is_Public (Object)
+               then
+                  return Dasyure_HTTP_Response.Build
+                    ("application/activity+json",
+                     Dasyure_JSON.Write (Dasyure_Quotes.Stamp_JSON (Item)));
                end if;
             end;
          elsif Starts_With (P, "r/") and then P'Length > 2 then

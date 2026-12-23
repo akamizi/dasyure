@@ -25,6 +25,9 @@ its data unchanged. On top of that:
   files only.
 - **Stricter federation.** A signature speaks only for its own actor, and an
   object is believed only from its author's origin.
+- **Quotes by consent.** A quoted post is shown when its author agreed, and a
+  user chooses who may quote them and can withdraw a post from a quote
+  (FEP-044f). See [doc/quotes.md](doc/quotes.md).
 - **Stricter API.** Followers-only and direct posts are hidden from whoever
   they do not address, token scopes are enforced, and authorization codes work
   once.

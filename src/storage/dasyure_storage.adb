@@ -718,6 +718,7 @@ package body Dasyure_Storage is
          Approve_Followers => False,
          Show_Contact_Metrics => False,
          Indexable => False,
+         Quote_Policy => Null_Unbounded_String,
          Basedir   => Null_Unbounded_String,
          Actor     => Null_Unbounded_String,
          Actor_Alt => Null_Unbounded_String,
@@ -785,6 +786,8 @@ package body Dasyure_Storage is
             Show_Contact_Metrics =>
               Boolean_Field (User_Config, "show_contact_metrics"),
             Indexable => Boolean_Field (User_Config, "indexable"),
+            Quote_Policy => To_Unbounded_String
+              (String_Field (User_Config, "quote_policy")),
             Basedir   => To_Unbounded_String (UDir),
             Actor     => To_Unbounded_String (Actor),
             Actor_Alt => To_Unbounded_String (Actor_Alt),
