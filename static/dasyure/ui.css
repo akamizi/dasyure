@@ -1549,6 +1549,125 @@ button.xeno-reaction {
   border-radius: 4px;
 }
 
+/* The forum view: one row for each discussion. */
+.xeno-view-switch {
+  display: flex;
+  width: fit-content;
+  margin-bottom: 1rem;
+  overflow: hidden;
+  border: 1px solid var(--xeno-line-strong);
+  border-radius: 4px;
+}
+
+.xeno-view-switch button {
+  padding: .5rem 1.1rem;
+  border: 0;
+  background: var(--xeno-surface);
+  color: var(--xeno-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.xeno-view-switch button:hover {
+  background: var(--xeno-hover);
+}
+
+.xeno-view-switch button[aria-pressed="true"] {
+  background: var(--xeno-hover);
+  color: var(--xeno-text);
+  font-weight: 700;
+}
+
+.xeno-view-switch button:focus-visible {
+  outline: 2px solid var(--xeno-link);
+  outline-offset: -2px;
+}
+
+.xeno-forum-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}
+
+.xeno-forum-head p {
+  margin: 0;
+  color: var(--xeno-muted);
+}
+
+.xeno-forum-head .ui.basic.button {
+  border: 1px solid var(--xeno-line-strong);
+  border-radius: 4px;
+}
+
+.xeno-forum {
+  border-top: 1px solid var(--xeno-line);
+}
+
+.xeno-forum-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 3rem minmax(0, 1fr);
+  gap: .75rem;
+  padding: .75rem .5rem;
+  border-bottom: 1px solid var(--xeno-line);
+  background: var(--xeno-surface);
+  color: var(--xeno-text);
+}
+
+.xeno-forum-row:hover {
+  background: var(--xeno-hover);
+}
+
+.xeno-forum-line {
+  display: flex;
+  gap: .75rem;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.xeno-forum-title {
+  min-width: 0;
+  color: var(--xeno-text);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+/* The whole row leads to the discussion. */
+.xeno-forum-title::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+
+.xeno-forum-new {
+  flex: none;
+  color: var(--xeno-accent);
+  font-weight: 700;
+}
+
+.xeno-forum-about {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+  justify-content: space-between;
+  color: var(--xeno-muted);
+  font-size: .9rem;
+  overflow-wrap: anywhere;
+}
+
+/* Clear of the bar that stays on top. */
+.xeno-reply-new {
+  scroll-margin-top: 5rem;
+}
+
+.xeno-status.xeno-reply-new {
+  border-left: 3px solid var(--xeno-accent);
+  padding-left: 1rem;
+}
+
 .xeno-more {
   width: 100%;
   margin-top: 1rem !important;

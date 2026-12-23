@@ -1471,12 +1471,14 @@ function renderStatus(inputStatus, depth = 0) {
     for (const status of statuses) appendBranch(status, 0);
   }
 
-  function composeBox() {
+  // text: what the box starts with, and starts with again once posted.
+  function composeBox({ text = "" } = {}) {
     const segment = node("section", "ui segment xeno-compose");
     const form = node("form", "ui form");
     const field = node("div", "field");
     const textarea = document.createElement("textarea");
     textarea.placeholder = "What's on your mind?";
+    textarea.defaultValue = text;
     field.append(textarea);
 
     // A page elsewhere sent the user here to share something (/share):
@@ -1717,6 +1719,7 @@ function renderStatus(inputStatus, depth = 0) {
           const feed = document.querySelector(".xeno-feed");
           feed?.querySelector(".xeno-empty")?.remove();
           feed?.prepend(renderStatus(created));
+          document.dispatchEvent(new CustomEvent("xeno:posted", { detail: created }));
         }
         toast(
           storeAsDraft
@@ -1760,7 +1763,8 @@ function renderStatus(inputStatus, depth = 0) {
     return button;
   }
 
-  async function timelinePage(path, withComposer, pageSize = 20) {
+  // Empties the view and, where posts are written, puts the box on top.
+  async function composerArea(withComposer) {
     app.replaceChildren();
     const composerBlock = blockSlot("xeno-composer");
     if (withComposer) {
@@ -1785,8 +1789,11 @@ function renderStatus(inputStatus, depth = 0) {
     } else if (composerBlock) {
       composerBlock.replaceChildren();
     }
+  }
+
+  async function timelineFeed(into, path, pageSize = 20) {
     const feed = node("section", "xeno-feed");
-    app.append(feed);
+    into.append(feed);
 
     let nextPage = `${path}?${new URLSearchParams({ limit: String(pageSize) })}`;
     const load = async () => {
@@ -1806,13 +1813,191 @@ function renderStatus(inputStatus, depth = 0) {
 
     try {
       if (await load()) {
-        app.append(moreButton(async () => {
-          if (!await load()) app.querySelector(".xeno-more")?.remove();
+        into.append(moreButton(async () => {
+          if (!await load()) into.querySelector(".xeno-more")?.remove();
         }));
       }
     } catch (error) {
       feed.replaceChildren(errorState(error));
     }
+  }
+
+  async function timelinePage(path, withComposer, pageSize = 20) {
+    await composerArea(withComposer);
+    await timelineFeed(app, path, pageSize);
+  }
+
+  // One discussion: its title, who opened it, and what came of it.
+  function forumRow(item) {
+    const person = account => emojiFragment(
+      account.display_name || account.username || account.acct, account.emojis
+    );
+    const row = node("article", "xeno-forum-row");
+    const body = node("div", "xeno-forum-body");
+    const line = node("div", "xeno-forum-line");
+    const title = node("a", "xeno-forum-title");
+    title.href = statusHref(item);
+    title.append(emojiFragment(item.title, item.emojis));
+    line.append(title);
+    if (item.new_count) {
+      line.append(node(
+        "span", "xeno-forum-new",
+        `${item.new_count}${item.replies_more ? "+" : ""} new`
+      ));
+    }
+
+    const about = node("div", "xeno-forum-about");
+    const opened = node("span");
+    opened.append(person(item.account), ` \u00b7 ${formatDate(item.created_at)}`);
+    if (item.boosted_by) {
+      opened.append(" \u00b7 reposted by ", person(item.boosted_by));
+    }
+    const count = item.replies_count;
+    const answers = node("span", "", count
+      ? `${count}${item.replies_more ? "+" : ""} ${count === 1 ? "reply" : "replies"}`
+      : "no replies");
+    if (item.last_account) {
+      answers.append(" \u00b7 ", person(item.last_account), `, ${formatDate(item.last_at)}`);
+    }
+    about.append(opened, answers);
+    body.append(line, about);
+    row.append(accountAvatar(item.account), body);
+    return row;
+  }
+
+  // The discussions of path, a page at a time.  tag: the hashtag they are
+  // of, empty in Home, where the box to write in is already on the page.
+  async function forumList(into, path, tag) {
+    const head = node("header", "xeno-forum-head");
+    const start = node("button", "ui basic compact button", "New discussion");
+    start.type = "button";
+    head.append(node("p", "", "Recent activity grouped by conversation."), start);
+    const composer = node("div");
+    const forum = node("section", "xeno-forum");
+    into.append(head, composer, forum);
+    start.addEventListener("click", () => {
+      if (tag && !composer.childElementCount) {
+        composer.append(composeBox({ text: `#${tag} ` }));
+      }
+      goToComposer();
+    });
+
+    // Draws the pages that follow until one has something not yet drawn, for
+    // a discussion comes back on a later page with every older post of it.
+    const reader = (drawn, first) => {
+      let next = first;
+      return async () => {
+        const rows = [];
+        for (let pages = 0; next && !rows.length && pages < 5; pages += 1) {
+          const page = await api(next, { responseMetadata: true });
+          next = responseLink(page.response, "next");
+          for (const item of page.data) {
+            if (drawn.has(item.id)) continue;
+            drawn.add(item.id);
+            rows.push(forumRow(item));
+          }
+        }
+        return { rows, more: Boolean(next) };
+      };
+    };
+
+    let latest = 0;
+    async function draw() {
+      const turn = latest += 1;
+      const drawn = new Set();
+      const load = reader(drawn, path);
+      const { rows, more } = await load();
+      // A later reading has taken its place.
+      if (turn !== latest) return drawn;
+      into.querySelector(".xeno-more")?.remove();
+      forum.replaceChildren(...rows);
+      if (more) {
+        const button = moreButton(async () => {
+          const following = await load();
+          if (turn !== latest) return;
+          forum.append(...following.rows);
+          if (!following.more) button.remove();
+        });
+        into.append(button);
+      } else if (!rows.length) {
+        forum.append(emptyState("No discussions"));
+      }
+      return drawn;
+    }
+
+    // What was just written has its row, once the server has filed it.
+    document.addEventListener("xeno:posted", async function posted(event) {
+      if (!into.isConnected) {
+        document.removeEventListener("xeno:posted", posted);
+        return;
+      }
+      composer.replaceChildren();
+      try {
+        if (!(await draw()).has(event.detail.id)) {
+          await new Promise(resolve => window.setTimeout(resolve, 1500));
+          if (into.isConnected) await draw();
+        }
+      } catch (_) {
+        // The post is out; the list stays as it was.
+      }
+    });
+
+    try {
+      await draw();
+    } catch (error) {
+      forum.replaceChildren(errorState(error));
+    }
+  }
+
+  // Home and the hashtags: the same posts one by one or by discussion.  The
+  // browser remembers which, where it lets a page store anything.
+  async function forumOrTimeline(timelinePath, forumPath, { withComposer = false, tag = "" } = {}) {
+    const key = "dasyure-view";
+    let chosen = "";
+    try {
+      chosen = localStorage.getItem(key) || "";
+    } catch (_) {
+      // Not remembered, then.
+    }
+
+    await composerArea(withComposer);
+    const bar = node("div", "xeno-view-switch");
+    bar.setAttribute("role", "group");
+    bar.setAttribute("aria-label", "View");
+    app.append(bar);
+    let body = null;
+
+    const show = forum => {
+      buttons.forEach(([button, isForum]) => {
+        button.setAttribute("aria-pressed", String(isForum === forum));
+      });
+      // A new place each time: what the other view still waits for lands
+      // in one that is no longer on the page.
+      body?.remove();
+      body = node("div", "xeno-view-body");
+      app.append(body);
+      return forum
+        ? forumList(body, forumPath, tag)
+        : timelineFeed(body, timelinePath);
+    };
+
+    const buttons = [["Timeline", false], ["Forum", true]].map(([label, isForum]) => {
+      const button = node("button", "", label);
+      button.type = "button";
+      button.addEventListener("click", () => {
+        if (button.getAttribute("aria-pressed") === "true") return;
+        try {
+          if (isForum) localStorage.setItem(key, "forum");
+          else localStorage.removeItem(key);
+        } catch (_) {
+          // It holds for this page only.
+        }
+        show(isForum);
+      });
+      bar.append(button);
+      return [button, isForum];
+    });
+    await show(chosen === "forum");
   }
 
   function notificationLabel(notification) {
@@ -2063,16 +2248,45 @@ function renderStatus(inputStatus, depth = 0) {
       const rootDepth = Math.min(ancestors.length, 2);
       const root = renderStatus(status, rootDepth);
       feed.append(root);
-      appendReplyTree(
-        feed,
-        context.descendants || [],
-        status.id,
-        rootDepth + 1
-      );
+      const replies = context.descendants || [];
+      const drawn = new Set([...ancestors.map(item => item.id), status.id]);
+      appendReplyTree(feed, replies, status.id, rootDepth + 1, drawn);
+      // What answers a post that is not among these: hidden, or by someone
+      // blocked.
+      for (const reply of replies) {
+        if (drawn.has(reply.id)) continue;
+        drawn.add(reply.id);
+        feed.append(renderStatus(reply, 1));
+        appendReplyTree(feed, replies, reply.id, 2, drawn);
+      }
       app.append(feed);
+      markRead(feed, status.id, [...drawn]);
     } catch (error) {
       app.append(errorState(error));
     }
+  }
+
+  // Tells the server what this page shows, and points out what was new in
+  // it.  A conversation is read just as well without.
+  async function markRead(feed, id, shown) {
+    let fresh;
+    try {
+      const answer = await api("/api/v1/dasyure/forum/read", {
+        method: "POST",
+        body: JSON.stringify({ id, shown })
+      });
+      fresh = new Set(answer.new);
+    } catch (_) {
+      return;
+    }
+    const added = [...feed.children].filter(one => fresh.has(one.dataset.statusId));
+    for (const one of added) {
+      one.classList.add("xeno-reply-new");
+      (one.querySelector(":scope > summary") || one)
+        .prepend(node("span", "xeno-forum-new", "new"));
+    }
+    // Not under the eyes of who has begun to read.
+    if (window.scrollY === 0) added[0]?.scrollIntoView({ block: "start" });
   }
 
   function directMessageForm(account) {
@@ -2811,9 +3025,10 @@ function renderStatus(inputStatus, depth = 0) {
       followedTagsPage();
       break;
     case "tag":
-      timelinePage(
+      forumOrTimeline(
         `/api/v1/timelines/tag/${encodeURIComponent(resource)}`,
-        false
+        `/api/v1/dasyure/forum/tag/${encodeURIComponent(resource)}`,
+        { tag: resource }
       );
       break;
     case "lists":
@@ -2832,6 +3047,10 @@ function renderStatus(inputStatus, depth = 0) {
       accountPage();
       break;
     default:
-      timelinePage("/api/v1/timelines/home", true);
+      forumOrTimeline(
+        "/api/v1/timelines/home",
+        "/api/v1/dasyure/forum/home",
+        { withComposer: true }
+      );
   }
 })();
