@@ -17,7 +17,8 @@ hashtag in it.
 - The first time a user opens the view, nothing is new.
 - In a discussion never opened, the replies published after that first time are.
 - In a discussion opened before, every reply that has not been on the page is,
-  even an old one that arrived late.
+  even an old one that arrived late. A discussion can be opened in the middle,
+  as from a notification: the replies that page did not show stay as they were.
 - One's own replies never are.
 
 A reply is read when its discussion's page has shown it, whichever view that

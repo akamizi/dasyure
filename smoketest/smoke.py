@@ -1494,7 +1494,7 @@ def forum(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     counted once its author is blocked.  Pages lead to the end, and two
     posts that answer each other stop nothing."""
     marker = f"forum-{time.time_ns()}"
-    tag = f"tag{time.time_ns()}"
+    tag = f"città{time.time_ns()}"
     people = {}
     for who in ("forumfan", "forumfoe"):
         stub.add_actor(who, shared_inbox=False)
@@ -1517,7 +1517,7 @@ def forum(xeno: Dasyure, stub: PeerStub, token: str) -> None:
         parsed = json.loads(data) if data.strip().startswith((b"{", b"[")) else data
         return status, {k.lower(): v for k, v in dict(answer).items()}, parsed
 
-    home, tagged, read = (f"/api/v1/dasyure/forum/{one}" for one in ("home", f"tag/{tag}", "read"))
+    home, tagged, read = (f"/api/v1/dasyure/forum/{one}" for one in ("home", f"tag/{urllib.parse.quote(tag)}", "read"))
     for method, path in (("GET", home), ("GET", tagged), ("POST", read)):
         status, _, _ = ask(method, path, {} if method == "POST" else None, signed_in=False)
         if status != 401:
@@ -1538,8 +1538,10 @@ def forum(xeno: Dasyure, stub: PeerStub, token: str) -> None:
             time.sleep(0.5)
         raise AssertionError(f"forum: {what}")
 
-    def send(who: str, text: str, ident: str, parent: str = "", tags: bool = False) -> str:
+    def send(who: str, text: str, ident: str, parent: str = "", tags: bool = False, age: int = 0) -> str:
         note = stub.note(who, f"{text} {marker}", ident=f"{marker}-{ident}")
+        if age:
+            note["published"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - age))
         if parent:
             note["inReplyTo"] = parent
         if tags:
@@ -1584,6 +1586,25 @@ def forum(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     if status != 404:
         raise AssertionError(f"reading a post that is not here answers {status}, not 404")
 
+    # A discussion opened in the middle, as from a notification: what its page
+    # did not show is new only if it was before.
+    start = send("forumfan", "early", "early", tags=True, age=7200)
+    for index in range(3):
+        send("forumfoe", f"early {index}", f"early-{index}", parent=start, age=3600 - index)
+    send("forumfoe", "late", "late", parent=start)
+    early = until("the replies of an old discussion are not counted", lambda: next(
+        (one for one in [row(tagged, f"early {marker}")] if one and one["replies_count"] == 4), None))
+    if early["new_count"] != 1:
+        raise AssertionError(f"replies older than the first use are new: {early!r}")
+    status, context = xeno.api("GET", f"/api/v1/statuses/{early['id']}/context", token)
+    middle = next(one["id"] for one in context["descendants"] if f"early 1 {marker}" in one["content"])
+    status, _, said = ask("POST", read, {"id": middle, "shown": [early["id"], middle]})
+    if status != 200 or said != {"new": []}:
+        raise AssertionError(f"reading an old reply answers {status} {said!r}")
+    after = row(tagged, f"early {marker}")
+    if after["new_count"] != 1:
+        raise AssertionError(f"opened in the middle, {after['new_count']} replies are new, not 1")
+
     status, _ = xeno.api("POST", f"/api/v1/accounts/{people['forumfoe']}/block", token, "")
     if status != 200:
         raise AssertionError(f"block: {status}")
@@ -1603,6 +1624,8 @@ def forum(xeno: Dasyure, stub: PeerStub, token: str) -> None:
             pages.append(items)
             link = re.search(r'<([^>]+)>; rel="next"', headers.get("link", ""))
             following = link.group(1).removeprefix(f"https://{xeno.host}") if link else ""
+            if not following.isascii():
+                raise AssertionError(f"a browser would read this next page as another one: {following}")
             if following and not following.startswith("/"):
                 raise AssertionError(f"the next page is elsewhere: {following}")
         return pages

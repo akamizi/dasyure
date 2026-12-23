@@ -9108,6 +9108,12 @@ package body Dasyure_MastoAPI is
    is
       use Dasyure_JSON;
       Of_Tag : constant String := "/api/v1/dasyure/forum/tag/";
+      --  Path came decoded, and a browser reads a header as Latin-1.
+      Wire_Path : constant String :=
+        (if Starts_With (Path, Of_Tag)
+         then Of_Tag & Dasyure_Escaping_Helpers.URL_Query_Encode
+           (Path (Path'First + Of_Tag'Length .. Path'Last))
+         else Path);
       Wire   : constant String :=
         Dasyure_HTTP_Request.Parameter (Request, "cursor");
       Reader : Dasyure_Storage.User;
@@ -9242,7 +9248,7 @@ package body Dasyure_MastoAPI is
          if More then
             Dasyure_HTTP_Response.Add_Header
               (Result, "Link",
-               "<" & To_String (Config.Baseurl) & Path & "?cursor="
+               "<" & To_String (Config.Baseurl) & Wire_Path & "?cursor="
                & Dasyure_Escaping_Helpers.URL_Query_Encode (Next_Wire.all)
                & ">; rel=""next""");
          end if;
@@ -9434,7 +9440,8 @@ package body Dasyure_MastoAPI is
    end Forum_Page;
 
    --  {"id": the post opened, "shown": [the posts on its page]}: they are
-   --  read from now on.  Answers which of them were new until now.
+   --  read from now on.  Answers which of them were new until now.  The page
+   --  may show only a part of the discussion: what was not new stays so.
    function Forum_Read
      (Config : Dasyure_Server_Config.Server_Config;
       UID    : String;
@@ -9473,7 +9480,7 @@ package body Dasyure_MastoAPI is
            Dasyure_Forum.Replies_Of (Config, Lead, Shows'Access);
          Marks : constant Dasyure_Forum_Marks.Marks :=
            Dasyure_Forum_Marks.Load (Config, UID);
-         Shown : Dasyure_Forum_Marks.ID_Vectors.Vector;
+         Done  : Dasyure_Forum_Marks.ID_Vectors.Vector;
       begin
          for Index in 1 .. Length (List) loop
             if Kind (Get (List, Index)) = String_Value then
@@ -9481,18 +9488,23 @@ package body Dasyure_MastoAPI is
             end if;
          end loop;
          for ID of Known loop
-            if On_Page.Contains (GNAT.MD5.Digest (To_String (ID))) then
-               Shown.Append (ID);
-               if Dasyure_Forum.Is_New_Reply
+            declare
+               On_It  : constant Boolean :=
+                 On_Page.Contains (GNAT.MD5.Digest (To_String (ID)));
+               Is_New : constant Boolean := Dasyure_Forum.Is_New_Reply
                  (Config, To_String (Reader.Actor), Lead, To_String (ID),
-                  Marks)
-               then
+                  Marks);
+            begin
+               if On_It or else not Is_New then
+                  Done.Append (ID);
+               end if;
+               if On_It and then Is_New then
                   Append
                     (Fresh, Create (Status_ID (Config, To_String (ID))));
                end if;
-            end if;
+            end;
          end loop;
-         Dasyure_Forum_Marks.Mark (Config, UID, Lead, Shown, Known, Unix_Now);
+         Dasyure_Forum_Marks.Mark (Config, UID, Lead, Done, Known, Unix_Now);
       end;
       Set_Field (Result, "new", Fresh);
       return Dasyure_HTTP_Response.Build
