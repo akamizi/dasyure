@@ -4,6 +4,7 @@ with Dasyure_Sanitization_Helpers;
 with Ada.Calendar.Formatting;
 with Ada.Calendar.Time_Zones;
 with Ada.Characters.Handling;
+with Ada.Containers.Indefinite_Ordered_Sets;
 with Ada.Containers.Vectors;
 with Ada.Directories;
 with Ada.Exceptions;
@@ -94,6 +95,9 @@ package body Dasyure_MastoAPI is
 
    Public_Address : constant String :=
      "https://www.w3.org/ns/activitystreams#Public";
+
+   package String_Sets is new Ada.Containers.Indefinite_Ordered_Sets
+     (String);
 
    package String_Vectors is new Ada.Containers.Vectors
      (Index_Type   => Natural,
@@ -3617,6 +3621,9 @@ package body Dasyure_MastoAPI is
       use Dasyure_JSON;
       Ancestors : String_Vectors.Vector;
       Descendants : String_Vectors.Vector;
+      --  Two posts can say that they answer each other: a post met before
+      --  ends the climb, and is not gone down from again.
+      Seen : String_Sets.Set;
       Viewer : Dasyure_Storage.User;
       Viewer_Ready : constant Boolean :=
         UID /= "" and then Dasyure_Storage.Open_User (Config, UID, Viewer);
@@ -3649,9 +3656,11 @@ package body Dasyure_MastoAPI is
                      Child : Dasyure_JSON.Value;
                   begin
                      if Child_ID /= ""
+                       and then not Seen.Contains (Child_ID)
                        and then Dasyure_Storage.Get_Object
                          (Config, Child_ID, Child)
                      then
+                        Seen.Include (Child_ID);
                         declare
                            Payload : constant String := Shown (Child);
                         begin
@@ -3694,7 +3703,11 @@ package body Dasyure_MastoAPI is
          Dasyure_Thread_Backfill.Ask (Config, Viewer, Object);
       end if;
 
-      while Parent_ID /= Null_Unbounded_String loop
+      Seen.Include (String_Field (Object, "id"));
+      while Parent_ID /= Null_Unbounded_String
+        and then not Seen.Contains (To_String (Parent_ID))
+      loop
+         Seen.Include (To_String (Parent_ID));
          declare
             Parent : Dasyure_JSON.Value;
          begin
