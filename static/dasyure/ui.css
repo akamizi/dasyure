@@ -977,7 +977,9 @@ a.xeno-public-media {
   outline: 2px solid #fff;
 }
 
-html:has(.xeno-viewer) {
+/* On body, whose overflow is the window's as long as html has none: set on
+   html, body would become the box that scrolls and the page jump to its top. */
+body:has(.xeno-viewer) {
   overflow: hidden;
 }
 

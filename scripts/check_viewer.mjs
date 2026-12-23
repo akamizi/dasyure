@@ -126,6 +126,34 @@ for (const [path, selector] of [
   check(`${path}: the focus goes back to the picture`, await thumb.evaluate(
     element => document.activeElement === element.parentElement));
 
+  // Down a long page: the picture is looked at, then reading goes on.
+  await page.evaluate(() => {
+    for (const side of ["before", "after"]) {
+      const space = document.createElement("div");
+      space.style.height = "3000px";
+      document.body[side === "before" ? "prepend" : "append"](space);
+    }
+    document.querySelector(".xeno-media img, .xeno-public-media img")
+      .scrollIntoView({ block: "center" });
+  });
+  const place = () => page.evaluate(() => Math.round(window.scrollY));
+  const before = await place();
+  for (const [way, close] of [
+    ["a click", () => large.click()],
+    ["Escape", () => page.keyboard.press("Escape")],
+    ["its button", () => page.locator(".xeno-viewer-close").click()]
+  ]) {
+    await thumb.click();
+    await page.waitForTimeout(100);
+    const during = await place();
+    await close();
+    await page.waitForTimeout(200);
+    const after = await place();
+    check(`${path}: closed by ${way}, the page is where it was`
+      + ` (${before}, open ${during}, closed ${after})`,
+    before > 1000 && during === before && after === before);
+  }
+
   const [tab] = await Promise.all([
     context.waitForEvent("page"), thumb.click({ modifiers: ["Control"] })
   ]);
