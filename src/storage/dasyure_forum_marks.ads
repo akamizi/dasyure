@@ -21,7 +21,8 @@ package Dasyure_Forum_Marks is
 
    type Marks is private;
 
-   --  A file that is missing or damaged reads as "never used".
+   --  A file that is missing or damaged reads as "never used".  So does one
+   --  that cannot be read, but then Start and Mark leave it as it is.
    function Load
      (Config : Dasyure_Server_Config.Server_Config;
       UID    : String) return Marks;
@@ -64,5 +65,6 @@ private
       Since       : Long_Long_Integer := 0;
       Discussions : Opening_Maps.Map;
       Read        : Key_Sets.Set;  --  of all of them
+      Unreadable  : Boolean := False;
    end record;
 end Dasyure_Forum_Marks;

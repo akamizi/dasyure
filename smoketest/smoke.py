@@ -1605,9 +1605,21 @@ def forum(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     if after["new_count"] != 1:
         raise AssertionError(f"opened in the middle, {after['new_count']} replies are new, not 1")
 
+    # In Home only for the boost of someone followed, until that one is blocked.
+    stub.add_actor("forumfar", shared_inbox=False)
+    far = stub.note("forumfar", f"boosted {marker}", ident=f"{marker}-boosted")
+    code, answer = stub.deliver("forumfoe", xeno.inbox, stub.activity(
+        "forumfoe", "Announce", far["id"], ident=f"{marker}-announce", to=[PUBLIC]))
+    if code not in (200, 202):
+        raise AssertionError(f"announce: {code} {answer!r}")
+    boosted = until("a boost never reached the forum", lambda: row(home, f"boosted {marker}"))
+    if (boosted["boosted_by"] or {}).get("id") != people["forumfoe"]:
+        raise AssertionError(f"the boost does not say whose: {boosted!r}")
+
     status, _ = xeno.api("POST", f"/api/v1/accounts/{people['forumfoe']}/block", token, "")
     if status != 200:
         raise AssertionError(f"block: {status}")
+    until("a blocked person's boost is still in the forum", lambda: not row(home, f"boosted {marker}"))
     until("a blocked author's reply is still counted",
           lambda: row(tagged, f"question {marker}")["replies_count"] == 0)
 

@@ -274,7 +274,9 @@ package body Dasyure_Forum is
                begin
                   if Lead /= "" and then not On_Page.Contains (Lead) then
                      On_Page.Include (Lead);
-                     Add (Lead, Item.Boosted_By);
+                     Add (Lead,
+                          (if Item.URI = Lead then Item.Boosted_By
+                           else Null_Unbounded_String));
                   end if;
                end;
             end loop;

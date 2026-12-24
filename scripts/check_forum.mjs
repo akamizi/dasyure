@@ -209,9 +209,10 @@ await it.close();
 // 4: what a row says.
 it = await open("home", { chosen: "forum", pages: [[
   answered("a", 12, 4), answered("b", 50, 50, { replies_more: true }), answered("c", 1), row("d"),
+  answered("f", 50, 3, { replies_more: true }),
   row("e", { title: '<img src=x onerror="window.broken = 1">', boosted_by: carol })
 ]] });
-await soon("the rows are there", () => it.rows.nth(4).waitFor());
+await soon("the rows are there", () => it.rows.nth(5).waitFor());
 const text = index => it.rows.nth(index).innerText({ timeout: 500 }).catch(() => "");
 check("a title", (await text(0)).includes("Discussion a"), true);
 check("...the replies", (await text(0)).includes("12 replies"), true);
@@ -225,9 +226,10 @@ check("one reply", (await text(2)).includes("1 reply"), true);
 check("...is not plural", (await text(2)).includes("1 replies"), false);
 check("...and nothing new", await it.rows.nth(2).locator(".xeno-forum-new").count(), 0);
 check("no replies", (await text(3)).includes("no replies"), true);
-check("a title is text", (await text(4)).includes("<img src=x"), true);
+check("few new ones among more than counted are exact", (await text(4)).includes("3 new"), true);
+check("a title is text", (await text(5)).includes("<img src=x"), true);
 check("...never run", await it.page.evaluate(() => window.broken || 0), 0);
-check("a boost says whose", (await text(4)).includes("carol"), true);
+check("a boost says whose", (await text(5)).includes("carol"), true);
 if (shots) await it.page.screenshot({ path: join(shots, "forum-home.png") });
 await it.close();
 
@@ -263,6 +265,37 @@ await soon("in Home it goes to the form that is there", async () => {
   await box().fill("hello all");
   await it.page.locator(".xeno-compose button[type=submit]").click();
   await it.page.locator(".xeno-forum-row", { hasText: "hello all" }).waitFor();
+});
+await it.close();
+
+it = await open("home", { chosen: "forum", pages: [
+  [answered("a", 2), row("b")], [row("c")], [row("d")]] });
+await soon("a new discussion leaves the rows read so far", async () => {
+  await it.rows.nth(1).waitFor();
+  await it.page.locator(".xeno-more").click();
+  await it.rows.nth(2).waitFor();
+  await box().fill("one more");
+  await it.page.locator(".xeno-compose button[type=submit]").click();
+  await it.page.locator(".xeno-forum-row", { hasText: "one more" }).waitFor();
+  check("...with the new one on top",
+    (await it.page.locator(".xeno-forum-title").allInnerTexts()).join(),
+    "one more,Discussion a,Discussion b,Discussion c");
+  await it.page.locator(".xeno-more").click();
+  await it.rows.nth(4).waitFor();
+  check("...and More goes on from there", (await it.rows.nth(4).innerText()).includes("Discussion d"), true);
+});
+await it.close();
+
+it = await open("tag", { resource: "ada", chosen: "forum", pages: [[answered("a", 2)]] });
+await soon("a draft is kept from one view to the other", async () => {
+  await it.rows.first().waitFor();
+  await it.page.getByRole("button", { name: "New discussion" }).click();
+  await box().fill("#ada half a thought");
+  await it.button("Timeline").click();
+  await it.page.getByText("Post 1").waitFor();
+  await it.button("Forum").click();
+  await it.rows.first().waitFor();
+  check("...as it was", await box().inputValue({ timeout: 500 }).catch(() => ""), "#ada half a thought");
 });
 await it.close();
 

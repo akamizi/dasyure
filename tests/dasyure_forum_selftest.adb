@@ -195,6 +195,15 @@ begin
    Check (not Items.Is_Empty
           and then Items (1).Boosted_By = Far & "erin", "a boost says whose");
 
+   Source.Clear;
+   Read_To := 0;
+   Add ("C", Boosted_By => Far & "erin");
+   Collect;
+   Check (Natural (Items.Length) = 1
+          and then To_String (Items (1).Lead) = Post ("A")
+          and then Items (1).Boosted_By = "",
+          "a boost of a reply is not a boost of the post on the row");
+
    --  More replies than are counted.
    Store ("H", "");
    for I in 1 .. 50 loop

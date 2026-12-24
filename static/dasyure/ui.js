@@ -1842,7 +1842,8 @@ function renderStatus(inputStatus, depth = 0) {
     if (item.new_count) {
       line.append(node(
         "span", "xeno-forum-new",
-        `${item.new_count}${item.replies_more ? "+" : ""} new`
+        // The new ones are counted past the replies shown, up to as many.
+        `${item.new_count}${item.replies_more && item.new_count >= item.replies_count ? "+" : ""} new`
       ));
     }
 
@@ -1867,12 +1868,12 @@ function renderStatus(inputStatus, depth = 0) {
 
   // The discussions of path, a page at a time.  tag: the hashtag they are
   // of, empty in Home, where the box to write in is already on the page.
-  async function forumList(into, path, tag) {
+  // composer: where "New discussion" puts the box of a hashtag.
+  async function forumList(into, path, tag, composer) {
     const head = node("header", "xeno-forum-head");
     const start = node("button", "ui basic compact button", "New discussion");
     start.type = "button";
     head.append(node("p", "", "Recent activity grouped by conversation."), start);
-    const composer = node("div");
     const forum = node("section", "xeno-forum");
     into.append(head, composer, forum);
     start.addEventListener("click", () => {
@@ -1882,48 +1883,59 @@ function renderStatus(inputStatus, depth = 0) {
       goToComposer();
     });
 
+    const drawn = new Map(); // the row of each discussion, by its id
+    let next = path;
+
     // Draws the pages that follow until one has something not yet drawn, for
     // a discussion comes back on a later page with every older post of it.
-    const reader = (drawn, first) => {
-      let next = first;
-      return async () => {
-        const rows = [];
-        for (let pages = 0; next && !rows.length && pages < 5; pages += 1) {
-          const page = await api(next, { responseMetadata: true });
-          next = responseLink(page.response, "next");
-          for (const item of page.data) {
-            if (drawn.has(item.id)) continue;
-            drawn.add(item.id);
-            rows.push(forumRow(item));
-          }
+    async function following() {
+      const before = drawn.size;
+      for (let pages = 0; next && drawn.size === before && pages < 5; pages += 1) {
+        const page = await api(next, { responseMetadata: true });
+        next = responseLink(page.response, "next");
+        for (const item of page.data) {
+          if (drawn.has(item.id)) continue;
+          drawn.set(item.id, forumRow(item));
+          forum.append(drawn.get(item.id));
         }
-        return { rows, more: Boolean(next) };
-      };
-    };
+      }
+    }
 
-    let latest = 0;
-    async function draw() {
-      const turn = latest += 1;
-      const drawn = new Set();
-      const load = reader(drawn, path);
-      const { rows, more } = await load();
-      // A later reading has taken its place.
-      if (turn !== latest) return drawn;
-      into.querySelector(".xeno-more")?.remove();
-      forum.replaceChildren(...rows);
-      if (more) {
+    async function begin() {
+      forum.replaceChildren();
+      try {
+        await following();
+      } catch (error) {
+        forum.replaceChildren(errorState(error));
+        return;
+      }
+      if (next) {
         const button = moreButton(async () => {
-          const following = await load();
-          if (turn !== latest) return;
-          forum.append(...following.rows);
-          if (!following.more) button.remove();
+          await following();
+          if (!next) button.remove();
         });
         into.append(button);
-      } else if (!rows.length) {
+      } else if (!drawn.size) {
         forum.append(emptyState("No discussions"));
       }
-      return drawn;
     }
+
+    // Reads the first page again and puts it on top of what is there.
+    let latest = 0;
+    async function refresh() {
+      const turn = latest += 1;
+      const items = await api(path);
+      // A later reading takes its place.
+      if (turn !== latest) return;
+      forum.querySelector(".xeno-empty")?.remove();
+      for (const item of items) {
+        drawn.get(item.id)?.remove();
+        drawn.set(item.id, forumRow(item));
+      }
+      forum.prepend(...items.map(item => drawn.get(item.id)));
+    }
+
+    let ready = begin();
 
     // What was just written has its row, once the server has filed it.
     document.addEventListener("xeno:posted", async function posted(event) {
@@ -1932,25 +1944,23 @@ function renderStatus(inputStatus, depth = 0) {
         return;
       }
       composer.replaceChildren();
+      await ready;
+      // The first page never came: from the start, then.
+      if (next === path) await (ready = begin());
       try {
-        if (!(await draw()).has(event.detail.id)) {
+        if (!drawn.has(event.detail.id)) await refresh();
+        if (!drawn.has(event.detail.id)) {
           await new Promise(resolve => window.setTimeout(resolve, 1500));
-          if (into.isConnected) await draw();
+          if (into.isConnected) await refresh();
         }
       } catch (_) {
         // The post is out; the list stays as it was.
       }
     });
 
-    try {
-      await draw();
-    } catch (error) {
-      forum.replaceChildren(errorState(error));
-    }
+    await ready;
   }
 
-  // Home and the hashtags: the same posts one by one or by discussion.  The
-  // browser remembers which, where it lets a page store anything.
   async function forumOrTimeline(timelinePath, forumPath, { withComposer = false, tag = "" } = {}) {
     const key = "dasyure-view";
     let chosen = "";
@@ -1966,6 +1976,8 @@ function renderStatus(inputStatus, depth = 0) {
     bar.setAttribute("aria-label", "View");
     app.append(bar);
     let body = null;
+    // Kept from one view to the other, with the draft in it.
+    const composer = node("div");
 
     const show = forum => {
       buttons.forEach(([button, isForum]) => {
@@ -1977,7 +1989,7 @@ function renderStatus(inputStatus, depth = 0) {
       body = node("div", "xeno-view-body");
       app.append(body);
       return forum
-        ? forumList(body, forumPath, tag)
+        ? forumList(body, forumPath, tag, composer)
         : timelineFeed(body, timelinePath);
     };
 

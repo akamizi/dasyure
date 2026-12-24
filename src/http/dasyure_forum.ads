@@ -20,7 +20,7 @@ package Dasyure_Forum is
 
    type Discussion is record
       Lead       : Unbounded_String;  --  id of the post on the row
-      Boosted_By : Unbounded_String;  --  of its newest entry
+      Boosted_By : Unbounded_String;  --  when its newest entry boosts Lead
       Replies    : Natural := 0;      --  at most Max_Shown_Replies
       More       : Boolean := False;  --  there are more: "50+"
       New_Count  : Natural := 0;      --  at most Max_Shown_Replies

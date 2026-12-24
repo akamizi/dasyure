@@ -6,6 +6,8 @@ with Ada.Directories;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Ada.Text_IO;
 
+with GNAT.OS_Lib;
+
 with Dasyure_Forum_Helpers;
 with Dasyure_Forum_Marks; use Dasyure_Forum_Marks;
 with Dasyure_FS;
@@ -101,6 +103,22 @@ begin
           and then Is_Opened (M, Discussion (Dasyure_Forum_Helpers.Max_Discussions)),
           "500 are kept");
    Check (Since (M) = 125, "what was read before does not come back as new");
+
+   --  What is there but cannot be read, here a link to a directory, is not
+   --  written over.
+   Ada.Directories.Rename (Path, Path & ".kept");
+   Check (GNAT.OS_Lib.Spawn
+            ("/bin/ln", (new String'("-s"), new String'(Base),
+                         new String'(Path))) = 0, "link the file");
+   Check (Since (Start (Config, "alice", 1_900)) = 0,
+          "a file not read: nothing is new, for now");
+   Mark (Config, "alice", Root,
+         Shown => IDs (R1), Known => IDs (R1), Now => 1_900);
+   Check (GNAT.OS_Lib.Is_Symbolic_Link (Path), "a file not read is left alone");
+   Ada.Directories.Delete_File (Path);
+   Ada.Directories.Rename (Path & ".kept", Path);
+   Check (Since (Start (Config, "alice", 1_900)) = 125,
+          "read again, the marks are those of before");
 
    --  A damaged file reads as never used; the next Start replaces it.
    Check (Dasyure_FS.Write_Durable_Exact_Storage_File_Under

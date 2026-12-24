@@ -9303,10 +9303,18 @@ package body Dasyure_MastoAPI is
                   Item    : constant Dasyure_JSON.Value := Get (Items, Index);
                   Boosted : constant String :=
                     String_Field (Object_Field (Item, "reblog"), "uri");
+                  --  Who posted it, or boosted it.
+                  From    : constant String :=
+                    String_Field (Object_Field (Item, "account"), "uri");
                begin
                   if not Language_Excluded
                     (Item, To_String (Reader.Only_Langs),
                      To_String (Reader.Actor))
+                    and then
+                      (Boosted = ""
+                       or else not
+                         (Dasyure_Storage.Is_Blocked (Reader, From)
+                          or else Dasyure_Storage.Is_Silenced (Reader, From)))
                   then
                      Entries.Append
                        (if Boosted = ""
@@ -9316,9 +9324,7 @@ package body Dasyure_MastoAPI is
                            Boosted_By => Null_Unbounded_String)
                         else Dasyure_Forum.Entry_Item'
                           (URI        => To_Unbounded_String (Boosted),
-                           Boosted_By => To_Unbounded_String
-                             (String_Field
-                                (Object_Field (Item, "account"), "uri"))));
+                           Boosted_By => To_Unbounded_String (From)));
                   end if;
                end;
             end loop;

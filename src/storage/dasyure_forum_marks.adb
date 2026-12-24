@@ -28,15 +28,24 @@ package body Dasyure_Forum_Marks is
      (Config : Dasyure_Server_Config.Server_Config;
       UID    : String) return Marks
    is
-      Path   : constant String := Path_Of (Config, UID);
+      use all type Dasyure_FS.Bounded_Read_Status;
+      Text   : Unbounded_String;
+      Status : Dasyure_FS.Bounded_Read_Status;
       Result : Marks;
    begin
-      if not Dasyure_FS.Exists_Under (Root_Of (Config), Path) then
-         return Result;
-      end if;
+      Dasyure_FS.Read_Exact_File_Under
+        (Root_Of (Config), Path_Of (Config, UID), Positive'Last, Text,
+         Status);
+      case Status is
+         when Read_Succeeded =>
+            null;
+         when Read_Not_Found =>
+            return Result;
+         when Read_Failed | Read_Too_Large =>
+            return (Unreadable => True, others => <>);
+      end case;
       declare
-         Data : constant Value :=
-           Read (Dasyure_FS.Read_Text_File_Under (Root_Of (Config), Path));
+         Data : constant Value := Read (To_String (Text));
          List : constant Value := Field (Data, "discussions");
       begin
          for I in 1 .. Length (List) loop
@@ -117,7 +126,7 @@ package body Dasyure_Forum_Marks is
       Dasyure_FS.Acquire (Path, "forum-marks");
       begin
          Result := Load (Config, UID);
-         if Change (Result) then
+         if not Result.Unreadable and then Change (Result) then
             Save (Config, UID, Result);
          end if;
       exception
