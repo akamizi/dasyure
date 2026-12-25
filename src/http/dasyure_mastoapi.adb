@@ -20,6 +20,7 @@ with Dasyure_Home_Filter_Helpers;
 with Dasyure_Federated_View;
 with Dasyure_HTTP_Messages;
 with Dasyure_HTTP_Parameters;
+with Dasyure_Inbound_Signature_Helpers;
 with Dasyure_JSON;
 with GNAT.MD5;
 
@@ -34,6 +35,7 @@ with Dasyure_Form_Helpers;
 with Dasyure_Forum;
 with Dasyure_Forum_Helpers;
 with Dasyure_Forum_Marks;
+with Dasyure_Delete_Evidence;
 with Dasyure_Delivery_Receipts;
 with Dasyure_FS;
 with Dasyure_HTTP_In_Boundary;
@@ -3020,8 +3022,12 @@ package body Dasyure_MastoAPI is
                Kind : constant String := String_Field (Post, "type");
                ID   : constant String := String_Field (Post, "id");
             begin
+               --  An outbox gives its own server's posts, by its people.
                if not Is_Remote_Status_Type (Kind)
                  or else ID = ""
+                 or else not Dasyure_Inbound_Signature_Helpers.Same_Origin
+                   (ID, String_Field (Actor, "id"))
+                 or else not Dasyure_Delete_Evidence.Owner_Speaks_For (Post)
                  or else
                    (Exclude_Replies_Text = "true"
                     and then String_Field (Post, "inReplyTo") /= "")
@@ -5271,7 +5277,13 @@ package body Dasyure_MastoAPI is
          declare
             Attributed : constant String := Actor_ID (Object);
          begin
-            if Attributed = "" then
+            --  The address asked answers for its own server's posts, and
+            --  they for its people: neither for another's.
+            if Attributed = ""
+              or else not Dasyure_Inbound_Signature_Helpers.Same_Origin
+                (Q, String_Field (Object, "id"))
+              or else not Dasyure_Delete_Evidence.Owner_Speaks_For (Object)
+            then
                return;
             end if;
 

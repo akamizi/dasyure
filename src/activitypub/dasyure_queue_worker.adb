@@ -1398,6 +1398,8 @@ separate (Dasyure_Queue)
                elsif not Dasyure_ActivityPub_Helpers.Is_Safe_Actor_Or_ID_URI
                  (Attributed_To (Data))
                then "content-author-unsafe"
+               elsif not Dasyure_Delete_Evidence.Owner_Speaks_For (Data)
+               then "content-author-of-another-origin"
                else "");
 
             function Content_Is_Valid return Boolean is (Content_Fault = "");

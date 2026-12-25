@@ -1,5 +1,6 @@
 with Dasyure_JSON; use Dasyure_JSON;
 
+with Dasyure_Inbound_Signature_Helpers;
 with Dasyure_Quotes;
 with Dasyure_Storage;
 
@@ -48,6 +49,11 @@ package body Dasyure_Delete_Evidence is
       end case;
       return String_Field (Object, "actor");
    end Owner_Of;
+
+   function Owner_Speaks_For (Object : Dasyure_JSON.Value) return Boolean is
+     (Dasyure_JSON.Kind (Object) = Object_Value
+      and then Dasyure_Inbound_Signature_Helpers.Same_Origin
+        (String_Field (Object, "id"), Owner_Of (Object)));
 
    procedure Probe
      (Config : Dasyure_Server_Config.Server_Config;

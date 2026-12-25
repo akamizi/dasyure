@@ -119,7 +119,25 @@ separate (Dasyure_Queue)
                   Actor_Object : Dasyure_JSON.Value;
                   Actor_Status : Integer;
                begin
-                  if Actor /= "" then
+                  if Actor /= ""
+                    and then not Dasyure_Delete_Evidence.Owner_Speaks_For
+                      (Object)
+                  then
+                     Canonical_ID := Null_Unbounded_String;
+                     Dasyure_Log.Info_XULF
+                       (Context => "queue.timeline_request",
+                        Event   => "reject",
+                        Reason  => "author-of-another-origin",
+                        File    => "src/activitypub/dasyure_queue_timeline.adb",
+                        Line    => 1,
+                        Site    => "xulf-1d63767b-6cb0-463e-ad22-be37743abf05",
+                        Extra   =>
+                          Dasyure_Log.Field ("id", To_String (NID))
+                          & Dasyure_Log.Field ("actor", Actor)
+                          & Dasyure_Log.Field ("depth", Level),
+                        Required_Fields => "id,actor,depth");
+                     return 0;
+                  elsif Actor /= "" then
                      Actor_Status := Dasyure_S2S_HTTP.Actor_Request
                        (Config, User, Actor, Actor_Object);
 

@@ -2114,7 +2114,36 @@ separate (Dasyure_Queue)
                                         (Config, User, Quoted_ID, Quoted_Post);
                                  begin
                                     if Status >= 200 and then Status <= 299 then
-                                       if not Dasyure_Storage.Object_Exists
+                                       --  Kept only as a post of the server
+                                       --  asked, by somebody of its own.
+                                       if not Dasyure_Inbound_Signature_Helpers
+                                         .Same_Origin
+                                           (Quoted_ID,
+                                            String_Field (Quoted_Post, "id"))
+                                         or else not Matches
+                                           (Object_Type (Quoted_Post),
+                                            "Note|Page|Article|Question|"
+                                            & "Audio|Video|Event")
+                                         or else not Dasyure_Delete_Evidence
+                                           .Owner_Speaks_For (Quoted_Post)
+                                       then
+                                          Dasyure_Log.Info_XULF
+                                            (Context => "queue.input",
+                                             Event   => "drop",
+                                             Reason  => "quoted-post-not-its-servers",
+                                             File    => "src/activitypub/dasyure_queue_inbound.adb",
+                                             Line    => 1,
+                                             Site    => "xulf-4ce4f0e7-9d67-41ee-9649-f161a0f46388",
+                                             Extra   =>
+                                               Dasyure_Log.Field
+                                                 ("uid", To_String (User.UID))
+                                               & Dasyure_Log.Field ("actor", Actor)
+                                               & Dasyure_Log.Field
+                                                 ("quoted-id", Quoted_ID)
+                                               & Dasyure_Log.Field ("retry", "false"),
+                                             Required_Fields =>
+                                               "uid,actor,quoted-id,retry");
+                                       elsif not Dasyure_Storage.Object_Exists
                                          (Config, Quoted_ID)
                                          and then not Dasyure_Storage.Add_Object
                                            (Config, Quoted_ID, Quoted_Post)
@@ -2567,6 +2596,8 @@ separate (Dasyure_Queue)
                                   .Embedded_Store_Failed;
                            elsif Action =
                              Dasyure_Delete_Evidence_Helpers.Reject_Upsert
+                             or else not Dasyure_Delete_Evidence
+                               .Owner_Speaks_For (Imported)
                              or else
                                (Evidence =
                                   Dasyure_Delete_Evidence.Evidence_Live
@@ -2578,7 +2609,9 @@ separate (Dasyure_Queue)
                            then
                               --  A durable Tombstone, or a canonical object
                               --  owned by somebody else, must win over a
-                              --  delayed/replayed embedded Announce.
+                              --  delayed/replayed embedded Announce; and a
+                              --  community relays inline its own server's
+                              --  people, not another's.
                               Embedded_Result :=
                                 Dasyure_Groups.Federation
                                   .Embedded_Rejected;

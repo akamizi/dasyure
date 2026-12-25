@@ -35,4 +35,10 @@ package Dasyure_Delete_Evidence is
       Mutation_Key : String) return Boolean;
 
    function Owner_Of (Object : Dasyure_JSON.Value) return String;
+
+   --  A server speaks for its own people and nobody else's: the post has
+   --  an id and an owner, both of one origin.  To be asked of whatever
+   --  another server gave before it is stored; what it signs or serves is
+   --  no evidence of who wrote it otherwise.
+   function Owner_Speaks_For (Object : Dasyure_JSON.Value) return Boolean;
 end Dasyure_Delete_Evidence;

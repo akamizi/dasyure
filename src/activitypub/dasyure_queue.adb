@@ -4910,6 +4910,10 @@ package body Dasyure_Queue is
                 (Kind, "Note|Article|Question|Audio|Video|Event")
               or else ID = ""
               or else Atto = ""
+              --  An outbox gives its own server's posts, by its people.
+              or else not Dasyure_Inbound_Signature_Helpers.Same_Origin
+                (ID, Actor)
+              or else not Dasyure_Delete_Evidence.Owner_Speaks_For (Object)
             then
                return;
             end if;
@@ -5033,7 +5037,7 @@ package body Dasyure_Queue is
          begin
             if ID = ""
               or else In_Reply_To (Post) /= ""
-              or else Attributed_To (Post) = ""
+              or else not Dasyure_Delete_Evidence.Owner_Speaks_For (Post)
               or else not Matches
                 (String_Field (Post, "type"),
                  "Note|Page|Article|Question|Audio|Video|Event")

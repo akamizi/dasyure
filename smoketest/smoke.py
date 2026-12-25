@@ -7142,6 +7142,144 @@ def crash_tests(xeno: Dasyure, stub: PeerStub, token: str) -> list[str]:
     return failures
 
 
+def forged_authors(xeno: Dasyure, stub: PeerStub, token: str, artifacts: Path, certificate: Path, key: Path) -> None:
+    """A server speaks for its own people and for nobody else's.  A post it
+    serves, relays or hands over in an outbox that names a person of another
+    server is neither stored nor shown, whichever way it is met; next to
+    each goes an honest one the same way, which is."""
+    marker = f"forged{time.time_ns()}"
+    with PeerStub(authority_host=LANE_HOSTS[0]) as other, \
+            tls_fixture(artifacts, other.port, certificate, key) as (port, _):
+        other.expose("https", port)
+        victim = other.add_actor("victim")
+        forger = stub.add_actor("forger", shared_inbox=False)
+        hollow = stub.add_actor("hollow", shared_inbox=False)
+        stub.actors["hollow"]["type"] = "Group"
+        stub.actors["hollow"]["postingRestrictedToMods"] = False
+
+        def pair(way: str) -> list[dict]:
+            false = stub.note("forger", f"never-said-{way} {marker}", ident=f"{marker}-false-{way}")
+            false["attributedTo"] = victim
+            return [false, stub.note("forger", f"really-said-{way} {marker}", ident=f"{marker}-true-{way}")]
+
+        def stolen(way: str) -> dict:
+            """Inline, and under an id of the victim's own server."""
+            return {**stub.note("forger", f"never-said-{way} {marker}", ident=f"{marker}-stolen-{way}"),
+                    "id": f"{other.base}/objects/{marker}-{way}", "attributedTo": victim}
+
+        def send(who: str, kind: str, obj, ident: str) -> None:
+            code, answer = stub.deliver(who, xeno.inbox, stub.activity(
+                who, kind, obj, ident=f"{marker}-{ident}", to=[PUBLIC, xeno.actor]))
+            if code not in (200, 202):
+                raise AssertionError(f"forged authors: {ident} answered {code} {answer!r}")
+
+        def stored(text: str) -> bool:
+            for path in (xeno.data / "object").rglob("*.json"):
+                try:
+                    if f"{text} {marker}" in path.read_text(errors="ignore"):
+                        return True
+                except OSError:
+                    pass
+            return False
+
+        def settle(ways: list[str]) -> list[str]:
+            """Wait for the honest ones, then name the false ones kept."""
+            deadline = time.monotonic() + 60
+            waiting = list(ways)
+            while waiting and time.monotonic() < deadline:
+                time.sleep(1)
+                waiting = [way for way in waiting if not stored(f"really-said-{way}")]
+            if waiting:
+                raise AssertionError(f"honest posts not stored: {waiting}")
+            time.sleep(6)
+            return [way for way in ways if stored(f"never-said-{way}")]
+
+        def search(q: str, **more) -> dict:
+            status, seen = xeno.api("GET", "/api/v2/search?" + urllib.parse.urlencode(
+                {"q": q, "resolve": "true", **more}), token)
+            if status != 200:
+                raise AssertionError(f"forged authors: search for {q} answered {status}")
+            return seen
+
+        account = search(f"forger@{stub.authority}", type="accounts")["accounts"][0]["id"]
+
+        # Met by a reader who follows nobody there: the post answered, the
+        # post quoted, a link looked for, the posts of a profile.
+        for number, (parent, quoted) in enumerate(zip(pair("reply"), pair("quote"))):
+            mention = [{"type": "Mention", "href": xeno.actor, "name": f"@{UID}@{xeno.host}"}]
+            for way, extra in (("reply", {"inReplyTo": parent["id"]}),
+                               ("quote", {"quoteUrl": quoted["id"], "quote": quoted["id"], "quoteUri": quoted["id"]})):
+                bait = stub.note("forger", f"bait {marker}", ident=f"{marker}-bait-{way}-{number}")
+                bait.update({**extra, "to": [PUBLIC, xeno.actor], "tag": mention})
+                send("forger", "Create", bait, f"bait-{way}-{number}")
+        for note in pair("search"):
+            search(note["id"])
+        stub.outboxes["forger"] = [
+            stub.activity("forger", "Create", note, ident=f"{marker}-profile-{number}")
+            for number, note in enumerate([*pair("profile"), stolen("profile")])]
+        status, _ = xeno.api("GET", f"/api/v1/accounts/{account}/statuses", token)
+        if status != 200:
+            raise AssertionError(f"forged authors: the profile's posts answered {status}")
+        kept = settle(["reply", "quote", "search", "profile"])
+
+        # Then followed, as a person and as a community: the old posts of
+        # the outbox, and what is boosted or relayed after.
+        def relayed(way: str) -> list[dict]:
+            return [stub.activity("hollow", "Announce",
+                                  {"id": f"{note['id']}/create", "type": "Create", "actor": note["attributedTo"],
+                                   "object": {**note, "audience": hollow}, "to": [PUBLIC], "cc": [hollow]},
+                                  ident=f"{marker}-{way}-{number}", to=[PUBLIC], cc=[f"{stub.base}/followers/hollow"])
+                    for number, note in enumerate(pair(way))]
+        stub.outboxes["forger"] = [
+            stub.activity("forger", "Create", note, ident=f"{marker}-outbox-{number}")
+            for number, note in enumerate([stolen("outbox"), *pair("outbox")])]
+        stub.outboxes["hollow"] = relayed("threads")
+        group = search(f"hollow@{stub.authority}", type="accounts")["accounts"][0]["id"]
+        for who in (account, group):
+            status, _ = xeno.api("POST", f"/api/v1/accounts/{who}/follow", token, "")
+            if status != 200:
+                raise AssertionError(f"forged authors: follow answered {status}")
+        kept += settle(["outbox", "threads"])
+        boosts = pair("boost")
+        for number, note in enumerate(boosts):
+            send("forger", "Announce", note["id"], f"boost-{number}")
+        for activity in relayed("relay"):
+            code, _ = stub.deliver("hollow", xeno.inbox, activity)
+            if code not in (200, 202):
+                raise AssertionError(f"forged authors: the community's relay answered {code}")
+        kept += settle(["boost", "relay"])
+
+        # Kept honest, then gone from here and changed there: asked for
+        # again, it comes back in another's name.
+        again = boosts[1]
+        path = xeno.data / "object" / (hashlib.md5(again["id"].encode()).hexdigest() + ".json")
+        path.unlink()
+        again.update({"attributedTo": victim, "content": f"<p>never-said-again {marker}</p>"})
+        (xeno.data / "consistency").mkdir(parents=True, exist_ok=True)
+        (xeno.data / "consistency" / "last-run").write_text(str(int(time.time()) - 7 * 3600))
+
+        def asked() -> bool:
+            return path.exists() or any(
+                again["id"] in line and "content-author-of-another-origin" in line
+                for line in xeno.log().splitlines())
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and not asked():
+            time.sleep(1)
+        if not asked():
+            raise AssertionError("the post gone from the store was never asked for again")
+        if stored("never-said-again"):
+            kept.append("again")
+        if kept:
+            raise AssertionError(f"posts naming another server's person were stored: {kept}")
+        for timeline in ("/api/v1/timelines/home?limit=80", "/api/v1/dasyure/groups", "/api/v1/notifications?limit=40"):
+            status, items = xeno.api("GET", timeline, token)
+            if status != 200 or "never-said" in json.dumps(items) and marker in json.dumps(
+                    [item for item in items if "never-said" in json.dumps(item)]):
+                raise AssertionError(f"a post naming another server's person is shown: {timeline} {status}")
+        for who in (account, group):
+            xeno.api("POST", f"/api/v1/accounts/{who}/unfollow", token, "")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--settle-ms", type=int, default=6000, help="pause between S2S delivery and C2S check")
@@ -7163,6 +7301,8 @@ def main() -> int:
                         help="only the check of feed accounts")
     parser.add_argument("--only-quotes", action="store_true", help="run only the checks of the quotes")
     parser.add_argument("--only-forum", action="store_true", help="run only the check of the forum view")
+    parser.add_argument("--only-forged", action="store_true",
+                        help="only the check that no server speaks for another's people")
     parser.add_argument("--only-likes", action="store_true",
                         help="only the check that likes and boosts survive reading Home again")
     parser.add_argument("--only-big-payload", type=int, default=0,
@@ -7260,6 +7400,10 @@ def main() -> int:
             if args.only_forum:
                 forum(xeno, stub, cookie)
                 print("PASS forum-only", flush=True)
+                return 0
+            if args.only_forged:
+                forged_authors(xeno, stub, cookie, artifacts, certificate, key)
+                print("PASS forged-only", flush=True)
                 return 0
             if args.only_big_payload:
                 big_payload_rounds(xeno, stub, cookie, args.only_big_payload)
@@ -7900,6 +8044,9 @@ def main() -> int:
 
             account_expiry(xeno)
             phase("accounts past the administrator's days without posts or a profile are removed, and no other")
+
+            forged_authors(xeno, stub, cookie, artifacts, certificate, key)
+            phase("a post naming another server's person is not stored or shown, whichever way it comes")
 
             # ---- instance policy: shut out, and the one road back ----
             #
