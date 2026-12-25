@@ -4331,6 +4331,36 @@ def group_post(xeno: Dasyure, stub: PeerStub, token: str) -> None:
                              f"summary={obj.get('summary')!r} sensitive={obj.get('sensitive')!r}")
 
 
+def refused_actor_fetch(xeno: Dasyure, stub: PeerStub) -> None:
+    """A message for the user, forwarded by a server we know, whose author's
+    server answers our signed fetch of the author with 403: that server's
+    choice.  One try, a warning that names the actor, the message dropped;
+    it was asked again until the retries ran out, and then quarantined."""
+    name = f"refuser{time.time_ns()}"
+    actor = stub.add_actor(name)
+    stub.raw[f"/actors/{name}"] = (403, "text/html", "<html><body>403 Forbidden</body></html>")
+    # Signed by alice, whose key opens the door, the author someone else; it
+    # names the user, so the author is fetched signed as the user.
+    note = stub.note(name, f"refused author {name}", ident=f"{name}-note")
+    note["tag"] = [{"type": "Mention", "href": xeno.actor}]
+    note["to"] = [PUBLIC, xeno.actor]
+    code, _ = stub.deliver("alice", f"{xeno.actor}/inbox",
+                           stub.activity(name, "Create", note, ident=f"{name}-create", to=note["to"]))
+
+    def lines(*marks: str) -> list[str]:
+        return [line for line in xeno.log().splitlines()
+                if actor in line and all(mark in line for mark in marks)]
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline and not lines('"actor-fetch-refused"'):
+        time.sleep(1)
+    refused = lines('"actor-fetch-refused"')
+    retried = lines('"actor-fetch-transient"', '"scope":"user"')
+    if len(refused) != 1 or retried:
+        raise AssertionError(f"an author refused with 403 (delivery {code}) was not dropped at once: "
+                             f"refused={refused[:2]} retried={retried[:1]}")
+    stub.raw.pop(f"/actors/{name}")
+
+
 def group_timeline(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A community's messages have their own timeline.  The post that opens
     a thread goes to the groups timeline and nowhere else; a comment goes to
@@ -7861,6 +7891,9 @@ def main() -> int:
 
             account_lists(xeno, stub, cookie)
             phase("account lists exported and imported")
+
+            refused_actor_fetch(xeno, stub)
+            phase("an author whose server refuses our fetch with 403 is dropped at once, not retried")
 
             groups_page(xeno, stub, cookie)
             phase("a followed group is listed and left from the Groups page")

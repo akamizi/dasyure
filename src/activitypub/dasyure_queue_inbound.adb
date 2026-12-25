@@ -1087,6 +1087,25 @@ separate (Dasyure_Queue)
                     & Dasyure_Log.Field ("retry", "false"),
                   Required_Fields => "scope,actor,status,retry");
                return Fatal_Error;
+            elsif Status = 403 then
+               --  The actor's server refuses us, signed as the user: its
+               --  choice, not our error, as for a delivery.  Asked again
+               --  it would end in quarantine once the retries ran out.
+               Dasyure_Log.Warn_XULF
+                 (Context => "queue.input",
+                  Event   => "drop",
+                  Reason  => "actor-fetch-refused",
+                  File    => "src/activitypub/dasyure_queue_inbound.adb",
+                  Line    => 1,
+                  Site    => "xulf-aeab7c63-ace9-44b8-8975-b06cb231ddec",
+                  Extra   =>
+                    Dasyure_Log.Field ("activity-id", Activity_ID)
+                    & Dasyure_Log.Field ("scope", "user")
+                    & Dasyure_Log.Field ("actor", Actor)
+                    & Dasyure_Log.Field ("status", Status_Image (Status))
+                    & Dasyure_Log.Field ("retry", "false"),
+                  Required_Fields => "scope,actor,status,retry");
+               return Fatal_Error;
             elsif not (Status >= 200 and then Status <= 299) then
                Dasyure_Log.Warn_XULF
                  (Context => "queue.input",

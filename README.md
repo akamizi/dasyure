@@ -15,7 +15,7 @@ see [LICENSE.md](LICENSE.md) and [NOTICE](NOTICE).
 
 ## Differences From Stabbypossum
 
-Dasyure follows Stabbypossum's releases (currently 1.4.42+machaira) and reads
+Dasyure follows Stabbypossum's releases (currently 1.4.43+karud) and reads
 its data unchanged. On top of that:
 
 - **Skins.** Pika, Next, Paper, Modern and White, besides the default look,
@@ -72,7 +72,7 @@ Also, it is fun.
 
 ## Current Status
 
-Current version: `Dasyure/1.4.42+machaira`.
+Current version: `Dasyure/1.4.43+karud`.
 
 Dasyure runs live instances and is the software behind the author's own.
 
