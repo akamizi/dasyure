@@ -15,6 +15,27 @@ to, but for the reader's own. That choice too is kept in the browser.
 In a hashtag's page, "New discussion" opens the box for a new post with the
 hashtag in it.
 
+At the top of the forum are its sections: Home, "Your discussions" and the
+hashtags the user follows. A hashtag is followed from its page, with the button
+next to its name, or in "Followed hashtags"; however its capitals are written,
+it is followed once. The hashtags in a post lead to their page here.
+
+## Your discussions
+
+`/admin/discussions` has the discussions the user started or wrote in, those
+the user wrote in last on top. All of them are there, with replies or without.
+
+They are found from the user's own posts, in `user/<uid>/`, with the MD5 of a
+post's id on each line, the oldest first:
+
+- `own-posts.idx` gets a line for each post written;
+- `own-posts-past.idx` has the posts from before this list was kept. It is made
+  once, when the server starts, from the user's timelines, and that it exists
+  says it was done. To make it again, delete it and start the server again.
+
+The version of the data does not change: without these files everything else
+works.
+
 ## What is new
 
 - The first time a user opens the view, nothing is new.
@@ -42,12 +63,13 @@ does not change.
 
 ## Routes
 
-All three need a signed-in user.
+All four need a signed-in user.
 
 | Route | Answer |
 |---|---|
 | `GET /api/v1/dasyure/forum/home` | the rows of Home |
 | `GET /api/v1/dasyure/forum/tag/<tag>` | the rows of a hashtag |
+| `GET /api/v1/dasyure/forum/yours` | the rows of the user's own discussions |
 | `POST /api/v1/dasyure/forum/read` | marks as read what a page shows |
 
 A row is
@@ -70,6 +92,10 @@ its answer `{"new": ["<id>", ...]}`, the replies that were new until then.
 - "Only with replies" goes by the replies this server has, the author's own among
   them.
 - A hashtag has only the posts that reached this server.
+- "Your discussions" goes by the user's own posts: a reply by someone else does
+  not move a discussion up. A discussion whose only post by the user was deleted
+  is no longer there. Of the posts from before the list was kept, those that are
+  in no timeline any more are missing.
 - A reply that this server has but that did not enter Home is counted, and does
   not bring an old discussion back to the top.
 - Posts of people blocked or muted, and hidden posts, are neither rows nor

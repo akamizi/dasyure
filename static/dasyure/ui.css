@@ -1600,6 +1600,59 @@ button.xeno-reaction {
   outline-offset: -2px;
 }
 
+.xeno-tag-head {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}
+
+.xeno-tag-head h2 {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 1.3rem;
+}
+
+.xeno-tag-head .ui.basic.button {
+  flex: 0 0 auto;
+  border: 1px solid var(--xeno-line-strong);
+  border-radius: 4px;
+}
+
+.xeno-forum-sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+  margin-bottom: 1rem;
+}
+
+.xeno-forum-sections a {
+  max-width: 100%;
+  padding: .3rem .7rem;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--xeno-line-strong);
+  border-radius: 4px;
+  background: var(--xeno-surface);
+  color: var(--xeno-muted);
+}
+
+.xeno-forum-sections a:hover {
+  background: var(--xeno-hover);
+}
+
+.xeno-forum-sections a[aria-current] {
+  background: var(--xeno-hover);
+  color: var(--xeno-text);
+  font-weight: 700;
+}
+
+.xeno-forum-sections a:focus-visible {
+  outline: 2px solid var(--xeno-link);
+  outline-offset: 1px;
+}
+
 .xeno-forum-head {
   display: flex;
   flex-wrap: wrap;

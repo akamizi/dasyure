@@ -56,6 +56,7 @@ with Dasyure_URL_Helpers;
 with Dasyure_Mastoapi_Classification_Helpers;
 with Dasyure_Unpredictable_Token;
 with Dasyure_OAuth;
+with Dasyure_Own_Posts;
 with Dasyure_Path_Safety_Helpers;
 with Dasyure_Instance_Health_Helpers;
 with Dasyure_Queue;
@@ -3399,7 +3400,7 @@ package body Dasyure_MastoAPI is
            Array_Field (User_Config, "followed_hashtags");
          Updated : Dasyure_JSON.Value := Dasyure_JSON.Create_Array;
          Wanted : constant String := "#" & Tag;
-         Removed : Boolean := False;
+         There  : Boolean := False;
       begin
          if Dasyure_JSON.Kind (User_Config) /= Dasyure_JSON.Object_Value then
             User_Config := Create_Object;
@@ -3414,18 +3415,16 @@ package body Dasyure_MastoAPI is
                    (Item))
                   else "");
             begin
-               if Op = "unfollow"
-                 and then not Removed
-                 and then Value = Wanted
-               then
-                  Removed := True;
-               else
+               if Lower (Value) /= Lower (Wanted) then
                   Append (Updated, Item);
+               elsif Op = "follow" and then not There then
+                  Append (Updated, Item);
+                  There := True;
                end if;
             end;
          end loop;
 
-         if Op = "follow" then
+         if Op = "follow" and then not There then
             Append (Updated, Create (Wanted));
          end if;
 
@@ -5152,6 +5151,7 @@ package body Dasyure_MastoAPI is
            "user.json");
       User_Config : Dasyure_JSON.Value := Dasyure_JSON.Create_Null;
       Tags_Config : Dasyure_JSON.Value := Dasyure_JSON.Create_Array;
+      Seen        : Unbounded_String := To_Unbounded_String ("#");
       Result      : Unbounded_String := To_Unbounded_String ("[");
       First       : Boolean := True;
    begin
@@ -5168,7 +5168,15 @@ package body Dasyure_MastoAPI is
                declare
                   Hashtag : constant String := String'(Dasyure_JSON.Get (Item));
                begin
-                  if Hashtag'Length > 1 and then Hashtag (Hashtag'First) = '#' then
+                  --  Once, if an older version kept it twice.
+                  if Hashtag'Length > 1 and then Hashtag (Hashtag'First) = '#'
+                    and then Ada.Strings.Unbounded.Index
+                      (Seen, Lower (Hashtag) & "#") = 0
+                  then
+                     Append
+                       (Seen,
+                        Lower (Hashtag (Hashtag'First + 1 .. Hashtag'Last))
+                        & "#");
                      if not First then
                         Append (Result, ",");
                      end if;
@@ -9110,7 +9118,8 @@ package body Dasyure_MastoAPI is
      (Long_Long_Integer
         (Ada.Calendar.Conversions.To_Unix_Time (Ada.Calendar.Clock)));
 
-   --  A page of the forum view, of Home or of a hashtag by Path; the next
+   --  A page of the forum view, of Home, of the user's own discussions or of
+   --  a hashtag by Path; the next
    --  one is in the Link header.
    function Forum_Page
      (Request : Dasyure_HTTP_Request.Data;
@@ -9377,12 +9386,14 @@ package body Dasyure_MastoAPI is
          return Answer (Next'Access, Next_Wire'Access);
       end Of_Home;
 
-      --  Its index has a post's md5 on each line, the newest last; a "-" in
+      --  An index has a post's md5 on each line, the newest last; a "-" in
       --  the place of the first digit is a post taken away.  The cursor is
-      --  the md5 on the last line read.
-      function Of_Hashtag (Tag : String) return Dasyure_HTTP_Response.Data is
-         Lines   : constant String_Vectors.Vector :=
-           Read_Trimmed_Lines (Timeline_Index_Path (Config, Tag));
+      --  the md5 on the last line read.  Own: the posts are the reader's,
+      --  who sees those that are not public too.
+      function Of_Index
+        (Lines : String_Vectors.Vector;
+         Own   : Boolean) return Dasyure_HTTP_Response.Data
+      is
          Left    : Natural := Natural (Lines.Length);  --  to read, from 0
          Last_At : Unbounded_String;
 
@@ -9407,8 +9418,12 @@ package body Dasyure_MastoAPI is
                   if Element (Last_At, 1) /= '-'
                     and then Dasyure_Storage.Get_Object_By_MD5
                       (Config, Lower (To_String (Last_At)), Object)
-                    and then Is_Public (Object)
-                    and then not Is_From_Private_Local_User (Config, Object)
+                    and then
+                      (Own
+                       or else
+                         (Is_Public (Object)
+                          and then not Is_From_Private_Local_User
+                            (Config, Object)))
                     and then Shown (Object)
                   then
                      Entries.Append
@@ -9443,7 +9458,16 @@ package body Dasyure_MastoAPI is
             Left := Natural'Max (Left, 1) - 1;
          end if;
          return Answer (Next'Access, Next_Wire'Access);
-      end Of_Hashtag;
+      end Of_Index;
+
+      function Own_Posts return String_Vectors.Vector is
+         Result : String_Vectors.Vector;
+      begin
+         for Line of Dasyure_Own_Posts.Read (Config, UID) loop
+            Result.Append (Line);
+         end loop;
+         return Result;
+      end Own_Posts;
    begin
       if not Is_Authenticated (UID)
         or else not Dasyure_Storage.Open_User (Config, UID, Reader)
@@ -9452,7 +9476,13 @@ package body Dasyure_MastoAPI is
       end if;
       return
         (if Starts_With (Path, Of_Tag)
-         then Of_Hashtag (Path (Path'First + Of_Tag'Length .. Path'Last))
+         then Of_Index
+           (Read_Trimmed_Lines
+              (Timeline_Index_Path
+                 (Config, Path (Path'First + Of_Tag'Length .. Path'Last))),
+            Own => False)
+         elsif Path = "/api/v1/dasyure/forum/yours"
+         then Of_Index (Own_Posts, Own => True)
          else Of_Home);
    exception
       when Failed =>
@@ -10345,7 +10375,8 @@ package body Dasyure_MastoAPI is
             Timeline => Dasyure_Local_Delivery.Home_Timeline,
             Endpoint => "/api/v1/timelines/home",
             Home_Filtering => True);
-      elsif Strip_Query (URI) = "/api/v1/dasyure/forum/home"
+      elsif Strip_Query (URI) in "/api/v1/dasyure/forum/home"
+                               | "/api/v1/dasyure/forum/yours"
         or else Starts_With (URI, "/api/v1/dasyure/forum/tag/")
       then
          return Forum_Page (Request, Config, Auth_UID, Strip_Query (URI));

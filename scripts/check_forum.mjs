@@ -74,7 +74,8 @@ data-actor="${alice.url}" data-uid="alice" data-host="dasyure.test" data-can-lim
 // and what comes with it.  asked: every request to the API.
 async function open(view, {
   resource = "", pages = [[]], thread = null, news = [], readCode = 200,
-  storage = "works", chosen = "", width = 800, skin = "dasyure", dark = false
+  storage = "works", chosen = "", width = 800, skin = "dasyure", dark = false,
+  tags = [], tagsCode = 200, posted = [post("1", bob)]
 } = {}) {
   const context = await browser.newContext({
     viewport: { width, height: 700 }, colorScheme: dark ? "dark" : "light"
@@ -87,7 +88,7 @@ async function open(view, {
   const asked = [];
   const read = [];
   const filters = []; // of every page of the forum asked for
-  const state = { pages };
+  const state = { pages, tags: [...tags] }; // tags: the hashtags followed
   if (storage === "broken") {
     await context.addInitScript(() => {
       for (const name of ["getItem", "setItem", "removeItem"]) {
@@ -123,7 +124,18 @@ async function open(view, {
       });
     }
     if (path.startsWith("/api/v1/timelines/")) {
-      return route.fulfill({ json: [post("1", bob)] });
+      return route.fulfill({ json: posted });
+    }
+    if (path === "/api/v1/followed_tags") {
+      return route.fulfill({ status: tagsCode,
+        json: tagsCode === 200 ? state.tags.map(name => ({ name })) : { error: "no" } });
+    }
+    const turned = path.match(/^\/api\/v1\/tags\/([^/]+)\/(follow|unfollow)$/);
+    if (turned) {
+      const name = decodeURIComponent(turned[1]);
+      state.tags = state.tags.filter(one => one.toLowerCase() !== name.toLowerCase());
+      if (turned[2] === "follow") state.tags.push(name);
+      return route.fulfill({ json: { name } });
     }
     if (path === "/api/v1/statuses" && request.method() === "POST") {
       const sent = request.postDataJSON();
@@ -340,6 +352,112 @@ await soon("a draft is kept from one view to the other", async () => {
 });
 await it.close();
 
+// The sections: Home, one's own discussions, the hashtags followed.
+const sections = () => it.page.locator(".xeno-forum-sections a");
+const names = async () => (await sections().allInnerTexts()).join();
+const current = async () =>
+  (await it.page.locator(".xeno-forum-sections a[aria-current=page]").allInnerTexts()).join();
+it = await open("home", { chosen: "forum", tags: ["ada", "città"], pages: [[answered("a", 2)]] });
+await soon("the forum has its sections", async () => {
+  await sections().nth(3).waitFor();
+  check("...by name", await names(), "Home,Your discussions,#ada,#città");
+  check("...with the one shown", await current(), "Home");
+  const links = await sections().evaluateAll(all => all.map(one => one.getAttribute("href")));
+  check("...each with its page", links.join(), ["/alice/admin", "/alice/admin/discussions",
+    "/alice/admin/tag/ada", "/alice/admin/tag/citt%C3%A0"].join());
+  await it.button("Timeline").click();
+  await it.page.getByText("Post 1").waitFor();
+  check("the timeline has none", await sections().count(), 0);
+});
+await it.close();
+
+it = await open("home", { chosen: "forum", tags: ["ada"], tagsCode: 500, pages: [[answered("a", 2)]] });
+await soon("without the hashtags the forum works all the same", async () => {
+  await it.rows.first().waitFor();
+  await sections().nth(1).waitFor();
+  check("...with the sections it knows", await names(), "Home,Your discussions");
+});
+await it.close();
+
+it = await open("discussions", { pages: [[answered("a", 2)], [row("b")]] });
+await soon("one's own discussions", async () => {
+  await it.rows.first().waitFor();
+  check("...asked for", it.asked.includes("GET /api/v1/dasyure/forum/yours"), true);
+  check("...all of them", it.filters.join(), "");
+  check("...in their section", await current(), "Your discussions");
+  check("...not as a timeline", await it.page.locator(".xeno-view-switch").count(), 0);
+  check("...with nothing to leave out", await only().count(), 0);
+  await it.page.locator(".xeno-more").click();
+  await it.rows.nth(1).waitFor();
+  await it.page.getByRole("button", { name: "New discussion" }).click();
+  check("a new discussion starts empty", await box().inputValue(), "");
+  await box().fill("from here");
+  await it.page.locator(".xeno-compose button[type=submit]").click();
+  await it.page.locator(".xeno-forum-row", { hasText: "from here" }).waitFor();
+});
+await it.close();
+
+it = await open("discussions");
+await soon("none of one's own", () => it.page.getByText("No discussions", { exact: true }).waitFor());
+await it.close();
+
+// Follow, on the page of a hashtag.
+const follow = name => it.page.locator(".xeno-tag-head").getByRole("button", { name, exact: true });
+for (const chosen of ["", "forum"]) {
+  it = await open("tag", { resource: "ada", chosen, tags: ["linux"], pages: [[answered("a", 2)]] });
+  await soon(`a hashtag not followed, ${chosen || "timeline"}`, async () => {
+    await follow("Follow").click();
+    await follow("Unfollow").waitFor();
+    check("...is followed", it.state.tags.join(), "linux,ada");
+    check("...by its name", await it.page.locator(".xeno-tag-head").getByText("#ada").count(), 1);
+    if (chosen) {
+      await sections().nth(3).waitFor();
+      check("...and is a section", await names(), "Home,Your discussions,#linux,#ada");
+      check("...the one shown", await current(), "#ada");
+    }
+    await follow("Unfollow").click();
+    await follow("Follow").waitFor();
+    check("...and no more", it.state.tags.join(), "linux");
+    if (chosen) {
+      await it.page.waitForFunction(() => document.querySelectorAll(".xeno-forum-sections a").length === 3);
+    }
+  });
+  await it.close();
+}
+
+it = await open("tag", { resource: "ada", chosen: "forum", tags: ["Ada"], pages: [[answered("a", 2)]] });
+await soon("followed with other capitals", async () => {
+  await follow("Unfollow").waitFor();
+  check("...is the section shown", await current(), "#Ada");
+});
+await it.close();
+
+it = await open("tag", { resource: "ada", tagsCode: 500 });
+await it.page.getByText("Post 1").waitFor();
+check("not known if followed: no button", await it.page.locator(".xeno-tag-head button").count(), 0);
+await it.close();
+
+// A hashtag in a post leads to its page here, other links where they did.
+// The server leaves only the address on a link, and gives the hashtags apart.
+const linked = name => `<a href="https://good.example/tags/x">${name}</a>`;
+it = await open("home", { posted: [post("1", bob, {
+  tags: ["ada", "città", "a/../b", ".."].map(name => ({ name, url: "https://good.example/tags/x" })),
+  content: `<p>Post 1 ${[
+  linked("#<span>Ada</span>"), linked("#città"), linked("@bob"), linked("#1234"),
+  linked("ada"), linked("#a/../b"), linked("#..")
+].join(" ")}</p>` })] });
+await soon("links in a post", async () => {
+  await it.page.getByText("Post 1").first().waitFor();
+  const links = await it.page.locator(".xeno-status a[href]").evaluateAll(all =>
+    all.filter(one => /tags\/x|admin\/tag/.test(one.href)).map(one =>
+      `${one.textContent} ${new URL(one.href).pathname} ${one.target}`));
+  check("...hashtags here, others there", links.join("|"), [
+    "#Ada /alice/admin/tag/Ada ", "#città /alice/admin/tag/citt%C3%A0 ",
+    "@bob /tags/x _blank", "#1234 /tags/x _blank", "ada /tags/x _blank",
+    "#a/../b /tags/x _blank", "#.. /tags/x _blank"].join("|"));
+});
+await it.close();
+
 // 7: pages that repeat a discussion.
 const more = () => it.page.locator(".xeno-more");
 it = await open("home", { chosen: "forum", pages: [
@@ -416,7 +534,8 @@ check("...without a word", await it.page.locator(".xeno-toast, .xeno-error").cou
 await it.close();
 
 // 11: a telephone.
-it = await open("home", { chosen: "forum", width: 375, pages: [[
+it = await open("home", { chosen: "forum", width: 375, tags: Array.from({ length: 9 },
+  (_, index) => `averylonghashtag${index}`), pages: [[
   answered("a", 50, 50, { replies_more: true, title: "Averyveryverylongwordwithoutanyspace".repeat(3) }),
   answered("b", 12, 4, { account: { ...bob, display_name: "A person with a long name ".repeat(4) },
     boosted_by: carol })
@@ -431,7 +550,7 @@ await it.close();
 for (const skin of shots ? ["dasyure", "modern", "next", "paper", "pika", "white"] : []) {
   for (const dark of [false, true]) {
     const name = `${skin}-${dark ? "dark" : "light"}.png`;
-    it = await open("home", { chosen: "forum", skin, dark, pages: [[
+    it = await open("tag", { resource: "ada", chosen: "forum", skin, dark, tags: ["linux", "ada"], pages: [[
       answered("a", 12, 4), row("b", { boosted_by: carol }), answered("c", 1)
     ]] });
     await it.rows.nth(2).waitFor();

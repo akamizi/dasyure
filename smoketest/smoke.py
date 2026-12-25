@@ -1517,8 +1517,9 @@ def forum(xeno: Dasyure, stub: PeerStub, token: str) -> None:
         parsed = json.loads(data) if data.strip().startswith((b"{", b"[")) else data
         return status, {k.lower(): v for k, v in dict(answer).items()}, parsed
 
-    home, tagged, read = (f"/api/v1/dasyure/forum/{one}" for one in ("home", f"tag/{urllib.parse.quote(tag)}", "read"))
-    for method, path in (("GET", home), ("GET", tagged), ("POST", read)):
+    home, tagged, yours, read = (f"/api/v1/dasyure/forum/{one}" for one in (
+        "home", f"tag/{urllib.parse.quote(tag)}", "yours", "read"))
+    for method, path in (("GET", home), ("GET", tagged), ("GET", yours), ("POST", read)):
         status, _, _ = ask(method, path, {} if method == "POST" else None, signed_in=False)
         if status != 401:
             raise AssertionError(f"{path} without access answers {status}, not 401")
@@ -1659,6 +1660,10 @@ def forum(xeno: Dasyure, stub: PeerStub, token: str) -> None:
         if status != 400:
             raise AssertionError(f"a wrong cursor answers {status}, not 400: {path}")
 
+    status, _, _ = ask("GET", f"{yours}?cursor=xxx")
+    if status != 400:
+        raise AssertionError(f"a wrong cursor answers {status}, not 400: {yours}")
+
     # Two posts that answer each other.
     ring = [f"{stub.base}/objects/{marker}-ring-{index}" for index in (0, 1)]
     for index in (0, 1):
@@ -1689,6 +1694,74 @@ def forum(xeno: Dasyure, stub: PeerStub, token: str) -> None:
             raise AssertionError("a post without replies on a page of those with replies")
         return len(pages) > 1 and all(titles.count(text) == 1 for text in own)
     until("one's own discussions are not all among those with replies", filtered)
+
+    # One's own discussions: those started and those answered in, even with a
+    # reply only its reader sees, each once; not those of others.
+    def write(text: str, **more) -> dict:
+        status, answer = xeno.api("POST", "/api/v1/statuses", token,
+                                  urllib.parse.urlencode({"status": f"{text} {marker}", **more}))
+        if status != 200:
+            raise AssertionError(f"{text}: {status} {answer!r}")
+        own_ids.append(answer["id"])
+        return answer
+
+    fan_early = early["id"]
+    fan_many = next(item["id"] for page in everything(home) for item in page
+                    if item["title"] == f"many-0 {marker}")
+    write("mine to early", in_reply_to_id=fan_early)
+    write("mine to early again", in_reply_to_id=fan_early)
+    write(f"@forumfan@{stub.authority} mine to many", in_reply_to_id=fan_many, visibility="direct")
+
+    def all_mine() -> bool:
+        pages = everything(yours)
+        titles = [item["title"] for page in pages for item in page]
+        if any(f"{text} {marker}" in titles for text in [*many[1:], "question", "ring"]):
+            raise AssertionError(f"a discussion of others only is among one's own: {titles!r}")
+        return (len(pages) > 1 and all(titles.count(text) == 1 for text in own)
+                and titles.count(f"early {marker}") == 1 and titles.count(f"many-0 {marker}") == 1
+                and titles.index(f"many-0 {marker}") < titles.index(f"early {marker}") < titles.index(own[-1]))
+    until("one's own discussions are not all there, the last written in first", all_mine)
+
+    # A hashtag has its page whatever its letters, and is followed once
+    # however it is written.
+    login = base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()
+
+    def page_of(name: str) -> int:
+        status, _, _ = http_json("GET", f"{xeno.base}/{UID}/admin/tag/{urllib.parse.quote(name, safe='')}",
+                                 {"Host": xeno.host, "Authorization": f"Basic {login}",
+                                  "Cookie": xeno.guard, "Accept": "text/html"})
+        return status
+
+    for name, expected in ((tag, 200), ("ada", 200), ("日本", 200), ('a"b', 404), ("a/b", 404), ("a<b", 404)):
+        if page_of(name) != expected:
+            raise AssertionError(f"the page of {name!r} answers {page_of(name)}, not {expected}")
+
+    def followed() -> list[str]:
+        status, tags = xeno.api("GET", "/api/v1/followed_tags", token)
+        if status != 200:
+            raise AssertionError(f"followed tags: {status}")
+        return [one["name"] for one in tags if one["name"].lower() == f"forum{tag}".lower()]
+
+    def turn(action: str, name: str) -> None:
+        status, _ = xeno.api("POST", f"/api/v1/tags/{urllib.parse.quote(name)}/{action}", token, "")
+        if status != 200:
+            raise AssertionError(f"{action} {name}: {status}")
+
+    for name in (f"Forum{tag}", f"forum{tag}", f"Forum{tag}"):
+        turn("follow", name)
+    if followed() != [f"Forum{tag}"]:
+        raise AssertionError(f"a hashtag followed three times is there as {followed()!r}")
+    # As a list that already has it twice.
+    settings = xeno.data / "user" / UID / "user.json"
+    kept = json.loads(settings.read_text())
+    kept["followed_hashtags"].append(f"#forum{tag}")
+    settings.write_text(json.dumps(kept))
+    if followed() != [f"Forum{tag}"]:
+        raise AssertionError(f"a hashtag kept twice is shown as {followed()!r}")
+    turn("unfollow", f"FORUM{tag}")
+    if followed():
+        raise AssertionError(f"a hashtag no longer followed is still there: {followed()!r}")
+
     # Taken away again: the scenarios hand the account's posts to jq as one
     # argument, which holds 128 KiB.
     for ident in own_ids:

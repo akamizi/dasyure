@@ -37,6 +37,7 @@ with Dasyure_Protocol_Health;
 with Dasyure_Log;
 with Dasyure_Misc_Format_Helpers;
 with Dasyure_Number_Format_Helpers;
+with Dasyure_Own_Posts;
 with Dasyure_Instance_Auto_Block;
 with Dasyure_Remote_Policy_Convert;
 with Dasyure_Remote_Policy_Rows;
@@ -820,6 +821,51 @@ procedure Dasyure is
             Pending := Pending or else not Complete;
          end Migrate;
 
+         --  The posts written before own-posts.idx was: Home has them,
+         --  and the authored timeline the public ones.
+         procedure Find_Own_Posts (User : Dasyure_Storage.User) is
+            UID   : constant String :=
+              Ada.Strings.Unbounded.To_String (User.UID);
+            Actor : constant String :=
+              Ada.Strings.Unbounded.To_String (User.Actor);
+            Mine  : constant String := Actor & "/p/";
+            IDs   : Dasyure_Own_Posts.ID_Vectors.Vector;
+            Found : Dasyure_JSON.Value;
+            Complete : Boolean;
+
+            --  Takes note of the post itself, and leaves Found empty.
+            function Note (Projection : Dasyure_JSON.Value) return Boolean is
+               URI : constant String :=
+                 Dasyure_JSON.String_Field (Projection, "uri");
+            begin
+               if Ada.Strings.Fixed.Head (URI, Mine'Length) = Mine then
+                  IDs.Append
+                    (Ada.Strings.Unbounded.To_Unbounded_String (URI));
+               end if;
+               return False;
+            end Note;
+         begin
+            if Dasyure_Own_Posts.Past_Known (Config, UID) then
+               return;
+            end if;
+            for Kind in Dasyure_Local_Delivery.Timeline_Kind loop
+               if Kind in Dasyure_Local_Delivery.Home_Timeline
+                        | Dasyure_Local_Delivery.Authored_Timeline
+               then
+                  Dasyure_Local_Delivery.Copies_Where
+                    (Dasyure_Local_Delivery.User_Target (User, Kind),
+                     Note'Access, Found, Complete, Needle => Mine);
+                  if not Complete then
+                     Pending := True;
+                     return;
+                  end if;
+               end if;
+            end loop;
+            if not Dasyure_Own_Posts.Store_Past (Config, UID, Actor, IDs) then
+               Pending := True;
+            end if;
+         end Find_Own_Posts;
+
          procedure Migrate_User (Path : String) is
             User : Dasyure_Storage.User;
          begin
@@ -834,6 +880,7 @@ procedure Dasyure is
                           (User, Dasyure_Local_Delivery.Groups_Timeline));
                Migrate (Dasyure_Local_Delivery.User_Target
                           (User, Dasyure_Local_Delivery.Authored_Timeline));
+               Find_Own_Posts (User);
             end if;
          end Migrate_User;
       begin

@@ -102,6 +102,15 @@ package body Dasyure_ActivityPub is
       return True;
    end Is_UI_Resource;
 
+   --  The path comes decoded: a letter of any alphabet but ours is bytes
+   --  from 16#80# up.
+   function Is_Hashtag (Value : String) return Boolean is
+     (Value /= ""
+      and then (for all Ch of Value =>
+                  Character'Pos (Ch) >= 16#80#
+                  or else Ada.Characters.Handling.Is_Alphanumeric (Ch)
+                  or else Ch in '-' | '_' | '.'));
+
    function JSON_String (Value : String) return String is
       Result : String (1 .. Value'Length * 2 + 2);
       Last   : Natural := 1;
@@ -1665,6 +1674,9 @@ package body Dasyure_ActivityPub is
          elsif To_String (Rest) = "admin/pinned" then
             return Dasyure_UI.Admin_Page
               (User, Config, View => "pinned");
+         elsif To_String (Rest) = "admin/discussions" then
+            return Dasyure_UI.Admin_Page
+              (User, Config, View => "discussions");
          elsif To_String (Rest) = "admin/followed-tags" then
             return Dasyure_UI.Admin_Page
               (User, Config, View => "followed-tags");
@@ -1713,7 +1725,7 @@ package body Dasyure_ActivityPub is
                Resource : constant String :=
                  P (P'First + 10 .. P'Last);
             begin
-               if Is_UI_Resource (Resource) then
+               if Is_Hashtag (Resource) then
                   return Dasyure_UI.Admin_Page
                     (User, Config, View => "tag", Resource => Resource);
                end if;

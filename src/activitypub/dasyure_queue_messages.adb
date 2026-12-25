@@ -1,5 +1,6 @@
 with Dasyure_Account_Expiry;
 with Dasyure_Legacy_Fields;
+with Dasyure_Own_Posts;
 with Dasyure_JSON;
 with Dasyure_Counter_Delivery;
 with Dasyure_Delivery_Receipts;
@@ -993,6 +994,27 @@ separate (Dasyure_Queue)
       --  failure never keeps a post from leaving.  Every output job carries a
       --  stable logical id, so replaying this parent to retry the local
       --  children never delivers twice.
+      if Type_Name = "Create"
+        and then Dasyure_Own_Posts.Is_Own
+          (To_String (User.Actor), Object_Field (Message, "object"))
+        and then not Dasyure_Own_Posts.Add
+          (Config, To_String (User.UID),
+           Object_ID (Object_Field (Message, "object")))
+      then
+         Dasyure_Log.Error_XULF
+           (Context => "own-posts",
+            Event   => "not-added",
+            Reason  => "write-failed",
+            File    => "src/activitypub/dasyure_queue_messages.adb",
+            Line    => 1,
+            Site    => "xulf-5d0c7a92-61fe-4b38-a4d7-2e90b8c3f116",
+            Extra   =>
+              Dasyure_Log.Field ("uid", To_String (User.UID))
+              & Dasyure_Log.Field ("parent-job-id", Parent_Job_ID)
+              & Dasyure_Log.Field ("retry", "true"),
+            Required_Fields => "uid,parent-job-id,retry");
+         return False;
+      end if;
       if not Publish_Authored_Mutation then
          Dasyure_Log.Error_XULF
            (Context => "local-delivery.publisher",

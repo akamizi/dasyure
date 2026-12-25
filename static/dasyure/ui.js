@@ -91,6 +91,34 @@
     return fragment;
   }
 
+  // The hashtags of a post lead to their page here, not on the server the
+  // post comes from.  The link of one is known by its text: the server
+  // leaves nothing else on a link.
+  function linkHashtags(content, tags) {
+    const names = new Set((tags || []).map(tag => foldTag(tag.name)));
+    for (const link of content.querySelectorAll("a[href]")) {
+      const text = link.textContent.trim();
+      const name = text.slice(1);
+      if (!text.startsWith("#") || !names.has(foldTag(name))
+          || !/^(?=.*[\p{L}\p{N}])[^\s/?#"'<>&]+$/u.test(name)) {
+        continue;
+      }
+      link.href = tagHref(name);
+      link.removeAttribute("target");
+      link.removeAttribute("rel");
+    }
+    return content;
+  }
+
+  function tagHref(name) {
+    return `${actorPath}/admin/tag/${encodeURIComponent(name)}`;
+  }
+
+  // As the server compares them.
+  function foldTag(name) {
+    return String(name || "").replace(/[A-Z]/g, letter => letter.toLowerCase());
+  }
+
   function hasText(html) {
     const parsed = new DOMParser().parseFromString(html || "", "text/html");
     return (parsed.body.textContent || "").trim().length > 0;
@@ -873,7 +901,7 @@ function quoteBlock(quote) {
   if (quoted.spoiler_text) {
     text.append(emojiNode("span", "", quoted.spoiler_text, quoted.emojis));
   } else {
-    text.append(contentWithEmojis(quoted.content, quoted.emojis));
+    text.append(linkHashtags(contentWithEmojis(quoted.content, quoted.emojis), quoted.tags));
   }
   box.append(text);
   const image = (quoted.media_attachments || []).find(item => item.type === "image");
@@ -1053,12 +1081,12 @@ function renderStatus(inputStatus, depth = 0) {
       const details = document.createElement("details");
       const summary = emojiNode("summary", "", status.spoiler_text, status.emojis);
       const body = node("div");
-      body.append(contentWithEmojis(text, status.emojis));
+      body.append(linkHashtags(contentWithEmojis(text, status.emojis), status.tags));
       if (quoted) body.append(quoted);
       details.append(summary, body);
       content.append(details);
     } else {
-      content.append(contentWithEmojis(text, status.emojis));
+      content.append(linkHashtags(contentWithEmojis(text, status.emojis), status.tags));
       if (quoted) content.append(quoted);
     }
     article.append(content);
@@ -1886,11 +1914,60 @@ function renderStatus(inputStatus, depth = 0) {
     return row;
   }
 
+  function followTag(name, follow) {
+    return api(`/api/v1/tags/${encodeURIComponent(name)}/${follow ? "follow" : "unfollow"}`, {
+      method: "POST",
+      body: "{}"
+    });
+  }
+
+  // The sections of the forum: Home, one's own discussions and the hashtags
+  // followed.  tags: a promise of these; without them the first two are there.
+  function forumSections(tags) {
+    const bar = node("nav", "xeno-forum-sections");
+    bar.setAttribute("aria-label", "Forum sections");
+    const add = (label, href, current) => {
+      const link = node("a", "", label);
+      link.href = href;
+      if (current) link.setAttribute("aria-current", "page");
+      bar.append(link);
+    };
+    add("Home", `${actorPath}/admin`, view === "home");
+    add("Your discussions", `${actorPath}/admin/discussions`, view === "discussions");
+    tags.then(all => all.forEach(({ name }) => add(
+      `#${name}`, tagHref(name), view === "tag" && foldTag(name) === foldTag(resource)
+    ))).catch(() => {});
+    return bar;
+  }
+
+  // The name of a hashtag and the button that follows it, once it is known
+  // whether it is followed.  changed() is told when that is no longer so.
+  function tagHead(tag, tags, changed) {
+    const head = node("header", "xeno-tag-head");
+    head.append(node("h2", "", `#${tag}`));
+    tags.then(all => {
+      let followed = all.some(({ name }) => foldTag(name) === foldTag(tag));
+      const button = node("button", "ui basic compact button");
+      button.type = "button";
+      const label = () => { button.textContent = followed ? "Unfollow" : "Follow"; };
+      label();
+      button.addEventListener("click", () => perform(button, async () => {
+        await followTag(tag, !followed);
+        followed = !followed;
+        label();
+        changed();
+      }));
+      head.append(button);
+    }).catch(() => {});
+    return head;
+  }
+
   // The discussions of path, a page at a time.  tag: the hashtag they are
-  // of, empty in Home, where the box to write in is already on the page.
-  // composer: where "New discussion" puts the box of a hashtag.
+  // of, empty elsewhere.  composer: where "New discussion" puts the box to
+  // write in, on a page that has none.
   // answered: only the discussions with replies, and the reader's own.
-  // choose(answered) draws the list again the other way.
+  // choose(answered) draws the list again the other way; without it there
+  // is no choice.
   async function forumList(into, path, tag, composer, answered, choose) {
     const head = node("header", "xeno-forum-head");
     const start = node("button", "ui basic compact button", "New discussion");
@@ -1901,12 +1978,14 @@ function renderStatus(inputStatus, depth = 0) {
     box.checked = answered;
     box.addEventListener("change", () => choose(box.checked));
     only.append(box, " Only with replies");
-    head.append(node("p", "", "Recent activity grouped by conversation."), only, start);
+    head.append(node("p", "", "Recent activity grouped by conversation."));
+    if (choose) head.append(only);
+    head.append(start);
     const forum = node("section", "xeno-forum");
     into.append(head, composer, forum);
     start.addEventListener("click", () => {
-      if (tag && !composer.childElementCount) {
-        composer.append(composeBox({ text: `#${tag} ` }));
+      if (!document.querySelector(".xeno-compose")) {
+        composer.append(composeBox(tag ? { text: `#${tag} ` } : {}));
       }
       goToComposer();
     });
@@ -2009,6 +2088,16 @@ function renderStatus(inputStatus, depth = 0) {
     }
 
     await composerArea(withComposer);
+    // Asked for once, when first needed.
+    let tags = null;
+    const followed = () => (tags ||= api("/api/v1/followed_tags"));
+    if (tag) {
+      app.append(tagHead(tag, followed(), () => {
+        tags = null;
+        const old = app.querySelector(".xeno-forum-sections");
+        if (old) old.replaceWith(forumSections(followed()));
+      }));
+    }
     const bar = node("div", "xeno-view-switch");
     bar.setAttribute("role", "group");
     bar.setAttribute("aria-label", "View");
@@ -2026,6 +2115,7 @@ function renderStatus(inputStatus, depth = 0) {
       body?.remove();
       body = node("div", "xeno-view-body");
       app.append(body);
+      if (forum) body.append(forumSections(followed()));
       return forum
         ? forumList(body, answered ? `${forumPath}?answered=1` : forumPath,
           tag, composer, answered, choose)
@@ -2060,6 +2150,15 @@ function renderStatus(inputStatus, depth = 0) {
       return [button, isForum];
     });
     await show(chosen === "forum");
+  }
+
+  // The discussions the reader started or wrote in.
+  async function discussionsPage() {
+    await composerArea(false);
+    const body = node("div", "xeno-view-body");
+    app.append(body);
+    body.append(forumSections(api("/api/v1/followed_tags")));
+    await forumList(body, "/api/v1/dasyure/forum/yours", "", node("div"), false, null);
   }
 
   function notificationLabel(notification) {
@@ -2876,16 +2975,13 @@ function renderStatus(inputStatus, depth = 0) {
       tags.forEach(tag => {
         const row = node("div", "xeno-tag-row");
         const link = node("a", "", `#${tag.name}`);
-        link.href = `${actorPath}/admin/tag/${encodeURIComponent(tag.name)}`;
+        link.href = tagHref(tag.name);
         const remove = node("button", "ui basic compact button", "Unfollow");
         remove.type = "button";
         row.append(link, remove);
         list.append(row);
         remove.addEventListener("click", () => perform(remove, async () => {
-          await api(`/api/v1/tags/${encodeURIComponent(tag.name)}/unfollow`, {
-            method: "POST",
-            body: "{}"
-          });
+          await followTag(tag.name, false);
           row.remove();
         }));
       });
@@ -3137,6 +3233,9 @@ function renderStatus(inputStatus, depth = 0) {
       break;
     case "followed-tags":
       followedTagsPage();
+      break;
+    case "discussions":
+      discussionsPage();
       break;
     case "tag":
       forumOrTimeline(

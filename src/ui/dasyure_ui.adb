@@ -1485,6 +1485,7 @@ package body Dasyure_UI is
          elsif View = "scheduled" then "Scheduled posts"
          elsif View = "pinned" then "Pinned posts"
          elsif View = "followed-tags" then "Followed hashtags"
+         elsif View = "discussions" then "Your discussions"
          elsif View = "tag" then "Hashtag"
          elsif View = "lists" or else View = "list" then "Lists"
          elsif View = "search" then "Search"
