@@ -145,6 +145,23 @@ textarea,
   white-space: nowrap;
 }
 
+/* There are notifications not yet seen. */
+.xeno-has-new > .icon {
+  position: relative;
+}
+
+.xeno-has-new > .icon::after {
+  background: #e0282e;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px #fff;
+  content: "";
+  height: 9px;
+  position: absolute;
+  right: -1px;
+  top: -2px;
+  width: 9px;
+}
+
 /* The pencil alone: in a bar its words would push "More" out of sight.  A
    skin that stacks the links can show them. */
 .xeno-nav-compose .xeno-nav-label {

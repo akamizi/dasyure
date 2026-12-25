@@ -2147,14 +2147,57 @@ function renderStatus(inputStatus, depth = 0) {
     const dismiss = node("button", "ui basic button", "Dismiss");
     dismiss.type = "button";
     dismiss.addEventListener("click", () => perform(dismiss, async () => {
+      // Without the newest, the one below it is the last seen: it is no news.
+      const [newest, below] = await api("/api/v1/notifications?limit=2").catch(() => []);
       await api(`/api/v1/notifications/${encodeURIComponent(notification.id)}/dismiss`, {
         method: "POST",
         body: "{}"
       });
       wrapper.remove();
+      if (below && newest.id === notification.id) await noticesSeen(below.id);
     }));
     wrapper.append(dismiss);
     return wrapper;
+  }
+
+  // The mark on "Notifications" in the bar: there is one, not yet seen.
+  const noticesLink = document.querySelector('#xeno-nav a[href$="/admin/notifications"]');
+
+  function markNotices(isNew) {
+    if (!noticesLink) return;
+    noticesLink.classList.toggle("xeno-has-new", isNew);
+    noticesLink.setAttribute("aria-label", isNew ? "Notifications, new" : "Notifications");
+  }
+
+  const newestNotice = async () => (await api("/api/v1/notifications?limit=1"))[0]?.id || "";
+
+  // The mark is a help: when the server does not answer, it stays as it was.
+  async function checkNotices() {
+    if (!noticesLink || document.hidden) return;
+    try {
+      const [newest, markers] = await Promise.all([
+        newestNotice(),
+        api(`/api/v1/markers?${new URLSearchParams({ "timeline[]": "notifications" })}`)
+      ]);
+      markNotices(Boolean(newest) && newest !== markers.notifications?.last_read_id);
+    } catch (_) {
+      // Asked again later.
+    }
+  }
+
+  // id: the newest notification the reader was shown.
+  async function noticesSeen(id) {
+    try {
+      if (id) {
+        await api("/api/v1/markers", {
+          method: "POST",
+          body: JSON.stringify({ notifications: { last_read_id: id } })
+        });
+      }
+      markNotices(false);
+    } catch (_) {
+      // The mark stays, then.
+    }
   }
 
   async function notificationsPage() {
@@ -2202,6 +2245,7 @@ function renderStatus(inputStatus, depth = 0) {
     let selectedTypes = notificationTypes.map(([value]) => value);
     const pageSize = 8;
     let moreControl = null;
+    let newestShown = "";
 
     const firstNotificationsPage = () => {
       const query = new URLSearchParams({ limit: String(pageSize) });
@@ -2220,6 +2264,7 @@ function renderStatus(inputStatus, depth = 0) {
         }
         return Boolean(nextPage);
       }
+      newestShown ||= notifications[0].id;
       for (const notification of notifications) {
         feed.append(renderNotification(notification));
       }
@@ -2266,10 +2311,13 @@ function renderStatus(inputStatus, depth = 0) {
       nextPage = "";
       showMoreIfNeeded(false);
       feed.replaceChildren(emptyState("No notifications"));
+      markNotices(false);
     }));
 
     try {
       showMoreIfNeeded(await load());
+      // All kinds are chosen at first: the one on top is the newest.
+      noticesSeen(newestShown);
     } catch (error) {
       feed.replaceChildren(errorState(error));
     }
@@ -3027,6 +3075,10 @@ function renderStatus(inputStatus, depth = 0) {
       .then(account => card.replaceChildren(profileSummary(account, {}, {})))
       .catch(() => card.replaceChildren());
   }
+
+  if (view !== "notifications") checkNotices();
+  document.addEventListener("visibilitychange", checkNotices);
+  window.setInterval(checkNotices, 60000);
 
   switch (view) {
     case "notifications":
