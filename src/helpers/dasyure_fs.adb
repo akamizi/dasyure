@@ -235,6 +235,19 @@ package body Dasyure_FS is
              (Ada.Real_Time.To_Duration (Fraction) * 1_000_000_000));
    end Writer_Token;
 
+   --  Takes away the temporary file of a write that could not finish, as on
+   --  a full disk, where it would keep the room it took.  Once renamed into
+   --  place there is none, and nothing is done.
+   procedure Remove_Unfinished (Tmp : String) is
+   begin
+      if Ada.Directories.Exists (Tmp) then
+         Ada.Directories.Delete_File (Tmp);
+      end if;
+   exception
+      when others =>
+         null;
+   end Remove_Unfinished;
+
    protected type Reentrant_Mutation_Gate is
       entry Acquire_Free
         (Caller : Ada.Task_Identification.Task_Id; Operation : String);
@@ -1898,6 +1911,7 @@ package body Dasyure_FS is
             SIO.Close (File);
          end if;
 
+         Remove_Unfinished (Tmp);
          if Locked then
             Release (Path);
          end if;
@@ -2035,6 +2049,7 @@ package body Dasyure_FS is
             SIO.Close (File);
          end if;
 
+         Remove_Unfinished (Tmp);
          if Locked then
             Release (Path);
          end if;
@@ -2192,6 +2207,7 @@ package body Dasyure_FS is
          if SIO.Is_Open (File) then
             SIO.Close (File);
          end if;
+         Remove_Unfinished (Tmp);
          Log_Retry
            ("write-durable-failed", Path, 1,
             Ada.Exceptions.Exception_Name (Error));
@@ -2315,6 +2331,7 @@ package body Dasyure_FS is
          if SIO.Is_Open (File) then
             SIO.Close (File);
          end if;
+         Remove_Unfinished (Tmp);
          if Locked then
             Release (Path);
          end if;
@@ -2551,6 +2568,7 @@ package body Dasyure_FS is
             GNAT.OS_Lib.Close (File);
          end if;
 
+         Remove_Unfinished (Tmp);
          if Locked then
             Release (Path);
          end if;
@@ -2766,6 +2784,7 @@ package body Dasyure_FS is
             Ada.Text_IO.Close (Out_File);
          end if;
 
+         Remove_Unfinished (Tmp);
          if Locked then
             Release (Path);
          end if;
@@ -2933,6 +2952,7 @@ package body Dasyure_FS is
          if Ada.Text_IO.Is_Open (Out_File) then
             Ada.Text_IO.Close (Out_File);
          end if;
+         Remove_Unfinished (Tmp);
          if Locked then
             Release (Path);
          end if;

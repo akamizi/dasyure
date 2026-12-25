@@ -66,6 +66,7 @@ project Application_Tests extends "dasyure.gpr" is
        "dasyure_federated_view_selftest.adb",
        "dasyure_page_selftest.adb",
        "dasyure_secret_write_selftest.adb",
+       "dasyure_unfinished_write_selftest.adb",
       "dasyure_pwa_selftest.adb",
        "dasyure_spool_turn_selftest.adb",
        "dasyure_spool_memory_selftest.adb",
