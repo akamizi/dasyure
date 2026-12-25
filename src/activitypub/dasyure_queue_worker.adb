@@ -1377,13 +1377,23 @@ separate (Dasyure_Queue)
                return Dasyure_Spool_Helpers.Invalid_Job;
             end Invalid;
 
+            --  The remote answered, with an object we do not keep: that is
+            --  its content, not a fault of ours -- a stop at WARN, not a
+            --  quarantine at ERR.
+            function Refused (Cause : String)
+              return Dasyure_Spool_Helpers.Job_Result is
+            begin
+               Why := To_Unbounded_String (Cause);
+               return Dasyure_Spool_Helpers.Permanent_Error;
+            end Refused;
+
             --  "" when the fetched content may be kept, else why not.
             function Content_Fault return String is
               (if Dasyure_JSON.Kind (Data) /= Dasyure_JSON.Object_Value
                then "content-not-object"
                elsif Object_ID (Data) /= Target then "content-id-differs"
                elsif not Matches
-                 (Object_Type (Data), "Note|Article|Question|Audio|Video|Event")
+                 (Object_Type (Data), "Note|Page|Article|Question|Audio|Video|Event")
                then "content-type-" & Object_Type (Data)
                elsif not Dasyure_ActivityPub_Helpers.Is_Safe_Actor_Or_ID_URI
                  (Attributed_To (Data))
@@ -1430,9 +1440,9 @@ separate (Dasyure_Queue)
                   when Policy.Refresh_Only =>
                      return Dasyure_Spool_Helpers.Job_Succeeded;
                   when Policy.Reject_Content =>
-                     return Invalid
-                       ((if Content_Fault /= "" then Content_Fault
-                         else "projection-rejected"));
+                     return
+                       (if Content_Fault /= "" then Refused (Content_Fault)
+                        else Invalid ("projection-rejected"));
                   when Policy.Retry_Projection =>
                      return Dasyure_Spool_Helpers.Transient_Error;
                   when Policy.Publish_Home =>
@@ -1486,7 +1496,7 @@ separate (Dasyure_Queue)
                Fetched_Owner : constant String := Attributed_To (Data);
             begin
                if not Content_Is_Valid then
-                  return Invalid (Content_Fault);
+                  return Refused (Content_Fault);
                end if;
 
                --  The network fetch is an asynchronous boundary.  Probe
@@ -1618,12 +1628,14 @@ separate (Dasyure_Queue)
                        (if Outcome = Dasyure_Spool_Helpers.Job_Succeeded
                         then "updated"
                         elsif Outcome = Dasyure_Spool_Helpers.Invalid_Job
+                          or else Length (Why) > 0
                         then "rejected"
                         else "deferred"),
                      Reason  =>
                        (if Outcome = Dasyure_Spool_Helpers.Job_Succeeded
                         then "object-request-success"
                         elsif Outcome = Dasyure_Spool_Helpers.Invalid_Job
+                          or else Length (Why) > 0
                         then "invalid-requested-content"
                         else "local-delivery-not-durable"),
                      File    => "src/activitypub/dasyure_queue_worker.adb",
@@ -1663,7 +1675,7 @@ separate (Dasyure_Queue)
                end if;
                --  A remote's object we keep out says which and why; the
                --  quarantine line that follows names neither.
-               if Outcome = Dasyure_Spool_Helpers.Invalid_Job then
+               if Length (Why) > 0 then
                   Dasyure_Log.Warn_XULF
                     (Context => "queue.object-request",
                      Event   => "rejected",

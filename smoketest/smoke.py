@@ -4530,6 +4530,23 @@ def group_timeline(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     if status != 410:
         raise AssertionError(f"the retired blog answers {status}, not 410")
 
+    # A community's thread is a Page.  Its object gone, the consistency run
+    # asks for it again: it is stored back, not refused at ERR as an
+    # invalid job every six hours.
+    obj = xeno.data / "object" / (hashlib.md5(later["id"].encode()).hexdigest() + ".json")
+    if not obj.exists():
+        raise AssertionError(f"the community's thread is not stored where expected: {obj}")
+    obj.unlink()
+    (xeno.data / "consistency").mkdir(parents=True, exist_ok=True)
+    (xeno.data / "consistency" / "last-run").write_text(str(int(time.time()) - 7 * 3600))
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline and not obj.exists():
+        time.sleep(1)
+    refused = [line for line in xeno.log().splitlines()
+               if later["id"] in line and '"queue.object-request"' in line and '"rejected"' in line]
+    if refused or not obj.exists():
+        raise AssertionError(f"the community's thread asked for again was not stored back: {refused[:1]}")
+
 
 def group_menu_post(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """The web UI's Group menu lists the groups the reader follows; a post

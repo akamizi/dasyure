@@ -190,6 +190,13 @@ package Dasyure_FS is
       Path      : String;
       Value     : String;
       Overwrite : Boolean := True) return Boolean;
+   --  The same, for a file built on the heap: written from where it is,
+   --  never copied whole onto the caller's secondary stack.
+   function Write_Secret_File_Under
+     (Root      : String;
+      Path      : String;
+      Value     : Ada.Strings.Unbounded.Unbounded_String;
+      Overwrite : Boolean := True) return Boolean;
    function Write_Exact_Text_File_Under
      (Root      : String;
       Path      : String;

@@ -1907,11 +1907,22 @@ package body Dasyure_FS is
          return False;
    end Write_Text_File_Under;
 
-   function Write_Secret_File_Under
+   --  The bytes come one at a time from Byte (1 .. Length): from a String,
+   --  or from an Unbounded_String read where it is, on the heap -- an
+   --  uploaded file of megabytes turned into one String stayed on the HTTP
+   --  task's secondary stack for good.
+   generic
+      Length : Natural;
+      with function Byte (Index : Positive) return Character;
+   function Write_Secret_Bytes_Under
      (Root      : String;
       Path      : String;
-      Value     : String;
-      Overwrite : Boolean := True) return Boolean
+      Overwrite : Boolean) return Boolean;
+
+   function Write_Secret_Bytes_Under
+     (Root      : String;
+      Path      : String;
+      Overwrite : Boolean) return Boolean
    is
       package SIO renames Ada.Streams.Stream_IO;
       Tmp : constant String := Dasyure_FS_Helpers.Temp_Path (Path, Writer_Token);
@@ -1955,13 +1966,13 @@ package body Dasyure_FS is
          Buffer : Ada.Streams.Stream_Element_Array (1 .. 4096);
          Cursor : Natural := 0;
       begin
-         while Cursor < Value'Length loop
+         while Cursor < Length loop
             declare
-               Count : constant Positive := Positive'Min (Buffer'Length, Value'Length - Cursor);
+               Count : constant Positive := Positive'Min (Buffer'Length, Length - Cursor);
             begin
                for Offset in 0 .. Count - 1 loop
                   Buffer (Ada.Streams.Stream_Element_Offset (Offset + 1)) :=
-                    Character'Pos (Value (Value'First + Cursor + Offset));
+                    Character'Pos (Byte (Cursor + Offset + 1));
                end loop;
                SIO.Write (File, Buffer (1 .. Ada.Streams.Stream_Element_Offset (Count)));
                Cursor := Cursor + Count;
@@ -2031,6 +2042,33 @@ package body Dasyure_FS is
          Log_Retry
            ("write-secret-failed", Path, 1, Ada.Exceptions.Exception_Name (Error));
          return False;
+   end Write_Secret_Bytes_Under;
+
+   function Write_Secret_File_Under
+     (Root      : String;
+      Path      : String;
+      Value     : String;
+      Overwrite : Boolean := True) return Boolean
+   is
+      function Byte (Index : Positive) return Character is
+        (Value (Value'First + Index - 1));
+      function Write is new Write_Secret_Bytes_Under (Value'Length, Byte);
+   begin
+      return Write (Root, Path, Overwrite);
+   end Write_Secret_File_Under;
+
+   function Write_Secret_File_Under
+     (Root      : String;
+      Path      : String;
+      Value     : Ada.Strings.Unbounded.Unbounded_String;
+      Overwrite : Boolean := True) return Boolean
+   is
+      function Byte (Index : Positive) return Character is
+        (Ada.Strings.Unbounded.Element (Value, Index));
+      function Write is new Write_Secret_Bytes_Under
+        (Ada.Strings.Unbounded.Length (Value), Byte);
+   begin
+      return Write (Root, Path, Overwrite);
    end Write_Secret_File_Under;
 
    function Write_Exact_Text_File_Under

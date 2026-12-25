@@ -31,7 +31,7 @@ package body Native_HTTP_Uploads is
               Dasyure_Unpredictable_Token.Random_Hex (32);
          begin
             if not Dasyure_FS.Write_Secret_File_Under
-              (To_String (Owner.Root), Path, To_String (Owner.Bytes), Overwrite => False)
+              (To_String (Owner.Root), Path, Owner.Bytes, Overwrite => False)
             then
                Owner.Failed := True;
             else
