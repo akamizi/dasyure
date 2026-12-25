@@ -1593,6 +1593,7 @@ button.xeno-reaction {
 }
 
 .xeno-forum-head p {
+  flex-basis: 100%;
   margin: 0;
   color: var(--xeno-muted);
 }
@@ -1600,6 +1601,10 @@ button.xeno-reaction {
 .xeno-forum-head .ui.basic.button {
   border: 1px solid var(--xeno-line-strong);
   border-radius: 4px;
+}
+
+.xeno-forum-only {
+  cursor: pointer;
 }
 
 .xeno-forum {

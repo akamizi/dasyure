@@ -1869,11 +1869,19 @@ function renderStatus(inputStatus, depth = 0) {
   // The discussions of path, a page at a time.  tag: the hashtag they are
   // of, empty in Home, where the box to write in is already on the page.
   // composer: where "New discussion" puts the box of a hashtag.
-  async function forumList(into, path, tag, composer) {
+  // answered: only the discussions with replies, and the reader's own.
+  // choose(answered) draws the list again the other way.
+  async function forumList(into, path, tag, composer, answered, choose) {
     const head = node("header", "xeno-forum-head");
     const start = node("button", "ui basic compact button", "New discussion");
     start.type = "button";
-    head.append(node("p", "", "Recent activity grouped by conversation."), start);
+    const only = node("label", "xeno-forum-only");
+    const box = node("input");
+    box.type = "checkbox";
+    box.checked = answered;
+    box.addEventListener("change", () => choose(box.checked));
+    only.append(box, " Only with replies");
+    head.append(node("p", "", "Recent activity grouped by conversation."), only, start);
     const forum = node("section", "xeno-forum");
     into.append(head, composer, forum);
     start.addEventListener("click", () => {
@@ -1916,7 +1924,14 @@ function renderStatus(inputStatus, depth = 0) {
         });
         into.append(button);
       } else if (!drawn.size) {
-        forum.append(emptyState("No discussions"));
+        const empty = emptyState(answered ? "No discussions with replies" : "No discussions");
+        if (answered) {
+          const all = node("button", "ui basic compact button", "Show all");
+          all.type = "button";
+          all.addEventListener("click", () => choose(false));
+          empty.append(all);
+        }
+        forum.append(empty);
       }
     }
 
@@ -1963,9 +1978,12 @@ function renderStatus(inputStatus, depth = 0) {
 
   async function forumOrTimeline(timelinePath, forumPath, { withComposer = false, tag = "" } = {}) {
     const key = "dasyure-view";
+    const allKey = "dasyure-forum-all";
     let chosen = "";
+    let answered = true;
     try {
       chosen = localStorage.getItem(key) || "";
+      answered = !localStorage.getItem(allKey);
     } catch (_) {
       // Not remembered, then.
     }
@@ -1989,8 +2007,20 @@ function renderStatus(inputStatus, depth = 0) {
       body = node("div", "xeno-view-body");
       app.append(body);
       return forum
-        ? forumList(body, forumPath, tag, composer)
+        ? forumList(body, answered ? `${forumPath}?answered=1` : forumPath,
+          tag, composer, answered, choose)
         : timelineFeed(body, timelinePath);
+    };
+
+    const choose = value => {
+      answered = value;
+      try {
+        if (value) localStorage.removeItem(allKey);
+        else localStorage.setItem(allKey, "1");
+      } catch (_) {
+        // It holds for this page only.
+      }
+      show(true);
     };
 
     const buttons = [["Timeline", false], ["Forum", true]].map(([label, isForum]) => {

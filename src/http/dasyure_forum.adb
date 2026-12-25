@@ -215,7 +215,8 @@ package body Dasyure_Forum is
          Entries : out Entry_Vectors.Vector;
          More    : out Boolean);
       Items    : out Discussion_Vectors.Vector;
-      Has_More : out Boolean)
+      Has_More : out Boolean;
+      Answered : Boolean := False)
    is
       Latest  : constant Long_Long_Integer :=
         Unix_Time (Ada.Calendar.Clock) + Clock_Error;
@@ -229,6 +230,13 @@ package body Dasyure_Forum is
             Boosted_By => Boosted_By,
             others     => <>);
          Last_At : Long_Long_Integer := 0;
+
+         function Is_Own return Boolean is
+            Object : Value;
+         begin
+            return Dasyure_Storage.Get_Object (Config, Lead, Object)
+              and then ID_In (Field (Object, "attributedTo")) = Reader;
+         end Is_Own;
 
          procedure Count (ID : String; Object : Value) is
             Date : constant Long_Long_Integer := Published (Object);
@@ -253,7 +261,9 @@ package body Dasyure_Forum is
          end Count;
       begin
          Walk (Config, Lead, Shown, Count'Access);
-         Items.Append (Row);
+         if not Answered or else Row.Replies > 0 or else Is_Own then
+            Items.Append (Row);
+         end if;
       end Add;
    begin
       Items.Clear;

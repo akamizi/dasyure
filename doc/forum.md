@@ -9,6 +9,9 @@ replies there are, who wrote the last one and how many are new. Opening it goes
 to the first new reply. The title is the content warning, else the first line
 of text, else what the post shows (an image, a poll).
 
+"Only with replies", on at first, leaves out the discussions nobody has replied
+to, but for the reader's own. That choice too is kept in the browser.
+
 In a hashtag's page, "New discussion" opens the box for a new post with the
 hashtag in it.
 
@@ -51,6 +54,7 @@ A row is
 `{id, title, account, emojis, created_at, boosted_by, replies_count,
 replies_more, new_count, last_account, last_at}`. The next page is in the `Link`
 header; a page may be empty and still have a next one. `title` is plain text.
+With `?answered=1` the rows are only those with replies and the reader's own.
 
 The body of the `POST` is `{"id": "<post opened>", "shown": ["<id>", ...]}` and
 its answer `{"new": ["<id>", ...]}`, the replies that were new until then.
@@ -63,6 +67,8 @@ its answer `{"new": ["<id>", ...]}`, the replies that were new until then.
   discussion at most 200 replies are visited; beyond 50 the row says `50+`.
 - A discussion is where its newest entry on the page is. Going on with "More",
   one that was already listed is not listed again.
+- "Only with replies" goes by the replies this server has, the author's own among
+  them.
 - A hashtag has only the posts that reached this server.
 - A reply that this server has but that did not enter Home is counted, and does
   not bring an old discussion back to the top.

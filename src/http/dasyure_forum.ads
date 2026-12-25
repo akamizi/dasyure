@@ -54,7 +54,8 @@ package Dasyure_Forum is
 
    --  A page: the discussions of the next entries, in the order of the
    --  newest entry of each.  Next hands out Limit entries at most, fewer
-   --  when it leaves some out, and says whether others follow.
+   --  when it leaves some out, and says whether others follow.  Answered:
+   --  only those with a reply, and those Reader opened.
    procedure Collect
      (Config   : Dasyure_Server_Config.Server_Config;
       Reader   : String;
@@ -66,5 +67,6 @@ package Dasyure_Forum is
          Entries : out Entry_Vectors.Vector;
          More    : out Boolean);
       Items    : out Discussion_Vectors.Vector;
-      Has_More : out Boolean);
+      Has_More : out Boolean;
+      Answered : Boolean := False);
 end Dasyure_Forum;

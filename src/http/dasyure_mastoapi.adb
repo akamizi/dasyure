@@ -9235,6 +9235,8 @@ package body Dasyure_MastoAPI is
          Next_Wire : not null access function return String)
          return Dasyure_HTTP_Response.Data
       is
+         Answered : constant Boolean :=
+           Dasyure_HTTP_Request.Parameter (Request, "answered") = "1";
          Items  : Dasyure_Forum.Discussion_Vectors.Vector;
          More   : Boolean;
          Rows   : Dasyure_JSON.Value := Create_Array;
@@ -9243,7 +9245,7 @@ package body Dasyure_MastoAPI is
          Dasyure_Forum.Collect
            (Config, To_String (Reader.Actor),
             Dasyure_Forum_Marks.Start (Config, UID, Unix_Now),
-            Shown'Access, Next, Items, More);
+            Shown'Access, Next, Items, More, Answered);
          for Item of Items loop
             declare
                One : constant Dasyure_JSON.Value := Row (Item);
@@ -9262,6 +9264,7 @@ package body Dasyure_MastoAPI is
               (Result, "Link",
                "<" & To_String (Config.Baseurl) & Wire_Path & "?cursor="
                & Dasyure_Escaping_Helpers.URL_Query_Encode (Next_Wire.all)
+               & (if Answered then "&answered=1" else "")
                & ">; rel=""next""");
          end if;
          return Result;

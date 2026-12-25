@@ -1564,6 +1564,9 @@ def forum(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     first = until("the discussion of the hashtag never came", lambda: row(tagged, f"question {marker}"))
     if (first["replies_count"], first["new_count"], first["last_account"]) != (0, 0, None):
         raise AssertionError(f"a post without replies: {first!r}")
+    for path in (home, tagged):
+        if row(f"{path}?answered=1", f"question {marker}"):
+            raise AssertionError(f"a post without replies among those with replies of {path}")
     send("forumfoe", "answer", "answer", parent=question)
     got = until("the reply is not counted", lambda: next(
         (one for one in [row(tagged, f"question {marker}")] if one and one["replies_count"]), None))
@@ -1573,6 +1576,9 @@ def forum(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     at_home = until("the discussion is not in Home", lambda: row(home, f"question {marker}"))
     if at_home["id"] != got["id"] or at_home["replies_count"] != 1:
         raise AssertionError(f"Home and the hashtag differ: {at_home!r}")
+    for path in (home, tagged):
+        if not row(f"{path}?answered=1", f"question {marker}"):
+            raise AssertionError(f"a post with a reply is not among those with replies of {path}")
 
     status, context = xeno.api("GET", f"/api/v1/statuses/{got['id']}/context", token)
     answers = [one["id"] for one in context["descendants"]] if status == 200 else []
@@ -1666,6 +1672,29 @@ def forum(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     status, context = xeno.api("GET", f"/api/v1/statuses/{entry['id']}/context", token)
     if status != 200 or time.monotonic() - began > 5 or not (context["ancestors"] or context["descendants"]):
         raise AssertionError(f"a ring of replies: {status} {context!r} in {time.monotonic() - began:.1f} s")
+
+    # Only with replies: one's own stay, and the next page leaves out as well.
+    own = [f"own-{index} {marker}" for index in range(21)]
+    own_ids = []
+    for text in own:
+        status, answer = xeno.api("POST", "/api/v1/statuses", token, urllib.parse.urlencode({"status": text}))
+        if status != 200:
+            raise AssertionError(f"{text}: {status} {answer!r}")
+        own_ids.append(answer["id"])
+
+    def filtered() -> bool:
+        pages = everything(f"{home}?answered=1")
+        titles = [item["title"] for page in pages for item in page]
+        if any(f"{text} {marker}" in titles for text in many):
+            raise AssertionError("a post without replies on a page of those with replies")
+        return len(pages) > 1 and all(titles.count(text) == 1 for text in own)
+    until("one's own discussions are not all among those with replies", filtered)
+    # Taken away again: the scenarios hand the account's posts to jq as one
+    # argument, which holds 128 KiB.
+    for ident in own_ids:
+        status, _ = xeno.api("DELETE", f"/api/v1/statuses/{ident}", token)
+        if status != 200:
+            raise AssertionError(f"delete an own post: {status}")
 
 
 def notification_dismiss(xeno: Dasyure, token: str) -> None:

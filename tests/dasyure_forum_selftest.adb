@@ -97,11 +97,11 @@ procedure Dasyure_Forum_Selftest is
    Items : Discussion_Vectors.Vector;
    More  : Boolean;
 
-   procedure Collect is
+   procedure Collect (Answered : Boolean := False) is
    begin
       Dasyure_Forum.Collect
         (Config, Me, Dasyure_Forum_Marks.Load (Config, "alice"),
-         Shown'Access, Next'Access, Items, More);
+         Shown'Access, Next'Access, Items, More, Answered);
    end Collect;
 
    function Image (Number : Natural) return String is
@@ -268,6 +268,25 @@ begin
    Collect;
    Check (Natural (Items.Length) = 5 and then not More, "second page");
    Check_Row (1, "S21", "0:0", "", "the second page goes on from the first");
+
+   --  Only with replies: a page is filled with what is left, and the
+   --  reader's own discussions stay.
+   Source.Clear;
+   Read_To := 0;
+   Add ("S1");
+   Store ("Mine", "", By => Me);
+   Add ("Mine");
+   for I in 2 .. 25 loop
+      Add ("S" & Image (I));
+   end loop;
+   Add ("A");
+   Collect (Answered => True);
+   Check (Natural (Items.Length) = 2 and then not More,
+          "only with replies:" & Items.Length'Image & " rows");
+   Check_Row (1, "Mine", "0:0", "", "one's own, not answered yet");
+   Check (Items.Last_Index = 2
+          and then To_String (Items (2).Lead) = Post ("A"),
+          "one with replies, past a page of others");
 
    --  One discussion that fills the timeline ends the page all the same.
    Source.Clear;

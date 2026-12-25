@@ -86,13 +86,14 @@ async function open(view, {
   }, [skin, dark ? "dark" : "light"]);
   const asked = [];
   const read = [];
+  const filters = []; // of every page of the forum asked for
   const state = { pages };
   if (storage === "broken") {
     await context.addInitScript(() => {
       for (const name of ["getItem", "setItem", "removeItem"]) {
         const real = Storage.prototype[name];
         Storage.prototype[name] = function (key, ...rest) {
-          if (key === "dasyure-view") throw new Error("storage refused");
+          if (["dasyure-view", "dasyure-forum-all"].includes(key)) throw new Error("storage refused");
           return real.call(this, key, ...rest);
         };
       }
@@ -113,10 +114,12 @@ async function open(view, {
     }
     if (path.startsWith("/api/v1/dasyure/forum/")) {
       const at = Number(url.searchParams.get("cursor") || 0);
+      filters.push(url.searchParams.get("answered") || "");
       const more = at + 1 < state.pages.length;
       return route.fulfill({
         json: state.pages[at] || [],
-        headers: more ? { Link: `<${origin}${path}?cursor=${at + 1}>; rel="next"` } : {}
+        headers: more ? { Link: `<${origin}${path}?cursor=${at + 1}${
+          filters.at(-1) && "&answered=1"}>; rel="next"` } : {}
       });
     }
     if (path.startsWith("/api/v1/timelines/")) {
@@ -154,7 +157,7 @@ async function open(view, {
     await page.reload();
   }
   return {
-    page, asked, read, state, rows: page.locator(".xeno-forum-row"),
+    page, asked, read, filters, state, rows: page.locator(".xeno-forum-row"),
     button: name => page.locator(".xeno-view-switch").getByRole("button", { name, exact: true }),
     posts: page.locator(".xeno-feed .xeno-status"),
     close: () => context.close()
@@ -235,6 +238,44 @@ await it.close();
 
 it = await open("home", { chosen: "forum" });
 await soon("an empty forum says so", () => it.page.locator(".xeno-forum .xeno-empty").waitFor());
+await it.close();
+
+// Only the discussions with replies, unless the reader wants them all.
+const only = () => it.page.getByRole("checkbox", { name: "Only with replies" });
+for (const storage of ["works", "broken"]) {
+  it = await open("home", { storage, pages: [[answered("a", 2)], [answered("b", 1)]] });
+  await soon(`only with replies, storage ${storage}`, async () => {
+    await it.button("Forum").click();
+    await it.rows.first().waitFor();
+    check("...at first", await only().isChecked({ timeout: 500 }).catch(() => null), true);
+    check("...as the server is told", it.filters.join(), "1");
+    await only().uncheck();
+    await it.page.waitForFunction(() => document.querySelector(".xeno-forum-row"));
+    check("...or all of them", it.filters.join(), "1,");
+    check("...drawn once", await it.rows.count(), 1);
+  });
+  if (storage === "works") {
+    await it.page.reload();
+    await soon("the choice stays after a reload", async () => {
+      await it.rows.first().waitFor();
+      check("...all of them", await only().isChecked(), false);
+      check("...as the server is told", it.filters.at(-1), "");
+      await only().check();
+      await it.rows.first().waitFor();
+      check("...and back", it.filters.at(-1), "1");
+    });
+  }
+  await it.close();
+}
+
+it = await open("home", { chosen: "forum" });
+await soon("none with replies: the way to all of them", async () => {
+  await it.page.getByText("No discussions with replies").waitFor();
+  it.state.pages = [[row("a")]];
+  await it.page.getByRole("button", { name: "Show all" }).click();
+  await it.rows.first().waitFor();
+  check("...the switch says so", await only().isChecked(), false);
+});
 await it.close();
 
 // 5, 6: a new discussion.
