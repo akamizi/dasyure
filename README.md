@@ -29,8 +29,11 @@ its data unchanged. On top of that:
   user chooses who may quote them and can withdraw a post from a quote
   (FEP-044f). See [doc/quotes.md](doc/quotes.md).
 - **Forum view.** Home and hashtags can be shown as a list of discussions, with
-  the replies that are new since the last visit. See
-  [doc/forum.md](doc/forum.md).
+  the replies that are new since the last visit. The followed hashtags are its
+  sections, and "Your discussions" lists those the user started or wrote in.
+  See [doc/forum.md](doc/forum.md).
+- **Hashtags stay here.** A hashtag in a post opens its page on this server,
+  where a button follows or unfollows it.
 - **Stricter API.** Followers-only and direct posts are hidden from whoever
   they do not address, token scopes are enforced, and authorization codes work
   once.
