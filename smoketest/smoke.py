@@ -2267,12 +2267,19 @@ def federated_user_rule(xeno: Dasyure, stub: PeerStub, token: str) -> None:
         status, _, _ = http_json("POST", xeno.inbox, headers, body)
         if status not in (200, 202):
             raise AssertionError(f"the far sender's post: {status}")
+        # Read as soon as it is found: the minute it waits for may come at
+        # once, and it is moved on.
+        held = []
         deadline = time.monotonic() + 30
-        while time.monotonic() < deadline and not (spool_files_with(xeno, "rate", ftag)
-                                                   or spool_files_with(xeno, "tarpit", ftag)):
-            time.sleep(0.5)
-        held = spool_files_with(xeno, "rate", ftag) + spool_files_with(xeno, "tarpit", ftag)
-        if not held or not all(json.loads(path.read_text()).get("uid") == "federated" for path in held):
+        while time.monotonic() < deadline and not held:
+            for path in spool_files_with(xeno, "rate", ftag) + spool_files_with(xeno, "tarpit", ftag):
+                try:
+                    held.append((str(path), json.loads(path.read_text()).get("uid")))
+                except FileNotFoundError:
+                    pass
+            if not held:
+                time.sleep(0.05)
+        if not held or not all(uid == "federated" for _, uid in held):
             raise AssertionError(f"an instance's flag did not hold a post for nobody in the federated "
                                  f"user's partition: {held}")
         if timeline("/api/v1/timelines/public?limit=80", f"far {stamp}"):
@@ -3645,7 +3652,7 @@ def spool_files_with(xeno: Dasyure, state: str, tag: str) -> list:
         try:
             text = f.read_text()
             raw = json.loads(text).get("raw", {}).get("body_base64", "")
-        except ValueError:
+        except (ValueError, FileNotFoundError):  # moved on meanwhile
             continue
         if tag in text or tag in base64.b64decode(raw).decode("utf-8", "replace"):
             found.append(f)
