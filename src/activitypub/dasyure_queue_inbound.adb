@@ -89,6 +89,85 @@ separate (Dasyure_Queue)
             Required_Fields => "point,uid,actor,type,activity-id,retry");
       end Deferred;
 
+      --  A reply somebody else's server forwards, to a post that is here:
+      --  Mastodon forwards the replies to its users' posts to their
+      --  followers.  Its words are not taken, but the post can be read from
+      --  its author's own server.  Only a public one: the others are not
+      --  given to whoever asks.
+      function Is_Forwarded_Reply return Boolean is
+        (Type_Name = "Create"
+         and then Dasyure_JSON.Kind (Object) = Dasyure_JSON.Object_Value
+         and then Matches
+           (Utype, "Note|Page|Article|Video|Audio|Event|Question")
+         and then Attributed_To (Object) = Actor
+         and then Dasyure_ActivityPub_Helpers.Is_Safe_Actor_Or_ID_URI
+           (Object_ID (Object))
+         and then Dasyure_Delete_Evidence.Owner_Speaks_For (Object)
+         and then not Starts_With
+           (Object_ID (Object), To_String (Config.Baseurl) & "/")
+         and then Is_Public (Object)
+         and then In_Reply_To (Object) /= ""
+         and then Dasyure_Storage.Object_Exists
+           (Config, In_Reply_To (Object))
+         and then not Dasyure_Storage.Is_Instance_Blocked
+           (Config, Object_ID (Object)));
+
+      --  Asks for that reply, signed as the user it came for, or as the
+      --  administrator when it came for nobody.  It goes in its thread and
+      --  nowhere else, as one the reading of a thread finds.
+      function Read_Forwarded_Reply return Input_Result is
+         ID     : constant String := Object_ID (Object);
+         Reader : Dasyure_Storage.User;
+      begin
+         if Dasyure_Storage.Object_Exists (Config, ID) then
+            return Processed;
+         elsif Has_User
+           and then To_String (User.UID) /= Dasyure_Storage.Federated_UID
+         then
+            Reader := User;
+         elsif not Dasyure_Storage.Open_User
+           (Config, To_String (Config.Admin_Account), Reader)
+         then
+            --  None is set, or it cannot be read: asking again changes
+            --  nothing.
+            Dasyure_Log.Warn_XULF
+              (Context => "queue.input",
+               Event   => "drop",
+               Reason  => "forwarded-reply-no-admin-account",
+               File    => "src/activitypub/dasyure_queue_inbound.adb",
+               Line    => 1,
+               Site    => "xulf-b5e4e2a8-99c4-4406-a02e-b4cebacd98cb",
+               Extra   =>
+                 Dasyure_Log.Field ("actor", Actor)
+                 & Dasyure_Log.Field ("object-id", ID)
+                 & Dasyure_Log.Field ("activity-id", Activity_ID)
+                 & Dasyure_Log.Field ("retry", "false"),
+               Required_Fields => "actor,object-id,activity-id,retry");
+            return Processed;
+         end if;
+         if not Dasyure_Storage.Enqueue_Object_Request (Reader, ID) then
+            Deferred ("enqueue-object-request", "in-forwarded-reply");
+            return Transient_Error;
+         end if;
+         Dasyure_Log.Debug_XULF
+           (Context => "queue.input",
+            Event   => "object-request-enqueued",
+            Reason  => "forwarded-reply",
+            File    => "src/activitypub/dasyure_queue_inbound.adb",
+            Line    => 1,
+            Site    => "xulf-a9f2d30a-e45d-414a-95c2-cbae1bccd808",
+            Extra   =>
+              Dasyure_Log.Field ("uid", To_String (Reader.UID))
+              & Dasyure_Log.Field ("actor", Actor)
+              & Dasyure_Log.Field ("object-id", ID)
+              & Dasyure_Log.Field ("key-id", To_String (Key_ID))
+              & Dasyure_Log.Field ("activity-id", Activity_ID)
+              & Dasyure_Log.Field ("retry", "false"),
+            Required_Fields =>
+              "uid,actor,object-id,key-id,activity-id,retry");
+         return Processed;
+      end Read_Forwarded_Reply;
+
       --  One counter delta for every timeline holding Object; the member is
       --  the acting remote actor's handle, or a reply id for reply counters.
       function Deliver_Counter
@@ -1180,7 +1259,7 @@ separate (Dasyure_Queue)
       --  A Block goes on: its own rules refuse a forged one, and tell the
       --  user who tried it.  So does an edit of somebody else's post, which
       --  servers forward: nothing it says is stored, the post is read again
-      --  from its own address.
+      --  from its own address.  A forwarded reply is read the same way.
       if Signature_Verified and then Actor /= To_String (Key_ID)
         and then Type_Name /= "Block"
         and then not
@@ -1192,6 +1271,9 @@ separate (Dasyure_Queue)
         --  FEP-044f has it forwarded: the stamp is read again.
         and then not Withdraws_Consent
       then
+         if Is_Forwarded_Reply then
+            return Read_Forwarded_Reply;
+         end if;
          Dasyure_Log.Warn_XULF
            (Context => "queue.input",
             Event   => "drop",

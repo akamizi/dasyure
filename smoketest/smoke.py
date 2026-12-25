@@ -947,6 +947,84 @@ def thread_backfill(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     if page.get("orderedItems") != [mine["uri"], answer["uri"]]:
         raise AssertionError(f"the collection page here: {status} {page!r}")
 
+def forwarded_reply(xeno: Dasyure, stub: PeerStub, token: str) -> None:
+    """A reply that the server of the first post forwards, signed by that
+    post's author and not by whoever wrote the reply: what it says is not
+    taken, the reply is read from its author's server and is in the
+    thread.  One that server does not have, one to a post that is not
+    here and one that is not public leave nothing."""
+    marker = f"fwd{time.time_ns()}"
+    host, writer = f"{marker}host", f"{marker}writer"
+    for who in (host, writer):
+        stub.add_actor(who)
+    root = stub.note(host, f"{marker} root", ident=f"{marker}-root")
+    code, _ = stub.deliver(host, xeno.inbox, stub.activity(host, "Create", root, ident=f"{marker}-create"))
+    if code not in (200, 202):
+        raise AssertionError(f"root delivery: {code}")
+
+    def find() -> str:
+        _, federated = xeno.api("GET", "/api/v1/timelines/public?limit=80", token)
+        return next((item["id"] for item in federated or [] if item.get("uri") == root["id"]), "")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not find():
+        time.sleep(0.5)
+    status_id = find()
+    if not status_id:
+        raise AssertionError("the root never reached the Federated timeline")
+
+    def forward(ident: str, inbox: str, parent: str, **shape) -> dict:
+        real = stub.note(writer, f"{marker} {ident} real", ident=f"{marker}-{ident}", in_reply_to=parent)
+        real.update(shape)
+        told = dict(real, content=f"<p>{marker} {ident} forged</p>")
+        code, answer = stub.deliver(host, inbox, stub.activity(
+            writer, "Create", told, ident=f"{marker}-{ident}-create", to=told["to"], cc=told["cc"]))
+        if code not in (200, 202):
+            raise AssertionError(f"forward {ident}: {code} {answer!r}")
+        return real
+
+    def asked(ident: str) -> bool:
+        with stub.lock:
+            return any(one["path"] == f"/objects/{marker}-{ident}" for one in stub.served)
+
+    def thread() -> str:
+        _, answer = xeno.api("GET", f"/api/v1/statuses/{status_id}/context", token)
+        return json.dumps(answer)
+
+    # Refused ones first: once the others are there, these had their time.
+    missing = f"{stub.base}/objects/{marker}-invented"
+    invented = stub.activity(writer, "Create", {
+        "id": missing, "type": "Note", "attributedTo": stub.actor_id(writer), "inReplyTo": root["id"],
+        "content": f"<p>{marker} invented</p>", "to": [PUBLIC], "cc": []}, ident=f"{marker}-invented-create")
+    code, _ = stub.deliver(host, xeno.inbox, invented)
+    if code not in (200, 202):
+        raise AssertionError(f"forward of an invented reply: {code}")
+    forward("stray", xeno.inbox, f"{stub.base}/objects/{marker}-nowhere")
+    forward("private", f"{xeno.actor}/inbox", root["id"], to=[xeno.actor], cc=[])
+    forward("shared", xeno.inbox, root["id"])
+    forward("own", f"{xeno.actor}/inbox", root["id"])
+
+    # The thread is not opened until the replies were read: opening it
+    # would read them too.
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline and not all(asked(one) for one in ("shared", "own", "invented")):
+        time.sleep(0.5)
+    unread = [one for one in ("shared", "own", "invented") if not asked(one)]
+    if unread:
+        raise AssertionError(f"forwarded replies never read from their author's server: {unread}")
+    time.sleep(3)
+    extra = [one for one in ("stray", "private") if asked(one)]
+    if extra:
+        raise AssertionError(f"forwarded replies read without a reason: {extra}")
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline and not all(f"{marker} {one} real" in thread() for one in ("shared", "own")):
+        time.sleep(0.5)
+    text = thread()
+    if not all(f"{marker} {one} real" in text for one in ("shared", "own")):
+        raise AssertionError(f"the forwarded replies are not in the thread: {text}")
+    if "forged" in text or f"{marker} invented" in text:
+        raise AssertionError(f"the words of whoever forwarded were taken: {text}")
+
+
 def account_move(xeno: Dasyure, stub: PeerStub) -> None:
     """FEP-7628 from the Resettling card: a second account moves to a
     stub account that names it as also known as.  The follower gets the
@@ -7448,6 +7526,7 @@ def main() -> int:
     parser.add_argument("--only-feeds", action="store_true",
                         help="only the check of feed accounts")
     parser.add_argument("--only-quotes", action="store_true", help="run only the checks of the quotes")
+    parser.add_argument("--only-forwarded", action="store_true", help="run only the check of forwarded replies")
     parser.add_argument("--only-forum", action="store_true", help="run only the check of the forum view")
     parser.add_argument("--only-forged", action="store_true",
                         help="only the check that no server speaks for another's people")
@@ -7544,6 +7623,10 @@ def main() -> int:
                 quotes(xeno, stub, cookie)
                 quote_consent(xeno, stub, cookie)
                 print("PASS quotes-only", flush=True)
+                return 0
+            if args.only_forwarded:
+                forwarded_reply(xeno, stub, cookie)
+                print("PASS forwarded-only", flush=True)
                 return 0
             if args.only_forum:
                 forum(xeno, stub, cookie)
@@ -7979,6 +8062,9 @@ def main() -> int:
 
             thread_backfill(xeno, stub, cookie)
             phase("a thread opened is read again from its context, once in six hours, and ours is served (FEP-f228)")
+
+            forwarded_reply(xeno, stub, cookie)
+            phase("a reply forwarded by another server is read from its author's, never as it was told")
 
             account_move(xeno, stub)
             phase("an account moves from the Resettling card, is read-only, and after 45 days leaves a tombstone (FEP-7628)")

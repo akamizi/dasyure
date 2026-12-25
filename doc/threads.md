@@ -15,6 +15,14 @@ maintenance removes the old marks.
 
 A thread begun here is not read: its replies are here already.
 
+A reply can also come forwarded: Mastodon sends the replies to a post
+on to the followers of the post's author. Such a reply is signed by the
+server that forwards it and not by whoever wrote it, so its words are
+not taken: when it is public and answers a post that is here, a job
+reads it from its author's own server at once, by the rules below. It
+goes in its thread, not in Home, and notifies nobody. A reply to a post
+that is not here is dropped.
+
 ## How
 
 1. The posts above the one opened that are missing here are read, one
