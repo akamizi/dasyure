@@ -1736,6 +1736,15 @@ def forum(xeno: Dasyure, stub: PeerStub, token: str) -> None:
         if page_of(name) != expected:
             raise AssertionError(f"the page of {name!r} answers {page_of(name)}, not {expected}")
 
+    # A search finds it with its hash or without, under the name its page has.
+    for query in (tag, f"#{tag}", f"##{tag}"):
+        status, found = xeno.api("GET", "/api/v2/search?" + urllib.parse.urlencode(
+            {"q": query, "type": "hashtags"}), token)
+        names = [(one["name"], one["url"]) for one in found["hashtags"]] if status == 200 else status
+        expected = [] if query.startswith("##") else [(tag, f"https://{xeno.host}?t={tag}")]
+        if names != expected:
+            raise AssertionError(f"a search for {query!r} finds {names!r}")
+
     def followed() -> list[str]:
         status, tags = xeno.api("GET", "/api/v1/followed_tags", token)
         if status != 200:

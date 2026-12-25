@@ -5393,15 +5393,19 @@ package body Dasyure_MastoAPI is
       end Add_Account_Search;
 
       procedure Add_Hashtag_Search is
+         --  The name of a hashtag has no hash, however it was asked for:
+         --  its page is made from it.
+         Tag : constant String :=
+           Dasyure_String_Helpers.Strip_Single_Leading_Hash (Q);
       begin
-         if Q /= "" and then Tag_Search_Exists (Config, Q) then
+         if Tag_Search_Exists (Config, Q) then
             Append
               (Hashtags,
                "{""name"":"
-               & JSON_String (Q)
+               & JSON_String (Tag)
                & ",""url"":"
                & JSON_String
-                   ("https://" & To_String (Config.Host) & "?t=" & Q)
+                   ("https://" & To_String (Config.Host) & "?t=" & Tag)
                & ",""history"":[]}");
          end if;
       end Add_Hashtag_Search;
