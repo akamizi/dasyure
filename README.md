@@ -36,6 +36,9 @@ its data unchanged. On top of that:
   ![The forum view: discussions with their replies, the new ones marked, and
   the followed hashtags as sections](doc/pic/dasyure_forum.png)
 
+  Thanks to the developers of [littleFedi](https://littlefedi.org/) for the
+  idea.
+
 - **Hashtags stay here.** A hashtag in a post opens its page on this server,
   where a button follows or unfollows it.
 - **Stricter API.** Followers-only and direct posts are hidden from whoever
