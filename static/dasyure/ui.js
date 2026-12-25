@@ -1118,6 +1118,26 @@ function renderStatus(inputStatus, depth = 0) {
     react.type = "button";
     if (!privateState) moreMenu.append(react);
     if (!privateState) moreMenu.append(bookmark);
+    // The post where it was written, to pass on; one not for everybody
+    // would open to nobody else.
+    const original = safeURL(status.url || status.uri);
+    if (
+      !privateState && original
+      && ["public", "unlisted"].includes(status.visibility)
+    ) {
+      const copy = node("button", "", "Copy link");
+      copy.type = "button";
+      copy.addEventListener("click", async () => {
+        more.removeAttribute("open");
+        try {
+          await navigator.clipboard.writeText(original);
+          toast("Link copied");
+        } catch (_) {
+          toast(`Unable to copy: ${original}`, true);
+        }
+      });
+      moreMenu.append(copy);
+    }
     const hide = node(
       "button",
       "",
