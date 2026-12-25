@@ -32,6 +32,10 @@ its data unchanged. On top of that:
   the replies that are new since the last visit. The followed hashtags are its
   sections, and "Your discussions" lists those the user started or wrote in.
   See [doc/forum.md](doc/forum.md).
+
+  ![The forum view: discussions with their replies, the new ones marked, and
+  the followed hashtags as sections](doc/pic/dasyure_forum.png)
+
 - **Hashtags stay here.** A hashtag in a post opens its page on this server,
   where a button follows or unfollows it.
 - **Stricter API.** Followers-only and direct posts are hidden from whoever
