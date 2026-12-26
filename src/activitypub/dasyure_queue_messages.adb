@@ -40,9 +40,8 @@ separate (Dasyure_Queue)
          Is_Delete : constant Boolean := Activity = "Delete";
          Is_Status : constant Boolean :=
            Dasyure_JSON.Kind (Object) = Dasyure_JSON.Object_Value
-           and then Matches
-             (Object_Type (Object),
-              "Note|Article|Question|Audio|Video|Event");
+           and then Dasyure_ActivityPub_Helpers.Is_Post_Type
+             (Object_Type (Object));
          Owned : constant Boolean :=
            (if Is_Delete
             then Is_Message_Mine (User, ID)
@@ -170,9 +169,8 @@ separate (Dasyure_Queue)
              Dasyure_Local_Delivery_Emission_Helpers.Skip_Boost;
          Is_Status : constant Boolean :=
            Dasyure_JSON.Kind (Object) = Dasyure_JSON.Object_Value
-           and then Matches
-             (Object_Type (Object),
-              "Note|Article|Question|Audio|Video|Event");
+           and then Dasyure_ActivityPub_Helpers.Is_Post_Type
+             (Object_Type (Object));
          Is_Owned : constant Boolean :=
            Attributed_To (Object) = To_String (User.Actor);
          Projection : Dasyure_JSON.Value := Dasyure_JSON.Create_Null;
@@ -225,9 +223,8 @@ separate (Dasyure_Queue)
             Target_Is_Status :=
               Target_Evidence = Dasyure_Delete_Evidence.Evidence_Live
               and then Dasyure_JSON.Kind (Target_Object) = Dasyure_JSON.Object_Value
-              and then Matches
-                (Object_Type (Target_Object),
-                 "Note|Article|Question|Audio|Video|Event");
+              and then Dasyure_ActivityPub_Helpers.Is_Post_Type
+                (Object_Type (Target_Object));
          end if;
 
          Boost_Action :=

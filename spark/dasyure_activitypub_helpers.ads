@@ -42,6 +42,13 @@ is
    function Is_Known_Object_Type (Value : String) return Boolean
      with Global => null;
 
+   --  A post: what a timeline shows and a boost, a reply or a delete is
+   --  about.  A Page, Lemmy's post, is one.
+   function Is_Post_Type (Value : String) return Boolean is
+     (Value in "Note" | "Page" | "Article" | "Question" | "Audio"
+        | "Video" | "Event")
+     with Global => null;
+
    function Is_Known_Type (Value : String) return Boolean
      with Global => null,
      Post =>

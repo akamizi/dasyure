@@ -3064,8 +3064,15 @@ package body Dasyure_Queue is
           (To_String (Config.Basedir), "filter_reject.txt");
       Content : constant String := String_Field (Object, "content");
       Normal  : constant String := Lower (Strip_HTML (Content));
+      --  A Lemmy post that is a link has a title and no text.  The name
+      --  of a Note is a vote in a poll, and no title.
+      Title   : constant String :=
+        (if Object_Type (Object) = "Note" then ""
+         else Lower (Strip_HTML (String_Field (Object, "name"))));
    begin
-      if Content = "" or else not Dasyure_FS.Exists (Path) then
+      if (Content = "" and then Title = "")
+        or else not Dasyure_FS.Exists (Path)
+      then
          return False;
       end if;
 
@@ -3091,7 +3098,11 @@ package body Dasyure_Queue is
                             (Data (Start .. Last), Ada.Strings.Both));
                   begin
                      if Pattern /= ""
-                       and then GNAT.Regpat.Match (Pattern, Normal)
+                       and then
+                         (GNAT.Regpat.Match (Pattern, Normal)
+                          or else
+                            (Title /= ""
+                             and then GNAT.Regpat.Match (Pattern, Title)))
                      then
                         return True;
                      end if;
@@ -4906,8 +4917,8 @@ package body Dasyure_Queue is
             Atto   : constant String := Attributed_To (Object);
          begin
             if Dasyure_JSON.Kind (Object) /= Dasyure_JSON.Object_Value
-              or else not Matches
-                (Kind, "Note|Article|Question|Audio|Video|Event")
+              or else not Dasyure_ActivityPub_Helpers.Is_Post_Type
+                (Kind)
               or else ID = ""
               or else Atto = ""
               --  An outbox gives its own server's posts, by its people.
@@ -4947,9 +4958,8 @@ package body Dasyure_Queue is
                   return;
                end if;
 
-               if not Matches
-                 (Object_Type (Canonical),
-                  "Note|Article|Question|Audio|Video|Event")
+               if not Dasyure_ActivityPub_Helpers.Is_Post_Type
+                 (Object_Type (Canonical))
                  or else Dasyure_Delete_Evidence.Owner_Of (Canonical) /= Actor
                then
                   return;
@@ -5038,9 +5048,8 @@ package body Dasyure_Queue is
             if ID = ""
               or else In_Reply_To (Post) /= ""
               or else not Dasyure_Delete_Evidence.Owner_Speaks_For (Post)
-              or else not Matches
-                (String_Field (Post, "type"),
-                 "Note|Page|Article|Question|Audio|Video|Event")
+              or else not Dasyure_ActivityPub_Helpers.Is_Post_Type
+                (String_Field (Post, "type"))
             then
                return;
             end if;

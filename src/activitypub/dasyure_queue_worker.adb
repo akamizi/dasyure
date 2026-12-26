@@ -168,8 +168,8 @@ separate (Dasyure_Queue)
               or else ID = ""
               or else not Dasyure_ActivityPub_Helpers
                 .Is_Safe_Actor_Or_ID_URI (ID)
-              or else not Matches
-                (Kind, "Note|Article|Question|Audio|Video|Event")
+              or else not Dasyure_ActivityPub_Helpers.Is_Post_Type
+                (Kind)
               or else not Is_Public (Candidate)
               or else Author = ""
               or else
@@ -177,6 +177,27 @@ separate (Dasyure_Queue)
               or else
                 (Expected_Author /= "" and then Author /= Expected_Author)
             then
+               return Federated_Rejected;
+            end if;
+
+            --  The administrator's filter, as on the way to a user's Home.
+            --  An edit changes only a post that passed it.
+            if not Replace_Canonical
+              and then Content_Match (Config, Candidate)
+            then
+               Dasyure_Log.Info_XULF
+                 (Context => "queue.federated",
+                  Event   => "drop",
+                  Reason  => "content-filter",
+                  File    => "src/activitypub/dasyure_queue_worker.adb",
+                  Line    => 1,
+                  Site    => "xulf-5b0c7e92-3d14-4f6a-9e28-c1a7d40b86f5",
+                  Extra   =>
+                    Dasyure_Log.Field ("actor", Actor)
+                    & Dasyure_Log.Field ("object-type", Kind)
+                    & Dasyure_Log.Field ("object-id", ID)
+                    & Dasyure_Log.Field ("retry", "false"),
+                  Required_Fields => "actor,object-type,object-id,retry");
                return Federated_Rejected;
             end if;
 
@@ -359,9 +380,8 @@ separate (Dasyure_Queue)
                --  server is the object's and its author's; else it is
                --  asked for where its id says it lives.
                elsif Dasyure_JSON.Kind (Object) = Dasyure_JSON.Object_Value
-                 and then Matches
-                   (Object_Type (Object),
-                    "Note|Article|Question|Audio|Video|Event")
+                 and then Dasyure_ActivityPub_Helpers.Is_Post_Type
+                   (Object_Type (Object))
                  and then Dasyure_Inbound_Signature_Helpers.Same_Origin
                    (Requested_ID, Actor)
                  and then Dasyure_Inbound_Signature_Helpers.Same_Origin
@@ -1029,9 +1049,7 @@ separate (Dasyure_Queue)
                        Activity_ID_Is_Local    =>
                          Is_Message_Mine (User, Object_ID (Message)),
                        Object_Is_Status        =>
-                         Object_Type (Object) in
-                           "Note" | "Page" | "Article" | "Question" | "Audio"
-                             | "Video" | "Event",
+                         Dasyure_ActivityPub_Helpers.Is_Post_Type (Object_Type (Object)),
                        Object_Is_Owned         =>
                          Attributed_To (Object) = To_String (User.Actor),
                        Object_ID_Is_Local      =>
@@ -1392,8 +1410,8 @@ separate (Dasyure_Queue)
               (if Dasyure_JSON.Kind (Data) /= Dasyure_JSON.Object_Value
                then "content-not-object"
                elsif Object_ID (Data) /= Target then "content-id-differs"
-               elsif not Matches
-                 (Object_Type (Data), "Note|Page|Article|Question|Audio|Video|Event")
+               elsif not Dasyure_ActivityPub_Helpers.Is_Post_Type
+                 (Object_Type (Data))
                then "content-type-" & Object_Type (Data)
                elsif not Dasyure_ActivityPub_Helpers.Is_Safe_Actor_Or_ID_URI
                  (Attributed_To (Data))
@@ -1740,8 +1758,7 @@ separate (Dasyure_Queue)
                  Schedule_State => Schedule_State,
                  Canonical_Read => Canonical_Read,
                  Owned_Status =>
-                   Object_Type (Object) in
-                     "Note" | "Page" | "Article" | "Question" | "Audio" | "Video" | "Event"
+                   Dasyure_ActivityPub_Helpers.Is_Post_Type (Object_Type (Object))
                    and then Attributed_To (Object) = To_String (User.Actor)
                    and then Is_Message_Mine (User, ID));
          begin

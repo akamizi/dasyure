@@ -4448,6 +4448,136 @@ def refused_actor_fetch(xeno: Dasyure, stub: PeerStub) -> None:
     stub.raw.pop(f"/actors/{name}")
 
 
+def page_is_a_post(xeno: Dasyure, stub: PeerStub, token: str) -> None:
+    """A Page, Lemmy's post, is a post like a Note: written or boosted by
+    someone followed it is in Home, a stranger's is in the Federated
+    timeline, and an edit and a delete reach it.  What holds for a Note
+    holds for every kind of post: a word of filter_reject.txt keeps it out,
+    in the text or in the title, of Home and of the Federated timeline; a
+    reply to a hidden post is dropped; the post it quotes is fetched."""
+    tag = f"page{time.time_ns()}"
+    word = f"forbidden{tag}"
+    friend, stranger = f"friend{tag}", f"stranger{tag}"
+    for who in (friend, stranger):
+        stub.add_actor(who)
+    status, found = xeno.api("GET", f"/api/v2/search?q={friend}@{stub.authority}&type=accounts&resolve=true", token)
+    if status != 200 or not found.get("accounts"):
+        raise AssertionError(f"cannot resolve {friend}: {status} {found!r}")
+    status, _ = xeno.api("POST", f"/api/v1/accounts/{found['accounts'][0]['id']}/follow", token)
+    if status != 200:
+        raise AssertionError(f"follow {friend}: {status}")
+    time.sleep(3)
+
+    def post(author: str, kind: str, ident: str, text: str, **shape) -> dict:
+        made = stub.note(author, f"{tag} {text}", ident=f"{tag}-{ident}", in_reply_to=shape.pop("in_reply_to", None))
+        made["type"] = kind
+        if kind == "Question":
+            made["oneOf"] = [{"type": "Note", "name": one, "replies": {"type": "Collection", "totalItems": 0}}
+                             for one in ("yes", "no")]
+            made["endTime"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 86400))
+        elif kind != "Note":
+            made["name"] = f"Title {tag} {ident}"
+        made.update(shape)
+        return made
+
+    def send(author: str, kind: str, obj, ident: str) -> None:
+        code, answer = stub.deliver(author, xeno.inbox, stub.activity(author, kind, obj, ident=f"{tag}-{ident}"))
+        if code not in (200, 202):
+            raise AssertionError(f"delivery of {ident}: {code} {answer!r}")
+
+    def create(author: str, kind: str, ident: str, text: str, **shape) -> dict:
+        made = post(author, kind, ident, text, **shape)
+        send(author, "Create", made, f"{ident}-create")
+        return made
+
+    def items(timeline: str) -> list:
+        status, found = xeno.api("GET", f"/api/v1/timelines/{timeline}?limit=80", token)
+        return found if status == 200 and isinstance(found, list) else []
+
+    def entry(timeline: str, ident: str) -> dict | None:
+        uri = f"{stub.base}/objects/{tag}-{ident}"
+        return next((one for one in items(timeline)
+                     if uri in (one.get("uri"), (one.get("reblog") or {}).get("uri"))), None)
+
+    def missing(wanted: list[tuple[str, str]], seconds: float = 45) -> list[tuple[str, str]]:
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline and not all(entry(*one) for one in wanted):
+            time.sleep(1)
+        return [one for one in wanted if not entry(*one)]
+
+    faults = []
+    # The rules that every kind of post shares.
+    parent = create(friend, "Note", "parent", "a post to hide")
+    if missing([("home", "parent")]):
+        raise AssertionError("the post to hide never reached Home")
+    status, _, answer = http_json(
+        "POST", f"{xeno.base}/api/v1/dasyure/hide",
+        {"Host": xeno.host, "Accept": "application/json", "x-instance-ui": "1",
+         "Content-Type": "application/json", "Authorization": f"Bearer {token}"},
+        json.dumps({"id": entry("home", "parent")["id"]}).encode())
+    if status != 200:
+        raise AssertionError(f"hide a post: {status} {answer!r}")
+    rejects = xeno.data / "filter_reject.txt"
+    if rejects.exists():
+        raise AssertionError("filter_reject.txt is there already")
+    rejects.write_text(f"{word}\n")
+    try:
+        for author, where in ((friend, "home"), (stranger, "public")):
+            for kind in ("Note", "Page", "Question", "Video"):
+                create(author, kind, f"{where}-{kind}-text", f"says {word}")
+            for kind in ("Page", "Video"):
+                create(author, kind, f"{where}-{kind}-title", "x", name=f"A {word} title", content="")
+        for kind in ("Note", "Page", "Question"):
+            create(friend, kind, f"answer-{kind}", "answers a hidden post", in_reply_to=parent["id"])
+        # Their own posts: somebody else's would wait for that person's consent.
+        quoted = {kind: post(friend, "Note", f"quoted-{kind}", f"quoted by a {kind}")
+                  for kind in ("Page", "Question")}
+        for kind, target in quoted.items():
+            create(friend, kind, f"quoting-{kind}", "quotes", quote=target["id"])
+        # Good ones last: once they are there, the others had their time.
+        own = create(friend, "Page", "own", "own page")
+        other = post(stranger, "Page", "boosted", "boosted page")
+        send(friend, "Announce", other["id"], "announce")
+        create(stranger, "Page", "strange", "a stranger's page")
+        create(stranger, "Question", "strange-poll", "a stranger's poll")
+        wanted = [("home", "own"), ("home", "boosted"), ("home", "quoting-Page"), ("home", "quoting-Question"),
+                  ("public", "strange"), ("public", "strange-poll")]
+        faults += [f"{ident} not in {where}" for where, ident in missing(wanted)]
+        time.sleep(3)
+        for where in ("home", "public"):
+            for one in items(where):
+                uri = (one.get("reblog") or one).get("uri", "")
+                ident = uri.rpartition(f"/{tag}-")[2] if f"/{tag}-" in uri else ""
+                if ident.endswith(("-text", "-title")):
+                    faults.append(f"blocked word in {where}: {ident}")
+                elif ident.startswith("answer-"):
+                    faults.append(f"reply to a hidden post in {where}: {ident}")
+        for kind in quoted:
+            shown = ((entry("home", f"quoting-{kind}") or {}).get("quote") or {}).get("quoted_status") or {}
+            if f"quoted by a {kind}" not in shown.get("content", ""):
+                faults.append(f"the post quoted by a {kind} is not shown")
+        if faults:
+            raise AssertionError("; ".join(sorted(faults)))
+    finally:
+        rejects.unlink(missing_ok=True)
+
+    edited = dict(own, content=f"<p>{tag} edited page</p>",
+                  updated=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 1)))
+    stub.add_object(edited)
+    send(friend, "Update", edited, "update")
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline and "edited page" not in (entry("home", "own") or {}).get("content", ""):
+        time.sleep(1)
+    if "edited page" not in (entry("home", "own") or {}).get("content", ""):
+        raise AssertionError("the edit of a Page did not reach Home")
+    send(friend, "Delete", {"id": own["id"], "type": "Tombstone"}, "delete")
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline and entry("home", "own"):
+        time.sleep(1)
+    if entry("home", "own"):
+        raise AssertionError("a deleted Page is still in Home")
+
+
 def group_timeline(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A community's messages have their own timeline.  The post that opens
     a thread goes to the groups timeline and nowhere else; a comment goes to
@@ -7526,6 +7656,7 @@ def main() -> int:
     parser.add_argument("--only-feeds", action="store_true",
                         help="only the check of feed accounts")
     parser.add_argument("--only-quotes", action="store_true", help="run only the checks of the quotes")
+    parser.add_argument("--only-pages", action="store_true", help="run only the check of a Page as a post")
     parser.add_argument("--only-forwarded", action="store_true", help="run only the check of forwarded replies")
     parser.add_argument("--only-forum", action="store_true", help="run only the check of the forum view")
     parser.add_argument("--only-forged", action="store_true",
@@ -7627,6 +7758,10 @@ def main() -> int:
             if args.only_forwarded:
                 forwarded_reply(xeno, stub, cookie)
                 print("PASS forwarded-only", flush=True)
+                return 0
+            if args.only_pages:
+                page_is_a_post(xeno, stub, cookie)
+                print("PASS pages-only", flush=True)
                 return 0
             if args.only_forum:
                 forum(xeno, stub, cookie)
@@ -7986,6 +8121,9 @@ def main() -> int:
 
             refused_actor_fetch(xeno, stub)
             phase("an author whose server refuses our fetch with 403 is dropped at once, not retried")
+
+            page_is_a_post(xeno, stub, cookie)
+            phase("a Page is a post, and every kind of post follows the rules of a Note")
 
             groups_page(xeno, stub, cookie)
             phase("a followed group is listed and left from the Groups page")

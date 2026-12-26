@@ -97,8 +97,8 @@ separate (Dasyure_Queue)
       function Is_Forwarded_Reply return Boolean is
         (Type_Name = "Create"
          and then Dasyure_JSON.Kind (Object) = Dasyure_JSON.Object_Value
-         and then Matches
-           (Utype, "Note|Page|Article|Video|Audio|Event|Question")
+         and then Dasyure_ActivityPub_Helpers.Is_Post_Type
+           (Utype)
          and then Attributed_To (Object) = Actor
          and then Dasyure_ActivityPub_Helpers.Is_Safe_Actor_Or_ID_URI
            (Object_ID (Object))
@@ -841,8 +841,8 @@ separate (Dasyure_Queue)
             return Dasyure_JSON.Kind (Object) = Dasyure_JSON.Object_Value
               and then
                 Dasyure_ActivityPub_Helpers.Is_Known_Object_Type (Utype)
-              and then Matches
-                (Utype, "Note|Article|Question|Audio|Video|Event")
+              and then Dasyure_ActivityPub_Helpers.Is_Post_Type
+                (Utype)
               and then Attributed_To (Object) = To_String (Key_ID)
               and then
                 Dasyure_ActivityPub_Helpers.Is_Safe_Actor_Or_ID_URI
@@ -857,8 +857,8 @@ separate (Dasyure_Queue)
                 Dasyure_ActivityPub_Helpers.Is_Safe_Actor_Or_ID_URI
                   (Object_ID_Value)
               and then
-                (if Matches
-                   (Utype, "Note|Page|Article|Video|Audio|Event|Question")
+                (if Dasyure_ActivityPub_Helpers.Is_Post_Type
+                  (Utype)
                  then Attributed_To (Object) = To_String (Key_ID)
                  else Object_ID_Value = Actor);
          elsif Type_Name = "Move" then
@@ -1264,8 +1264,8 @@ separate (Dasyure_Queue)
         and then Type_Name /= "Block"
         and then not
           (Type_Name = "Update"
-           and then Matches
-             (Utype, "Note|Page|Article|Video|Audio|Event|Question")
+           and then Dasyure_ActivityPub_Helpers.Is_Post_Type
+             (Utype)
            and then Attributed_To (Object) /= ""
            and then Attributed_To (Object) /= To_String (Key_ID))
         --  FEP-044f has it forwarded: the stamp is read again.
@@ -2051,7 +2051,7 @@ separate (Dasyure_Queue)
                Stored : Boolean := False;
             begin
                if ID /= "" then
-                  if Matches (Utype, "Note|Article")
+                  if Dasyure_ActivityPub_Helpers.Is_Post_Type (Utype)
                     and then Atto = ""
                   then
                      Dasyure_Log.Debug_XULF
@@ -2090,7 +2090,7 @@ separate (Dasyure_Queue)
                           & Dasyure_Log.Field ("retry", "false"),
                         Required_Fields =>
                           "actor,object-id,activity-id,retry");
-                  elsif Matches (Utype, "Note|Article")
+                  elsif Dasyure_ActivityPub_Helpers.Is_Post_Type (Utype)
                     and then Reply_ID /= ""
                     and then Dasyure_Storage.Is_Hidden
                       (User, Reply_ID)
@@ -2115,8 +2115,7 @@ separate (Dasyure_Queue)
                         Required_Fields =>
                           "uid,actor,type,object-type,object-id,"
                           & "in-reply-to,activity-id,retry");
-                  elsif Matches
-                    (Utype, "Note|Article")
+                  elsif Dasyure_ActivityPub_Helpers.Is_Post_Type (Utype)
                     and then Content_Match (Config, Object)
                   then
                      Dasyure_Log.Info_XULF
@@ -2138,8 +2137,8 @@ separate (Dasyure_Queue)
                         Required_Fields =>
                           "uid,actor,type,object-type,object-id,"
                           & "activity-id,retry");
-                  elsif Matches
-                    (Utype, "Note|Article|Question|Audio|Video|Event")
+                  elsif Dasyure_ActivityPub_Helpers.Is_Post_Type
+                    (Utype)
                     and then Atto /= ""
                     and then Atto /= To_String (Key_ID)
                   then
@@ -2172,8 +2171,8 @@ separate (Dasyure_Queue)
                         Required_Fields =>
                           "uid,actor,key-id,attributed-to,object-type,"
                           & "object-id,activity-id,retry");
-                  elsif Matches
-                    (Utype, "Note|Article|Question|Audio|Video|Event")
+                  elsif Dasyure_ActivityPub_Helpers.Is_Post_Type
+                    (Utype)
                   then
                      declare
                         Stored_Object : constant Dasyure_JSON.Value :=
@@ -2185,7 +2184,7 @@ separate (Dasyure_Queue)
                         --  The quoted post is in the store before this
                         --  status is: the timeline entry published below
                         --  is sealed, and shows only what it found.
-                        if Matches (Utype, "Note|Article") then
+                        if Dasyure_ActivityPub_Helpers.Is_Post_Type (Utype) then
                            declare
                               Quoted_ID : constant String :=
                                 Dasyure_Quotes.Quoted_ID (Object);
@@ -2221,10 +2220,8 @@ separate (Dasyure_Queue)
                                          .Same_Origin
                                            (Quoted_ID,
                                             String_Field (Quoted_Post, "id"))
-                                         or else not Matches
-                                           (Object_Type (Quoted_Post),
-                                            "Note|Page|Article|Question|"
-                                            & "Audio|Video|Event")
+                                         or else not Dasyure_ActivityPub_Helpers.Is_Post_Type
+                                           (Object_Type (Quoted_Post))
                                          or else not Dasyure_Delete_Evidence
                                            .Owner_Speaks_For (Quoted_Post)
                                        then
@@ -2320,9 +2317,8 @@ separate (Dasyure_Queue)
                            Parent_Present : constant Boolean :=
                              Dasyure_Storage.Get_Object
                                (Config, Reply_ID, Parent)
-                             and then Matches
-                               (Object_Type (Parent),
-                                "Note|Article|Question|Audio|Video|Event");
+                             and then Dasyure_ActivityPub_Helpers.Is_Post_Type
+                               (Object_Type (Parent));
                            Keep_Parent : constant Boolean :=
                              Dasyure_Timeline_Helpers.Parent_Home_Required
                                (Local_ID =>
@@ -3070,8 +3066,8 @@ separate (Dasyure_Queue)
                         Required_Fields =>
                           "scope,uid,actor,key-id,activity-id,retry");
                   end if;
-               elsif Matches
-                 (Utype, "Note|Page|Article|Video|Audio|Event|Question")
+               elsif Dasyure_ActivityPub_Helpers.Is_Post_Type
+                 (Utype)
                then
                   if ID = "" then
                      Dasyure_Log.Debug_XULF

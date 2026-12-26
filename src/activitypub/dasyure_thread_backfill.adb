@@ -100,12 +100,8 @@ package body Dasyure_Thread_Backfill is
       or else Listed (Field (Object, "cc"), Public));
 
    function Is_Post (Object : Dasyure_JSON.Value) return Boolean is
-      Name : constant String := String_Field (Object, "type");
-   begin
-      return Name = "Note" or else Name = "Page" or else Name = "Article"
-        or else Name = "Question" or else Name = "Audio"
-        or else Name = "Video" or else Name = "Event";
-   end Is_Post;
+     (Dasyure_ActivityPub_Helpers.Is_Post_Type
+        (String_Field (Object, "type")));
 
    function Is_Collection (Object : Dasyure_JSON.Value) return Boolean is
       Name : constant String := String_Field (Object, "type");

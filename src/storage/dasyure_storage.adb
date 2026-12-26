@@ -1,3 +1,4 @@
+with Dasyure_ActivityPub_Helpers;
 with Dasyure_Legacy_Fields;
 with Dasyure_Purge;
 with Ada.Characters.Handling;
@@ -4965,13 +4966,8 @@ package body Dasyure_Storage is
         Ada.Strings.Fixed.Trim (Query, Ada.Strings.Both);
       Started : constant Ada.Calendar.Time := Ada.Calendar.Clock;
 
-      function Matches_Type (Value : String) return Boolean is
-      begin
-         return Value = "Note" or else Value = "Page"
-           or else Value = "Article" or else Value = "Video"
-           or else Value = "Audio" or else Value = "Event"
-           or else Value = "Question";
-      end Matches_Type;
+      function Matches_Type (Value : String) return Boolean
+        renames Dasyure_ActivityPub_Helpers.Is_Post_Type;
 
       function Atto (Object : Dasyure_JSON.Value) return String is
          Actor : constant String := String_Field (Object, "attributedTo");

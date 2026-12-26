@@ -82,8 +82,8 @@ separate (Dasyure_Queue)
 
          Canonical_ID := NID;
 
-         if Matches
-           (To_String (Kind), "Note|Page|Article|Video|Audio|Event|Question")
+         if Dasyure_ActivityPub_Helpers.Is_Post_Type
+           (To_String (Kind))
          then
             if Content_Match (Config, Object) then
                Dasyure_Log.Info_XULF

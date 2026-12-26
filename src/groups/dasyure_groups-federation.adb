@@ -202,7 +202,9 @@ package body Dasyure_Groups.Federation is
    end Value_Contains;
 
    --  Whatever a group may carry.  It was Note, Page and Article, and a
-   --  community's poll or video was not group content.
+   --  community's poll or video was not group content.  This library
+   --  cannot see Dasyure_ActivityPub_Helpers.Is_Post_Type, the same list:
+   --  change both together.
    function Supported_Content_Type (Name : String) return Boolean is
      (Name = "Note" or else Name = "Page" or else Name = "Article"
       or else Name = "Question" or else Name = "Video"
