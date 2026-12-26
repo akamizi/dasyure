@@ -3459,7 +3459,16 @@ package body Dasyure_UI is
          begin
             if Typed = "" or else not Rows.Find (Base, Table, Typed, Old) then
                return Back ("There is no row for " & Typed & ".");
-            elsif not Rows.Remove (Base, Table, Typed) then
+            end if;
+            --  Taken away by hand: a Follow still waiting for an answer
+            --  does not write the row again.
+            if not Instance
+              and then not Dasyure_Storage.Excuse_Unanswered_Follow
+                (User, Typed)
+            then
+               Log_Failure ("unanswered-follow-not-excused", Typed);
+            end if;
+            if not Rows.Remove (Base, Table, Typed) then
                Log_Failure ("row-not-removed", Typed);
                return Back
                  ("Could not remove the row for " & Typed

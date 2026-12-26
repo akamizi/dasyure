@@ -3724,6 +3724,23 @@ package body Dasyure_Queue is
          return False;
       end if;
 
+      --  Nobody follows themselves: no one would answer such a Follow,
+      --  and the user would be flagged for the silence.
+      if Real_Actor = To_String (User.Actor) then
+         Dasyure_Log.Info_XULF
+           (Context => "queue.follow",
+            Event   => "refused",
+            Reason  => "follow-of-oneself",
+            File    => "src/activitypub/dasyure_queue.adb",
+            Line    => 1,
+            Extra   =>
+              Dasyure_Log.Field ("uid", To_String (User.UID))
+              & Dasyure_Log.Field ("actor", Real_Actor)
+              & Dasyure_Log.Field ("retry", "false"),
+            Required_Fields => "uid,actor,retry");
+         return False;
+      end if;
+
       return Dasyure_Storage.Add_Following (Config, User, Real_Actor, Follow)
         and then Post_Message_To_Actor (Config, User, Real_Actor, Follow);
    end Follow_Actor;

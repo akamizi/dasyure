@@ -3924,6 +3924,9 @@ separate (Dasyure_Queue)
                      begin
                         if Dasyure_JSON.Kind (Follow) = Dasyure_JSON.Object_Value
                           and then New_ID /= ""
+                          --  The user's own old account, moved here: the
+                          --  old follow goes, and nobody follows themselves.
+                          and then New_ID /= To_String (User.Actor)
                         then
                            if not Dasyure_Storage.Add_Following
                              (Config, User, New_ID, Follow)

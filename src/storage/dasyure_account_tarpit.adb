@@ -64,6 +64,65 @@ package body Dasyure_Account_Tarpit is
       Dasyure_FS.End_Search (Search);
    end Drop_Markers;
 
+   --  Nobody follows themselves.  A Follow of oneself stored before it
+   --  was refused is never answered: it goes, with the row it left.
+   procedure Drop_Self
+     (User : Dasyure_Storage.User; Failed : in out Natural)
+   is
+      Self   : constant String := To_String (User.Actor);
+      Home   : constant String := To_String (User.Basedir);
+      Table  : constant String := Ada.Directories.Compose (Home, "policy");
+      Follow : Dasyure_JSON.Value;
+      Row    : Dasyure_Remote_Policy_Rows.Row;
+      Found  : Boolean := False;
+      OK     : Boolean := True;
+   begin
+      if Self = "" then
+         return;
+      end if;
+      if Dasyure_Storage.Get_Following (User, Self, Follow) then
+         Found := True;
+         OK := Dasyure_Storage.Delete_Following (User, Self);
+      end if;
+      if Dasyure_Remote_Policy_Rows.Find (Home, Table, Self, Row)
+        and then To_String (Row.Origin)
+          = Dasyure_Remote_Policy_Rows.Origin_Unanswered_Follow
+      then
+         Found := True;
+         OK := Dasyure_Remote_Policy_Rows.Remove (Home, Table, Self)
+           and then OK;
+      end if;
+      if not Found then
+         return;
+      elsif OK then
+         Dasyure_Log.Info_XULF
+           (Context => "follow.unanswered",
+            Event   => "self-follow-removed",
+            Reason  => "follow-of-oneself",
+            File    => Here,
+            Line    => 1,
+            Extra   =>
+              Dasyure_Log.Field ("uid", To_String (User.UID))
+              & Dasyure_Log.Field ("retry", "false"),
+            Required_Fields => "uid,retry");
+      else
+         Failed := Failed + 1;
+         Dasyure_Log.Error_XULF
+           (Context => "follow.unanswered",
+            Event   => "self-follow-kept",
+            Reason  => "follow-of-oneself-not-deleted",
+            File    => Here,
+            Line    => 1,
+            Extra   =>
+              Dasyure_Log.Field ("uid", To_String (User.UID))
+              & Dasyure_Log.Field ("retry", "true"),
+            Required_Fields => "uid,retry");
+      end if;
+   exception
+      when others =>
+         Failed := Failed + 1;
+   end Drop_Self;
+
    procedure Check_User
      (Base    : String;
       User    : Dasyure_Storage.User;
@@ -106,8 +165,12 @@ package body Dasyure_Account_Tarpit is
                   --  who did not know: their silence is no fault.
                   if Dasyure_JSON.String_Field (Follow, "type") = "Follow"
                     and then Actor /= ""
+                    and then Actor /= To_String (User.Actor)
                     and then not Dasyure_Graph_Repair.Was_Repaired
                                    (User, Actor)
+                    --  The user took the row away by hand.
+                    and then not Dasyure_Storage.Is_Excused
+                                   (User, Actor, Follow)
                   then
                      if Hold (User, Actor) then
                         Held := Held + 1;
@@ -169,6 +232,7 @@ package body Dasyure_Account_Tarpit is
                if UID /= "." and then UID /= ".."
                  and then Dasyure_Storage.Open_User (Config, UID, User)
                then
+                  Drop_Self (User, Failed);
                   Check_User (Base, User, Held, Failed);
                end if;
             end;

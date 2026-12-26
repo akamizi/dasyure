@@ -2506,6 +2506,21 @@ package body Dasyure_Storage is
             Required_Fields => "uid,actor,where,retry");
          return True;
       end if;
+      --  Lifted by a person: a Follow still waiting does not write the
+      --  row again.  Not noted, the row is lifted all the same.
+      if not Excuse_Unanswered_Follow (User, To_String (Old.Target)) then
+         Dasyure_Log.Error_XULF
+           (Context => "storage.account_row",
+            Event   => "excuse-not-written",
+            Reason  => "unanswered-follow-not-excused",
+            File    => "src/storage/dasyure_storage.adb",
+            Line    => 1,
+            Extra   =>
+              Dasyure_Log.Field ("uid", To_String (User.UID))
+              & Dasyure_Log.Field ("actor", To_String (Old.Target))
+              & Dasyure_Log.Field ("retry", "false"),
+            Required_Fields => "uid,actor,retry");
+      end if;
       OK := Remove_Account_Row (User, To_String (Old.Target));
       if not OK then
          Dasyure_Log.Error_XULF
@@ -3439,8 +3454,48 @@ package body Dasyure_Storage is
    begin
       return Delete_File_If_Exists (Cache_Path (User, "following", Actor))
         and then Delete_File_If_Exists
-          (Following_Actor_Cache_Path (User, Actor));
+          (Following_Actor_Cache_Path (User, Actor))
+        and then Delete_File_If_Exists (Cache_Path (User, "excused", Actor));
    end Delete_Following;
+
+   function Excuse_Unanswered_Follow
+     (User  : Dasyure_Storage.User;
+      Actor : String) return Boolean
+   is
+      Follow : Dasyure_JSON.Value;
+      Note   : Dasyure_JSON.Value := Dasyure_JSON.Create_Object;
+   begin
+      if not Get_Following (User, Actor, Follow)
+        or else String_Field (Follow, "type") /= "Follow"
+      then
+         return True;
+      end if;
+      Dasyure_JSON.Set_Field (Note, "actor", Actor);
+      Dasyure_JSON.Set_Field (Note, "follow", String_Field (Follow, "id"));
+      return Dasyure_FS.Create_Path_Under
+          (To_String (User.Basedir),
+           Ada.Directories.Compose (To_String (User.Basedir), "excused"))
+        and then Write_JSON_File
+          (Cache_Path (User, "excused", Actor), Note, True);
+   exception
+      when others =>
+         return False;
+   end Excuse_Unanswered_Follow;
+
+   function Is_Excused
+     (User   : Dasyure_Storage.User;
+      Actor  : String;
+      Follow : Dasyure_JSON.Value) return Boolean
+   is
+      Path : constant String := Cache_Path (User, "excused", Actor);
+   begin
+      return Dasyure_FS.Exists (Path)
+        and then String_Field (Dasyure_JSON.Read (Read_File (Path)), "follow")
+          = String_Field (Follow, "id");
+   exception
+      when others =>
+         return False;
+   end Is_Excused;
 
    function Add_Pending_Follower
      (User    : Dasyure_Storage.User;

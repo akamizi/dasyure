@@ -329,6 +329,19 @@ package Dasyure_Storage is
      (User  : Dasyure_Storage.User;
       Actor : String) return Boolean;
 
+   --  A person took away the flag on Actor by hand: the Follow of Actor
+   --  still waiting for an answer, if there is one, never flags them
+   --  again.  Kept by the Follow's id, so a new Follow counts anew.
+   function Excuse_Unanswered_Follow
+     (User  : Dasyure_Storage.User;
+      Actor : String) return Boolean;
+
+   --  Follow, a stored Follow of Actor, was excused by a person.
+   function Is_Excused
+     (User   : Dasyure_Storage.User;
+      Actor  : String;
+      Follow : Dasyure_JSON.Value) return Boolean;
+
    --  The file a follow of Actor is kept in, written or not.
    function Following_Path
      (User  : Dasyure_Storage.User;

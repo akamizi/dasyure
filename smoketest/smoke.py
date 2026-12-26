@@ -3720,6 +3720,143 @@ def unanswered_follow(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     os.utime(sent, None)
 
 
+def unanswered_follow_by_hand(xeno: Dasyure, stub: PeerStub, token: str) -> None:
+    """The person decides about their own flags.  A row they removed does
+    not come back for the same Follow; a new Follow counts anew.  Nobody
+    follows themselves: such a Follow is refused, one already stored goes
+    away with its row, and an old account that moves here leaves none."""
+    login = base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()
+    form = {"Host": xeno.host, "Authorization": f"Basic {login}", "Cookie": xeno.guard,
+            "Accept": "text/html", "Content-Type": "application/x-www-form-urlencoded"}
+    user = xeno.data / "user" / UID
+    wrong: list[str] = []
+
+    def digest(actor: str) -> str:
+        return hashlib.md5(actor.encode()).hexdigest()
+
+    def follow_of(actor: str) -> Path:
+        return user / "following" / f"{digest(actor)}.json"
+
+    def row_of(actor: str) -> Path:
+        return user / "policy" / f"{digest(actor)}.json"
+
+    def account(actor: str, name: str) -> str:
+        status, found = xeno.api("GET", "/api/v2/search?" + urllib.parse.urlencode(
+            {"q": name, "type": "accounts", "resolve": "true"}), token)
+        for item in found.get("accounts", []) if status == 200 else []:
+            if actor in (item.get("uri"), item.get("url")) or digest(actor) == item["id"]:
+                return item["id"]
+        raise AssertionError(f"cannot resolve {name}: {status} {found!r}")
+
+    def act(ident: str, verb: str) -> int:
+        return xeno.api("POST", f"/api/v1/accounts/{ident}/{verb}", token)[0]
+
+    def aged(actor: str) -> None:
+        old = time.time() - 4 * 24 * 3600
+        os.utime(follow_of(actor), (old, old))
+
+    def wait(what: str, done, seconds: int = 30) -> None:
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline and not done():
+            time.sleep(0.5)
+        if not done():
+            raise AssertionError(what)
+
+    def checked() -> int:
+        return xeno.log().count('"unanswered-follows-checked"')
+
+    def run_check() -> None:
+        before = checked()
+        (xeno.data / "consistency").mkdir(parents=True, exist_ok=True)
+        (xeno.data / "consistency" / "last-run").write_text(str(int(time.time()) - 7 * 3600))
+        wait("the unanswered follows were not checked", lambda: checked() > before, 90)
+
+    # Two people who never answer; one row goes from the page, the other
+    # with an unmute.
+    silent = {name: stub.actor_id(name) for name in ("mute1", "mute2")}
+    ids = {}
+    for name, actor in silent.items():
+        stub.add_actor(name)
+        stub.silent_follow.add(name)
+        ids[name] = account(actor, f"{name}@{stub.authority}")
+        if act(ids[name], "follow") != 200:
+            raise AssertionError(f"follow {name}")
+        wait(f"the Follow to {name} was not written", follow_of(actor).exists)
+        aged(actor)
+
+    # A Follow of oneself, as an old client could send it.
+    status = act(ACCOUNT["id"], "follow")
+    if status != 404 or follow_of(xeno.actor).exists():
+        wrong.append(f"a follow of oneself was taken: {status}")
+    follow_of(xeno.actor).write_text(json.dumps(
+        {"id": f"{xeno.actor}/d/1/Follow", "type": "Follow", "actor": xeno.actor, "object": xeno.actor}))
+    (user / "following" / f"{digest(xeno.actor)}_a.json").write_text(json.dumps(
+        {"id": xeno.actor, "type": "Person"}))
+    aged(xeno.actor)
+    policy_row(xeno, xeno.actor, {"flag": "Chill", "origin": "unanswered-follow"})
+
+    run_check()
+    for name, actor in silent.items():
+        if not row_of(actor).exists():
+            raise AssertionError(f"{name}, silent for days, got no row")
+    left = [str(f.name) for f in (row_of(xeno.actor), *(user / "following").glob(f"{digest(xeno.actor)}*"))
+            if f.exists()]
+    if left:
+        wrong.append(f"the follow of oneself, or its row, is still there: {left}")
+
+    status, _, _ = http_json("POST", f"{xeno.base}/{UID}/admin/settings/remote-users", form,
+                             urllib.parse.urlencode({"action": "remove", "target": silent["mute1"]}).encode())
+    if status != 200 or act(ids["mute2"], "unmute") != 200:
+        raise AssertionError(f"removing the rows: {status}")
+    if any(row_of(actor).exists() for actor in silent.values()):
+        raise AssertionError("a row removed by hand is still there")
+    run_check()
+    back = [name for name, actor in silent.items() if row_of(actor).exists()]
+    if back:
+        wrong.append(f"a row removed by hand came back for the same Follow: {back}")
+
+    # Followed again: a new Follow, a new wait.
+    first = json.loads(follow_of(silent["mute1"]).read_text())["id"]
+    for verb in ("unfollow", "follow"):
+        if act(ids["mute1"], verb) != 200:
+            raise AssertionError(f"{verb} mute1")
+    wait("the new Follow was not written", follow_of(silent["mute1"]).exists)
+    if json.loads(follow_of(silent["mute1"]).read_text())["id"] == first:
+        raise AssertionError("the new Follow has the id of the old one")
+    aged(silent["mute1"])
+    row_of(silent["mute1"]).unlink(missing_ok=True)
+    run_check()
+    if not row_of(silent["mute1"]).exists():
+        wrong.append("a new Follow left unanswered got no row")
+
+    # The user's own old account, followed from here, moves here.
+    stub.add_actor("nomad")
+    nomad = stub.actor_id("nomad")
+    if act(account(nomad, f"nomad@{stub.authority}"), "follow") != 200:
+        raise AssertionError("follow nomad")
+    wait("nomad never accepted",
+         lambda: follow_of(nomad).exists() and json.loads(follow_of(nomad).read_text()).get("type") == "Accept")
+    own = xeno.data / "object" / f"{digest(xeno.actor)}.json"
+    before = own.read_text() if own.exists() else None
+    own.write_text(json.dumps({**json.loads(before or "{}"), "id": xeno.actor, "type": "Person",
+                               "alsoKnownAs": [nomad]}))
+    code, _ = stub.deliver("nomad", f"{xeno.actor}/inbox",
+                           stub.activity("nomad", "Move", nomad, ident=f"nomad-move-{time.time_ns()}",
+                                         to=[xeno.actor], cc=[]) | {"target": xeno.actor})
+    if code not in (200, 202):
+        raise AssertionError(f"the Move: {code}")
+    wait("the old account is still followed after its Move", lambda: not follow_of(nomad).exists())
+    if follow_of(xeno.actor).exists():
+        wrong.append("an old account that moved here left a follow of oneself")
+    if before is None:
+        own.unlink(missing_ok=True)
+    else:
+        own.write_text(before)
+
+    if wrong:
+        raise AssertionError("; ".join(wrong))
+
+
 def pending_unfollow(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """An unfollow before the Accept undoes the Follow that was sent, to
     the account; the Undo had the account itself as object."""
@@ -7657,6 +7794,8 @@ def main() -> int:
                         help="only the check of feed accounts")
     parser.add_argument("--only-quotes", action="store_true", help="run only the checks of the quotes")
     parser.add_argument("--only-pages", action="store_true", help="run only the check of a Page as a post")
+    parser.add_argument("--only-unanswered", action="store_true",
+                        help="run only the checks of the follows nobody answers")
     parser.add_argument("--only-forwarded", action="store_true", help="run only the check of forwarded replies")
     parser.add_argument("--only-forum", action="store_true", help="run only the check of the forum view")
     parser.add_argument("--only-forged", action="store_true",
@@ -7758,6 +7897,11 @@ def main() -> int:
             if args.only_forwarded:
                 forwarded_reply(xeno, stub, cookie)
                 print("PASS forwarded-only", flush=True)
+                return 0
+            if args.only_unanswered:
+                unanswered_follow(xeno, stub, cookie)
+                unanswered_follow_by_hand(xeno, stub, cookie)
+                print("PASS unanswered-only", flush=True)
                 return 0
             if args.only_pages:
                 page_is_a_post(xeno, stub, cookie)
@@ -8146,6 +8290,8 @@ def main() -> int:
             phase("following a person brings the last posts of their outbox, links fetched together")
             unanswered_follow(xeno, stub, cookie)
             phase("a follow unanswered for three days puts the account in the tarpit")
+            unanswered_follow_by_hand(xeno, stub, cookie)
+            phase("a flag removed by hand stays away, and nobody follows themselves")
             pending_unfollow(xeno, stub, cookie)
             phase("an unfollow before the Accept undoes the Follow sent, to the account")
             rotated_key(xeno, stub)

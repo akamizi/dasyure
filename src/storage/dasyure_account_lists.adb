@@ -646,6 +646,8 @@ package body Dasyure_Account_Lists is
               (User, Real, Dasyure_Remote_Policy_Rows.Origin_Import);
          elsif Dasyure_Storage.Is_Blocked (User, Real) then
             return Refuse ("blocked");
+         elsif Real = To_String (User.Actor) then
+            return Refuse ("your own account");
          else
             --  "Show boosts" off is not a reason to slow anyone down:
             --  the follow is all that comes back.

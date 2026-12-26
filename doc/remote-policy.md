@@ -347,7 +347,13 @@ becomes a row in the table, and `tarpit-accounts/` goes away. The table
 handles everything.
 
 The row goes on the page of the local user whose Follow waits: Chill. It stays there; the user or
-the admin removes it by hand.
+the admin removes it by hand. Removed by hand -- on the page, or with an
+unmute -- it does not come back for the same Follow: `excused/` in the
+user's folder keeps its id. A new Follow to the same account counts anew.
+
+Nobody follows themselves. A Follow of oneself is refused; one stored
+before that rule goes away at the next six-hourly check, with the row it
+left.
 
 ## Follows
 
