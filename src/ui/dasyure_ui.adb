@@ -9,6 +9,7 @@ with Ada.Strings.Fixed;
 with Ada.Strings.Maps;
 with Ada.Strings.Unbounded;
 
+with Dasyure_Addressing;
 with Dasyure_HTTP_Attachments;
 with Dasyure_HTTP_Fields;
 with Dasyure_HTTP_Parameters;
@@ -1834,41 +1835,7 @@ package body Dasyure_UI is
 
    function Is_Public_Object
      (Object : Dasyure_JSON.Value) return Boolean
-   is
-      use Dasyure_JSON;
-      Public : constant String :=
-        "https://www.w3.org/ns/activitystreams#Public";
-
-      function Contains (Name : String) return Boolean is
-         Value : constant Dasyure_JSON.Value :=
-           (if Dasyure_JSON.Kind (Object) = Dasyure_JSON.Object_Value
-             and then Dasyure_JSON.Has_Field
-             (Object, Name)
-            then Dasyure_JSON.Get (Object, Name) else Dasyure_JSON.Create_Null);
-      begin
-         if Dasyure_JSON.Kind (Value) = Dasyure_JSON.String_Value then
-            return String'(Dasyure_JSON.Get (Value)) = Public;
-         elsif Dasyure_JSON.Kind (Value) = Dasyure_JSON.Array_Value then
-            declare
-               Items : constant Dasyure_JSON.Value := Dasyure_JSON.Get (Value);
-            begin
-               for Index in 1 .. Length (Items) loop
-                  if Dasyure_JSON.Kind (Get (Items, Index)) = Dasyure_JSON.String_Value
-                    and then String'(Dasyure_JSON.Get (Get (Items, Index))) = Public
-                  then
-                     return True;
-                  end if;
-               end loop;
-            end;
-         end if;
-         return False;
-      end Contains;
-   begin
-      return Contains ("to") or else Contains ("cc");
-   exception
-      when others =>
-         return False;
-   end Is_Public_Object;
+     renames Dasyure_Addressing.Is_Public;
 
    function Public_Status_HTML
      (User       : Dasyure_Storage.User;

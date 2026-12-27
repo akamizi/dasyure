@@ -3197,7 +3197,7 @@ def feed_accounts(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     not on the landing page, with the feed's title, description and image
     and the small RSS sign after its name.  What the feed held is not
     posted; a reading posts the newest unseen entries up to the page's
-    limit, oldest first, unlisted, with the entry's language, link and
+    limit, oldest first, public, with the entry's language, link and
     picture; a long text is cut near word 300.  It keeps 40 posts.  A
     feeds.json of before becomes a feed account its user follows.  Deleted
     on the Users page, it goes with its posts."""
@@ -3322,9 +3322,13 @@ def feed_accounts(xeno: Dasyure, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"feeds: a reading of 3 new with a limit of 2 posted {sorted(got)}, wanted 4 and 5")
     five, four = got["5"], got["4"]
     for post in (five, four):
-        if post.get("visibility") != "private" or post.get("language") != "it" \
+        if post.get("visibility") != "public" or post.get("language") != "it" \
                 or not post["account"].get("bot"):
-            raise AssertionError(f"feeds: post not followers-only/it/bot: {post.get('visibility')} {post.get('language')}")
+            raise AssertionError(f"feeds: post not public/it/bot: {post.get('visibility')} {post.get('language')}")
+    #  Public so a reader can boost it (owner, 2026-12-26).
+    status, boosted = xeno.api("POST", f"/api/v1/statuses/{four['id']}/reblog", token)
+    if status != 200 or not (boosted or {}).get("reblogged", (boosted or {}).get("reblog") is not None):
+        raise AssertionError(f"feeds: a feed post cannot be boosted: {status} {str(boosted)[:300]}")
     #  The article is the object's url, what other servers link to.
     stored = json.loads((xeno.data / "object" / (hashlib.md5(four["uri"].encode()).hexdigest() + ".json")).read_text())
     if stored.get("url") != f"{stub.base}/article/{stamp}/4" or len(four.get("media_attachments") or []) != 1:
@@ -4713,6 +4717,107 @@ def page_is_a_post(xeno: Dasyure, stub: PeerStub, token: str) -> None:
         time.sleep(1)
     if entry("home", "own"):
         raise AssertionError("a deleted Page is still in Home")
+
+
+def short_public_address(xeno: Dasyure, stub: PeerStub, token: str) -> None:
+    """The public has three spellings (ActivityPub 5.6): the whole address,
+    "as:Public", which Ghost writes, and "Public".  A post is as public
+    with one as with another: its visibility, the Federated timeline, its
+    page here, a boost and a reply all say so."""
+    tag = f"short{time.time_ns()}"
+    author = f"ghost{tag}"
+    actor = stub.add_actor(author)
+    readers = f"{actor}/followers"
+    stub.actors[author]["followers"] = readers
+    status, found = xeno.api("GET", f"/api/v2/search?q={author}@{stub.authority}&type=accounts&resolve=true", token)
+    if status != 200 or not found.get("accounts"):
+        raise AssertionError(f"cannot resolve {author}: {status} {found!r}")
+    status, _ = xeno.api("POST", f"/api/v1/accounts/{found['accounts'][0]['id']}/follow", token)
+    if status != 200:
+        raise AssertionError(f"follow {author}: {status}")
+    time.sleep(3)
+
+    #  name: kind, to, cc, visibility
+    shapes = {
+        "whole": ("Note", [PUBLIC], [readers], "public"),
+        "ghost": ("Article", "as:Public", [readers], "public"),
+        "list": ("Note", ["as:Public"], [readers], "public"),
+        "bare": ("Note", "Public", [readers], "public"),
+        "quiet": ("Note", [readers], ["as:Public"], "unlisted"),
+        "closed": ("Note", [readers], [], "private"),
+        "other": ("Note", [xeno.actor], ["as:public"], "direct"),
+    }
+
+    def send(who: str, name: str) -> dict:
+        kind, to, cc, _ = shapes[name]
+        post = stub.note(who, f"{tag} {name}", ident=f"{who}-{name}")
+        post.update({"type": kind, "to": to, "cc": cc})
+        if kind == "Article":
+            post["name"] = f"Title {tag}"
+        stub.add_object(post)
+        code, answer = stub.deliver(who, xeno.inbox, stub.activity(
+            who, "Create", post, ident=f"{who}-{name}-create", to=to, cc=cc))
+        if code not in (200, 202):
+            raise AssertionError(f"delivery of {name}: {code} {answer!r}")
+        return post
+
+    made = {name: send(author, name) for name in shapes}
+    #  A post of somebody followed is in Home only (doc/federated-user.md):
+    #  the Federated timeline is asked about an author nobody follows.
+    stranger = f"stranger{tag}"
+    stub.add_actor(stranger)
+    strange = {name: send(stranger, name) for name in ("whole", "ghost", "list", "bare")}
+
+    def seen(timeline: str, posts: dict) -> dict:
+        status, found = xeno.api("GET", f"/api/v1/timelines/{timeline}?limit=80", token)
+        by_uri = {one.get("uri"): one for one in (found if status == 200 and isinstance(found, list) else [])}
+        return {name: by_uri[post["id"]] for name, post in posts.items() if post["id"] in by_uri}
+
+    faults = []
+    wanted = set(shapes) - {"other"}
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline and not (
+            wanted <= set(seen("home", made))
+            and set(strange) <= set(seen("public", strange))):
+        time.sleep(1)
+    home, federated = seen("home", made), seen("public", strange)
+    if "whole" not in home or "whole" not in federated:
+        raise AssertionError(f"the post with the whole address did not arrive: {sorted(home)} {sorted(federated)}")
+    faults += [f"{name} not in Home" for name in sorted(wanted - set(home))]
+    faults += [f"{name} not in the Federated timeline" for name in sorted(set(strange) - set(federated))]
+    for name, post in made.items():
+        ident = hashlib.md5(post["id"].encode()).hexdigest()
+        status, one = xeno.api("GET", f"/api/v1/statuses/{ident}", token)
+        shown = one.get("visibility") if status == 200 else status
+        if shown != shapes[name][3]:
+            faults.append(f"{name} is {shown}, not {shapes[name][3]}")
+        if name in home and home[name].get("visibility") != shapes[name][3]:
+            faults.append(f"{name} is {home[name].get('visibility')} in Home")
+
+    def outgoing(kind: str, marker: str) -> dict | None:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            with stub.lock:
+                for item in stub.inbox:
+                    act = item.get("activity") or {}
+                    if act.get("type") == kind and marker in json.dumps(act.get("object")):
+                        return act
+            time.sleep(0.5)
+        return None
+
+    for name in ("ghost", "quiet"):
+        ident = hashlib.md5(made[name]["id"].encode()).hexdigest()
+        status, answer = xeno.api("POST", f"/api/v1/statuses/{ident}/reblog", token)
+        sent = outgoing("Announce", made[name]["id"]) if status == 200 else None
+        if not sent or PUBLIC not in json.dumps([sent.get("to"), sent.get("cc")]):
+            faults.append(f"a boost of {name}: {status}, sent {str(sent)[:300]}")
+        text = f"{tag} answer to {name}"
+        status, answer = xeno.api("POST", "/api/v1/statuses", token, urllib.parse.urlencode(
+            {"status": text, "in_reply_to_id": ident, "visibility": shapes[name][3]}))
+        if status != 200 or answer.get("visibility") != shapes[name][3]:
+            faults.append(f"a reply to {name}: {status} {str(answer)[:200]}")
+    if faults:
+        raise AssertionError("; ".join(faults))
 
 
 def group_timeline(xeno: Dasyure, stub: PeerStub, token: str) -> None:
@@ -7794,6 +7899,8 @@ def main() -> int:
                         help="only the check of feed accounts")
     parser.add_argument("--only-quotes", action="store_true", help="run only the checks of the quotes")
     parser.add_argument("--only-pages", action="store_true", help="run only the check of a Page as a post")
+    parser.add_argument("--only-short-public", action="store_true",
+                        help="run only the check of the short spellings of the public address")
     parser.add_argument("--only-unanswered", action="store_true",
                         help="run only the checks of the follows nobody answers")
     parser.add_argument("--only-forwarded", action="store_true", help="run only the check of forwarded replies")
@@ -7902,6 +8009,10 @@ def main() -> int:
                 unanswered_follow(xeno, stub, cookie)
                 unanswered_follow_by_hand(xeno, stub, cookie)
                 print("PASS unanswered-only", flush=True)
+                return 0
+            if args.only_short_public:
+                short_public_address(xeno, stub, cookie)
+                print("PASS short-public-only", flush=True)
                 return 0
             if args.only_pages:
                 page_is_a_post(xeno, stub, cookie)
@@ -8268,6 +8379,9 @@ def main() -> int:
 
             page_is_a_post(xeno, stub, cookie)
             phase("a Page is a post, and every kind of post follows the rules of a Note")
+
+            short_public_address(xeno, stub, cookie)
+            phase("a post to as:Public, as Ghost writes it, is as public as with the whole address")
 
             groups_page(xeno, stub, cookie)
             phase("a followed group is listed and left from the Groups page")

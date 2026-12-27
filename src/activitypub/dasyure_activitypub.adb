@@ -7,6 +7,7 @@ with Ada.Strings.Maps.Constants;
 with Ada.Strings.Unbounded;
 with Ada.Streams;
 
+with Dasyure_Addressing;
 with Dasyure_Remote_Policy_Gate;
 with Dasyure_Remote_Policy;
 with Dasyure_Inbound_Signature_Helpers;
@@ -612,51 +613,11 @@ package body Dasyure_ActivityPub is
       return Dasyure_JSON.Create_Null;
    end Object_Field;
 
-   function JSON_Field_Contains
-     (Message : Dasyure_JSON.Value;
-      Name    : String;
-      Value   : String) return Boolean
-   is
-      use Dasyure_JSON;
-      Field : constant Dasyure_JSON.Value := Object_Field (Message, Name);
-   begin
-      if Dasyure_JSON.Kind (Field) = Dasyure_JSON.String_Value then
-         return String'(Dasyure_JSON.Get (Field)) = Value;
-      elsif Dasyure_JSON.Kind (Field) = Dasyure_JSON.Array_Value then
-         declare
-            Arr : constant Dasyure_JSON.Value := Dasyure_JSON.Get (Field);
-         begin
-            for Index in 1 .. Length (Arr) loop
-               declare
-                  Item : constant Dasyure_JSON.Value := Get (Arr, Index);
-               begin
-                  if Dasyure_JSON.Kind (Item) = Dasyure_JSON.String_Value
-                    and then String'(Dasyure_JSON.Get (Item)) = Value
-                  then
-                     return True;
-                  end if;
-               end;
-            end loop;
-         end;
-      end if;
+   function Is_Public (Message : Dasyure_JSON.Value) return Boolean
+     renames Dasyure_Addressing.Is_Public;
 
-      return False;
-   end JSON_Field_Contains;
-
-   function Is_Public (Message : Dasyure_JSON.Value) return Boolean is
-      Public_Address : constant String :=
-        "https://www.w3.org/ns/activitystreams#Public";
-   begin
-      return JSON_Field_Contains (Message, "to", Public_Address)
-        or else JSON_Field_Contains (Message, "cc", Public_Address);
-   end Is_Public;
-
-   function Is_Public_To (Message : Dasyure_JSON.Value) return Boolean is
-      Public_Address : constant String :=
-        "https://www.w3.org/ns/activitystreams#Public";
-   begin
-      return JSON_Field_Contains (Message, "to", Public_Address);
-   end Is_Public_To;
+   function Is_Public_To (Message : Dasyure_JSON.Value) return Boolean
+     renames Dasyure_Addressing.Is_Public_To;
 
    function Has_Addressing
      (Message : Dasyure_JSON.Value) return Boolean
@@ -761,7 +722,7 @@ package body Dasyure_ActivityPub is
       else
          Append
            (Result,
-            ",""to"":""https://www.w3.org/ns/activitystreams#Public""");
+            ",""to"":" & JSON_String (Dasyure_Addressing.Public_Address));
       end if;
 
       Append

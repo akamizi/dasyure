@@ -133,8 +133,9 @@ Adding the same URL again, even during the steps, creates a new account.
   each): downloaded into the account's `static/` and attached; never
   hot-linked, so readers' addresses do not reach the site. No webmention is
   sent to the article's site.
-- Visibility: followers only (owner, 2026-12-20): a feed reaches who
-  follows it, and never audience ([audience.md](audience.md)).
+- Visibility: public (owner, 2026-12-26), so a reader can boost it; it goes
+  to audience like any public post ([audience.md](audience.md)). From
+  2026-12-20 to 2026-12-26 it was followers only.
 - `sensitive` when the administrator set the feed's NSFW flag (Users page);
   the flag belongs to the account, not to a subscription.
 - The feed account never replies; replies, likes and boosts work as on any

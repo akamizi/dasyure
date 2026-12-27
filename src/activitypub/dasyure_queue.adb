@@ -8,6 +8,7 @@ with Ada.Containers.Indefinite_Vectors;
 with Ada.Exceptions;
 with Ada.Strings.Fixed;
 with Ada.Strings.Maps;
+with Dasyure_Addressing;
 with Dasyure_Purge;
 with Dasyure_Quote_Consent;
 with Dasyure_Remote_Policy_Rows;
@@ -104,8 +105,7 @@ package body Dasyure_Queue is
      (Index_Type => Positive, Element_Type => String);
 
    Max_Conversation_Levels : constant Natural := 48;
-   Public_Address : constant String :=
-     "https://www.w3.org/ns/activitystreams#Public";
+   Public_Address : String renames Dasyure_Addressing.Public_Address;
    Heavy_Black_Heart_UTF8 : constant String :=
      Character'Val (16#E2#)
      & Character'Val (16#9D#)
@@ -324,8 +324,10 @@ package body Dasyure_Queue is
    function Value_Contains
      (Value  : Dasyure_JSON.Value;
       Needle : String) return Boolean;
-   function Is_Public (Message : Dasyure_JSON.Value) return Boolean;
-   function Is_Public_To (Message : Dasyure_JSON.Value) return Boolean;
+   function Is_Public (Message : Dasyure_JSON.Value) return Boolean
+     renames Dasyure_Addressing.Is_Public;
+   function Is_Public_To (Message : Dasyure_JSON.Value) return Boolean
+     renames Dasyure_Addressing.Is_Public_To;
 
    function Inbound_Audience
      (Message : Dasyure_JSON.Value;
@@ -2943,21 +2945,6 @@ package body Dasyure_Queue is
       return False;
    end Value_Contains;
 
-   function Is_Public
-     (Message : Dasyure_JSON.Value) return Boolean
-   is
-   begin
-      return Value_Contains (Object_Field (Message, "to"), Public_Address)
-        or else Value_Contains (Object_Field (Message, "cc"), Public_Address);
-   end Is_Public;
-
-   function Is_Public_To
-     (Message : Dasyure_JSON.Value) return Boolean
-   is
-   begin
-      return Value_Contains (Object_Field (Message, "to"), Public_Address);
-   end Is_Public_To;
-
    function Has_Addressing
      (Message : Dasyure_JSON.Value) return Boolean
    is
@@ -4619,7 +4606,7 @@ package body Dasyure_Queue is
    is
       Note : Dasyure_JSON.Value :=
         Msg_Note
-          (Config, User, Content, "followers", "", "", Lang, Attachments);
+          (Config, User, Content, "public", "", "", Lang, Attachments);
       Note_ID : constant String := Object_ID (Note);
    begin
       ID := Ada.Strings.Unbounded.Null_Unbounded_String;
@@ -4718,7 +4705,7 @@ package body Dasyure_Queue is
             Recipient : constant String := String'(Dasyure_JSON.Get (Value));
          begin
             if Expand_Public
-              and then (Recipient = Public_Address
+              and then (Dasyure_Addressing.Is_Public_Name (Recipient)
                         or else Recipient = Followers_URL)
             then
                declare
@@ -5627,7 +5614,7 @@ package body Dasyure_Queue is
 
             if Public_Message then
                for Recipient of Recipients loop
-                  if Recipient /= Public_Address
+                  if not Dasyure_Addressing.Is_Public_Name (Recipient)
                     and then Dasyure_Storage.Is_Following
                       (User, Recipient)
                   then

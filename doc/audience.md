@@ -25,8 +25,8 @@ the difference: a public post also goes to the shared inbox of up to
 Not boosts, not *Unlisted*, not followers-only, not direct. A poll is
 followers-only (owner, 2026-12-20), so it is not for audience either.
 
-A feed account (RSS or Atom, [feed-actors.md](feed-actors.md)) posts to
-its followers only, so it never goes to audience.
+A feed account (RSS or Atom, [feed-actors.md](feed-actors.md)) posts in
+public (owner, 2026-12-26), so its posts go to audience too.
 
 ## The servers
 

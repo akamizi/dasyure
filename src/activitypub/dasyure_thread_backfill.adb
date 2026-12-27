@@ -10,6 +10,7 @@ with Ada.Strings.Unbounded;
 
 with GNAT.MD5;
 
+with Dasyure_Addressing;
 with Dasyure_ActivityPub_Helpers;
 with Dasyure_Delete_Evidence;
 with Dasyure_Delete_Evidence_Helpers;
@@ -30,8 +31,6 @@ package body Dasyure_Thread_Backfill is
 
    Here       : constant String :=
      "src/activitypub/dasyure_thread_backfill.adb";
-   Public     : constant String :=
-     "https://www.w3.org/ns/activitystreams#Public";
    Max_Posts  : constant := 200;
    Max_Pages  : constant := 5;
    Max_Levels : constant := 3;
@@ -80,24 +79,8 @@ package body Dasyure_Thread_Backfill is
       end case;
    end Ref;
 
-   function Listed (Value : Dasyure_JSON.Value; Needle : String)
-     return Boolean is
-   begin
-      if Kind (Value) = String_Value then
-         return String'(Get (Value)) = Needle;
-      elsif Kind (Value) = Array_Value then
-         for Index in 1 .. Length (Value) loop
-            if Ref (Element (Value, Index)) = Needle then
-               return True;
-            end if;
-         end loop;
-      end if;
-      return False;
-   end Listed;
-
-   function Is_Public (Object : Dasyure_JSON.Value) return Boolean is
-     (Listed (Field (Object, "to"), Public)
-      or else Listed (Field (Object, "cc"), Public));
+   function Is_Public (Object : Dasyure_JSON.Value) return Boolean
+     renames Dasyure_Addressing.Is_Public;
 
    function Is_Post (Object : Dasyure_JSON.Value) return Boolean is
      (Dasyure_ActivityPub_Helpers.Is_Post_Type

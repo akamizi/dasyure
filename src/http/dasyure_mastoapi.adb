@@ -1,3 +1,4 @@
+with Dasyure_Addressing;
 with Dasyure_Markdown_Render;
 with Dasyure_Html_Sanitizer_Helpers;
 with Dasyure_Sanitization_Helpers;
@@ -99,9 +100,6 @@ package body Dasyure_MastoAPI is
    use type Dasyure_Local_Delivery.Window_Status;
    subtype Inbound_Check_Result is
      Dasyure_HTTP_In_Helpers.Inbound_Check_Result;
-
-   Public_Address : constant String :=
-     "https://www.w3.org/ns/activitystreams#Public";
 
    package String_Sets is new Ada.Containers.Indefinite_Ordered_Sets
      (String);
@@ -703,17 +701,8 @@ package body Dasyure_MastoAPI is
          return False;
    end Value_Contains;
 
-   function Is_Public (Object : Dasyure_JSON.Value) return Boolean is
-   begin
-      return
-        (Dasyure_JSON.Kind (Object) = Dasyure_JSON.Object_Value
-         and then
-           ((Dasyure_JSON.Has_Field (Object, "to")
-             and then Value_Contains (Dasyure_JSON.Field (Object, "to"), Public_Address))
-            or else
-           (Dasyure_JSON.Has_Field (Object, "cc")
-             and then Value_Contains (Dasyure_JSON.Field (Object, "cc"), Public_Address))));
-   end Is_Public;
+   function Is_Public (Object : Dasyure_JSON.Value) return Boolean
+     renames Dasyure_Addressing.Is_Public;
 
    function Actor_ID (Object : Dasyure_JSON.Value) return String;
 
@@ -781,11 +770,9 @@ package body Dasyure_MastoAPI is
             Actor : constant String := Actor_ID (Object);
             Followers : constant String := Actor & "/followers";
             Public_In_To : constant Boolean :=
-              Dasyure_JSON.Has_Field (Object, "to")
-              and then Value_Contains (Dasyure_JSON.Field (Object, "to"), Public_Address);
+              Dasyure_Addressing.Is_Public_To (Object);
             Public_In_CC : constant Boolean :=
-              Dasyure_JSON.Has_Field (Object, "cc")
-              and then Value_Contains (Dasyure_JSON.Field (Object, "cc"), Public_Address);
+              Dasyure_Addressing.Is_Public_CC (Object);
             Followers_In_To : constant Boolean :=
               Actor /= ""
               and then Dasyure_JSON.Has_Field (Object, "to")
@@ -9062,11 +9049,7 @@ package body Dasyure_MastoAPI is
             return Home_Allows_Timeline_Object
               (Config, Object, Viewer_Ready, Viewer);
          when Federated_Filter =>
-            if Dasyure_JSON.Kind (Object) /= Dasyure_JSON.Object_Value
-              or else not Dasyure_JSON.Has_Field (Object, "to")
-              or else not Value_Contains
-                (Dasyure_JSON.Field (Object, "to"), Public_Address)
-            then
+            if not Dasyure_Addressing.Is_Public_To (Object) then
                return False;
             elsif not Viewer_Ready then
                return True;

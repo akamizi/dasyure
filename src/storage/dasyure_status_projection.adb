@@ -1,3 +1,4 @@
+with Dasyure_Addressing;
 with Dasyure_Legacy_Fields;
 with Ada.Calendar;
 with Ada.Characters.Handling;
@@ -24,9 +25,6 @@ package body Dasyure_Status_Projection is
    use Dasyure_JSON;
    use type Ada.Calendar.Time;
    use type Dasyure_JSON.Value_Kind;
-
-   Public_Address : constant String :=
-     "https://www.w3.org/ns/activitystreams#Public";
 
    --  The allowlist the rest of the server already agrees on.  Input
    --  too long for the proved sanitizer keeps nothing at all rather
@@ -161,42 +159,19 @@ package body Dasyure_Status_Projection is
       return String_Field (Object, "actor");
    end Actor_ID;
 
-   function Contains (Value : Dasyure_JSON.Value; Needle : String) return Boolean is
-   begin
-      if Dasyure_JSON.Kind (Value) = Dasyure_JSON.String_Value then
-         return String'(Dasyure_JSON.Get (Value)) = Needle;
-      elsif Dasyure_JSON.Kind (Value) = Dasyure_JSON.Array_Value then
-         declare
-            Items : constant Dasyure_JSON.Value := Dasyure_JSON.Get (Value);
-         begin
-            for Index in 1 .. Length (Items) loop
-               if Dasyure_JSON.Kind (Get (Items, Index)) = Dasyure_JSON.String_Value
-                 and then String'(Dasyure_JSON.Get (Get (Items, Index))) = Needle
-               then
-                  return True;
-               end if;
-            end loop;
-         end;
-      end if;
-      return False;
-   end Contains;
-
    function Visibility (Object : Dasyure_JSON.Value) return String is
       Actor : constant String := Actor_ID (Object);
       Followers : constant String := Actor & "/followers";
       Public_To : constant Boolean :=
-        Dasyure_JSON.Kind (Object) = Dasyure_JSON.Object_Value
-        and then Dasyure_JSON.Has_Field (Object, "to")
-        and then Contains (Dasyure_JSON.Field (Object, "to"), Public_Address);
+        Dasyure_Addressing.Is_Public_To (Object);
       Public_CC : constant Boolean :=
-        Dasyure_JSON.Kind (Object) = Dasyure_JSON.Object_Value
-        and then Dasyure_JSON.Has_Field (Object, "cc")
-        and then Contains (Dasyure_JSON.Field (Object, "cc"), Public_Address);
+        Dasyure_Addressing.Is_Public_CC (Object);
       Followers_To : constant Boolean :=
         Actor /= ""
         and then Dasyure_JSON.Kind (Object) = Dasyure_JSON.Object_Value
         and then Dasyure_JSON.Has_Field (Object, "to")
-        and then Contains (Dasyure_JSON.Field (Object, "to"), Followers);
+        and then Dasyure_Addressing.Lists
+          (Dasyure_JSON.Field (Object, "to"), Followers);
    begin
       if Public_To then
          return "public";

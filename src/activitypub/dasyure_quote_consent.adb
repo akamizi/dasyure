@@ -3,6 +3,7 @@ with Ada.Containers.Indefinite_Vectors;
 with Ada.Exceptions;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 
+with Dasyure_Addressing;
 with Dasyure_Actor;
 with Dasyure_Delete_Evidence;
 with Dasyure_Inbound_Signature_Helpers;
@@ -18,7 +19,6 @@ package body Dasyure_Quote_Consent is
    use type Dasyure_JSON.Value_Kind;
 
    Here   : constant String := "src/activitypub/dasyure_quote_consent.adb";
-   Public : constant String := "https://www.w3.org/ns/activitystreams#Public";
    Asking : constant String := "/QuoteRequest";
 
    Hour : constant := 3_600;
@@ -165,27 +165,6 @@ package body Dasyure_Quote_Consent is
       and then Author_Of (Document) = Actor
       and then Same_Origin (String_Field (Document, "id"), Actor)
       and then Dasyure_Quotes.Quoted_ID (Document) = Target);
-
-   function Is_Open (Post : Value) return Boolean is
-      function Names_Public (Name : String) return Boolean is
-         List : constant Value := Field (Post, Name);
-      begin
-         if Kind (List) = String_Value then
-            return Get (List) = Public;
-         elsif Kind (List) = Array_Value then
-            for Index in 1 .. Length (List) loop
-               if Kind (Get (List, Index)) = String_Value
-                 and then String'(Get (Get (List, Index))) = Public
-               then
-                  return True;
-               end if;
-            end loop;
-         end if;
-         return False;
-      end Names_Public;
-   begin
-      return Names_Public ("to") or else Names_Public ("cc");
-   end Is_Open;
 
    function Open_Actor
      (Config : Server; Actor : String; User : out Dasyure_Storage.User)
@@ -502,7 +481,7 @@ package body Dasyure_Quote_Consent is
         and then String_Field (Quote, "id") = Quote_ID
         and then May_Quote
           (Policy      => Policy_Of (To_String (User.Quote_Policy)),
-           Open        => Is_Open (Post),
+           Open        => Dasyure_Addressing.Is_Public (Post),
            Same_Author => False,
            Follower    => Dasyure_Storage.Is_Follower (User, Actor),
            Refused     =>

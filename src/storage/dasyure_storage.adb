@@ -1,3 +1,4 @@
+with Dasyure_Addressing;
 with Dasyure_ActivityPub_Helpers;
 with Dasyure_Legacy_Fields;
 with Dasyure_Purge;
@@ -531,45 +532,6 @@ package body Dasyure_Storage is
       return Result;
    end Lower;
 
-   function JSON_Contains_String
-     (Value  : Dasyure_JSON.Value;
-      Needle : String) return Boolean
-   is
-      use Dasyure_JSON;
-   begin
-      if Dasyure_JSON.Kind (Value) = Dasyure_JSON.String_Value then
-         return String'(Dasyure_JSON.Get (Value)) = Needle;
-      elsif Dasyure_JSON.Kind (Value) = Dasyure_JSON.Array_Value then
-         declare
-            Arr : constant Dasyure_JSON.Value := Dasyure_JSON.Get (Value);
-         begin
-            for Index in 1 .. Length (Arr) loop
-               if JSON_Contains_String (Get (Arr, Index), Needle) then
-                  return True;
-               end if;
-            end loop;
-         end;
-      end if;
-
-      return False;
-   end JSON_Contains_String;
-
-   function JSON_Field_Contains
-     (Object : Dasyure_JSON.Value;
-      Name   : String;
-      Needle : String) return Boolean
-   is
-      use Dasyure_JSON;
-   begin
-      if Dasyure_JSON.Kind (Object) = Dasyure_JSON.Object_Value and then Dasyure_JSON.Has_Field
-        (Object, Name)
-      then
-         return JSON_Contains_String (Dasyure_JSON.Get (Object, Name), Needle);
-      end if;
-
-      return False;
-   end JSON_Field_Contains;
-
    function In_Reply_To (Object : Dasyure_JSON.Value) return String is
       use Dasyure_JSON;
    begin
@@ -592,12 +554,8 @@ package body Dasyure_Storage is
       return "";
    end In_Reply_To;
 
-   function Is_Public_To (Object : Dasyure_JSON.Value) return Boolean is
-      Public_Address : constant String :=
-        "https://www.w3.org/ns/activitystreams#Public";
-   begin
-      return JSON_Field_Contains (Object, "to", Public_Address);
-   end Is_Public_To;
+   function Is_Public_To (Object : Dasyure_JSON.Value) return Boolean
+     renames Dasyure_Addressing.Is_Public_To;
 
    function Is_Local_ID
      (User : Dasyure_Storage.User;
@@ -5194,28 +5152,7 @@ package body Dasyure_Storage is
          end loop;
       end Next_MD5;
 
-      Public_Collection : constant String :=
-        "https://www.w3.org/ns/activitystreams#Public";
       Local_Prefix : constant String := To_String (Config.Baseurl) & "/";
-
-      --  A searchableBy (or any address list) names Who.
-      function Lists (Value : Dasyure_JSON.Value; Who : String) return Boolean
-      is
-         function One (Item : Dasyure_JSON.Value) return Boolean is
-           (if Dasyure_JSON.Kind (Item) = Dasyure_JSON.String_Value
-            then String'(Dasyure_JSON.Get (Item)) = Who
-            else String_Field (Item, "id") = Who);
-      begin
-         if Dasyure_JSON.Kind (Value) = Dasyure_JSON.Array_Value then
-            for Index in 1 .. Length (Value) loop
-               if One (Get (Value, Index)) then
-                  return True;
-               end if;
-            end loop;
-            return False;
-         end if;
-         return One (Value);
-      end Lists;
 
       function Names_Someone (Value : Dasyure_JSON.Value) return Boolean is
         (Dasyure_JSON.Kind (Value) in
@@ -5274,14 +5211,13 @@ package body Dasyure_Storage is
             Rule := Object_Field (Actor, "searchableBy");
          end if;
          if Names_Someone (Rule) then
-            return Lists (Rule, Public_Collection)
-              or else Lists (Rule, "as:Public")
-              or else Lists (Rule, "Public")
-              or else Lists (Rule, To_String (User.Actor))
+            return Dasyure_Addressing.Lists_Public (Rule)
+              or else Dasyure_Addressing.Lists (Rule, To_String (User.Actor))
               or else
                 (Known
                  and then String_Field (Actor, "followers") /= ""
-                 and then Lists (Rule, String_Field (Actor, "followers"))
+                 and then Dasyure_Addressing.Lists
+                   (Rule, String_Field (Actor, "followers"))
                  and then Is_Following (User, Author));
          end if;
          return Known and then Boolean_Field (Actor, "indexable");
@@ -5513,8 +5449,7 @@ package body Dasyure_Storage is
    is
       use Dasyure_JSON;
 
-      Public_Address : constant String :=
-        "https://www.w3.org/ns/activitystreams#Public";
+      Public_Address : String renames Dasyure_Addressing.Public_Address;
       Output_Path : constant String :=
         Ada.Directories.Compose
           (Ada.Directories.Compose (To_String (User.Basedir), "export"),
@@ -7226,8 +7161,7 @@ package body Dasyure_Storage is
       ID     : String) return Dasyure_JSON.Value
    is
       use Dasyure_JSON;
-      Public_Address : constant String :=
-        "https://www.w3.org/ns/activitystreams#Public";
+      Public_Address : String renames Dasyure_Addressing.Public_Address;
       Path : constant String := Object_Path (Config, ID);
       Stem : constant String := Path (Path'First .. Path'Last - 5);
       Tombstone : Dasyure_JSON.Value := Create_Object;

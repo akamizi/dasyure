@@ -1,3 +1,4 @@
+with Dasyure_Addressing;
 with Dasyure_Quote_Helpers;
 with Dasyure_Quotes;
 with Dasyure_JSON;
@@ -188,13 +189,11 @@ separate (Dasyure_Queue)
                            then "true" else "false"))
                        & Dasyure_Log.Field
                          ("parent-public-to",
-                          (if Value_Contains
-                             (Object_Field (Parent, "to"), Public_Address)
+                          (if Dasyure_Addressing.Is_Public_To (Parent)
                            then "true" else "false"))
                        & Dasyure_Log.Field
                          ("parent-public-cc",
-                          (if Value_Contains
-                             (Object_Field (Parent, "cc"), Public_Address)
+                          (if Dasyure_Addressing.Is_Public_CC (Parent)
                           then "true" else "false"))
                        & Dasyure_Log.Field ("retry", "false"),
                      Required_Fields =>
@@ -220,10 +219,8 @@ separate (Dasyure_Queue)
 
                   case Dasyure_Note_Audience_Helpers.Parent_Public_Bucket
                     (Normal_Scope,
-                     Value_Contains
-                       (Object_Field (Parent, "to"), Public_Address),
-                     Value_Contains
-                       (Object_Field (Parent, "cc"), Public_Address))
+                     Dasyure_Addressing.Is_Public_To (Parent),
+                     Dasyure_Addressing.Is_Public_CC (Parent))
                   is
                      when Dasyure_Note_Audience_Helpers.Audience_To =>
                         Append_Unique_JSON (To_List, Public_Address);
