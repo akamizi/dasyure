@@ -152,6 +152,21 @@ package Dasyure_Storage is
       UID    : String;
       Fields : Dasyure_JSON.Value) return Boolean;
 
+   --  The one way to change a user.json that is there: Change is given
+   --  what the file holds, and nobody else changes the file until what it
+   --  leaves is written.  False, and nothing written, when the file cannot
+   --  be read as an object, or cannot be written.
+   function Update_User_JSON
+     (User   : Dasyure_Storage.User;
+      Change : not null access procedure (Item : in out Dasyure_JSON.Value))
+      return Boolean;
+
+   --  The fields a request changed, Before being the user.json it read and
+   --  After what it made of it; what others wrote meanwhile is kept.
+   function Save_User_Changes
+     (User          : Dasyure_Storage.User;
+      Before, After : Dasyure_JSON.Value) return Boolean;
+
    --  Fields, an object, written into User's user.json; the rest kept.
    function Set_User_Fields
      (User   : Dasyure_Storage.User;

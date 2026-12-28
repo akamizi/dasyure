@@ -116,7 +116,6 @@ package body Dasyure_UI is
       & "<script defer src=""" & Asset ("viewer.js") & """></script>");
 
    function Read_File (Path : String) return String;
-   procedure Write_File (Path, Data : String);
    function User_Config (User : Dasyure_Storage.User)
       return Dasyure_JSON.Value;
    function Navigation_Avatar
@@ -164,14 +163,6 @@ package body Dasyure_UI is
 
    function Read_File (Path : String) return String
      renames Dasyure_FS.Read_Text_File;
-
-   procedure Write_File (Path, Data : String) is
-      Root : constant String := Ada.Directories.Containing_Directory (Path);
-   begin
-      if not Dasyure_FS.Write_Text_File_Under (Root, Path, Data) then
-         raise Constraint_Error;
-      end if;
-   end Write_File;
 
    function User_Config (User : Dasyure_Storage.User)
       return Dasyure_JSON.Value
@@ -5184,8 +5175,9 @@ package body Dasyure_UI is
          end loop;
       end if;
 
-      Write_File
-        (Path, Dasyure_JSON.Write (JSON) & ASCII.LF);
+      if not Dasyure_Storage.Save_User_Changes (User, Old_JSON, JSON) then
+         raise Constraint_Error with "user.json not saved";
+      end if;
       if Should_Publish_Actor_Update then
          declare
             Updated_User : Dasyure_Storage.User;
@@ -5658,16 +5650,11 @@ package body Dasyure_UI is
       end if;
 
       declare
-         User_JSON_Path : constant String :=
-           Ada.Directories.Compose (To_String (User.Basedir), "user.json");
-         User_Config : Dasyure_JSON.Value :=
-           Read (Read_File (User_JSON_Path));
+         Fields : Dasyure_JSON.Value := Dasyure_JSON.Create_Object;
       begin
-         Dasyure_JSON.Set_Field (User_Config, "public_key", To_String (Normalized_Public));
-         if not Dasyure_FS.Write_Text_File_Under
-           (To_String (User.Basedir), User_JSON_Path,
-            Write (User_Config))
-         then
+         Dasyure_JSON.Set_Field
+           (Fields, "public_key", To_String (Normalized_Public));
+         if not Dasyure_Storage.Set_User_Fields (User, Fields) then
             return Dasyure_HTTP_Response.Acknowledge
               (Dasyure_HTTP_Messages.S500, "cannot store identity key" & ASCII.LF,
                "text/plain");

@@ -1063,23 +1063,75 @@ package body Dasyure_Storage is
          return 0;
    end Local_User_Count;
 
+   function Update_User_JSON
+     (User   : Dasyure_Storage.User;
+      Change : not null access procedure (Item : in out Dasyure_JSON.Value))
+      return Boolean
+   is
+      use Dasyure_JSON;
+      Path : constant String :=
+        Ada.Directories.Compose (To_String (User.Basedir), "user.json");
+      Saved : Boolean := False;
+   begin
+      if not Dasyure_FS.Try_Acquire (Path, "update-user-json") then
+         return False;
+      end if;
+      begin
+         declare
+            Item : Dasyure_JSON.Value := User_Config (User);
+         begin
+            if Dasyure_JSON.Kind (Item) = Dasyure_JSON.Object_Value then
+               Change (Item);
+               Saved := Write_JSON_File (Path, Item, True);
+            end if;
+         end;
+      exception
+         when others =>
+            Dasyure_FS.Release (Path);
+            raise;
+      end;
+      Dasyure_FS.Release (Path);
+      return Saved;
+   end Update_User_JSON;
+
+   function Save_User_Changes
+     (User          : Dasyure_Storage.User;
+      Before, After : Dasyure_JSON.Value) return Boolean
+   is
+      use Dasyure_JSON;
+      Changed : Dasyure_JSON.Value := Dasyure_JSON.Create_Object;
+
+      procedure Compare (Name : String; Value : Dasyure_JSON.Value) is
+      begin
+         if not Dasyure_JSON.Has_Field (Before, Name)
+           or else Dasyure_JSON.Write (Dasyure_JSON.Field (Before, Name))
+             /= Dasyure_JSON.Write (Value)
+         then
+            Dasyure_JSON.Set_Field (Changed, Name, Value);
+         end if;
+      end Compare;
+   begin
+      if Dasyure_JSON.Kind (Before) /= Dasyure_JSON.Object_Value
+        or else Dasyure_JSON.Kind (After) /= Dasyure_JSON.Object_Value
+      then
+         return False;
+      end if;
+      Dasyure_JSON.Iterate (After, Compare'Access);
+      return Set_User_Fields (User, Changed);
+   end Save_User_Changes;
+
    function Set_User_Alias
      (User      : Dasyure_Storage.User;
       Alias     : String;
       Alias_Raw : String) return Boolean
    is
-      use Dasyure_JSON;
-      Path : constant String :=
-        Ada.Directories.Compose (To_String (User.Basedir), "user.json");
-      Config_JSON : Dasyure_JSON.Value := User_Config (User);
+      procedure Put (Item : in out Dasyure_JSON.Value) is
+      begin
+         Dasyure_JSON.Set_Field (Item, "alias", Alias);
+         Dasyure_JSON.Set_Field (Item, "alias_raw", Alias_Raw);
+      end Put;
    begin
-      if Dasyure_JSON.Kind (Config_JSON) /= Dasyure_JSON.Object_Value then
-         return False;
-      end if;
-
-      Dasyure_JSON.Set_Field (Config_JSON, "alias", Alias);
-      Dasyure_JSON.Set_Field (Config_JSON, "alias_raw", Alias_Raw);
-      return Write_JSON_File (Path, Config_JSON, True);
+      return Update_User_JSON (User, Put'Access);
    end Set_User_Alias;
 
    function Set_User_Moved
@@ -1087,18 +1139,15 @@ package body Dasyure_Storage is
       Target : String;
       Since  : Long_Long_Integer) return Boolean
    is
-      Path : constant String :=
-        Ada.Directories.Compose (To_String (User.Basedir), "user.json");
-      Config_JSON : Dasyure_JSON.Value := User_Config (User);
+      procedure Put (Item : in out Dasyure_JSON.Value) is
+      begin
+         Dasyure_JSON.Set_Field (Item, "moved_to", Target);
+         Dasyure_JSON.Set_Field
+           (Item, "moved_at",
+            Dasyure_JSON.Create (Interfaces.Integer_64 (Since)));
+      end Put;
    begin
-      if Dasyure_JSON.Kind (Config_JSON) /= Dasyure_JSON.Object_Value then
-         return False;
-      end if;
-      Dasyure_JSON.Set_Field (Config_JSON, "moved_to", Target);
-      Dasyure_JSON.Set_Field
-        (Config_JSON, "moved_at",
-         Dasyure_JSON.Create (Interfaces.Integer_64 (Since)));
-      return Write_JSON_File (Path, Config_JSON, True);
+      return Update_User_JSON (User, Put'Access);
    end Set_User_Moved;
 
    function Moved_Allows
@@ -1352,22 +1401,17 @@ package body Dasyure_Storage is
      (User   : Dasyure_Storage.User;
       Fields : Dasyure_JSON.Value) return Boolean
    is
-      Path : constant String :=
-        Ada.Directories.Compose (To_String (User.Basedir), "user.json");
-      Config_JSON : Dasyure_JSON.Value := User_Config (User);
-
-      procedure Put (Name : String; Value : Dasyure_JSON.Value) is
+      procedure Put_All (Item : in out Dasyure_JSON.Value) is
+         procedure Put (Name : String; Value : Dasyure_JSON.Value) is
+         begin
+            Dasyure_JSON.Set_Field (Item, Name, Value);
+         end Put;
       begin
-         Dasyure_JSON.Set_Field (Config_JSON, Name, Value);
-      end Put;
+         Dasyure_JSON.Iterate (Fields, Put'Access);
+      end Put_All;
    begin
-      if Dasyure_JSON.Kind (Config_JSON) /= Dasyure_JSON.Object_Value
-        or else Dasyure_JSON.Kind (Fields) /= Dasyure_JSON.Object_Value
-      then
-         return False;
-      end if;
-      Dasyure_JSON.Iterate (Fields, Put'Access);
-      return Write_JSON_File (Path, Config_JSON, True);
+      return Dasyure_JSON.Kind (Fields) = Dasyure_JSON.Object_Value
+        and then Update_User_JSON (User, Put_All'Access);
    exception
       when others =>
          return False;
@@ -2267,20 +2311,14 @@ package body Dasyure_Storage is
       end if;
 
       declare
-         Path : constant String :=
-           Ada.Directories.Compose (To_String (User.Basedir), "user.json");
-         Config_JSON : Dasyure_JSON.Value := User_Config (User);
          Fresh : constant String := Hash_New_Password (UID, Password);
-      begin
-         if Fresh = ""
-           or else Dasyure_JSON.Kind (Config_JSON)
-             /= Dasyure_JSON.Object_Value
-         then
-            return False;
-         end if;
 
-         Dasyure_JSON.Set_Field (Config_JSON, "passwd", Fresh);
-         return Write_JSON_File (Path, Config_JSON, True);
+         procedure Put (Item : in out Dasyure_JSON.Value) is
+         begin
+            Dasyure_JSON.Set_Field (Item, "passwd", Fresh);
+         end Put;
+      begin
+         return Fresh /= "" and then Update_User_JSON (User, Put'Access);
       end;
    exception
       --  A hash that cannot be rewritten is not a failed login: the old
@@ -2293,22 +2331,18 @@ package body Dasyure_Storage is
      (User     : Dasyure_Storage.User;
       Password : out Text) return Boolean
    is
-      use Dasyure_JSON;
       UID : constant String := To_String (User.UID);
       Clear : constant String := New_Clear_Password;
-      Path : constant String :=
-        Ada.Directories.Compose (To_String (User.Basedir), "user.json");
-      Config_JSON : Dasyure_JSON.Value := User_Config (User);
+
+      procedure Put (Item : in out Dasyure_JSON.Value) is
+      begin
+         Dasyure_JSON.Set_Field
+           (Item, "passwd", Hash_New_Password (UID, Clear));
+      end Put;
    begin
       Password := Null_Unbounded_String;
 
-      if Dasyure_JSON.Kind (Config_JSON) /= Dasyure_JSON.Object_Value then
-         return False;
-      end if;
-
-      Dasyure_JSON.Set_Field (Config_JSON, "passwd", Hash_New_Password (UID, Clear));
-
-      if not Write_JSON_File (Path, Config_JSON, True) then
+      if not Update_User_JSON (User, Put'Access) then
          return False;
       end if;
 

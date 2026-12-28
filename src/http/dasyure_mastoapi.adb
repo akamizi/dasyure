@@ -3128,22 +3128,11 @@ package body Dasyure_MastoAPI is
       end if;
 
       declare
-         User_JSON_Path : constant String :=
-           Ada.Directories.Compose (To_String (User.Basedir), "user.json");
-         User_JSON : Dasyure_JSON.Value :=
-           Dasyure_JSON.Read (Read_File (User_JSON_Path));
+         Fields : Dasyure_JSON.Value := Dasyure_JSON.Create_Object;
       begin
-         if Dasyure_JSON.Kind (User_JSON) /= Dasyure_JSON.Object_Value then
-            return Dasyure_HTTP_Response.Acknowledge
-              (Dasyure_HTTP_Messages.S500, "" & ASCII.LF, "application/json");
-         end if;
+         Dasyure_JSON.Set_Field (Fields, Field, "");
 
-         Dasyure_JSON.Set_Field (User_JSON, Field, "");
-
-         if not Write_File
-           (User_JSON_Path,
-            Dasyure_JSON.Write (User_JSON) & ASCII.LF)
-         then
+         if not Dasyure_Storage.Set_User_Fields (User, Fields) then
             return Dasyure_HTTP_Response.Acknowledge
               (Dasyure_HTTP_Messages.S500, "" & ASCII.LF, "application/json");
          end if;
@@ -3374,49 +3363,41 @@ package body Dasyure_MastoAPI is
       end if;
 
       declare
-         User_JSON_Path : constant String :=
-           Ada.Directories.Compose (To_String (User.Basedir), "user.json");
-         User_Config : Dasyure_JSON.Value :=
-           (if Dasyure_FS.Exists (User_JSON_Path)
-            then Read (Read_File (User_JSON_Path))
-            else Create_Object);
-         Existing : constant Dasyure_JSON.Value :=
-           Array_Field (User_Config, "followed_hashtags");
-         Updated : Dasyure_JSON.Value := Dasyure_JSON.Create_Array;
          Wanted : constant String := "#" & Tag;
-         There  : Boolean := False;
+
+         procedure Put_Tag (User_Config : in out Dasyure_JSON.Value) is
+            Existing : constant Dasyure_JSON.Value :=
+              Array_Field (User_Config, "followed_hashtags");
+            Updated : Dasyure_JSON.Value := Dasyure_JSON.Create_Array;
+            There  : Boolean := False;
+         begin
+            for Index in 1 .. Length (Existing) loop
+               declare
+                  Item : constant Dasyure_JSON.Value := Get (Existing, Index);
+                  Value : constant String :=
+                    (if Dasyure_JSON.Kind (Item)
+                      = Dasyure_JSON.String_Value then String'(Dasyure_JSON.Get
+                      (Item))
+                     else "");
+               begin
+                  if Lower (Value) /= Lower (Wanted) then
+                     Append (Updated, Item);
+                  elsif Op = "follow" and then not There then
+                     Append (Updated, Item);
+                     There := True;
+                  end if;
+               end;
+            end loop;
+
+            if Op = "follow" and then not There then
+               Append (Updated, Create (Wanted));
+            end if;
+
+            Dasyure_JSON.Set_Field
+              (User_Config, "followed_hashtags", Updated);
+         end Put_Tag;
       begin
-         if Dasyure_JSON.Kind (User_Config) /= Dasyure_JSON.Object_Value then
-            User_Config := Create_Object;
-         end if;
-
-         for Index in 1 .. Length (Existing) loop
-            declare
-               Item : constant Dasyure_JSON.Value := Get (Existing, Index);
-               Value : constant String :=
-                 (if Dasyure_JSON.Kind (Item)
-                   = Dasyure_JSON.String_Value then String'(Dasyure_JSON.Get
-                   (Item))
-                  else "");
-            begin
-               if Lower (Value) /= Lower (Wanted) then
-                  Append (Updated, Item);
-               elsif Op = "follow" and then not There then
-                  Append (Updated, Item);
-                  There := True;
-               end if;
-            end;
-         end loop;
-
-         if Op = "follow" and then not There then
-            Append (Updated, Create (Wanted));
-         end if;
-
-         Dasyure_JSON.Set_Field (User_Config, "followed_hashtags", Updated);
-
-         if not Write_File
-           (User_JSON_Path, Write (User_Config) & ASCII.LF)
-         then
+         if not Dasyure_Storage.Update_User_JSON (User, Put_Tag'Access) then
             return Dasyure_HTTP_Response.Acknowledge
               (Dasyure_HTTP_Messages.S500, "" & ASCII.LF, "application/json");
          end if;
@@ -7408,38 +7389,6 @@ package body Dasyure_MastoAPI is
          Path : constant String :=
            Ada.Directories.Compose (To_String (User.Basedir), "user.json");
 
-         function Load_User_JSON return Dasyure_JSON.Value is
-            Value : Dasyure_JSON.Value := Read (Read_File (Path));
-         begin
-            if Dasyure_JSON.Kind (Value) = Dasyure_JSON.Object_Value then
-               return Value;
-            end if;
-
-            Value := Create_Object;
-            Dasyure_JSON.Set_Field (Value, "uid", To_String (User.UID));
-            Dasyure_JSON.Set_Field (Value, "name", To_String (User.Name));
-            Dasyure_JSON.Set_Field (Value, "avatar", To_String (User.Avatar));
-            Dasyure_JSON.Set_Field (Value, "header", To_String (User.Header));
-            Dasyure_JSON.Set_Field (Value, "bio", To_String (User.Bio));
-            Dasyure_JSON.Set_Field (Value, "alias", To_String (User.Alias));
-            Dasyure_JSON.Set_Field (Value, "latitude", To_String (User.Latitude));
-            Dasyure_JSON.Set_Field (Value, "longitude", To_String (User.Longitude));
-            Dasyure_JSON.Set_Field (Value, "metadata", To_String (User.Metadata));
-            Dasyure_JSON.Set_Field (Value, "published", To_String (User.Published));
-            Dasyure_JSON.Set_Field (Value, "bot", User.Bot);
-            Dasyure_JSON.Set_Field (Value, "approve_followers", User.Approve_Followers);
-            Dasyure_JSON.Set_Field (Value, "passwd", To_String (User.Passwd_Hash));
-            return Value;
-         exception
-            when others =>
-               Value := Create_Object;
-               Dasyure_JSON.Set_Field (Value, "uid", To_String (User.UID));
-               Dasyure_JSON.Set_Field (Value, "name", To_String (User.Name));
-               Dasyure_JSON.Set_Field (Value, "published", To_String (User.Published));
-               Dasyure_JSON.Set_Field (Value, "passwd", To_String (User.Passwd_Hash));
-               return Value;
-         end Load_User_JSON;
-
          function Profile_Fields_Provided return Boolean is
             Boundary : constant String :=
               Multipart_Boundary (Dasyure_HTTP_Request.Content_Type (Request));
@@ -7472,8 +7421,8 @@ package body Dasyure_MastoAPI is
             return False;
          end Profile_Fields_Provided;
 
-         Old_JSON : constant Dasyure_JSON.Value := Load_User_JSON;
-         User_JSON : Dasyure_JSON.Value := Load_User_JSON;
+         Old_JSON : constant Dasyure_JSON.Value := Read (Read_File (Path));
+         User_JSON : Dasyure_JSON.Value := Read (Read_File (Path));
          Metadata_Provided : constant Boolean := Profile_Fields_Provided;
          Metadata : constant String :=
            (if Metadata_Provided
@@ -7617,6 +7566,13 @@ package body Dasyure_MastoAPI is
               or else Changed_String ("longitude");
          end Should_Publish;
       begin
+         if Dasyure_JSON.Kind (Old_JSON) /= Dasyure_JSON.Object_Value
+           or else Dasyure_JSON.Kind (User_JSON) /= Dasyure_JSON.Object_Value
+         then
+            return Dasyure_HTTP_Response.Acknowledge
+              (Dasyure_HTTP_Messages.S500, "" & ASCII.LF, "application/json");
+         end if;
+
          if not Profile_Input_Safe then
             Dasyure_Log.Error_XULF
               (Context => "mastoapi.update_credentials",
@@ -7722,8 +7678,8 @@ package body Dasyure_MastoAPI is
               "uid,display-name-present,note-present,metadata-present,"
               & "multipart,content-type,payload-bytes");
 
-         if not Write_File
-           (Path, Dasyure_JSON.Write (User_JSON) & ASCII.LF)
+         if not Dasyure_Storage.Save_User_Changes
+           (User, Old_JSON, User_JSON)
          then
             return Dasyure_HTTP_Response.Acknowledge
               (Dasyure_HTTP_Messages.S500, "" & ASCII.LF, "application/json");
