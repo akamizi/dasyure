@@ -3209,12 +3209,31 @@ package body Dasyure_Queue is
       return Hashtag_Config_Match (User, Object, "followed_hashtags");
    end Hashtag_Followed;
 
+   --  Booster: whose boost brought Object, "" when it is not shown as a
+   --  boost (a relay's, a group's).  Boost_Reader: the UID whose Home this
+   --  job already gave the boost, "" for nobody.  Who has the boost, or
+   --  gets it from a job of their own because they follow Booster, does not
+   --  get the post beside it.
    procedure Followed_Hashtag_Distribute
      (Config : Dasyure_Server_Config.Server_Config;
       Object : Dasyure_JSON.Value;
+      Booster : String;
+      Boost_Reader : String;
       Parent_Job_ID : String;
       Parent_Order_Key : String)
    is
+      function Has_Boost
+        (UID : String; Local_User : Dasyure_Storage.User) return Boolean is
+        (Booster /= ""
+         and then
+           (UID = Boost_Reader
+            or else
+              (Dasyure_Storage.Is_Following (Local_User, Booster)
+               --  A silenced booster's boost is dropped: the hashtag is
+               --  then the only way the post comes.
+               and then not Dasyure_Storage.Is_Silenced
+                 (Local_User, Booster))));
+
       ID : constant String := String_Field (Object, "id");
       User_Root : constant String :=
         Ada.Directories.Compose (To_String (Config.Basedir), "user");
@@ -3252,6 +3271,7 @@ package body Dasyure_Queue is
               and then Dasyure_Storage.Open_User
                 (Config, UID, Local_User)
               and then Hashtag_Followed (Local_User, Object)
+              and then not Has_Boost (UID, Local_User)
             then
                declare
                   Projection : constant Dasyure_JSON.Value :=

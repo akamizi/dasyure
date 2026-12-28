@@ -4719,6 +4719,88 @@ def page_is_a_post(xeno: Dasyure, stub: PeerStub, token: str) -> None:
         raise AssertionError("a deleted Page is still in Home")
 
 
+def boost_with_followed_hashtag(xeno: Dasyure, stub: PeerStub, token: str) -> None:
+    """A boost by someone followed, of a post with a followed hashtag, is in
+    Home once, as the boost: the post alone does not come with it.  Who
+    follows the hashtag and not the booster has the post."""
+    tag = f"tagboost{time.time_ns()}"
+    booster, author = f"booster{tag}", f"author{tag}"
+    actor = stub.add_actor(booster)
+    stub.add_actor(author)
+    status, found = xeno.api("GET", f"/api/v2/search?q={booster}@{stub.authority}&type=accounts&resolve=true", token)
+    if status != 200 or not found.get("accounts"):
+        raise AssertionError(f"cannot resolve {booster}: {status} {found!r}")
+    for path in (f"accounts/{found['accounts'][0]['id']}/follow", f"tags/{tag}/follow"):
+        status, _ = xeno.api("POST", f"/api/v1/{path}", token, "")
+        if status != 200:
+            raise AssertionError(f"{path}: {status}")
+    second = xeno.data / "user" / "dasyure"
+    settings = second / "user.json"
+    before = settings.read_text()
+    kept = json.loads(before)
+    kept["followed_hashtags"] = [*(kept.get("followed_hashtags") or []), f"#{tag}"]
+    settings.write_text(json.dumps(kept))
+    row = f"{hashlib.md5(actor.encode()).hexdigest()}.json"
+    also = second / "following" / row
+    time.sleep(3)
+
+    def boost(name: str) -> tuple[str, str]:
+        note = stub.note(author, f"{tag} {name}", ident=f"{tag}-{name}")
+        note["tag"] = [{"type": "Hashtag", "name": f"#{tag}", "href": f"{stub.base}/tags/{tag}"}]
+        stub.add_object(note)
+        activity = stub.activity(booster, "Announce", note["id"], ident=f"{tag}-{name}-boost",
+                                 to=[PUBLIC], cc=[f"{actor}/followers"])
+        code, answer = stub.deliver(booster, xeno.inbox, activity)
+        if code not in (200, 202):
+            raise AssertionError(f"boost of {name}: {code} {answer!r}")
+        return note["id"], activity["id"]
+
+    def at_home(note: str) -> list[tuple[str, bool]]:
+        """The entries of the reader's Home that show the post, each with
+        whether it is a boost."""
+        status, items = xeno.api("GET", "/api/v1/timelines/home?limit=80", token)
+        if status != 200:
+            raise AssertionError(f"home: {status}")
+        return [(one["uri"], bool(one.get("reblog"))) for one in items
+                if note in (one.get("uri"), (one.get("reblog") or {}).get("uri"))]
+
+    def second_holds(name: str) -> list[str]:
+        return [path.name for path in (second / "maildir-v1" / "home").rglob("*")
+                if path.is_file() and f"{tag} {name}" in path.read_text(errors="replace")]
+
+    def until(what: str, check) -> None:
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            if check():
+                return
+            time.sleep(0.5)
+        raise AssertionError(what)
+
+    began = time.time()
+    try:
+        note, _ = boost("one")
+        until("the boost never reached Home", lambda: at_home(note))
+        until("who follows only the hashtag does not have the post", lambda: second_holds("one"))
+        also.parent.mkdir(exist_ok=True)
+        also.write_text((xeno.data / "user" / UID / "following" / row).read_text())
+        both, _ = boost("two")
+        until("the second boost never reached Home", lambda: at_home(both))
+        until("the second reader has no boost", lambda: second_holds("two"))
+        time.sleep(5)  # what would come after the boost
+        for post in (note, both):
+            if [boosted for _, boosted in at_home(post)] != [True]:
+                raise AssertionError(f"Home shows the boosted post as {at_home(post)!r}")
+        if len(second_holds("two")) != 1:
+            raise AssertionError(f"the second reader has it {len(second_holds('two'))} times")
+        lost = [line for line in log_lines_since(began) if "MUTATION_CONFLICT" in json.dumps(line).upper()]
+        if lost:
+            raise AssertionError(f"{len(lost)} deliveries in conflict, as {lost[0]!r}")
+    finally:
+        settings.write_text(before)
+        also.unlink(missing_ok=True)
+        xeno.api("POST", f"/api/v1/tags/{tag}/unfollow", token, "")
+
+
 def short_public_address(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """The public has three spellings (ActivityPub 5.6): the whole address,
     "as:Public", which Ghost writes, and "Public".  A post is as public
@@ -7901,6 +7983,8 @@ def main() -> int:
     parser.add_argument("--only-pages", action="store_true", help="run only the check of a Page as a post")
     parser.add_argument("--only-short-public", action="store_true",
                         help="run only the check of the short spellings of the public address")
+    parser.add_argument("--only-tag-boost", action="store_true",
+                        help="run only the check of a boosted post with a followed hashtag")
     parser.add_argument("--only-unanswered", action="store_true",
                         help="run only the checks of the follows nobody answers")
     parser.add_argument("--only-forwarded", action="store_true", help="run only the check of forwarded replies")
@@ -8013,6 +8097,10 @@ def main() -> int:
             if args.only_short_public:
                 short_public_address(xeno, stub, cookie)
                 print("PASS short-public-only", flush=True)
+                return 0
+            if args.only_tag_boost:
+                boost_with_followed_hashtag(xeno, stub, cookie)
+                print("PASS tag-boost-only", flush=True)
                 return 0
             if args.only_pages:
                 page_is_a_post(xeno, stub, cookie)
@@ -8382,6 +8470,9 @@ def main() -> int:
 
             short_public_address(xeno, stub, cookie)
             phase("a post to as:Public, as Ghost writes it, is as public as with the whole address")
+
+            boost_with_followed_hashtag(xeno, stub, cookie)
+            phase("a boosted post with a followed hashtag is in Home once")
 
             groups_page(xeno, stub, cookie)
             phase("a followed group is listed and left from the Groups page")

@@ -2960,7 +2960,17 @@ separate (Dasyure_Queue)
                               begin
                                  Followed_Hashtag_Distribute
                                    (Config, Announced,
-                                    Parent_Job_ID, Parent_Order_Key);
+                                    Booster          =>
+                                      (if Actor = Relay_Actor
+                                         or else From_Group
+                                       then "" else Actor),
+                                    Boost_Reader     =>
+                                      (if Has_User
+                                         and then not Is_Message_Mine
+                                           (User, Effective_Target)
+                                       then To_String (User.UID) else ""),
+                                    Parent_Job_ID    => Parent_Job_ID,
+                                    Parent_Order_Key => Parent_Order_Key);
                                  if Community /= ""
                                    and then String_Field (Announced, "name") = ""
                                    and then Recipients_Contain
