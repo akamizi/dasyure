@@ -275,11 +275,8 @@ package body Dasyure_MastoAPI is
         (Long_Long_Integer'Image (Value), Ada.Strings.Both);
    end Integer_Image;
 
-   function Read_File (Path : String) return String is
-      Root : constant String := Ada.Directories.Containing_Directory (Path);
-   begin
-      return Dasyure_FS.Read_Text_File_Under (Root, Path);
-   end Read_File;
+   function Read_File (Path : String) return String
+     renames Dasyure_FS.Read_Text_File;
 
    function Read_Raw_File (Path : String) return String is
       Root : constant String := Ada.Directories.Containing_Directory (Path);

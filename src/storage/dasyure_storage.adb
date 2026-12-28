@@ -381,11 +381,8 @@ package body Dasyure_Storage is
       return Dasyure_Password_Hash.Hash_New (UID, Password);
    end Hash_New_Password;
 
-   function Read_File (Path : String) return String is
-      Root : constant String := Ada.Directories.Containing_Directory (Path);
-   begin
-      return Dasyure_FS.Read_Text_File_Under (Root, Path);
-   end Read_File;
+   function Read_File (Path : String) return String
+     renames Dasyure_FS.Read_Text_File;
 
    function Read_Text_Lines
      (Path          : String;

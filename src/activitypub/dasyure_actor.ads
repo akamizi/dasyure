@@ -31,6 +31,11 @@ package Dasyure_Actor is
    function Application_Outbox_JSON
      (Config : Dasyure_Server_Config.Server_Config) return String;
 
+   --  How many contacts a folder of them (followers/, following/) holds:
+   --  its *.json files except the _a.json companions.  0 when the folder
+   --  is missing or cannot be listed.
+   function JSON_File_Count (Dir : String) return Natural;
+
    function Actor_JSON
      (User   : Dasyure_Storage.User;
       Config : Dasyure_Server_Config.Server_Config;

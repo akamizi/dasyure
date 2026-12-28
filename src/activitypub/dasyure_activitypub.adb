@@ -194,44 +194,8 @@ package body Dasyure_ActivityPub is
       return To_String (UID) /= "";
    end Split_User_Path;
 
-   function JSON_File_Count (Dir : String) return Natural is
-      Search : Dasyure_FS.Search_Type;
-      Ent    : Ada.Directories.Directory_Entry_Type;
-      Count  : Natural := 0;
-   begin
-      if not Dasyure_FS.Exists (Dir) then
-         return 0;
-      end if;
-
-      Dasyure_FS.Start_Search
-        (Search, Dir, "*.json",
-         [Ada.Directories.Ordinary_File => True, others => False]);
-
-      while Dasyure_FS.More_Entries (Search) loop
-         Dasyure_FS.Get_Next_Entry (Search, Ent);
-         declare
-            Name : constant String :=
-              Ada.Directories.Simple_Name
-                (Ada.Directories.Full_Name (Ent));
-         begin
-            if Name'Length < 7
-              or else Name (Name'Last - 6 .. Name'Last) /= "_a.json"
-            then
-               Count := Count + 1;
-            end if;
-         end;
-      end loop;
-
-      Dasyure_FS.End_Search (Search);
-      return Count;
-   exception
-      when others =>
-         if Dasyure_FS.More_Entries (Search) then
-            Dasyure_FS.End_Search (Search);
-         end if;
-
-         return 0;
-   end JSON_File_Count;
+   function JSON_File_Count (Dir : String) return Natural
+     renames Dasyure_Actor.JSON_File_Count;
 
    function Collection_Actor (ID : String) return String is
       Slash : constant Natural :=
@@ -662,11 +626,8 @@ package body Dasyure_ActivityPub is
       return Dasyure_Inbound_Disposition_Helpers.Direct_Audience;
    end Inbound_Audience;
 
-   function Read_File (Path : String) return String is
-      Root : constant String := Ada.Directories.Containing_Directory (Path);
-   begin
-      return Dasyure_FS.Read_Text_File_Under (Root, Path);
-   end Read_File;
+   function Read_File (Path : String) return String
+     renames Dasyure_FS.Read_Text_File;
 
    function Cache_Path
      (User      : Dasyure_Storage.User;
@@ -875,17 +836,23 @@ package body Dasyure_ActivityPub is
       declare
          Visible_Total : constant Natural :=
            (if Name = "outbox"
+            --  A logged-in viewer gets the real count, which does not use
+            --  these two: they are listed only for anyone else.
             then Dasyure_Mental_Health.Visible_Post_Count
               (Viewer_UID      => Viewer_UID,
                Real_Count      => Count,
                Followers_Count =>
-                 JSON_File_Count
-                   (Ada.Directories.Compose
-                      (To_String (User.Basedir), "followers")),
+                 (if Dasyure_Mental_Health.Is_Authenticated (Viewer_UID)
+                  then 0
+                  else JSON_File_Count
+                    (Ada.Directories.Compose
+                       (To_String (User.Basedir), "followers"))),
                Following_Count =>
-                 JSON_File_Count
-                   (Ada.Directories.Compose
-                      (To_String (User.Basedir), "following")))
+                 (if Dasyure_Mental_Health.Is_Authenticated (Viewer_UID)
+                  then 0
+                  else JSON_File_Count
+                    (Ada.Directories.Compose
+                       (To_String (User.Basedir), "following"))))
             else Count);
       begin
          if Name = "outbox" then

@@ -162,6 +162,9 @@ package Dasyure_FS is
       Transform  : not null access function (Path : String) return Boolean)
       return Boolean;
    function Read_Text_File_Under (Root, Path : String) return String;
+   --  Read_Text_File_Under with Root the file's own folder: what the
+   --  modules that read a file they named each wrote for themselves.
+   function Read_Text_File (Path : String) return String;
    type Bounded_Read_Status is
      (Read_Succeeded, Read_Too_Large, Read_Not_Found, Read_Failed);
    procedure Read_Exact_File_Under

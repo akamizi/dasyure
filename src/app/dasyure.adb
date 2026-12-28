@@ -167,11 +167,8 @@ procedure Dasyure is
         (Natural'Image (Value), Ada.Strings.Left);
    end Image;
 
-   function Read_File (Path : String) return String is
-      Root : constant String := Ada.Directories.Containing_Directory (Path);
-   begin
-      return Dasyure_FS.Read_Text_File_Under (Root, Path);
-   end Read_File;
+   function Read_File (Path : String) return String
+     renames Dasyure_FS.Read_Text_File;
 
    function Write_Text_File (Path, Value : String) return Boolean is
       Root : constant String := Ada.Directories.Containing_Directory (Path);

@@ -365,12 +365,20 @@ package body Dasyure_Actor is
       Latitude : constant String := To_String (User.Latitude);
       Longitude : constant String := To_String (User.Longitude);
       Baseurl : constant String := To_String (Config.Baseurl);
+      --  Only a logged-in viewer sees the real counts; anyone else gets a
+      --  synthetic one that ignores them, so the folders are not listed.
+      Authenticated : constant Boolean :=
+        Dasyure_Mental_Health.Is_Authenticated (Viewer_UID);
       Real_Following_Count : constant Natural :=
-        JSON_File_Count
-          (Ada.Directories.Compose (To_String (User.Basedir), "following"));
+        (if Authenticated
+         then JSON_File_Count
+           (Ada.Directories.Compose (To_String (User.Basedir), "following"))
+         else 0);
       Real_Followers_Count : constant Natural :=
-        JSON_File_Count
-          (Ada.Directories.Compose (To_String (User.Basedir), "followers"));
+        (if Authenticated
+         then JSON_File_Count
+           (Ada.Directories.Compose (To_String (User.Basedir), "followers"))
+         else 0);
       Following_Count : constant Natural :=
         Dasyure_Mental_Health.Visible_Contact_Count
           (Viewer_UID, Real_Following_Count);

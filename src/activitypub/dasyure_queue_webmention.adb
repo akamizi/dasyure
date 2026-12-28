@@ -30,11 +30,8 @@ package body Dasyure_Queue_Webmention is
    package String_Vectors is new Ada.Containers.Indefinite_Vectors
      (Index_Type => Positive, Element_Type => String);
 
-   function Read_File (Path : String) return String is
-      Root : constant String := Ada.Directories.Containing_Directory (Path);
-   begin
-      return Dasyure_FS.Read_Text_File_Under (Root, Path);
-   end Read_File;
+   function Read_File (Path : String) return String
+     renames Dasyure_FS.Read_Text_File;
 
    function String_Field
      (Object  : Dasyure_JSON.Value;

@@ -162,11 +162,8 @@ package body Dasyure_UI is
       return Dasyure_Path_Safety_Helpers.Contains_Unsafe_Path (Value);
    end Contains_Unsafe_Path;
 
-   function Read_File (Path : String) return String is
-      Root : constant String := Ada.Directories.Containing_Directory (Path);
-   begin
-      return Dasyure_FS.Read_Text_File_Under (Root, Path);
-   end Read_File;
+   function Read_File (Path : String) return String
+     renames Dasyure_FS.Read_Text_File;
 
    procedure Write_File (Path, Data : String) is
       Root : constant String := Ada.Directories.Containing_Directory (Path);

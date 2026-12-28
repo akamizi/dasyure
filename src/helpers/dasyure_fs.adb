@@ -435,8 +435,10 @@ package body Dasyure_FS is
    --  How often a writer looks again at a path another task holds.
    Path_Wait_Poll : constant Duration := 0.002;
 
+   --  Target: the file waited for; "" for the keystore, which is one gate.
    procedure Log_Mutex_Timeout
      (Context   : String;
+      Target    : String;
       Holder    : String;
       Since     : Ada.Real_Time.Time;
       Operation : String;
@@ -456,6 +458,7 @@ package body Dasyure_FS is
            (Ada.Real_Time.To_Duration (Ada.Real_Time.Clock - Since)));
       Extra : constant String :=
         Dasyure_Log.Field ("operation", Operation)
+        & (if Target = "" then "" else Dasyure_Log.Field ("target", Target))
         & Dasyure_Log.Field ("held-by", Holder)
         & Dasyure_Log.Field ("held-seconds", Held)
         & Dasyure_Log.Field ("timeout_seconds", Duration'Image (Timeout))
@@ -518,6 +521,7 @@ package body Dasyure_FS is
          end;
          Log_Mutex_Timeout
            (Context   => "fs.mutex",
+            Target    => Path,
             Holder    => Path_Locks.Holder (Path),
             Since     => Path_Locks.Held_Since (Path),
             Operation => Operation,
@@ -596,6 +600,7 @@ package body Dasyure_FS is
             delay Timeout;
             Log_Mutex_Timeout
               (Context   => "fs.keystore-mutex",
+               Target    => "",
                Holder    => Keystore_Gate.Holder,
                Since     => Keystore_Gate.Held_Since,
                Operation => Operation,
@@ -1804,6 +1809,9 @@ package body Dasyure_FS is
    begin
       return Read_Raw_File_Under (Root, Path);
    end Read_Text_File_Under;
+
+   function Read_Text_File (Path : String) return String is
+     (Read_Text_File_Under (Ada.Directories.Containing_Directory (Path), Path));
 
    function Write_Text_File_Under
      (Root      : String;

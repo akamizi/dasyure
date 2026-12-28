@@ -131,11 +131,8 @@ package body Dasyure_OAuth is
       return Long_Long_Integer (Ada.Calendar.Clock - Epoch);
    end Unix_Seconds;
 
-   function Read_File (Path : String) return String is
-      Root : constant String := Ada.Directories.Containing_Directory (Path);
-   begin
-      return Dasyure_FS.Read_Text_File_Under (Root, Path);
-   end Read_File;
+   function Read_File (Path : String) return String
+     renames Dasyure_FS.Read_Text_File;
 
    function Write_File (Path, Data : String) return Boolean is
       Root : constant String := Ada.Directories.Containing_Directory (Path);
