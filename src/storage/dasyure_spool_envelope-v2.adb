@@ -184,7 +184,7 @@ package body Dasyure_Spool_Envelope.V2 is
       return True;
    end Safe_Verified_Key_ID;
 
-   function Safe_Identity_IRI (Value : String) return Boolean is
+   function Is_Entry_Identity (Value : String) return Boolean is
       Fragment : constant Natural := Ada.Strings.Fixed.Index (Value, "#");
    begin
       if Value'Length not in
@@ -222,7 +222,7 @@ package body Dasyure_Spool_Envelope.V2 is
          end if;
       end loop;
       return True;
-   end Safe_Identity_IRI;
+   end Is_Entry_Identity;
 
    --  last_error is the one top-level field a control may carry or not.
    function Optional_Error (Root : Dasyure_JSON.Value) return Natural is
@@ -705,8 +705,8 @@ package body Dasyure_Spool_Envelope.V2 is
          return False;
       end if;
 
-      return Safe_Identity_IRI (String_Field (Data, "entry_id"))
-        and then Safe_Identity_IRI (String_Field (Data, "object_id"))
+      return Is_Entry_Identity (String_Field (Data, "entry_id"))
+        and then Is_Entry_Identity (String_Field (Data, "object_id"))
         and then
           (Operation = Dasyure_Local_Delivery_Helpers.Delete_Operation
            or else Has_Counter

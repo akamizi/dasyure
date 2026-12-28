@@ -6,6 +6,7 @@ with Dasyure_JSON;
 with Dasyure_Local_Delivery;
 with Dasyure_Log;
 with Dasyure_Queue_Publisher;
+with Dasyure_Spool_Envelope.V2;
 with Dasyure_Storage;
 with Dasyure_URL_Helpers;
 
@@ -177,6 +178,27 @@ package body Dasyure_Counter_Delivery is
          Log (True, "rejected", "invalid-delta", "n/a", "",
               (if Mutation_Key = "" then "order-key-exhausted" else "empty"));
          return False;
+      elsif not Dasyure_Spool_Envelope.V2.Is_Entry_Identity (Object_ID) then
+         --  No timeline holds an entry under an id the queues refuse, such
+         --  as Bridgy's bsky.brid.gy/convert/ap/at://...: nothing to count.
+         --  Taken for a failure, the parent was retried until given up, and
+         --  what follows the counters, the notification, never done.
+         Dasyure_Log.Info_XULF
+           (Context => "local-delivery.counter",
+            Event   => "skipped",
+            Reason  => "object-id-not-an-entry",
+            File    => "src/activitypub/dasyure_counter_delivery.adb",
+            Line    => 1,
+            Site    => "xulf-87d14976-4ab2-4be8-9ba5-d2427d914642",
+            Extra   =>
+              Dasyure_Log.Field ("parent-job-id", Parent_Job_ID)
+              & Dasyure_Log.Field
+                ("kind", Dasyure_Local_Delivery_Helpers.Counter_Name (Kind))
+              & Dasyure_Log.Field ("object-id", Object_ID)
+              & Dasyure_Log.Field ("member", Member)
+              & Dasyure_Log.Field ("retry", "false"),
+            Required_Fields => "parent-job-id,kind,object-id,member,retry");
+         return True;
       end if;
 
       Deliver (Dasyure_Local_Delivery.Federated_Timeline, "");

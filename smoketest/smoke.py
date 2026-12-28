@@ -3191,6 +3191,37 @@ def unfetchable_boost(xeno: Dasyure, stub: PeerStub) -> None:
         raise AssertionError("a boost of an unfetchable object was fetched or logged as an error")
 
 
+def reply_to_unfetchable(xeno: Dasyure, stub: PeerStub, token: str) -> None:
+    """A reply to a Bluesky post bridged by Bridgy that mentions the user:
+    its parent, bsky.brid.gy/convert/ap/at://..., is an id no timeline can
+    hold, so there is no counter to change.  That was taken for a failure:
+    the reply was retried for hours, dozens of ERR lines a time, and the
+    mention was never notified."""
+    marker = f"bridgyreply{time.time_ns()}"
+    bridged = f"https://bsky.brid.gy/convert/ap/at://did:plc:{marker}/app.bsky.feed.post/{marker}"
+    note = stub.note("alice", f"{marker} for you", ident=marker, in_reply_to=bridged)
+    note["tag"] = [{"type": "Mention", "href": xeno.actor, "name": f"@{UID}@{xeno.host}"}]
+    note["cc"] = [*note["cc"], xeno.actor]
+    code, _ = stub.deliver("alice", xeno.inbox,
+                           stub.activity("alice", "Create", note, ident=f"{marker}-create", cc=note["cc"]))
+    if code not in (200, 202):
+        raise AssertionError(f"reply delivery: {code}")
+
+    def noticed() -> bool:
+        status, items = xeno.api("GET", "/api/v1/notifications?limit=40", token)
+        return any(i.get("type") == "mention" and marker in (i.get("status") or {}).get("content", "")
+                   for i in (items if status == 200 else []))
+
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not noticed():
+        time.sleep(0.5)
+    if not noticed():
+        raise AssertionError("a mention in a reply to an unfetchable post was not notified")
+    lines = [line for line in xeno.log().splitlines() if marker in line]
+    if any('"level":"error"' in line for line in lines):
+        raise AssertionError("a reply to an unfetchable post was logged as an error")
+
+
 def feed_accounts(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A feed is an account here (doc/feed-actors.md).  The administrator
     adds it from a page that names it; it is a Service nobody logs into,
@@ -7985,6 +8016,8 @@ def main() -> int:
                         help="run only the check of the short spellings of the public address")
     parser.add_argument("--only-tag-boost", action="store_true",
                         help="run only the check of a boosted post with a followed hashtag")
+    parser.add_argument("--only-bridgy", action="store_true",
+                        help="run only the checks of a boost of, and a reply to, a post we never fetch")
     parser.add_argument("--only-unanswered", action="store_true",
                         help="run only the checks of the follows nobody answers")
     parser.add_argument("--only-forwarded", action="store_true", help="run only the check of forwarded replies")
@@ -8093,6 +8126,11 @@ def main() -> int:
                 unanswered_follow(xeno, stub, cookie)
                 unanswered_follow_by_hand(xeno, stub, cookie)
                 print("PASS unanswered-only", flush=True)
+                return 0
+            if args.only_bridgy:
+                unfetchable_boost(xeno, stub)
+                reply_to_unfetchable(xeno, stub, cookie)
+                print("PASS bridgy-only", flush=True)
                 return 0
             if args.only_short_public:
                 short_public_address(xeno, stub, cookie)
@@ -8630,6 +8668,9 @@ def main() -> int:
 
             unfetchable_boost(xeno, stub)
             phase("a boost of an object we never fetch is let go")
+
+            reply_to_unfetchable(xeno, stub, cookie)
+            phase("a mention in a reply to an object we never fetch is notified")
 
             consistency_removes_broken(xeno, stub, cookie)
             phase("the consistency run removes an entry and a notification broken for days")

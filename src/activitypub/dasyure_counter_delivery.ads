@@ -25,7 +25,8 @@ package Dasyure_Counter_Delivery is
    --  Publish one delta for Object_ID to every timeline that materializes a
    --  live entry for it.  Returns False only on a durable publication
    --  failure (the caller retries the parent); timelines without the entry
-   --  are skipped, since a delta cannot create an entry.
+   --  are skipped, since a delta cannot create an entry.  So is an
+   --  Object_ID that no entry can have.
    function Publish
      (Config           : Dasyure_Server_Config.Server_Config;
       Parent_Job_ID    : String;

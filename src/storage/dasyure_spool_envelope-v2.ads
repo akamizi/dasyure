@@ -137,6 +137,10 @@ package Dasyure_Spool_Envelope.V2 is
    function Data
      (Envelope : Decoded_Envelope) return Dasyure_JSON.Value;
 
+   --  Whether Value can be the entry_id or object_id of a local delivery.
+   --  Another one is refused, now and at every retry.
+   function Is_Entry_Identity (Value : String) return Boolean;
+
    --  The lane of a destination, from a URL or a bare host: the host is
    --  read without scheme, port or trailing dot, so one server is one
    --  lane however its addresses are written.
