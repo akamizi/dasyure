@@ -450,17 +450,24 @@ package body Dasyure_S2S_HTTP is
       end Remember;
    end Public_Verdict_Cache;
 
-   --  A host that timed out a moment ago would time out again: for a
-   --  minute every request to it fails at once, as that timeout did,
+   --  A host that timed out twice running would time out again: for a
+   --  minute every request to it fails at once, as those timeouts did,
    --  instead of waiting it out once more.  One fetch can ask the same
    --  host many times over -- a key, an actor, its collections, a chain
    --  of replies -- and a dead host cost a timeout each.  Only a timeout
    --  is kept, not a refusal, which is quick; any answer clears the host.
+   --
+   --  One timeout holds nothing back: a busy host has a slow moment, and
+   --  every delivery signed there whose key was not at hand was refused
+   --  for the minute after it.  The second must be of a request started
+   --  after the first timed out: those waiting together met the same slow
+   --  moment and count as one.
    --  Memory only, and no sanction: the dead-instance register is apart.
    Recent_Timeout_TTL : constant Duration := 60.0;
    Recent_Timeout_Slots : constant := 128;
    type Recent_Timeout is record
       Host    : Ada.Strings.Unbounded.Unbounded_String;
+      First   : Ada.Real_Time.Time;
       Expires : Ada.Calendar.Time;
    end record;
    type Recent_Timeout_Array is array (1 .. Recent_Timeout_Slots) of Recent_Timeout;
@@ -471,7 +478,8 @@ package body Dasyure_S2S_HTTP is
 
    protected Recent_Timeouts is
       function Holding (Host : String) return Boolean;
-      procedure Note (Host : String);
+      --  Started is when the request that timed out was begun.
+      procedure Note (Host : String; Started : Ada.Real_Time.Time);
       procedure Forget (Host : String);
    private
       Slots : Recent_Timeout_Array;
@@ -495,20 +503,25 @@ package body Dasyure_S2S_HTTP is
          return False;
       end Holding;
 
-      procedure Note (Host : String) is
+      procedure Note (Host : String; Started : Ada.Real_Time.Time) is
+         use type Ada.Real_Time.Time;
       begin
          if Host = "" then
             return;
          end if;
          for Slot of Slots loop
             if Ada.Strings.Unbounded.To_String (Slot.Host) = Host then
-               Slot.Expires := Ada.Calendar.Clock + Recent_Timeout_TTL;
+               if Started >= Slot.First then
+                  Slot.Expires := Ada.Calendar.Clock + Recent_Timeout_TTL;
+               end if;
                return;
             end if;
          end loop;
+         --  The first: remembered, and already expired.
          Slots (Next) :=
            (Host    => Ada.Strings.Unbounded.To_Unbounded_String (Host),
-            Expires => Ada.Calendar.Clock + Recent_Timeout_TTL);
+            First   => Ada.Real_Time.Clock,
+            Expires => Ada.Calendar.Clock);
          Next := (if Next = Recent_Timeout_Slots then 1 else Next + 1);
       end Note;
 
@@ -868,7 +881,7 @@ package body Dasyure_S2S_HTTP is
             --  Audience's requests leave no trace the lanes read.
             if not Dasyure_Dead_Instances.Unrecorded then
                Recent_Timeouts.Note
-                 (Dasyure_URL_Helpers.Hostname_From_URL (URL));
+                 (Dasyure_URL_Helpers.Hostname_From_URL (URL), Started);
             end if;
             Dasyure_Remote_Failure.Note
               ("timeout", Dasyure_URL_Helpers.Hostname_From_URL (URL));
@@ -2297,13 +2310,15 @@ package body Dasyure_S2S_HTTP is
          return;
       end if;
       declare
+         Started : constant Ada.Real_Time.Time := Ada.Real_Time.Clock;
          Raw : constant Native_HTTP_Fetch.Outcome := Native_HTTP_Fetch.Fetch
            (URL, Native_HTTP_Client.Get, Headers, "", "", Milliseconds, 0,
             Allow_Test_Loopback => Loopback_Outbound_Allowed, Sink => Connection'Access);
          use type Native_HTTP_Client.Result;
       begin
          if Raw.Status = Native_HTTP_Client.Timed_Out then
-            Recent_Timeouts.Note (Dasyure_URL_Helpers.Hostname_From_URL (URL));
+            Recent_Timeouts.Note
+              (Dasyure_URL_Helpers.Hostname_From_URL (URL), Started);
          elsif Raw.Status = Native_HTTP_Client.OK then
             Recent_Timeouts.Forget (Dasyure_URL_Helpers.Hostname_From_URL (URL));
          end if;
