@@ -2982,19 +2982,36 @@ def erase_from_server(xeno: Dasyure, stub: PeerStub, token: str) -> None:
         raise AssertionError(f"a boost of the erased post made an entry: {boosted_again}")
 
 
+def object_file(xeno: Dasyure, ident: str) -> Path:
+    """Where the server keeps its copy of an object."""
+    return xeno.data / "object" / (hashlib.md5(ident.encode()).hexdigest() + ".json")
+
+
+def hold_placeholder(xeno: Dasyure, actor: str) -> Path:
+    """The copy kept of an author shown before being fetched: an account the
+    server knows, whose key it has to ask for."""
+    path = object_file(xeno, actor)
+    path.write_text(json.dumps({"@context": "https://www.w3.org/ns/activitystreams", "id": actor, "type": "Person",
+                                "preferredUsername": actor.rsplit("/", 1)[1], "instance_placeholder": True}))
+    return path
+
+
 def gone_self_delete(xeno: Dasyure, stub: PeerStub) -> None:
     """An account deleted at its origin sends a Delete of itself signed with
-    a key its server no longer gives (410 Gone).  It is taken, 202, and the
-    sender stops; refused, it came back for days.  A Delete of anything else
-    by such an account is still refused."""
+    a key its server no longer gives (410 Gone).  It is taken, 202, the copy
+    held here goes and the sender stops; refused, it came back for days.  A
+    Delete of anything else by such an account is still refused."""
     stamp = time.time_ns()
     name = f"goner{stamp % 100000}"
     stub.add_actor(name)
     stub.gone.add(name)
     actor = stub.actor_id(name)
+    held = hold_placeholder(xeno, actor)
     code, _ = stub.deliver(name, xeno.inbox, stub.activity(name, "Delete", actor, ident=f"{name}-delete-self"))
     if code != 202:
         raise AssertionError(f"a gone account's Delete of itself answered {code}")
+    if held.exists():
+        raise AssertionError("the copy of a gone account stayed after its Delete of itself")
     code, _ = stub.deliver(name, xeno.inbox, stub.activity(name, "Delete", f"{stub.base}/objects/{name}-post",
                                                           ident=f"{name}-delete-post"))
     if code != 401:
@@ -3023,6 +3040,75 @@ def gone_self_delete(xeno: Dasyure, stub: PeerStub) -> None:
         status, _, _ = http_json("POST", xeno.inbox, headers, body)
         if status != 401 or not stored.exists():
             raise AssertionError(f"a forged gone key {key_id} answered {status}, stored actor kept: {stored.exists()}")
+
+
+def unknown_self_delete(xeno: Dasyure, stub: PeerStub) -> None:
+    """While a server deletes an account the account's page does not answer,
+    and its Delete of itself, sent to everybody, got a 503 until it did.
+    Of an account nothing is held here there is nothing to delete: 202 at
+    once, its key never asked for.  An account held here is verified."""
+    def asked_for(name: str) -> list:
+        with stub.lock:
+            return [item["path"] for item in stub.served
+                    if item["method"] == "GET" and item["path"].split("?")[0] == f"/actors/{name}"]
+
+    stamp = time.time_ns() % 1000000
+    victim = stub.actor_id("alice")
+    stored = object_file(xeno, victim)
+    if not stored.exists():
+        code, _ = stub.deliver("alice", xeno.inbox, stub.activity(
+            "alice", "Create", stub.note("alice", f"known {stamp}", ident=f"known-{stamp}"), ident=f"known-c-{stamp}"))
+        if code != 202 or not stored.exists():
+            raise AssertionError(f"alice's post answered {code}, alice stored: {stored.exists()}")
+
+    # Unknown, the object written both ways a Delete names an actor.
+    for form in ("address", "object"):
+        name = f"leaving{form}{stamp}"
+        actor = stub.add_actor(name)
+        stub.raw[f"/actors/{name}"] = (503, "text/plain", "being deleted")
+        code, _ = stub.deliver(name, xeno.inbox, stub.activity(
+            name, "Delete", actor if form == "address" else {"id": actor, "type": "Person"}, ident=f"{name}-delete"))
+        if code != 202 or asked_for(name):
+            raise AssertionError(f"an unknown account's Delete of itself ({form}) answered {code}, "
+                                 f"its key was asked for {len(asked_for(name))} times")
+        if object_file(xeno, actor).exists():
+            raise AssertionError(f"an unknown account's Delete of itself ({form}) left a copy of it")
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not any(
+                '"reason":"unknown-actor-self-delete"' in line and actor in line for line in xeno.log().splitlines()):
+            time.sleep(0.5)
+        if not any('"reason":"unknown-actor-self-delete"' in line and actor in line
+                   for line in xeno.log().splitlines()):
+            raise AssertionError(f"an unknown account's Delete of itself ({form}) left no line")
+
+    # The same unknown account about anything but itself: verified, and its
+    # page does not answer.
+    name = f"leavingother{stamp}"
+    stub.add_actor(name)
+    stub.raw[f"/actors/{name}"] = (503, "text/plain", "being deleted")
+    for target in (f"{stub.base}/objects/{name}-post", victim):
+        code, _ = stub.deliver(name, xeno.inbox, stub.activity(name, "Delete", target, ident=f"{name}-{len(target)}"))
+        if code != 503 or not asked_for(name):
+            raise AssertionError(f"an unknown account's Delete of {target} answered {code}, not verified")
+
+    # Known only by a placeholder: verified, and kept until its server says.
+    name = f"leavingheld{stamp}"
+    actor = stub.add_actor(name)
+    stub.raw[f"/actors/{name}"] = (503, "text/plain", "being deleted")
+    held = hold_placeholder(xeno, actor)
+    code, _ = stub.deliver(name, xeno.inbox, stub.activity(name, "Delete", actor, ident=f"{name}-delete"))
+    if code != 503 or not asked_for(name) or not held.exists():
+        raise AssertionError(f"a known account's Delete of itself answered {code}, copy kept: {held.exists()}")
+
+    # A forger naming a known account: refused, and the account stays.
+    forger = f"forger{stamp}"
+    stub.rotate_key(forger, publish=False)
+    body = json.dumps(stub.activity("alice", "Delete", victim, ident=f"forged-{stamp}")).encode()
+    parts = urllib.parse.urlsplit(xeno.inbox)
+    headers = sign_headers(stub.actor_keys[forger], f"{victim}#main-key", "POST", parts.path, parts.netloc, body)
+    code, _, _ = http_json("POST", xeno.inbox, headers, body)
+    if code != 401 or not stored.exists():
+        raise AssertionError(f"a forged Delete of a known account answered {code}, account kept: {stored.exists()}")
 
 
 def delete_answered(xeno: Dasyure, stub: PeerStub, token: str) -> None:
@@ -8024,6 +8110,8 @@ def main() -> int:
     parser.add_argument("--only-forum", action="store_true", help="run only the check of the forum view")
     parser.add_argument("--only-forged", action="store_true",
                         help="only the check that no server speaks for another's people")
+    parser.add_argument("--only-self-delete", action="store_true",
+                        help="only the checks of an account's Delete of itself")
     parser.add_argument("--only-likes", action="store_true",
                         help="only the check that likes and boosts survive reading Home again")
     parser.add_argument("--only-big-payload", type=int, default=0,
@@ -8151,6 +8239,11 @@ def main() -> int:
             if args.only_forged:
                 forged_authors(xeno, stub, cookie, artifacts, certificate, key)
                 print("PASS forged-only", flush=True)
+                return 0
+            if args.only_self_delete:
+                unknown_self_delete(xeno, stub)
+                gone_self_delete(xeno, stub)
+                print("PASS self-delete-only", flush=True)
                 return 0
             if args.only_big_payload:
                 big_payload_rounds(xeno, stub, cookie, args.only_big_payload)
@@ -8619,6 +8712,9 @@ def main() -> int:
 
             gone_self_delete(xeno, stub)
             phase("a gone account's Delete of itself is taken, anything else it signs is refused")
+
+            unknown_self_delete(xeno, stub)
+            phase("an unknown account's Delete of itself is taken without its key, a known one's is verified")
 
             blocked_marked(xeno, stub, cookie)
             phase("whom the user blocked stays in the federated timeline marked for the user only, and leaves a thread")

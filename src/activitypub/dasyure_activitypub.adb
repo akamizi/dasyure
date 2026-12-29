@@ -2043,14 +2043,16 @@ package body Dasyure_ActivityPub is
       end if;
    end Refusal_Kind;
 
-   --  The actor of a Delete of itself whose key's server answered 410
-   --  Gone; "" for anything else.
-   function Gone_Self_Delete (Payload, Error : String) return String is
+   --  The actor of a Delete of itself, not verified; "" for anything else.
+   function Self_Deleted_Actor (Payload : String) return String is
       use Dasyure_JSON;
    begin
-      if Refusal_Kind (Error) /= "actor-fetch-410" then
+      --  Most of what arrives is no Delete: not read twice.  One written
+      --  with escapes passes for something else, and is verified.
+      if Ada.Strings.Fixed.Index (Payload, """Delete""") = 0 then
          return "";
       end if;
+      --  Read inside the block, where the handler below covers it.
       declare
          Message : constant Value := Read (Payload);
          Actor   : constant String := String_Field (Message, "actor");
@@ -2059,20 +2061,66 @@ package body Dasyure_ActivityPub is
             then String_Field (Message, "object")
             else String_Field (Object_Field (Message, "object"), "id"));
       begin
-         if String_Field (Message, "type") = "Delete"
-           and then Actor /= ""
-           and then Object = Actor
-           and then Dasyure_Inbound_Signature_Helpers.Is_Gone_Key_Error
-             (Error, Actor)
-         then
-            return Actor;
-         end if;
-         return "";
+         return
+           (if String_Field (Message, "type") = "Delete"
+              and then Object = Actor
+            then Actor else "");
       end;
    exception
       when others =>
          return "";
+   end Self_Deleted_Actor;
+
+   --  The actor of a Delete of itself whose key's server answered 410
+   --  Gone; "" for anything else.
+   function Gone_Self_Delete (Payload, Error : String) return String is
+   begin
+      if Refusal_Kind (Error) /= "actor-fetch-410" then
+         return "";
+      end if;
+      declare
+         Actor : constant String := Self_Deleted_Actor (Payload);
+      begin
+         return
+           (if Actor /= ""
+              and then Dasyure_Inbound_Signature_Helpers.Is_Gone_Key_Error
+                (Error, Actor)
+            then Actor else "");
+      end;
    end Gone_Self_Delete;
+
+   --  A Delete of itself by an account no copy is held of: whoever wrote
+   --  it, there is nothing here to delete, and the queue would drop it
+   --  (unknown-delete-target).  A copy that cannot be looked for counts as
+   --  held.
+   function Deletes_Unknown_Self
+     (Config        : Dasyure_Server_Config.Server_Config;
+      Payload, Path : String) return Boolean
+   is
+      use type Dasyure_Storage.Object_Probe_Status;
+      Actor : constant String := Self_Deleted_Actor (Payload);
+   begin
+      if Actor = ""
+        or else Actor'Length > Dasyure_URL_Helpers.Max_URL_Length
+        or else Dasyure_Storage.Probe_Object (Config, Actor)
+                  /= Dasyure_Storage.Object_Missing
+      then
+         return False;
+      end if;
+      Dasyure_Log.Info_XULF
+        (Context => "activitypub.inbound",
+         Event   => "accepted",
+         Reason  => "unknown-actor-self-delete",
+         File    => "src/activitypub/dasyure_activitypub.adb",
+         Line    => 1,
+         Site    => "xulf-24e887ad-d576-4f2f-a047-78b9f844f989",
+         Extra   =>
+           Dasyure_Log.Field ("request-path", Path)
+           & Dasyure_Log.Field ("actor", Actor)
+           & Dasyure_Log.Field ("retry", "false"),
+         Required_Fields => "request-path,actor,retry");
+      return True;
+   end Deletes_Unknown_Self;
 
    --  The stored copy of an account its origin says is gone.
    procedure Forget_Gone_Actor
@@ -2597,6 +2645,13 @@ package body Dasyure_ActivityPub is
                  & Dasyure_Log.Field ("retry", "false"),
                Required_Fields => "request-path,payload-bytes,response,retry");
             return Problem (Dasyure_HTTP_Messages.S401, "bad digest");
+         end if;
+
+         --  Before the signature: while a server deletes an account the
+         --  account's page, which has the key, does not answer, and every
+         --  such Delete got a 503 and came back for hours.
+         if Deletes_Unknown_Self (Config, Payload, Path) then
+            return Accepted ("application/activity+json");
          end if;
 
          Times.Signature_Start := Ada.Calendar.Clock;
