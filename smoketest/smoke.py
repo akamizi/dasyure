@@ -3308,6 +3308,48 @@ def reply_to_unfetchable(xeno: Dasyure, stub: PeerStub, token: str) -> None:
         raise AssertionError("a reply to an unfetchable post was logged as an error")
 
 
+def undo_unfetchable_boost(xeno: Dasyure, stub: PeerStub, token: str) -> None:
+    """Someone followed undoes a boost of a post bridged by Bridgy: under an id no
+    timeline can hold, bsky.brid.gy/convert/ap/at://..., no notification
+    was ever kept, so there is none to delete.  That was taken for a
+    failure, and the Undo was retried until given up, with an ERR line a
+    time."""
+    marker = f"bridgyundo{time.time_ns()}"
+    bridged = f"https://bsky.brid.gy/convert/ap/at://did:plc:{marker}/app.bsky.feed.post/{marker}"
+    stub.add_actor(marker)
+    status, found = xeno.api("GET", f"/api/v2/search?q={marker}@{stub.authority}&type=accounts&resolve=true", token)
+    if status != 200 or not found.get("accounts"):
+        raise AssertionError(f"cannot resolve {marker}: {status} {found!r}")
+    status, _ = xeno.api("POST", f"/api/v1/accounts/{found['accounts'][0]['id']}/follow", token, "")
+    if status != 200:
+        raise AssertionError(f"cannot follow {marker}: {status}")
+    boost = stub.activity(marker, "Announce", bridged, ident=f"{marker}-boost")
+    code, _ = stub.deliver(marker, f"{xeno.actor}/inbox",
+                           stub.activity(marker, "Undo", boost, ident=f"{marker}-undo"))
+    if code not in (200, 202):
+        raise AssertionError(f"undo delivery: {code}")
+
+    def said(what: str) -> bool:
+        return any(marker in line and what in line for line in xeno.log().splitlines())
+
+    deadline = time.monotonic() + 30
+    while (time.monotonic() < deadline and not said('"publish-notification-delete"')
+           and not said('"notification-id-not-an-entry"')):
+        time.sleep(0.5)
+    if said('"publish-notification-delete"') or not said('"notification-id-not-an-entry"'):
+        raise AssertionError("the Undo of a boost of an unfetchable post was put off, not done")
+    # Done: nothing of it waits in the queue.
+    deadline = time.monotonic() + 15
+    waiting = [""]
+    while waiting and time.monotonic() < deadline:
+        time.sleep(0.5)
+        waiting = subprocess.run(["grep", "-rlF", f"{marker}-undo", str(xeno.data / "spool")],
+                                 text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.split()
+        waiting = [path for path in waiting if "/terminal/" not in path]
+    if waiting:
+        raise AssertionError(f"the Undo of a boost of an unfetchable post stayed in the queue: {waiting}")
+
+
 def feed_accounts(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     """A feed is an account here (doc/feed-actors.md).  The administrator
     adds it from a page that names it; it is a Service nobody logs into,
@@ -8103,7 +8145,7 @@ def main() -> int:
     parser.add_argument("--only-tag-boost", action="store_true",
                         help="run only the check of a boosted post with a followed hashtag")
     parser.add_argument("--only-bridgy", action="store_true",
-                        help="run only the checks of a boost of, and a reply to, a post we never fetch")
+                        help="run only the checks of a boost, its Undo and a reply about a post we never fetch")
     parser.add_argument("--only-unanswered", action="store_true",
                         help="run only the checks of the follows nobody answers")
     parser.add_argument("--only-forwarded", action="store_true", help="run only the check of forwarded replies")
@@ -8218,6 +8260,7 @@ def main() -> int:
             if args.only_bridgy:
                 unfetchable_boost(xeno, stub)
                 reply_to_unfetchable(xeno, stub, cookie)
+                undo_unfetchable_boost(xeno, stub, cookie)
                 print("PASS bridgy-only", flush=True)
                 return 0
             if args.only_short_public:
@@ -8767,6 +8810,9 @@ def main() -> int:
 
             reply_to_unfetchable(xeno, stub, cookie)
             phase("a mention in a reply to an object we never fetch is notified")
+
+            undo_unfetchable_boost(xeno, stub, cookie)
+            phase("the Undo of a boost of an unfetchable post is done at once, not retried")
 
             consistency_removes_broken(xeno, stub, cookie)
             phase("the consistency run removes an entry and a notification broken for days")

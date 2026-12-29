@@ -5,6 +5,7 @@ with Dasyure_HTTP_Out_Helpers;
 with Dasyure_Notification_Ref_Helpers;
 with Dasyure_Quote_Consent;
 with Dasyure_Quotes;
+with Dasyure_Spool_Envelope.V2;
 separate (Dasyure_Queue)
    function Process_Input_Message
      (Config  : Dasyure_Server_Config.Server_Config;
@@ -477,6 +478,24 @@ separate (Dasyure_Queue)
          Empty : constant Dasyure_JSON.Value := Create_Object;
       begin
          if Identity = "" then
+            return True;
+         elsif not Dasyure_Spool_Envelope.V2.Is_Entry_Identity (Identity) then
+            --  No notification is kept under an id the queues refuse, such
+            --  as one made from Bridgy's bsky.brid.gy/convert/ap/at://...:
+            --  taken for a failure, the Undo was retried until given up.
+            Dasyure_Log.Info_XULF
+              (Context => "queue.input",
+               Event   => "skipped",
+               Reason  => "notification-id-not-an-entry",
+               File    => "src/activitypub/dasyure_queue_inbound.adb",
+               Line    => 1,
+               Site    => "xulf-2c6c9fe3-8532-4252-9dca-538a605acb94",
+               Extra   =>
+                 Dasyure_Log.Field ("uid", To_String (Target_User.UID))
+                 & Dasyure_Log.Field ("identity", Identity)
+                 & Dasyure_Log.Field ("activity-id", Activity_ID)
+                 & Dasyure_Log.Field ("retry", "false"),
+               Required_Fields => "uid,identity,activity-id,retry");
             return True;
          end if;
          --  The notification entry names its own object; Existing resolution
