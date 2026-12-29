@@ -12,6 +12,7 @@ project Application_Tests extends "dasyure.gpr" is
       ("dasyure_spool_v2_activation_selftest.adb",
       "dasyure_addressing_selftest.adb",
       "dasyure_terminal_cap_selftest.adb",
+      "dasyure_object_touch_selftest.adb",
       "dasyure_maintenance_selftest.adb",
       "dasyure_upgrade_durability_selftest.adb",
       "dasyure_legacy_fields_selftest.adb",

@@ -3783,14 +3783,16 @@ package body Dasyure_Storage is
       ID     : String) return Boolean
    is
       Path : constant String := Object_Path (Config, ID);
-      Data : Dasyure_JSON.Value;
    begin
+      --  The modification time only: every local user who meets an actor
+      --  queues its refresh, and a rewrite of the whole file held its lock
+      --  long enough for the others to give up.
       if not Dasyure_FS.Exists (Path) then
          return False;
       end if;
 
-      Data := Dasyure_JSON.Read (Read_File (Path));
-      return Write_JSON_File (Path, Data, True);
+      return Dasyure_FS.Touch_File_Under
+        (Ada.Directories.Containing_Directory (Path), Path);
    exception
       when others =>
          return False;
