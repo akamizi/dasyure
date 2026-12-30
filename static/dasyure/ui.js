@@ -311,6 +311,14 @@
     }).format(date);
   }
 
+  // In an element of its own, like the icons beside it: a phone hides the
+  // words of the buttons, and a bare character would go with them.
+  function hateSign() {
+    const sign = node("span", "icon", "\u{1F4A9}");
+    sign.setAttribute("aria-hidden", "true");
+    return sign;
+  }
+
   function actionButton(iconName, label, title) {
     const button = node("button", "ui basic compact button");
     button.type = "button";
@@ -1126,7 +1134,7 @@ function renderStatus(inputStatus, depth = 0) {
       status.dislikes_count ? String(status.dislikes_count) : "Hate",
       status.disliked ? "Undo hate" : "Hate"
     );
-    hate.firstChild.replaceWith(document.createTextNode("\u{1F4A9} "));
+    hate.firstChild.replaceWith(hateSign());
     hate.classList.toggle("active", Boolean(status.disliked));
 
     const bookmark = actionButton(
@@ -1290,7 +1298,7 @@ function renderStatus(inputStatus, depth = 0) {
       hate.classList.toggle("active", Boolean(status.disliked));
       hate.title = status.disliked ? "Undo hate" : "Hate";
       hate.replaceChildren(
-        document.createTextNode("\u{1F4A9} "),
+        hateSign(),
         document.createTextNode(
           status.dislikes_count ? String(status.dislikes_count) : "Hate"
         )
