@@ -3527,6 +3527,28 @@ def feed_accounts(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     if pictures:
         raise AssertionError(f"feeds: the picture of a removed post stayed: {pictures}")
 
+    #  Its posts reach Home without the inbox, so nothing hears from it:
+    #  the graph repair is not to take it for a server that forgot the
+    #  follow (owner, 2026-12-30).
+    actor = f"{xeno.actor.rsplit('/', 1)[0]}/{feed}"
+    records = xeno.data / "user" / UID / "graph-repair"
+    name = hashlib.md5(actor.encode()).hexdigest()
+    (records / "heard").mkdir(parents=True, exist_ok=True)
+    (records / "heard" / name).write_text(f"{actor}\n")
+    #  Before every entry of the feed, and more than 14 days ago.
+    long_ago = datetime(2026, 12, 1, tzinfo=timezone.utc).timestamp()
+    os.utime(records / "heard" / name, (long_ago, long_ago))
+    runs = xeno.log().count("follow-graph-checked")
+    (xeno.data / "consistency").mkdir(parents=True, exist_ok=True)
+    (xeno.data / "consistency" / "last-run").write_text(str(int(time.time()) - 7 * 3600))
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline and xeno.log().count("follow-graph-checked") == runs:
+        time.sleep(1)
+    if xeno.log().count("follow-graph-checked") == runs:
+        raise AssertionError("feeds: the graph repair did not run")
+    if (records / "tried" / name).exists():
+        raise AssertionError("feeds: the graph repair sent a followed feed account the Follow again")
+
     #  Unfollowed from the Feeds page too.
     answer = admin("feeds", {"action": "unfollow", "uid": feed})
     deadline = time.monotonic() + 15

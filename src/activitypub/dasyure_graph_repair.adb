@@ -525,7 +525,7 @@ package body Dasyure_Graph_Repair is
    --  The follows of User: a silent one whose outbox goes on is sent the
    --  Follow again; one sent from here and left unanswered for the
    --  tarpit's three days is withdrawn, so a pending follow never stands
-   --  in for an accepted one.
+   --  in for an accepted one.  A silent one of this instance is let be.
    procedure Follows
      (Config : Dasyure_Server_Config.Server_Config;
       User   : Dasyure_Storage.User;
@@ -534,6 +534,7 @@ package body Dasyure_Graph_Repair is
       Base   : constant String := To_String (Config.Basedir);
       Dir    : constant String :=
         Ada.Directories.Compose (To_String (User.Basedir), "following");
+      Local  : constant String := To_String (Config.Baseurl) & "/";
       Search : Dasyure_FS.Search_Type;
       Item   : Ada.Directories.Directory_Entry_Type;
    begin
@@ -592,7 +593,13 @@ package body Dasyure_Graph_Repair is
                                    To_String (User.UID), Actor);
                         end if;
                      end if;
-                  elsif Kind /= "Accept" or else Barred (Config, User, Actor)
+                  elsif Kind /= "Accept"
+                    --  An account of this instance, a feed's too: its posts
+                    --  reach Home without the inbox, so it always looks
+                    --  silent, and no server is there to forget a follow.
+                    or else Ada.Strings.Fixed.Index (Actor, Local)
+                              = Actor'First
+                    or else Barred (Config, User, Actor)
                   then
                      null;
                   elsif not Has (User, Heard_From, Actor) then
