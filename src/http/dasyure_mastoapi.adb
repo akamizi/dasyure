@@ -36,6 +36,7 @@ with Dasyure_Form_Helpers;
 with Dasyure_Forum;
 with Dasyure_Forum_Helpers;
 with Dasyure_Forum_Marks;
+with Dasyure_Gallery;
 with Dasyure_Delete_Evidence;
 with Dasyure_Delivery_Receipts;
 with Dasyure_FS;
@@ -77,6 +78,7 @@ with Dasyure_UI;
 with Dasyure_Visibility_Helpers;
 with Dasyure_Version;
 with Dasyure_Webfinger_Aliases;
+with Interfaces;
 
 package body Dasyure_MastoAPI is
 
@@ -1000,6 +1002,8 @@ package body Dasyure_MastoAPI is
                   else "")
                else Raw_URL);
             Name : constant String := String_Field (Item, "name");
+            Width  : constant Natural := Number_Field (Item, "width");
+            Height : constant Natural := Number_Field (Item, "height");
             MType : constant String :=
               (if Starts_With (Lower_Kind, "video")
                  or else Lower_Kind = "video"
@@ -1063,6 +1067,11 @@ package body Dasyure_MastoAPI is
                   & JSON_String (Name)
                   & ",""type"":"
                   & JSON_String (MType)
+                  & (if Width > 0 and then Height > 0
+                     then ",""meta"":{""original"":{""width"":"
+                       & Number_Image (Width) & ",""height"":"
+                       & Number_Image (Height) & "}}"
+                     else "")
                   & "}");
                Count := Count + 1;
             elsif Raw_URL /= "" then
@@ -1108,6 +1117,37 @@ package body Dasyure_MastoAPI is
       Append (Result, "]");
       return To_String (Result);
    end Media_Attachments;
+
+   --  The pictures of a post, as media_attachments has them.
+   function Image_Count (List : Dasyure_JSON.Value) return Natural is
+      Result : Natural := 0;
+   begin
+      if Dasyure_JSON.Kind (List) = Dasyure_JSON.Array_Value then
+         for Index in 1 .. Dasyure_JSON.Length (List) loop
+            if String_Field (Dasyure_JSON.Get (List, Index), "type") = "image"
+            then
+               Result := Result + 1;
+            end if;
+         end loop;
+      end if;
+      return Result;
+   end Image_Count;
+
+   --  in_gallery, on a post with pictures and for a user known: whether UID
+   --  chose it for the gallery.  Nobody else is told.
+   procedure Set_In_Gallery
+     (Config : Dasyure_Server_Config.Server_Config;
+      UID    : String;
+      ID     : String;
+      Post   : in out Dasyure_JSON.Value) is
+   begin
+      if UID /= ""
+        and then Image_Count (Array_Field (Post, "media_attachments")) > 0
+      then
+         Dasyure_JSON.Set_Field
+           (Post, "in_gallery", Dasyure_Gallery.Contains (Config, UID, ID));
+      end if;
+   end Set_In_Gallery;
 
    function Poll (Config : Dasyure_Server_Config.Server_Config;
                   Object : Dasyure_JSON.Value;
@@ -4328,7 +4368,8 @@ package body Dasyure_MastoAPI is
       Filter_Notifications : Boolean := False;
       List_ID              : String := "";
       Viewer_UID           : String := "";
-      Home_Filtering       : Boolean := False) return Dasyure_HTTP_Response.Data
+      Home_Filtering       : Boolean := False;
+      Reader_UID           : String := "") return Dasyure_HTTP_Response.Data
    is
       use Dasyure_JSON;
       package Home_Filter renames Dasyure_Home_Filter_Helpers;
@@ -4374,6 +4415,14 @@ package body Dasyure_MastoAPI is
         (if Viewer_UID /= "" then "@" & Viewer_UID & "@" & To_String (Config.Host)
          elsif UID /= "" then "@" & UID & "@" & To_String (Config.Host)
          else "");
+      --  Whose gallery the posts are looked for in.  The posts of an account
+      --  are read by others too, and by nobody known: there it is whoever
+      --  asks (Reader_UID), never the account.
+      Gallery_UID   : constant String :=
+        (if Timeline = Dasyure_Local_Delivery.Authored_Timeline
+         then Reader_UID
+         elsif Viewer_UID /= "" then Viewer_UID
+         else UID);
       User          : Dasyure_Storage.User;
       Target        : Dasyure_Local_Delivery.Delivery_Target;
       Cursor        : Dasyure_Local_Delivery.Timeline_Cursor;
@@ -4472,12 +4521,14 @@ package body Dasyure_MastoAPI is
                   Set_Field (Status, "reblogged", True);
                end if;
             end if;
+            Set_In_Gallery (Config, Gallery_UID, URI, Status);
             Append
               (Applied,
                URI & Integer'Image (Number_Field (Status, "favourites_count"))
                & Integer'Image (Number_Field (Status, "reblogs_count"))
                & (if Boolean_Field (Status, "favourited") then "F" else "f")
                & (if Boolean_Field (Status, "reblogged") then "R" else "r")
+               & (if Boolean_Field (Status, "in_gallery") then "G" else "g")
                & ASCII.LF);
          end One;
       begin
@@ -8767,6 +8818,7 @@ package body Dasyure_MastoAPI is
             Disliked               => Disliked,
             Bookmarked             => Bookmarked,
             Pinned                 => Pinned);
+         Set_In_Gallery (Config, Viewer_UID, ID, Projection);
          return Write
            (Dasyure_Status_Projection.Without_Blocked_Quote
               (Config, Viewer,
@@ -9430,6 +9482,130 @@ package body Dasyure_MastoAPI is
            (Code, "{}", "application/json");
    end Forum_Page;
 
+   --  A page of the posts UID chose, the last published first; the next one
+   --  is in the Link header.  A post not to be shown now -- its author
+   --  blocked, its pictures taken away -- keeps its place on disk; one that
+   --  is no longer there loses it.
+   function Gallery_Page
+     (Request : Dasyure_HTTP_Request.Data;
+      Config  : Dasyure_Server_Config.Server_Config;
+      UID     : String) return Dasyure_HTTP_Response.Data
+   is
+      use Dasyure_JSON;
+      use type Dasyure_Storage.Object_Probe_Status;
+      Page_Size : constant := 40;
+      Wire      : constant String :=
+        Dasyure_HTTP_Request.Parameter (Request, "cursor");
+      Reader    : Dasyure_Storage.User;
+      Chosen    : Dasyure_Gallery.Item_Vectors.Vector;
+      Complete  : Boolean;
+      First     : Natural := 1;
+      Last      : Natural := 0;  --  of those on the page
+      More      : Boolean := False;
+      Photos    : Natural := 0;
+      Rows      : Dasyure_JSON.Value := Create_Array;
+      Answer    : Dasyure_JSON.Value := Create_Object;
+      Result    : Dasyure_HTTP_Response.Data;
+
+      --  The pictures of the post, 0 when it is not to be shown.
+      function Pictures
+        (ID : String; Object : out Dasyure_JSON.Value) return Natural
+      is
+         Gone : Boolean;
+      begin
+         if Dasyure_Storage.Get_Object (Config, ID, Object) then
+            Gone := Is_Tombstone (Object);
+         else
+            Gone := Dasyure_Storage.Probe_Object (Config, ID)
+              = Dasyure_Storage.Object_Missing;
+            if not Gone then
+               return 0;
+            end if;
+         end if;
+         if Gone then
+            --  Said in the log when it fails, and tried at the next reading.
+            if Dasyure_Gallery.Remove (Config, UID, ID) then
+               null;
+            end if;
+            return 0;
+         end if;
+         return
+           (if Forum_Shows (Config, UID, Reader, Object)
+            then Image_Count (Read (Media_Attachments (Config, Object)))
+            else 0);
+      end Pictures;
+   begin
+      if not Is_Authenticated (UID)
+        or else not Dasyure_Request_Auth.Is_Private_UI_Request (Request)
+        or else not Dasyure_Storage.Open_User (Config, UID, Reader)
+      then
+         return HTML_Unauthorized;
+      end if;
+      Dasyure_Gallery.List (Config, UID, Chosen, Complete);
+      if not Complete then
+         return Dasyure_HTTP_Response.Acknowledge
+           (Dasyure_HTTP_Messages.S503, "{}", "application/json");
+      end if;
+      if Wire /= "" then
+         First := Dasyure_Gallery.First_After (Chosen, Wire);
+         if First = 0 then
+            return Dasyure_HTTP_Response.Acknowledge
+              (Dasyure_HTTP_Messages.S400, "{}", "application/json");
+         end if;
+      end if;
+
+      for Index in First .. Chosen.Last_Index loop
+         declare
+            Object : Dasyure_JSON.Value;
+            Count  : constant Natural :=
+              Pictures (To_String (Chosen (Index).ID), Object);
+         begin
+            if Count > 0 then
+               Photos := Photos + Count;
+               if Length (Rows) < Page_Size then
+                  declare
+                     Text : constant String := Status (Config, Object, UID);
+                     Row  : Dasyure_JSON.Value := Create_Object;
+                  begin
+                     if Text /= "" then
+                        Set_Field
+                          (Row, "published",
+                           Create
+                             (Interfaces.Integer_64
+                                (Chosen (Index).Published)));
+                        Set_Field (Row, "status", Read (Text));
+                        Append (Rows, Row);
+                        Last := Index;
+                     end if;
+                  end;
+               else
+                  More := True;
+                  --  Only the first page counts them all.
+                  exit when Wire /= "";
+               end if;
+            end if;
+         end;
+      end loop;
+
+      if Wire = "" then
+         Set_Field (Answer, "total", Photos);
+      end if;
+      Set_Field (Answer, "items", Rows);
+      Result := Dasyure_HTTP_Response.Build
+        ("application/json", String'(Write (Answer)));
+      Dasyure_HTTP_Response.Add_Header
+        (Result, "Cache-Control", "private, no-cache");
+      if More then
+         Dasyure_HTTP_Response.Add_Header
+           (Result, "Link",
+            "<" & To_String (Config.Baseurl)
+            & "/api/v1/dasyure/gallery?cursor="
+            & Dasyure_Gallery.Cursor_Of (Chosen (Last))
+            & ">; rel=""next""");
+      end if;
+      return Result;
+   end Gallery_Page;
+
    --  {"id": the post opened, "shown": [the posts on its page]}: they are
    --  read from now on.  Answers which of them were new until now.  The page
    --  may show only a part of the discussion: what was not new stays so.
@@ -9948,14 +10124,15 @@ package body Dasyure_MastoAPI is
       UID     : String;
       Viewer_UID : String := "") return Dasyure_HTTP_Response.Data
    is
-      pragma Unreferenced (Viewer_UID);
    begin
       return Materialized_Timeline_Response
-        (Request  => Request,
-         Config   => Config,
-         UID      => UID,
-         Timeline => Dasyure_Local_Delivery.Authored_Timeline,
-         Endpoint => "/api/v1/accounts/" & UID & "/statuses");
+        (Request    => Request,
+         Config     => Config,
+         UID        => UID,
+         Timeline   => Dasyure_Local_Delivery.Authored_Timeline,
+         Endpoint   => "/api/v1/accounts/" & UID & "/statuses",
+         Reader_UID => (if Is_Authenticated (Viewer_UID) then Viewer_UID
+                        else ""));
    end Account_Statuses;
 
    function Private_UI_Action_Post
@@ -10111,6 +10288,54 @@ package body Dasyure_MastoAPI is
                   end if;
 
                   return Dasyure_HTTP_Response.Build ("application/json", "{}");
+               end;
+            elsif URI = "/api/v1/dasyure/gallery/add"
+              or else URI = "/api/v1/dasyure/gallery/remove"
+            then
+               declare
+                  Adding : constant Boolean :=
+                    URI = "/api/v1/dasyure/gallery/add";
+                  Date : Long_Long_Integer := 0;
+               begin
+                  if Adding then
+                     if not Forum_Shows (Config, Auth_UID, User, Object) then
+                        return Dasyure_HTTP_Response.Acknowledge
+                          (Dasyure_HTTP_Messages.S404,
+                           "{""error"":""not found""}", "application/json");
+                     elsif Image_Count
+                       (Dasyure_JSON.Read
+                          (Media_Attachments (Config, Object))) = 0
+                     then
+                        return Dasyure_HTTP_Response.Acknowledge
+                          (Dasyure_HTTP_Messages.S422,
+                           "{""error"":""this post has no pictures""}",
+                           "application/json");
+                     end if;
+                     begin
+                        Date := Long_Long_Integer
+                          (Ada.Calendar.Conversions.To_Unix_Time
+                             (Dasyure_Queue.Parse_ISO_UTC
+                                (String_Field (Object, "published"))));
+                     exception
+                        --  Dasyure_Gallery takes the time of the choice.
+                        when others => Date := 0;
+                     end;
+                  end if;
+                  if not
+                    (if Adding
+                     then Dasyure_Gallery.Add
+                       (Config, Auth_UID, ID, Date, Unix_Now)
+                     else Dasyure_Gallery.Remove (Config, Auth_UID, ID))
+                  then
+                     return Dasyure_HTTP_Response.Acknowledge
+                       (Dasyure_HTTP_Messages.S503,
+                        "{""error"":""not written: try again""}",
+                        "application/json");
+                  end if;
+                  return Dasyure_HTTP_Response.Build
+                    ("application/json",
+                     "{""in_gallery"":" & (if Adding then "true" else "false")
+                     & "}");
                end;
             elsif URI = "/api/v1/dasyure/publish-draft" then
                declare
@@ -10320,6 +10545,8 @@ package body Dasyure_MastoAPI is
         or else Starts_With (URI, "/api/v1/dasyure/forum/tag/")
       then
          return Forum_Page (Request, Config, Auth_UID, Strip_Query (URI));
+      elsif Strip_Query (URI) = "/api/v1/dasyure/gallery" then
+         return Gallery_Page (Request, Config, Auth_UID);
       elsif Strip_Query (URI) = "/api/v1/dasyure/groups/followed" then
          if not Is_Authenticated (Auth_UID) then
             return HTML_Unauthorized;

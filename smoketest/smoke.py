@@ -41,6 +41,7 @@ import urllib.parse  # noqa: E402
 
 XENO_IMAGE = os.environ.get("XENO_IMAGE", "dasyure:counters-amd64")
 UID = "loginuser"
+SECOND_UID = "dasyure"
 CONTAINER = "xeno-smoke"
 T0 = time.monotonic()
 
@@ -208,8 +209,9 @@ class Dasyure:
             raise AssertionError(f"adduser printed no password: {output}")
         self.password = match.group(1)
         # The response-only cases in http_cases.json also expect a "dasyure" user.
-        run(["docker", "run", *AS_ME, "--rm", "-v", f"{self.data}:/var/lib/dasyure/data",
-             XENO_IMAGE, "adduser", "/var/lib/dasyure/data", "dasyure"])
+        output = run(["docker", "run", *AS_ME, "--rm", "-v", f"{self.data}:/var/lib/dasyure/data",
+                      XENO_IMAGE, "adduser", "/var/lib/dasyure/data", SECOND_UID])
+        self.second_password = re.search(r"User password is (\S+)", output).group(1)
         # Edited here, not by a sed in the image: the production image has none.
         user_json = self.data / "user" / UID / "user.json"
         user_json.write_text(user_json.read_text().replace(
@@ -296,7 +298,7 @@ class Dasyure:
         subprocess.run(["docker", "rm", "-f", CONTAINER], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     # An OAuth bearer token, the way a Mastodon client (Tusky) obtains it.
-    def oauth_token(self) -> str:
+    def oauth_token(self, uid: str = "", password: str = "") -> str:
         def call(method, path, headers, body=None):
             return http_json(method, self.base + path, {"Host": self.host, **headers}, body)
         _, _, data = call("POST", "/api/v1/apps", {"Content-Type": "application/json", "Accept": "application/json"},
@@ -315,8 +317,9 @@ class Dasyure:
             raise AssertionError("authorize set no guard cookie")
         # Basic auth on the web UI is checked against this guard as well,
         # so a form post needs both.  The API path never did.
-        self.guard = guard.group(0)
-        form = {"login": UID, "passwd": self.password, "redir": "urn:ietf:wg:oauth:2.0:oob",
+        if not uid:
+            self.guard = guard.group(0)
+        form = {"login": uid or UID, "passwd": password or self.password, "redir": "urn:ietf:wg:oauth:2.0:oob",
                 "cid": app["client_id"], "state": "smoke"}
         if nonce:
             form["xeno_ui_nonce"] = nonce.group(1)
@@ -1564,6 +1567,239 @@ def quote_consent(xeno: Dasyure, stub: PeerStub, token: str) -> None:
             raise AssertionError("a refused quote was accepted too")
     finally:
         setting("everyone")
+
+
+def gallery(xeno: Dasyure, stub: PeerStub, token: str) -> None:
+    """The posts chosen for the gallery: only those with a picture, a page
+    at a time, known to nobody but who chose them.  What the author, a
+    block or the administrator takes away is not shown."""
+    marker = f"gallery-{time.time_ns()}"
+    route = "/api/v1/dasyure/gallery"
+    second = xeno.oauth_token(SECOND_UID, xeno.second_password)
+
+    def ask(method: str, path: str, body=None, who: str = token, extra: dict | None = None):
+        headers = {"Host": xeno.host, "Accept": "application/json", "x-instance-ui": "1", **(extra or {})}
+        if who:
+            headers["Authorization"] = f"Bearer {who}"
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        status, answer, data = http_json(method, xeno.base + path, headers,
+                                         json.dumps(body).encode() if body is not None else None)
+        parsed = json.loads(data) if data.strip().startswith((b"{", b"[")) else data
+        return status, {k.lower(): v for k, v in dict(answer).items()}, parsed
+
+    def expect(what: str, got, wanted) -> None:
+        if got != wanted:
+            raise AssertionError(f"gallery: {what}: {got!r}, not {wanted!r}")
+
+    def until(what: str, check, timeout: float = 45):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            got = check()
+            if got:
+                return got
+            time.sleep(0.3)
+        raise AssertionError(f"gallery: {what}")
+
+    for method, path in (("GET", route), ("POST", f"{route}/add"), ("POST", f"{route}/remove")):
+        expect(f"{path} without access", ask(method, path, {"id": "0" * 32} if method == "POST" else None, who="")[0], 401)
+
+    people = {}
+    for who in ("shutter", "sharer", "stranger"):
+        stub.add_actor(who, shared_inbox=False)
+        status, found = xeno.api("GET", f"/api/v2/search?q={who}@{stub.authority}&type=accounts&resolve=true", token)
+        if status != 200 or not found.get("accounts"):
+            raise AssertionError(f"account search: {status} {found!r}")
+        people[who] = found["accounts"][0]["id"]
+        if who != "stranger":
+            expect(f"follow {who}", xeno.api("POST", f"/api/v1/accounts/{people[who]}/follow", token, "")[0], 200)
+
+    def picture(name: str, **size) -> dict:
+        return {"type": "Document", "mediaType": "image/jpeg", "name": f"a {name}",
+                "url": f"{stub.base}/media/{marker}-{name}.jpg", **size}
+
+    def deliver(who: str, kind: str, obj, ident: str, **shape) -> None:
+        code, answer = stub.deliver(who, xeno.inbox, stub.activity(
+            who, kind, obj, ident=f"{marker}-{ident}", **shape))
+        if code not in (200, 202):
+            raise AssertionError(f"gallery: {ident}: {code} {answer!r}")
+
+    def write(who: str, ident: str, pictures: list, age: int = 0) -> dict:
+        note = stub.note(who, f"{ident} {marker}", ident=f"{marker}-{ident}")
+        note["published"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - age))
+        note["attachment"] = pictures
+        return note
+
+    def masto(note: dict) -> str:
+        return hashlib.md5(note["id"].encode()).hexdigest()
+
+    def at_home(note: dict, extra: dict | None = None):
+        status, headers, items = ask("GET", "/api/v1/timelines/home?limit=80", extra=extra)
+        if status != 200:
+            return status, headers, None
+        for item in items:
+            for one in (item, item.get("reblog") or {}):
+                if one.get("uri") == note["id"]:
+                    return status, headers, one
+        return status, headers, None
+
+    def listed(who: str = token) -> dict:
+        status, _, answer = ask("GET", route, who=who)
+        expect("the list", status, 200)
+        return answer
+
+    def shown(note: dict) -> bool:
+        return note["id"] in [one["status"]["uri"] for one in listed()["items"]]
+
+    def choose(note: dict, action: str = "add", who: str = token, status: int = 200) -> None:
+        got, _, answer = ask("POST", f"{route}/{action}", {"id": masto(note)}, who=who)
+        expect(f"{action} {note['id']}", got, status)
+        if status == 200:
+            expect(f"{action} {note['id']}", answer, {"in_gallery": action == "add"})
+
+    folder = xeno.data / "user" / UID / "gallery"
+
+    def on_disk(note: dict) -> bool:
+        return (folder / f"{masto(note)}.json").exists()
+
+    # Chosen, and what is not to be.
+    both = [picture("wide", width=1600, height=900), picture("unsized")]
+    photo = write("shutter", "photo", both, age=3 * 86400)
+    words = write("shutter", "words", [])
+    deliver("shutter", "Create", photo, "photo-create")
+    deliver("shutter", "Create", words, "words-create")
+    far = write("stranger", "far", [picture("far")])
+    deliver("sharer", "Announce", far["id"], "far-announce")
+    for note in (photo, words, far):
+        until(f"{note['id']} never came", lambda: at_home(note)[2])
+    _, headers, item = at_home(photo)
+    expect("a photo not chosen", item.get("in_gallery"), False)
+    expect("a post without pictures", "in_gallery" in at_home(words)[2], False)
+    choose(words, status=422)
+    expect("a post that is not here", ask("POST", f"{route}/add", {"id": "0" * 32})[0], 404)
+    expect("nothing chosen", listed(), {"total": 0, "items": []})
+
+    choose(photo)
+    choose(photo)
+    answer = listed()
+    expect("the photos", (answer["total"], len(answer["items"])), (2, 1))
+    entry = answer["items"][0]
+    expect("the date", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(entry["published"])), photo["published"])
+    expect("the state in the list", entry["status"]["in_gallery"], True)
+    expect("the sizes", [(one.get("meta") or {}).get("original") for one in entry["status"]["media_attachments"]],
+           [{"width": 1600, "height": 900}, None])
+
+    if not headers.get("etag"):
+        raise AssertionError("gallery: Home has no entity tag to ask again with")
+    status, _, item = at_home(photo, {"If-None-Match": headers["etag"]})
+    expect("Home asked again after the choice", (status, (item or {}).get("in_gallery")), (200, True))
+    choose(far)
+    expect("a chosen photo inside a boost", at_home(far)[2].get("in_gallery"), True)
+    choose(far, "remove")
+    choose(far, "remove")
+    expect("a photo taken out, inside a boost", at_home(far)[2].get("in_gallery"), False)
+
+    # Nobody else knows; nobody adds what they may not read.
+    expect("another user's list", listed(second), {"total": 0, "items": []})
+    status, _, seen = ask("GET", f"/api/v1/statuses/{masto(photo)}", who=second)
+    expect("another user's view", (status, seen.get("in_gallery")), (200, False))
+    secret = write("shutter", "secret", [picture("secret")])
+    secret.update({"to": [xeno.actor], "cc": []})
+    deliver("shutter", "Create", secret, "secret-create", to=[xeno.actor], cc=[])
+    until("the private photo never came", lambda: at_home(secret)[2])
+    choose(secret, who=second, status=404)
+    choose(secret)
+    choose(secret, "remove")
+
+    # Pages.
+    many = [write("shutter", f"many-{index}", [picture(f"many-{index}")], age=60 * index) for index in range(40)]
+    for index, note in enumerate(many):
+        deliver("shutter", "Create", note, f"many-{index}-create")
+    for note in many:
+        until(f"{note['id']} never came",
+              lambda: ask("GET", f"/api/v1/statuses/{masto(note)}")[0] == 200)
+        choose(note)
+    status, headers, first = ask("GET", route)
+    expect("the first page", (status, first["total"], [one["status"]["uri"] for one in first["items"]]),
+           (200, 42, [note["id"] for note in many]))
+    link = re.search(r'<https?://[^/>]+(/[^>]+)>; rel="next"', headers.get("link", ""))
+    if not link:
+        raise AssertionError(f"gallery: 41 posts and no next page: {headers!r}")
+    status, headers, last = ask("GET", link.group(1))
+    expect("the second page", (status, [one["status"]["uri"] for one in last["items"]], "total" in last, "link" in headers),
+           (200, [photo["id"]], False, False))
+    expect("a wrong cursor", ask("GET", f"{route}?cursor=x")[0], 400)
+    for note in many:
+        choose(note, "remove")
+    expect("the photos after the removals", listed()["total"], 2)
+
+    # The author changes it.
+    def update(pictures: list, ident: str) -> None:
+        photo["attachment"] = pictures
+        photo["updated"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        deliver("shutter", "Update", photo, ident)
+    update([], "without")
+    until("a post without its pictures is still there", lambda: not shown(photo))
+    expect("the entry of a post without its pictures", on_disk(photo), True)
+    time.sleep(1.1)
+    update(both, "with")
+    until("the pictures put back are not there", lambda: shown(photo))
+
+    # A block hides, no more.
+    expect("block", xeno.api("POST", f"/api/v1/accounts/{people['shutter']}/block", token, "")[0], 200)
+    until("a blocked author's photo is still there", lambda: not shown(photo))
+    expect("unblock", xeno.api("POST", f"/api/v1/accounts/{people['shutter']}/unblock", token, "")[0], 200)
+    until("the photo did not come back after the block", lambda: shown(photo))
+
+    # The author, or the administrator, deletes it.
+    choose(far)
+    stub.objects[photo["id"]] = {"id": photo["id"], "type": "Tombstone"}
+    deliver("shutter", "Delete", {"id": photo["id"], "type": "Tombstone"}, "delete")
+    until("a deleted photo is still there", lambda: not shown(photo))
+    expect("the entry of a deleted photo", on_disk(photo), False)
+    expect("the other photo", (shown(far), on_disk(far)), (True, True))
+    expect("erase", ask("POST", "/api/v1/dasyure/erase", {"id": masto(far), "uri": far["id"]})[0], 200)
+    expect("an erased photo", (shown(far), on_disk(far)), (False, False))
+
+    # Nothing of all this left the server.
+    time.sleep(3)
+    with stub.lock:
+        sent = [one["activity"] for one in stub.inbox if marker in json.dumps(one.get("activity", {}))]
+    expect("messages sent", sent, [])
+
+    # One's own photo.  On the page of an account, which others read, only
+    # the reader's own choice is told.
+    boundary = f"smoke{time.time_ns()}"
+    status, _, answer = http_json(
+        "POST", f"{xeno.base}/api/v2/media",
+        {"Host": xeno.host, "Authorization": f"Bearer {token}",
+         "Content-Type": f"multipart/form-data; boundary={boundary}"},
+        (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"own.png\"\r\n"
+         "Content-Type: image/png\r\n\r\n").encode() + PNG_1X1 + f"\r\n--{boundary}--\r\n".encode())
+    expect("the upload", status, 200)
+    status, _, posted = ask("POST", "/api/v1/statuses", {
+        "status": f"own {marker}", "visibility": "public", "media_ids": [json.loads(answer)["id"]]})
+    expect("the post", status, 200)
+    mine = {"id": posted["uri"]}
+    choose(mine)
+    expect("one's own photo", shown(mine), True)
+
+    def on_profile(who: str):
+        status, _, items = ask("GET", f"/api/v1/accounts/{ACCOUNT['id']}/statuses?limit=40", who=who)
+        return next((one for one in (items if status == 200 else []) if one.get("uri") == mine["id"]), None)
+    until("the post is not on the profile", lambda: on_profile(token))
+    expect("the profile, to its owner", on_profile(token).get("in_gallery"), True)
+    expect("the profile, to another user", on_profile(second).get("in_gallery"), False)
+    # A visitor reads the posts of an account only where its user said so.
+    settings = xeno.data / "user" / UID / "user.json"
+    before = settings.read_text()
+    settings.write_text(json.dumps({**json.loads(before), "private": False}))
+    try:
+        seen = on_profile("")
+    finally:
+        settings.write_text(before)
+    expect("the profile, to a visitor", (seen is not None, "in_gallery" in (seen or {})), (True, False))
+    choose(mine, "remove")
 
 
 def forum(xeno: Dasyure, stub: PeerStub, token: str) -> None:
@@ -8172,6 +8408,7 @@ def main() -> int:
                         help="run only the checks of the follows nobody answers")
     parser.add_argument("--only-forwarded", action="store_true", help="run only the check of forwarded replies")
     parser.add_argument("--only-forum", action="store_true", help="run only the check of the forum view")
+    parser.add_argument("--only-gallery", action="store_true", help="run only the check of the gallery")
     parser.add_argument("--only-forged", action="store_true",
                         help="only the check that no server speaks for another's people")
     parser.add_argument("--only-self-delete", action="store_true",
@@ -8300,6 +8537,10 @@ def main() -> int:
             if args.only_forum:
                 forum(xeno, stub, cookie)
                 print("PASS forum-only", flush=True)
+                return 0
+            if args.only_gallery:
+                gallery(xeno, stub, cookie)
+                print("PASS gallery-only", flush=True)
                 return 0
             if args.only_forged:
                 forged_authors(xeno, stub, cookie, artifacts, certificate, key)
@@ -8765,6 +9006,9 @@ def main() -> int:
 
             forum(xeno, stub, cookie)
             phase("Home and a hashtag grouped by discussion, with the replies that are new")
+
+            gallery(xeno, stub, cookie)
+            phase("the photos a user chose, seen by that user alone, until their author takes them away")
 
             like_once(xeno, stub, cookie)
             phase("a post liked twice by one account notifies once, and the Undo removes it")
