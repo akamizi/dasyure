@@ -100,6 +100,7 @@ let sent = [];
 let refuse = false;
 let asked = [];
 let failNext = false;
+let paged = false;
 let first = { total: 11, items: firstPage };
 const browser = await chromium.launch(
   process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {}
@@ -139,7 +140,7 @@ const serve = route => {
     const { search } = new URL(request.url());
     asked.push(search);
     if (!search) {
-      return route.fulfill({ json: first, headers: first.items.length > 1
+      return route.fulfill({ json: first, headers: paged
         ? { link: `<${origin}/api/v1/dasyure/gallery?cursor=second>; rel="next"` } : {} });
     }
     return failNext ? route.fulfill({ status: 503, json: {} })
@@ -239,6 +240,13 @@ async function gallery() {
   const count = text => main.getByText(text, { exact: true }).count();
   const scrolls = () => page.evaluate(() =>
     document.documentElement.scrollWidth > document.documentElement.clientWidth);
+  // The message is there and nothing is over it.
+  const seen = text => page.waitForFunction(words => {
+    const box = document.querySelector(".xeno-toast");
+    if (!box || !box.textContent.includes(words)) return false;
+    const { left, top, width, height } = box.getBoundingClientRect();
+    return box.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+  }, text, { timeout: 2000 }).then(() => true, () => false);
 
   await page.goto(`${origin}/gallery`);
   if (!await photos.first().waitFor().then(() => true, () => false)) {
@@ -338,7 +346,17 @@ async function gallery() {
   await viewer.waitFor({ state: "detached" });
   check(`a month left empty loses its title (${await months()})`, (await months()).join() === "December 2026");
 
+  // Refused, it is said over the large photo.
+  refuse = true;
+  await photos.first().click();
+  await viewer.getByRole("button", { name: "Remove from gallery" }).click();
+  check("a refusal is seen with the photo open", await seen("not written: try again"));
+  refuse = false;
+  await page.keyboard.press("Escape");
+
   // The next page.
+  paged = true;
+  await open();
   failNext = true;
   const more = page.getByRole("button", { name: "More" });
   await more.click();
@@ -355,6 +373,41 @@ async function gallery() {
   await more.waitFor({ state: "detached" });
   check(`a month across two pages has one title (${await months()})`,
     (await months()).join() === "December 2026,November 2026,October 2026");
+
+  // The arrows go on to the next page too.
+  await open();
+  failNext = true;
+  await photos.nth(6).click();
+  await page.keyboard.press("ArrowRight");
+  const isLost = async () => (await viewer.innerText()).includes("This photo can no longer be loaded.");
+  check("the last photo of a page is not the last", await isLost() && await next.isEnabled());
+  await page.keyboard.press("ArrowRight");
+  await page.waitForFunction(() => !document.querySelector(".xeno-gallery-next").disabled);
+  check("when the next page fails it says so and stays", await isLost() && await seen("503")
+    && asked.length === 2);
+  failNext = false;
+  // Twice before the page can answer: it is one step.
+  await page.evaluate(() => {
+    for (let press = 0; press < 2; press += 1) {
+      document.querySelector(".xeno-gallery-viewer").dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    }
+  });
+  const goes = async words => viewer.getByAltText(words).waitFor().then(() => true, () => false);
+  check(`the next photo comes from the next page, asked once (${asked})`,
+    await goes("A harbour") && asked.length === 3);
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  check("after the last of all there is none", await shown() === "A field" && await next.isDisabled()
+    && await more.count() === 0);
+  await page.keyboard.press("Escape");
+  await open();
+  await photos.nth(6).click();
+  await page.keyboard.press("ArrowRight");
+  await viewer.getByRole("button", { name: "Remove from gallery" }).click();
+  check("the last of a page taken out, the next page follows", await goes("A harbour"));
+  await page.keyboard.press("Escape");
+  paged = false;
 
   // On a phone.
   await page.setViewportSize({ width: 375, height: 700 });

@@ -263,7 +263,8 @@
       `ui ${error ? "negative" : "positive"} message xeno-toast`,
       message
     );
-    document.body.append(box);
+    // An open dialog covers the page, and what is said there.
+    (document.querySelector("dialog[open]") || document.body).append(box);
     window.setTimeout(() => box.remove(), 3500);
   }
 
@@ -2067,10 +2068,20 @@ function renderStatus(inputStatus, depth = 0) {
         button.addEventListener("click", act);
         return button;
       };
-      const step = by => {
-        const other = photos[photos.indexOf(current) + by];
-        if (other) show(other);
+      // The photo at a place, from the next page when it is not here yet.
+      // False when there is none, or when it could not be had.
+      const showAt = async index => {
+        const from = current;
+        if (index >= photos.length && nextPage) {
+          await perform(next, load);
+          // Closed, or gone elsewhere, while it came.
+          if (!dialog.open || current !== from) return true;
+        }
+        if (photos[index]) show(photos[index]);
+        else if (photos.includes(current)) drawStage();
+        return Boolean(photos[index]);
       };
+      const step = by => showAt(photos.indexOf(current) + by);
       const previous = control("xeno-gallery-previous", "Previous photo", "\u2039", () => step(-1));
       const next = control("xeno-gallery-next", "Next photo", "\u203a", () => step(1));
       const close = control("xeno-gallery-close", "Close", "\u00d7", () => dialog.close());
@@ -2090,7 +2101,7 @@ function renderStatus(inputStatus, depth = 0) {
         }
         const index = photos.indexOf(current);
         previous.disabled = index <= 0;
-        next.disabled = index >= photos.length - 1;
+        next.disabled = index >= photos.length - 1 && !nextPage;
         // The keys go where the focus is, and a button that went, or
         // that is off, has none.
         const focused = document.activeElement;
@@ -2142,11 +2153,9 @@ function renderStatus(inputStatus, depth = 0) {
         // Before the photos of a post go from the page.
         leave(leaving) {
           if (!leaving.includes(current)) return () => drawStage();
-          const after = photos.slice(photos.indexOf(current))
-            .find(photo => !leaving.includes(photo));
-          return () => {
-            if (after) show(after);
-            else dialog.close();
+          const index = photos.indexOf(leaving[0]);
+          return async () => {
+            if (!await showAt(index)) dialog.close();
           };
         }
       };
@@ -2173,21 +2182,22 @@ function renderStatus(inputStatus, depth = 0) {
       if (then) then();
     });
 
-    const load = async () => {
-      const page = await api(nextPage, { responseMetadata: true });
-      if (page.data.total !== undefined) total = page.data.total;
-      nextPage = responseLink(page.response, "next");
-      page.data.items.forEach(addItem);
-      return Boolean(nextPage);
+    // The next page, asked once whoever asks for it.
+    let loading = null;
+    const load = () => {
+      loading ||= (async () => {
+        const page = await api(nextPage, { responseMetadata: true });
+        if (page.data.total !== undefined) total = page.data.total;
+        nextPage = responseLink(page.response, "next");
+        page.data.items.forEach(addItem);
+        if (!nextPage) app.querySelector(".xeno-more")?.remove();
+      })().finally(() => { loading = null; });
+      return loading;
     };
     try {
-      const more = await load();
+      await load();
       showCount();
-      if (more) {
-        app.append(moreButton(async () => {
-          if (!await load()) app.querySelector(".xeno-more")?.remove();
-        }));
-      }
+      if (nextPage) app.append(moreButton(load));
     } catch (error) {
       count.remove();
       months.replaceChildren(errorState(error));
