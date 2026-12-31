@@ -3161,6 +3161,7 @@ package body Dasyure_Storage is
         or else User_Cache_File_Exists (UDir, "public", MD5)
         or else User_Cache_File_Exists (UDir, "pinned", MD5)
         or else User_Cache_File_Exists (UDir, "bookmark", MD5)
+        or else User_Cache_File_Exists (UDir, "gallery", MD5)
         or else User_Cache_File_Exists (UDir, "admire", MD5)
         or else User_Cache_File_Exists (UDir, "draft", MD5)
         or else User_Cache_File_Exists (UDir, "sched", MD5)
@@ -4362,9 +4363,12 @@ package body Dasyure_Storage is
       Bookmark_OK : constant Boolean := User_Cache_Del (User, ID, "bookmark");
       Pinned_OK   : constant Boolean := User_Cache_Del (User, ID, "pinned");
       Dislike_OK  : constant Boolean := User_Cache_Del (User, ID, "dislike");
+      --  Dasyure_Gallery keeps no index.
+      Gallery_OK  : constant Boolean :=
+        Delete_File_If_Exists (Cache_Path (User, "gallery", ID));
    begin
       return Private_OK and Public_OK and Admire_OK and Bookmark_OK
-        and Pinned_OK and Dislike_OK;
+        and Pinned_OK and Dislike_OK and Gallery_OK;
    end Delete_User_Copies;
 
    function Clear_Ignored
@@ -4758,6 +4762,7 @@ package body Dasyure_Storage is
         or else not Delete_File_If_Exists (Cache_Path (User, "public", ID))
         or else not Delete_File_If_Exists (Cache_Path (User, "pinned", ID))
         or else not Delete_File_If_Exists (Cache_Path (User, "bookmark", ID))
+        or else not Delete_File_If_Exists (Cache_Path (User, "gallery", ID))
         or else not Delete_Index (Pinned_Index, ID)
         or else not Delete_Index (Bookmark_Index, ID)
       then
@@ -6761,6 +6766,7 @@ package body Dasyure_Storage is
                Probe_Cache ("public");
                Probe_Cache ("pinned");
                Probe_Cache ("bookmark");
+               Probe_Cache ("gallery");
                Probe_Cache ("admire");
                Probe_Cache ("draft");
                Probe_Cache ("sched");

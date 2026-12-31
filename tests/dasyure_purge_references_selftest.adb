@@ -23,6 +23,7 @@ with GNAT.MD5;
 with GNAT.OS_Lib;
 with GNAT.SHA256;
 
+with Dasyure_Gallery;
 with Dasyure_JSON; use Dasyure_JSON;
 with Dasyure_Local_Delivery; use Dasyure_Local_Delivery;
 with Dasyure_Server_Config;
@@ -265,6 +266,46 @@ begin
             Check (Left.Contains (MD5), "the purge kept " & MD5);
          end loop;
       end;
+   end;
+
+   --  A post chosen for a gallery is kept, in no timeline as it is, until
+   --  it is taken out of it; deleted from the server, it leaves it.
+   declare
+      ID   : constant String := "https://remote.example/post/chosen";
+      Kept : constant Natural := Natural (Stored_MD5s.Length);
+      function Chosen return Boolean is
+        (Dasyure_Gallery.Contains (Config, "alice", ID));
+      function Stored return Boolean is
+        (Stored_MD5s.Contains (GNAT.MD5.Digest (ID)));
+   begin
+      Store (ID);
+      Check (Dasyure_Gallery.Add (Config, "alice", ID, 1_000, Now_Seconds),
+             "choose a post");
+      Compare ("chosen for the gallery", Kept + 1);
+      Age_Objects;
+      Check (Dasyure_Storage.Purge_All (Config), "purge with a chosen post");
+      Check (Stored, "a chosen post is kept");
+
+      Check (Dasyure_Gallery.Remove (Config, "alice", ID), "take it out");
+      Store (ID);
+      Compare ("no longer chosen", Kept);
+      Age_Objects;
+      Check (Dasyure_Storage.Purge_All (Config), "purge without it");
+      Check (not Stored, "a post taken out of the gallery goes");
+
+      Store (ID);
+      Check (Dasyure_Gallery.Add (Config, "alice", ID, 1_000, Now_Seconds),
+             "choose it again");
+      Check (Dasyure_Storage.Delete_User_Copies (Alice, ID),
+             "delete the user's copies");
+      Check (not Chosen, "erased from the server, it leaves the gallery");
+
+      Check (Dasyure_Gallery.Add (Config, "alice", ID, 1_000, Now_Seconds),
+             "choose it once more");
+      Check (Dasyure_Storage.Delete_Timeline_Object (Config, Alice, ID),
+             "delete it from the timeline");
+      Check (not Chosen, "deleted from the timeline, it leaves the gallery");
+      Check (not Stored, "and nothing keeps it");
    end;
 
    --  An account that cannot be read: nothing can be proven unused.
