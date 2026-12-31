@@ -3581,6 +3581,18 @@ package body Dasyure_MastoAPI is
          end loop;
          return False;
       end Addressed;
+
+      --  What reached the viewer's own timeline was sent to them, and a
+      --  post is chosen for the gallery only by who may read it: that
+      --  stays when they no longer follow its author.
+      function Received return Boolean is
+         ID        : constant String := String_Field (Object, "id");
+         Delivered : Dasyure_JSON.Value;
+      begin
+         return Dasyure_Storage.Get_Timeline_Object_By_MD5
+             (Viewer, GNAT.MD5.Digest (ID), Delivered)
+           or else Dasyure_Gallery.Contains (Config, Viewer_UID, ID);
+      end Received;
    begin
       if Scope = "public" or else Scope = "unlisted" then
          return True;
@@ -3593,15 +3605,11 @@ package body Dasyure_MastoAPI is
 
       declare
          Me : constant String := To_String (Viewer.Actor);
-         Delivered : Dasyure_JSON.Value;
       begin
          if Owner = Me or else Addressed (Me) then
             return True;
          elsif Owner = "" or else not Addressed (Owner & "/followers") then
-            --  What reached the viewer's own timeline was sent to them.
-            return Dasyure_Storage.Get_Timeline_Object_By_MD5
-              (Viewer, GNAT.MD5.Digest (String_Field (Object, "id")),
-               Delivered);
+            return Received;
          end if;
 
          declare
@@ -3620,9 +3628,7 @@ package body Dasyure_MastoAPI is
             return
               (Dasyure_Storage.Get_Following (Viewer, Owner, Follow)
                and then String_Field (Follow, "type") = "Accept")
-              or else Dasyure_Storage.Get_Timeline_Object_By_MD5
-                (Viewer, GNAT.MD5.Digest (String_Field (Object, "id")),
-                 Delivered);
+              or else Received;
          end;
       end;
    end May_Read;
@@ -9083,12 +9089,14 @@ package body Dasyure_MastoAPI is
    end Timeline_Filter_Name;
 
    --  The forum view's rule on who sees a post: that of a conversation,
-   --  and whom and what the reader left out of Home.
+   --  and whom and what the reader left out of Home.  The gallery has what
+   --  was hidden there too (Hidden_Too): it was chosen to be seen again.
    function Forum_Shows
-     (Config : Dasyure_Server_Config.Server_Config;
-      UID    : String;
-      Reader : Dasyure_Storage.User;
-      Object : Dasyure_JSON.Value) return Boolean
+     (Config     : Dasyure_Server_Config.Server_Config;
+      UID        : String;
+      Reader     : Dasyure_Storage.User;
+      Object     : Dasyure_JSON.Value;
+      Hidden_Too : Boolean := False) return Boolean
    is
       ID     : constant String := String_Field (Object, "id");
       Kind   : constant String := String_Field (Object, "type");
@@ -9101,7 +9109,8 @@ package body Dasyure_MastoAPI is
                                 | "Article" | "Question")
         and then not Dasyure_Storage.Is_Blocked (Reader, Author)
         and then not Dasyure_Storage.Is_Silenced (Reader, Author)
-        and then not Dasyure_Storage.Is_Hidden (Reader, ID)
+        and then (Hidden_Too
+                  or else not Dasyure_Storage.Is_Hidden (Reader, ID))
         and then not Dasyure_Storage.Is_Instance_Blocked (Config, ID)
         and then May_Read (Config, UID, Object);
    end Forum_Shows;
@@ -9530,7 +9539,7 @@ package body Dasyure_MastoAPI is
             return 0;
          end if;
          return
-           (if Forum_Shows (Config, UID, Reader, Object)
+           (if Forum_Shows (Config, UID, Reader, Object, Hidden_Too => True)
             then Image_Count (Read (Media_Attachments (Config, Object)))
             else 0);
       end Pictures;
@@ -10298,7 +10307,9 @@ package body Dasyure_MastoAPI is
                   Date : Long_Long_Integer := 0;
                begin
                   if Adding then
-                     if not Forum_Shows (Config, Auth_UID, User, Object) then
+                     if not Forum_Shows
+                       (Config, Auth_UID, User, Object, Hidden_Too => True)
+                     then
                         return Dasyure_HTTP_Response.Acknowledge
                           (Dasyure_HTTP_Messages.S404,
                            "{""error"":""not found""}", "application/json");

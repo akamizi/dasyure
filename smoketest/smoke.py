@@ -1767,6 +1767,22 @@ def gallery(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     expect("erase", ask("POST", "/api/v1/dasyure/erase", {"id": masto(far), "uri": far["id"]})[0], 200)
     expect("an erased photo", (shown(far), on_disk(far)), (False, False))
 
+    # A photo stays when its post is hidden from Home, and, of one to
+    # followers, when its reader no longer follows the author.
+    kept = write("sharer", "kept", [picture("kept")])
+    kept.update({"to": [f"{kept['attributedTo']}/followers", f"{stub.base}/followers/sharer"], "cc": []})
+    deliver("sharer", "Create", kept, "kept-create", to=kept["to"], cc=[])
+    until("the photo to followers never came", lambda: at_home(kept)[2])
+    choose(kept)
+    expect("hide", ask("POST", "/api/v1/dasyure/hide", {"id": masto(kept)})[0], 200)
+    expect("a hidden photo", shown(kept), True)
+    expect("unfollow", xeno.api("POST", f"/api/v1/accounts/{people['sharer']}/unfollow", token, "")[0], 200)
+    expect("a photo to followers, no longer followed", (shown(kept), on_disk(kept)), (True, True))
+    expect("its post", ask("GET", f"/api/v1/statuses/{masto(kept)}")[0], 200)
+    expect("its post, to another user", ask("GET", f"/api/v1/statuses/{masto(kept)}", who=second)[0], 404)
+    choose(kept, "remove")
+    expect("its post, once taken out", ask("GET", f"/api/v1/statuses/{masto(kept)}")[0], 404)
+
     # Nothing of all this left the server.
     time.sleep(3)
     with stub.lock:
@@ -1805,7 +1821,11 @@ def gallery(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     finally:
         settings.write_text(before)
     expect("the profile, to a visitor", (seen is not None, "in_gallery" in (seen or {})), (True, False))
-    choose(mine, "remove")
+    # Deleted, which also keeps the account's posts within what the later
+    # scenarios can hand to jq as one argument.
+    expect("delete", xeno.api("DELETE", f"/api/v1/statuses/{posted['id']}", token)[0], 200)
+    until("one's own deleted photo is still there", lambda: not shown(mine))
+    expect("the entry of one's own deleted photo", on_disk(mine), False)
 
 
 def forum(xeno: Dasyure, stub: PeerStub, token: str) -> None:

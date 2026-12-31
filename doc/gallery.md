@@ -39,6 +39,8 @@ loaded from where their author published them, and the post is read as it is now
 - the posts of someone blocked are not shown, and come back if the block is
   removed.
 
+A post hidden from Home stays in the gallery: it was chosen to be seen again.
+So does a photo to followers when you no longer follow its author.
 A chosen post is not removed by the clean-up of old posts, until it is taken
 out.
 
