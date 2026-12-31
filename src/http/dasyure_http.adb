@@ -72,9 +72,13 @@ package body Dasyure_HTTP is
       Method : constant Dasyure_HTTP_Request.Request_Method :=
         Dasyure_HTTP_Request.Method (Request);
 
+      --  The two redirects below give the whole address.  Other servers
+      --  follow them, and Hubzilla adds one without a host to the end of
+      --  the address it asked for, then asks again, longer each time.
       function Users_Redirect return Dasyure_HTTP_Response.Data is
          Location : constant String :=
-           URI (URI'First + 6 .. URI'Last);
+           To_String (Server_Config.Baseurl)
+           & URI (URI'First + 6 .. URI'Last);
          Result : Dasyure_HTTP_Response.Data :=
            Dasyure_HTTP_Response.Acknowledge
              (Dasyure_HTTP_Messages.S302, "", "text/html; charset=utf-8");
@@ -139,7 +143,8 @@ package body Dasyure_HTTP is
            Dasyure_HTTP_Response.Acknowledge
              (Dasyure_HTTP_Messages.S301, "", "text/html; charset=utf-8");
       begin
-         Dasyure_HTTP_Response.Set_Location (Result, Moved_Here);
+         Dasyure_HTTP_Response.Set_Location
+           (Result, To_String (Server_Config.Baseurl) & Moved_Here);
          return Result;
       end Moved_Response;
 

@@ -113,6 +113,24 @@ else
    fail "/static/stabbypossum/theme.css answered ${code}, expected 301"
 fi
 
+# Other servers follow these two, and Hubzilla adds a Location without a host
+# to the end of the address it asked for: the whole address, or it loops.
+public=$(curl -s -m 10 "${base}/.well-known/nodeinfo" |
+   grep -o '"href": *"[^"]*/nodeinfo_2_0"' | sed 's/.*"\(http[^"]*\)\/nodeinfo_2_0"/\1/' || true)
+[ -n "${public}" ] || fail "/.well-known/nodeinfo names no public address"
+while read -r path target; do
+   location=$(curl -s -o /dev/null -m 10 -D - "${base}${path}" |
+      tr -d '\r' | sed -n 's/^[Ll]ocation: //p' || true)
+   if [ "${location}" = "${public}${target}" ]; then
+      echo "  ok   ${path} -> ${location}"
+   else
+      fail "${path} moved to '${location}', expected '${public}${target}'"
+   fi
+done <<'EOF'
+/static/stabbypossum/feed-icon.png /static/dasyure/feed-icon.png
+/users/someone /someone
+EOF
+
 # Versioned assets are cached for a year, so every one the landing page links
 # must carry this image's build: a marker that outlives a deploy leaves
 # returning visitors on the old stylesheet.

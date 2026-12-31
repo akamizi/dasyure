@@ -78,8 +78,8 @@
     {"path": "/.well-known/webfinger?resource=acct:other@${__P(canonical_host)}", "status": 404, "body_equals": "not found\n"}
   ],
   "test_users_endpoint_redirects": [
-    {"path": "/users/dasyure", "status": 302, "headers_match": ["(?im)^Location: /dasyure\\r?$"], "body_equals": ""},
-    {"path": "/users/dasyure/outbox", "status": 302, "headers_match": ["(?im)^Location: /dasyure/outbox\\r?$"], "body_equals": ""}
+    {"path": "/users/dasyure", "status": 302, "headers_match": ["(?im)^Location: https://${__P(canonical_host)}/dasyure\\r?$"], "body_equals": ""},
+    {"path": "/users/dasyure/outbox", "status": 302, "headers_match": ["(?im)^Location: https://${__P(canonical_host)}/dasyure/outbox\\r?$"], "body_equals": ""}
   ],
   "test_app_page_blocks": [
     {"login": true},
