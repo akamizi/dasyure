@@ -1593,6 +1593,9 @@ package body Dasyure_ActivityPub is
          elsif To_String (Rest) = "admin/admirations" then
             return Dasyure_UI.Admin_Page
               (User, Config, View => "admirations");
+         elsif To_String (Rest) = "admin/gallery" then
+            return Dasyure_UI.Admin_Page
+              (User, Config, View => "gallery");
          elsif To_String (Rest) = "admin/drafts" then
             return Dasyure_UI.Admin_Page
               (User, Config, View => "drafts");

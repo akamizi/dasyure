@@ -1358,8 +1358,8 @@ package body Dasyure_UI is
       Host  : constant String := HTML_String (To_String (Config.Host));
       Actor : constant String := HTML_String (To_String (User.Actor));
       More_Active : constant Boolean :=
-        Active in "bookmarks" | "admirations" | "drafts" | "scheduled"
-          | "pinned" | "follow-requests"
+        Active in "bookmarks" | "admirations" | "gallery" | "drafts"
+          | "scheduled" | "pinned" | "follow-requests"
           | "followed-tags" | "tag" | "lists" | "list" | "search";
       pragma Unreferenced (UID, Host);
    begin
@@ -1385,6 +1385,8 @@ package body Dasyure_UI is
          & "<i class=""bookmark outline icon""></i>Bookmarks</a>"
          & "<a href=""" & Actor & "/admin/admirations"">"
          & "<i class=""star outline icon""></i>Admirations</a>"
+         & "<a href=""" & Actor & "/admin/gallery"">"
+         & "<i class=""images outline icon""></i>Gallery</a>"
          & "<a href=""" & Actor & "/admin/drafts"">"
          & "<i class=""file outline icon""></i>Drafts</a>"
          & "<a href=""" & Actor & "/admin/scheduled"">"
@@ -1470,6 +1472,7 @@ package body Dasyure_UI is
          elsif View = "follow-requests" then "Follow requests"
          elsif View = "bookmarks" then "Bookmarks"
          elsif View = "admirations" then "Admirations"
+         elsif View = "gallery" then "Gallery"
          elsif View = "drafts" then "Drafts"
          elsif View = "scheduled" then "Scheduled posts"
          elsif View = "pinned" then "Pinned posts"

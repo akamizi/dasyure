@@ -699,6 +699,45 @@
     return disclosure;
   }
 
+  // Chooses the photos of a post for the gallery, or takes them out; null
+  // when it has none.  The same post can be on the page more than once: the
+  // buttons tell each other through the document.
+  function galleryButton(status) {
+    const photos = (status.media_attachments || [])
+      .filter(attachment => attachment.type === "image").length;
+    if (!photos) return null;
+    const button = node("button", "ui basic compact button xeno-gallery-toggle");
+    button.type = "button";
+    let chosen;
+    function show(value) {
+      chosen = value;
+      button.replaceChildren(
+        icon(chosen ? "image" : "image outline"),
+        document.createTextNode(chosen ? "Remove from gallery" : "Add to gallery")
+      );
+      button.classList.toggle("active", chosen);
+    }
+    show(Boolean(status.in_gallery));
+    button.addEventListener("click", () => perform(button, async () => {
+      const answer = await api(
+        `/api/v1/dasyure/gallery/${chosen ? "remove" : "add"}`,
+        { method: "POST", body: JSON.stringify({ id: status.id }) }
+      );
+      document.dispatchEvent(new CustomEvent("xeno:gallery", {
+        detail: { id: status.id, inGallery: answer.in_gallery }
+      }));
+    }));
+    document.addEventListener("xeno:gallery", function changed(event) {
+      if (!button.isConnected) {
+        document.removeEventListener("xeno:gallery", changed);
+      } else if (event.detail.id === status.id) {
+        status.in_gallery = event.detail.inGallery;
+        show(status.in_gallery);
+      }
+    });
+    return button;
+  }
+
   function reactionBlock(reactions, status = null) {
     if (!Array.isArray(reactions) || reactions.length === 0) return null;
     const list = node("div", "xeno-reactions");
@@ -1101,6 +1140,8 @@ function renderStatus(inputStatus, depth = 0) {
 
     const media = mediaBlock(status.media_attachments, status.sensitive);
     if (media) article.append(media);
+    const gallery = privateState ? null : galleryButton(status);
+    if (gallery) article.append(gallery);
     const poll = pollBlock(status.poll);
     if (poll) article.append(poll);
     const reactions = reactionBlock(status.reactions, status);
@@ -1881,6 +1922,276 @@ function renderStatus(inputStatus, depth = 0) {
   async function timelinePage(path, withComposer, pageSize = 20) {
     await composerArea(withComposer);
     await timelineFeed(app, path, pageSize);
+  }
+
+  // The photos the user chose, whole, in rows, by the month they came out.
+  // Each is shown from where its author keeps it.
+  async function galleryPage() {
+    app.replaceChildren();
+    const count = node("p", "xeno-gallery-count");
+    const months = node("div", "xeno-gallery");
+    app.append(node("h1", "ui header xeno-section-title", "Gallery"), count, months);
+
+    const monthName = new Intl.DateTimeFormat("en", { month: "long", year: "numeric" });
+    const photos = []; // those on the page, in its order
+    let total = 0;
+    let nextPage = "/api/v1/dasyure/gallery";
+    let viewer = null;
+
+    const authorOf = ({ status: { account } }) =>
+      account.display_name || account.username || account.acct;
+
+    function showCount() {
+      count.textContent = total === 1 ? "1 photo" : `${total} photos`;
+      if (total > 0) return;
+      count.remove();
+      months.replaceChildren(emptyState(
+        'No photos yet. Use "Add to gallery" under the photos of a post.'
+      ));
+    }
+
+    // The picture, or why it is not there; tried is what to do when it
+    // turns out not to load.
+    function pictureOf(photo, className) {
+      const image = node("img", className);
+      image.alt = photo.description || `Photo by ${authorOf(photo)}`;
+      image.addEventListener("error", () => {
+        if (photo.lost) return;
+        photo.lost = true;
+        drawTile(photo);
+        if (viewer) viewer.changed(photo);
+      });
+      return image;
+    }
+
+    function lostText(photo) {
+      const box = node("div", "xeno-gallery-lost-text");
+      box.append(node("p", "", "This photo can no longer be loaded."));
+      if (photo.description) box.append(node("p", "", photo.description));
+      return box;
+    }
+
+    // A photo in its row: as wide as its shape asks, never cut.
+    function drawTile(photo) {
+      const before = photo.tile;
+      const tile = node(photo.lost ? "div" : "button", "xeno-gallery-photo");
+      const shape = ratio => {
+        tile.style.flex = `${ratio} 1 ${Math.round(ratio * 150)}px`;
+        tile.style.aspectRatio = String(ratio);
+      };
+      photo.tile = tile;
+      if (photo.lost) {
+        tile.classList.add("xeno-gallery-lost");
+        tile.tabIndex = -1;
+        const text = lostText(photo);
+        text.append(node("p", "xeno-gallery-author", authorOf(photo)));
+        tile.append(text, galleryButton(photo.status));
+      } else {
+        tile.type = "button";
+        shape(photo.ratio);
+        if (photo.covered) {
+          tile.append(node("span", "xeno-gallery-covered", "Sensitive media"));
+        } else {
+          const image = pictureOf(photo, "");
+          image.loading = "lazy";
+          // What its server said of its size can be missing, or wrong.
+          image.addEventListener("load", () => {
+            if (!image.naturalWidth || !image.naturalHeight) return;
+            photo.ratio = image.naturalWidth / image.naturalHeight;
+            shape(photo.ratio);
+          });
+          image.src = photo.url;
+          tile.append(image);
+        }
+        tile.addEventListener("click", () => {
+          if (photo.covered) uncover(photo);
+          else openPhoto(photo);
+        });
+      }
+      if (before) {
+        const focused = before === document.activeElement;
+        before.replaceWith(tile);
+        if (focused) tile.focus();
+      }
+      return tile;
+    }
+
+    function uncover(photo) {
+      photo.covered = false;
+      drawTile(photo);
+      if (viewer) viewer.changed(photo);
+    }
+
+    function rowFor(published) {
+      const name = monthName.format(new Date(published * 1000));
+      const last = months.lastElementChild;
+      if (last && last.dataset.month === name) return last.lastElementChild;
+      const month = node("section", "xeno-gallery-month");
+      month.dataset.month = name;
+      const row = node("div", "xeno-gallery-row");
+      month.append(node("h2", "", name), row);
+      months.append(month);
+      return row;
+    }
+
+    function addItem({ published, status }) {
+      const row = rowFor(published);
+      for (const attachment of status.media_attachments || []) {
+        if (attachment.type !== "image") continue;
+        const url = safeURL(attachment.url || attachment.preview_url);
+        const { width, height } = attachment.meta?.original || {};
+        const photo = {
+          status, url, description: attachment.description || "",
+          ratio: width > 0 && height > 0 ? width / height : 1,
+          covered: Boolean(status.sensitive), lost: !url, tile: null
+        };
+        photos.push(photo);
+        row.append(drawTile(photo));
+      }
+    }
+
+    // The photo, large, with what its author wrote.
+    function openPhoto(first) {
+      let current = first;
+      const dialog = node("dialog", "xeno-gallery-viewer");
+      dialog.setAttribute("aria-label", "Photo");
+      dialog.tabIndex = -1;
+      const stage = node("div", "xeno-gallery-stage");
+      const about = node("div", "xeno-gallery-about");
+      about.setAttribute("aria-live", "polite");
+      const control = (className, name, sign, act) => {
+        const button = node("button", className, sign);
+        button.type = "button";
+        button.title = name;
+        button.setAttribute("aria-label", name);
+        button.addEventListener("click", act);
+        return button;
+      };
+      const step = by => {
+        const other = photos[photos.indexOf(current) + by];
+        if (other) show(other);
+      };
+      const previous = control("xeno-gallery-previous", "Previous photo", "\u2039", () => step(-1));
+      const next = control("xeno-gallery-next", "Next photo", "\u203a", () => step(1));
+      const close = control("xeno-gallery-close", "Close", "\u00d7", () => dialog.close());
+
+      function drawStage() {
+        if (current.lost) {
+          stage.replaceChildren(lostText(current));
+        } else if (current.covered) {
+          const cover = node("button", "ui basic button", "Sensitive media");
+          cover.type = "button";
+          cover.addEventListener("click", () => uncover(current));
+          stage.replaceChildren(cover);
+        } else {
+          const image = pictureOf(current, "xeno-gallery-large");
+          image.src = current.url;
+          stage.replaceChildren(image);
+        }
+        const index = photos.indexOf(current);
+        previous.disabled = index <= 0;
+        next.disabled = index >= photos.length - 1;
+        // The keys go where the focus is, and a button that went, or
+        // that is off, has none.
+        const focused = document.activeElement;
+        if (!dialog.contains(focused) || focused.disabled) dialog.focus();
+      }
+
+      function show(photo) {
+        current = photo;
+        const { status } = photo;
+        const line = node("p", "xeno-gallery-line");
+        const author = node("a", "xeno-gallery-author");
+        author.href = profileHref(status.account);
+        author.append(emojiFragment(authorOf(photo), status.account.emojis));
+        line.append(author, node("span", "xeno-gallery-date", formatDate(status.created_at)));
+
+        const text = linkHashtags(contentWithEmojis(status.content, status.emojis), status.tags);
+        let words = node("div", "xeno-gallery-text");
+        words.append(text);
+        if (status.spoiler_text) {
+          const details = document.createElement("details");
+          details.append(emojiNode("summary", "", status.spoiler_text, status.emojis), words);
+          words = details;
+        }
+
+        const actions = node("div", "xeno-gallery-actions");
+        const link = node("a", "ui basic compact button", "Open post");
+        link.href = statusHref(status);
+        actions.append(link, galleryButton(status));
+        about.replaceChildren(line, words, actions);
+        drawStage();
+      }
+
+      dialog.addEventListener("keydown", event => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        if (event.key === "ArrowLeft") step(-1);
+        else if (event.key === "ArrowRight") step(1);
+        else return;
+        event.preventDefault();
+      });
+      dialog.addEventListener("close", () => {
+        viewer = null;
+        dialog.remove();
+        current.tile.focus();
+      });
+      viewer = {
+        changed(photo) {
+          if (photo === current) drawStage();
+        },
+        // Before the photos of a post go from the page.
+        leave(leaving) {
+          if (!leaving.includes(current)) return () => drawStage();
+          const after = photos.slice(photos.indexOf(current))
+            .find(photo => !leaving.includes(photo));
+          return () => {
+            if (after) show(after);
+            else dialog.close();
+          };
+        }
+      };
+      dialog.append(stage, previous, next, close, about);
+      document.body.append(dialog);
+      dialog.showModal();
+      show(first);
+    }
+
+    // A post taken out goes with all its photos, wherever it was asked.
+    document.addEventListener("xeno:gallery", ({ detail }) => {
+      if (detail.inGallery) return;
+      const leaving = photos.filter(photo => photo.status.id === detail.id);
+      if (!leaving.length) return;
+      const then = viewer ? viewer.leave(leaving) : null;
+      for (const photo of leaving) {
+        photos.splice(photos.indexOf(photo), 1);
+        const row = photo.tile.parentElement;
+        photo.tile.remove();
+        if (!row.childElementCount) row.parentElement.remove();
+      }
+      total -= leaving.length;
+      showCount();
+      if (then) then();
+    });
+
+    const load = async () => {
+      const page = await api(nextPage, { responseMetadata: true });
+      if (page.data.total !== undefined) total = page.data.total;
+      nextPage = responseLink(page.response, "next");
+      page.data.items.forEach(addItem);
+      return Boolean(nextPage);
+    };
+    try {
+      const more = await load();
+      showCount();
+      if (more) {
+        app.append(moreButton(async () => {
+          if (!await load()) app.querySelector(".xeno-more")?.remove();
+        }));
+      }
+    } catch (error) {
+      count.remove();
+      months.replaceChildren(errorState(error));
+    }
   }
 
   // One discussion: its title, who opened it, and what came of it.
@@ -3229,6 +3540,9 @@ function renderStatus(inputStatus, depth = 0) {
       break;
     case "admirations":
       timelinePage("/api/v1/dasyure/admirations", false);
+      break;
+    case "gallery":
+      galleryPage();
       break;
     case "drafts":
       timelinePage("/api/v1/dasyure/drafts", false);

@@ -549,6 +549,7 @@
   color: var(--xeno-accent);
 }
 
+:root[data-theme="dark"] .xeno-gallery-toggle.active.button,
 :root[data-theme="dark"] .xeno-actions .active.button {
   color: var(--xeno-accent) !important;
   box-shadow: 0 0 0 1px var(--xeno-accent) inset !important;
