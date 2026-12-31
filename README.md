@@ -39,6 +39,12 @@ its data unchanged. On top of that:
   Thanks to the developers of [littleFedi](https://littlefedi.org/) for the
   idea.
 
+- **Gallery.** A private page with the photos a user chose to see again, whole and
+  by month. The starting idea is
+  [littleFedi](https://littlefedi.org/)'s, whose Gallery shows every post with
+  pictures or videos; this one has only the photos chosen by hand, shows them to
+  nobody else and keeps no copies: what an author deletes is gone from here too.
+  See [doc/gallery.md](doc/gallery.md).
 - **Hashtags stay here.** A hashtag in a post opens its page on this server,
   where a button follows or unfollows it.
 - **Stricter API.** Followers-only and direct posts are hidden from whoever
