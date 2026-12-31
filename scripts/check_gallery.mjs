@@ -296,8 +296,10 @@ async function gallery() {
   await page.keyboard.press("ArrowLeft");
   check("from there the key still goes back", await shown() === "The whole bay");
   await page.keyboard.press("Escape");
-  check("Escape closes, on the photo seen last", await viewer.count() === 0
-    && await page.evaluate(() => document.activeElement.querySelector("img")?.alt) === "The whole bay");
+  // The browser says it closed a moment after it did.
+  check("Escape closes, on the photo seen last", await page.waitForFunction(() =>
+    !document.querySelector("dialog.xeno-gallery-viewer")
+    && document.activeElement.querySelector("img")?.alt === "The whole bay").then(() => true, () => false));
 
   // Covered until asked.
   const covered = photos.nth(4);

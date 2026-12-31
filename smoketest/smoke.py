@@ -1604,6 +1604,12 @@ def gallery(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     for method, path in (("GET", route), ("POST", f"{route}/add"), ("POST", f"{route}/remove")):
         expect(f"{path} without access", ask(method, path, {"id": "0" * 32} if method == "POST" else None, who="")[0], 401)
 
+    login = base64.b64encode(f"{UID}:{xeno.password}".encode()).decode()
+    status, _, html = http_json("GET", f"{xeno.actor}/admin/gallery", {
+        "Host": xeno.host, "Authorization": f"Basic {login}", "Cookie": xeno.guard, "Accept": "text/html"})
+    expect("the page", (status, b'data-view="gallery"' in html, f'href="{xeno.actor}/admin/gallery"'.encode() in html),
+           (200, True, True))
+
     people = {}
     for who in ("shutter", "sharer", "stranger"):
         stub.add_actor(who, shared_inbox=False)
