@@ -42,7 +42,8 @@ import urllib.parse  # noqa: E402
 XENO_IMAGE = os.environ.get("XENO_IMAGE", "dasyure:counters-amd64")
 UID = "loginuser"
 SECOND_UID = "dasyure"
-CONTAINER = "xeno-smoke"
+# Another name lets another run go at the same time.
+CONTAINER = os.environ.get("XENO_CONTAINER", "xeno-smoke")
 T0 = time.monotonic()
 
 
@@ -1826,6 +1827,200 @@ def gallery(xeno: Dasyure, stub: PeerStub, token: str) -> None:
     expect("delete", xeno.api("DELETE", f"/api/v1/statuses/{posted['id']}", token)[0], 200)
     until("one's own deleted photo is still there", lambda: not shown(mine))
     expect("the entry of one's own deleted photo", on_disk(mine), False)
+
+
+def profile_to_each_reader(xeno: Dasyure, token: str) -> None:
+    """The posts of an account say "liked", "boosted" and "hated" of whoever
+    reads them: not of the account they belong to, and of nobody to a
+    visitor."""
+    second = xeno.oauth_token(SECOND_UID, xeno.second_password)
+    states = ("favourited", "reblogged", "disliked")
+    status, posted = xeno.api("POST", "/api/v1/statuses", token,
+                              f"status=reader-{time.time_ns()}&visibility=public")
+    if status != 200:
+        raise AssertionError(f"profile readers: the post: {status} {posted!r}")
+
+    def act(who: str, operation: str) -> None:
+        status, answer = xeno.api("POST", f"/api/v1/statuses/{posted['id']}/{operation}", who, "")
+        if status != 200:
+            raise AssertionError(f"profile readers: {operation}: {status} {answer!r}")
+
+    def read(who: str, tag: str = ""):
+        """The state of the post for who, "same" for a 304, and its tag."""
+        headers = {"Host": xeno.host, "Accept": "application/json"}
+        if who:
+            headers["Authorization"] = f"Bearer {who}"
+        if tag:
+            headers["If-None-Match"] = tag
+        status, answer, data = http_json(
+            "GET", f"{xeno.base}/api/v1/accounts/{ACCOUNT['id']}/statuses?limit=40", headers)
+        answer = {k.lower(): v for k, v in dict(answer).items()}
+        if status == 304:
+            return "same", answer.get("etag", "")
+        found = next((one for one in (json.loads(data) if status == 200 else [])
+                      if one.get("uri") == posted["uri"]), None)
+        return found and tuple(bool(found.get(name)) for name in states), answer.get("etag", "")
+
+    def expect(what: str, who: str, wanted: tuple) -> None:
+        deadline = time.monotonic() + 20
+        got = read(who)[0]
+        while got != wanted and time.monotonic() < deadline:
+            time.sleep(0.5)
+            got = read(who)[0]
+        if got != wanted:
+            raise AssertionError(f"profile readers: {what}: {states} are {got!r}, not {wanted!r}")
+
+    # A visitor reads the posts of an account only where its user said so.
+    settings = xeno.data / "user" / UID / "user.json"
+    before = settings.read_text()
+    settings.write_text(json.dumps({**json.loads(before), "private": False}))
+    try:
+        expect("nothing done yet", token, (False, False, False))
+        act(token, "dislike")
+        expect("the owner's hate, to the owner", token, (False, False, True))
+        # A browser that read the page as a visitor sends that tag back once
+        # its user has logged in.
+        _, tag = read("")
+        if not tag:
+            raise AssertionError("profile readers: the page has no entity tag")
+        if read(token, tag)[0] == "same":
+            raise AssertionError("profile readers: the visitor's page was taken for the owner's")
+        act(token, "undislike")
+        act(token, "favourite")
+        act(token, "reblog")
+        expect("the owner's like and boost, to the owner", token, (True, True, False))
+        expect("the owner's like and boost, to a visitor", "", (False, False, False))
+        expect("the owner's like and boost, to another user", second, (False, False, False))
+        act(second, "favourite")
+        act(token, "unfavourite")
+        expect("another user's like, to that user", second, (True, False, False))
+        expect("another user's like, to the owner", token, (False, True, False))
+    finally:
+        settings.write_text(before)
+        # See gallery(): the account's own posts are deleted.
+        xeno.api("DELETE", f"/api/v1/statuses/{posted['id']}", token)
+
+
+def hidden_from_home(xeno: Dasyure, stub: PeerStub, token: str) -> None:
+    """A post its reader hid stays out of Home when Home is read again, with
+    its replies and with whoever boosts it; another user still has it."""
+    marker = f"hidden-{time.time_ns()}"
+    second = xeno.oauth_token(SECOND_UID, xeno.second_password)
+    friend, stranger = f"friend{marker[7:]}", f"stranger{marker[7:]}"
+    for who in (friend, stranger):
+        stub.add_actor(who, shared_inbox=False)
+    for reader in (token, second):
+        status, found = xeno.api(
+            "GET", f"/api/v2/search?q={friend}@{stub.authority}&type=accounts&resolve=true", reader)
+        if status != 200 or not found.get("accounts"):
+            raise AssertionError(f"hidden: account search: {status} {found!r}")
+        status, _ = xeno.api("POST", f"/api/v1/accounts/{found['accounts'][0]['id']}/follow", reader, "")
+        if status != 200:
+            raise AssertionError(f"hidden: follow: {status}")
+
+    def deliver(who: str, kind: str, obj, ident: str) -> None:
+        code, answer = stub.deliver(who, xeno.inbox, stub.activity(who, kind, obj, ident=f"{marker}-{ident}"))
+        if code not in (200, 202):
+            raise AssertionError(f"hidden: {ident}: {code} {answer!r}")
+
+    def write(who: str, ident: str, **shape) -> dict:
+        return stub.note(who, f"{ident} {marker}", ident=f"{marker}-{ident}", **shape)
+
+    def home(reader: str, tag: str = "") -> tuple[int, dict, str]:
+        """Home's posts of this check, by name, with their ids; and its tag."""
+        headers = {"Host": xeno.host, "Accept": "application/json", "Authorization": f"Bearer {reader}"}
+        if tag:
+            headers["If-None-Match"] = tag
+        status, answer, data = http_json("GET", f"{xeno.base}/api/v1/timelines/home?limit=80", headers)
+        seen = {}
+        for item in json.loads(data) if status == 200 else []:
+            shown = item.get("reblog") or item
+            uri = shown.get("uri") or ""
+            if marker in uri:
+                seen[uri.split(f"{marker}-")[1]] = shown["id"]
+        return status, seen, {k.lower(): v for k, v in dict(answer).items()}.get("etag", "")
+
+    def until(reader: str, wanted: set) -> dict:
+        deadline = time.monotonic() + 45
+        while True:
+            _, seen, _ = home(reader)
+            if set(seen) == wanted:
+                return seen
+            if time.monotonic() > deadline:
+                raise AssertionError(f"hidden: Home has {sorted(seen)}, not {sorted(wanted)}")
+            time.sleep(0.5)
+
+    parent = write(friend, "parent")
+    deliver(friend, "Create", parent, "parent-create")
+    until(token, {"parent"})
+    deliver(friend, "Create", write(friend, "reply", in_reply_to=parent["id"]), "reply-create")
+    deliver(friend, "Create", write(friend, "kept"), "kept-create")
+    far = write(stranger, "boosted")
+    deliver(friend, "Announce", far["id"], "boost")
+    every = {"parent", "reply", "kept", "boosted"}
+    seen = until(token, every)
+    until(second, every)
+    _, _, tag = home(token)
+
+    for name in ("parent", "boosted"):
+        status, _, answer = http_json(
+            "POST", f"{xeno.base}/api/v1/dasyure/hide",
+            {"Host": xeno.host, "Accept": "application/json", "x-instance-ui": "1",
+             "Content-Type": "application/json", "Authorization": f"Bearer {token}"},
+            json.dumps({"id": seen[name]}).encode())
+        if status != 200:
+            raise AssertionError(f"hidden: hide {name}: {status} {answer!r}")
+    status, seen, _ = home(token, tag)
+    if (status, set(seen)) != (200, {"kept"}):
+        raise AssertionError(f"hidden: Home read again after Hide: {status} {sorted(seen)}, not only ['kept']")
+    if set(home(second)[1]) != every:
+        raise AssertionError("hidden: a post one user hid went away from another user's Home")
+
+
+def object_put_off(xeno: Dasyure, stub: PeerStub) -> None:
+    """A post asked for again whose server does not answer is tried later,
+    and the log says which post and why."""
+    marker = f"putoff-{time.time_ns()}"
+    note = stub.note("alice", f"put off {marker}", ident=marker)
+    code, answer = stub.deliver("alice", xeno.inbox,
+                                stub.activity("alice", "Create", note, ident=f"{marker}-create"))
+    if code not in (200, 202):
+        raise AssertionError(f"put off: delivery: {code} {answer!r}")
+    stub.add_object(note)
+    stored = xeno.data / "object" / (hashlib.md5(note["id"].encode()).hexdigest() + ".json")
+
+    def until(what: str, seconds: float, done) -> None:
+        deadline = time.monotonic() + seconds
+        while not done():
+            if time.monotonic() > deadline:
+                raise AssertionError(f"put off: {what}")
+            time.sleep(0.5)
+
+    def said(context: str, field: str, **wanted) -> bool:
+        for line in xeno.log().splitlines():
+            if note["id"] not in line or not line.startswith("{"):
+                continue
+            item = json.loads(line)
+            if (item.get("context") == context and item.get(field) == note["id"]
+                    and all(item.get(name) == value for name, value in wanted.items())):
+                return True
+        return False
+
+    until("the post was not stored", 30, stored.exists)
+    path = urllib.parse.urlsplit(note["id"]).path
+    stub.mute.add(path)
+    try:
+        # The object gone, the consistency run asks its server for it.
+        stored.unlink()
+        (xeno.data / "consistency").mkdir(parents=True, exist_ok=True)
+        (xeno.data / "consistency" / "last-run").write_text(str(int(time.time()) - 7 * 3600))
+        until("no line says why the post was put off", 60,
+              lambda: said("queue.object-request", "object-id", reason="fetch-no-answer"))
+        until("the deferred line does not name the post", 10,
+              lambda: said("queue.worker", "target", type="object_request"))
+    finally:
+        stub.mute.discard(path)
+    until("the post was not asked for again", 180, stored.exists)
 
 
 def forum(xeno: Dasyure, stub: PeerStub, token: str) -> None:
@@ -8133,6 +8328,20 @@ def fanout_latency_tests(xeno: Dasyure, stub: PeerStub, token: str) -> list[str]
 CRASH_START_S = 60
 
 
+def hang_phases(xeno: Dasyure, stub: PeerStub, token: str, failures: list[str],
+                artifacts: Path) -> None:
+    """Every phase that restarts the server with hangs or slow writes armed."""
+    failures.extend(stall_tests(xeno, stub, token))
+    failures.extend(lane_full_tests(xeno, stub, token))
+    failures.extend(fanout_latency_tests(xeno, stub, token))
+    # As it runs: no hang, no slowed fsync left from above.
+    xeno.shutdown()
+    restarted = time.time()
+    xeno.start()
+    wait_spool_started(restarted - 1, failures, "fanout metadata")
+    fanout_metadata(xeno, stub, token, failures, artifacts)
+
+
 def crash_tests(xeno: Dasyure, stub: PeerStub, token: str) -> list[str]:
     """After any stop the server comes back up with a recoverable state.
 
@@ -8435,6 +8644,15 @@ def main() -> int:
     parser.add_argument("--only-forwarded", action="store_true", help="run only the check of forwarded replies")
     parser.add_argument("--only-forum", action="store_true", help="run only the check of the forum view")
     parser.add_argument("--only-gallery", action="store_true", help="run only the check of the gallery")
+    parser.add_argument("--only-profile", action="store_true",
+                        help="run only the check that a profile tells each reader of their own likes")
+    parser.add_argument("--only-hidden", action="store_true",
+                        help="run only the check that a hidden post stays out of Home")
+    parser.add_argument("--only-put-off", action="store_true",
+                        help="run only the check that a fetch tried later says which post and why")
+    parser.add_argument("--only-restarts", action="store_true",
+                        help="only what --no-stall and --no-crash leave out: with another "
+                             "XENO_CONTAINER it can go at the same time as the rest")
     parser.add_argument("--only-forged", action="store_true",
                         help="only the check that no server speaks for another's people")
     parser.add_argument("--only-self-delete", action="store_true",
@@ -8568,6 +8786,18 @@ def main() -> int:
                 gallery(xeno, stub, cookie)
                 print("PASS gallery-only", flush=True)
                 return 0
+            if args.only_profile:
+                profile_to_each_reader(xeno, cookie)
+                print("PASS profile-only", flush=True)
+                return 0
+            if args.only_hidden:
+                hidden_from_home(xeno, stub, cookie)
+                print("PASS hidden-only", flush=True)
+                return 0
+            if args.only_put_off:
+                object_put_off(xeno, stub)
+                print("PASS put-off-only", flush=True)
+                return 0
             if args.only_forged:
                 forged_authors(xeno, stub, cookie, artifacts, certificate, key)
                 print("PASS forged-only", flush=True)
@@ -8652,6 +8882,14 @@ def main() -> int:
             if status != 202:
                 raise AssertionError(f"alice follow delivery: {status} {data!r}")
             stub.wait_for("Accept", actor=xeno.actor, timeout=30)
+            if args.only_restarts:
+                failures: list[str] = []
+                hang_phases(xeno, stub, cookie, failures, artifacts)
+                failures.extend(crash_tests(xeno, stub, cookie))
+                for failure in failures:
+                    print(f"FAIL: {failure}", flush=True)
+                print(("PASS" if not failures else "FAIL") + " restarts-only", flush=True)
+                return 0 if not failures else 1
             local_uris = []
             for what in ("target", "like", "boost", "reply", "undo", "unboost",
                          "react", "hate", "unhate"):
@@ -9036,6 +9274,15 @@ def main() -> int:
             gallery(xeno, stub, cookie)
             phase("the photos a user chose, seen by that user alone, until their author takes them away")
 
+            profile_to_each_reader(xeno, cookie)
+            phase("a profile tells each reader of their own likes and boosts, and a visitor of none")
+
+            hidden_from_home(xeno, stub, cookie)
+            phase("a post hidden by its reader stays out of Home when Home is read again")
+
+            object_put_off(xeno, stub)
+            phase("a post whose server does not answer is tried later, and the log says which and why")
+
             like_once(xeno, stub, cookie)
             phase("a post liked twice by one account notifies once, and the Undo removes it")
 
@@ -9350,15 +9597,7 @@ def main() -> int:
             # Last: it restarts the server with hangs armed, and the errors
             # those hangs make are what it is looking for.
             if not args.no_stall:
-                failures.extend(stall_tests(xeno, stub, cookie))
-                failures.extend(lane_full_tests(xeno, stub, cookie))
-                failures.extend(fanout_latency_tests(xeno, stub, cookie))
-                # As it runs: no hang, no slowed fsync left from above.
-                xeno.shutdown()
-                restarted = time.time()
-                xeno.start()
-                wait_spool_started(restarted - 1, failures, "fanout metadata")
-                fanout_metadata(xeno, stub, cookie, failures, artifacts)
+                hang_phases(xeno, stub, cookie, failures, artifacts)
             # Memory held after work comes back: the fan-out again and again.
             if args.leak_rounds:
                 try:

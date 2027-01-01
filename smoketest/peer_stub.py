@@ -116,6 +116,8 @@ class PeerStub:
         # Paths this peer serves only to a signed GET, 401 otherwise, as a
         # server in authorized fetch does.
         self.signed_only: set[str] = set()
+        # Paths whose GET gets no answer: the connection is closed.
+        self.mute: set[str] = set()
         # Paths answered as given, (status, content type, body): a peer
         # that answers with something other than ActivityPub.
         self.raw: dict[str, tuple] = {}
@@ -443,6 +445,9 @@ class PeerStub:
 
             def do_GET(self):
                 parts = urlsplit(self.path)
+                if parts.path in stub.mute:
+                    self.close_connection = True
+                    return
                 status, content_type, payload = (
                     (stub.busy, "text/plain", "Temporarily unavailable.") if stub.busy
                     else (401, "text/plain", "Signature required.")

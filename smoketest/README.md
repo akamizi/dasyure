@@ -6,6 +6,16 @@ One command, about a minute, no real peers:
 XENO_IMAGE=dasyure:counters-amd64 python3 smoketest/smoke.py
 ```
 
+The phases that restart the server, with hangs armed or killed under load,
+take as long as the rest. They can go at the same time, in a container of
+another name:
+
+```sh
+python3 smoketest/smoke.py --no-stall --no-crash &
+XENO_CONTAINER=xeno-smoke-restarts python3 smoketest/smoke.py --only-restarts &
+wait
+```
+
 What runs:
 
 1. `peer_stub.py` — a fake ActivityPub peer (S2S only): webfinger, nodeinfo
