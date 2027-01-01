@@ -165,6 +165,13 @@ actor is not cached) and `instance_replies` (reply object ids). A count is
 the array length; `favourited`/`reblogged` are computed at read time from the
 viewer's own handle, so entries stay viewer-neutral and the shared federated
 timeline needs no per-user copy. No per-object index is consulted.
+The posts of an account are read by others too: there the viewer is whoever
+asks, never the account, and a visitor sees every state false.
+
+A post its reader hid, and a boost of it, is left out of Home, of the lists
+and of the communities when they are read; the entry stays where it is. Like
+filtering, this can make a page shorter than asked, with a continuation. The
+federated timeline is one for everybody and leaves nothing out.
 
 Every Like, Announce, reply and their undo — received over S2S or performed
 by a local user over C2S — is delivered as a *counter delta*: one

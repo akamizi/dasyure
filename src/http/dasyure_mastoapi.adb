@@ -4413,20 +4413,21 @@ package body Dasyure_MastoAPI is
                         or else Reply_Account
                           /= String_Field (Object_Field (Item, "account"), "id")));
       end Kind_Of;
-      --  Entries are viewer-neutral; favourited/reblogged come from the
-      --  membership arrays and the viewer's handle at read time.
-      Viewer_Handle : constant String :=
-        (if Viewer_UID /= "" then "@" & Viewer_UID & "@" & To_String (Config.Host)
-         elsif UID /= "" then "@" & UID & "@" & To_String (Config.Host)
-         else "");
-      --  Whose gallery the posts are looked for in.  The posts of an account
-      --  are read by others too, and by nobody known: there it is whoever
-      --  asks (Reader_UID), never the account.
-      Gallery_UID   : constant String :=
+      --  Whose likes, boosts, hates and gallery the posts are shown with.
+      --  The posts of an account are read by others too, and by nobody
+      --  known: there it is whoever asks (Reader_UID), never the account.
+      State_UID     : constant String :=
         (if Timeline = Dasyure_Local_Delivery.Authored_Timeline
          then Reader_UID
          elsif Viewer_UID /= "" then Viewer_UID
          else UID);
+      --  Entries are viewer-neutral; favourited/reblogged come from the
+      --  membership arrays and the viewer's handle at read time.
+      Viewer_Handle : constant String :=
+        (if State_UID = "" then ""
+         else "@" & State_UID & "@" & To_String (Config.Host));
+      --  The actor of State_UID, "" for nobody.
+      State_Actor   : Unbounded_String;
       User          : Dasyure_Storage.User;
       Target        : Dasyure_Local_Delivery.Delivery_Target;
       Cursor        : Dasyure_Local_Delivery.Timeline_Cursor;
@@ -4496,9 +4497,7 @@ package body Dasyure_MastoAPI is
       Applied : Unbounded_String;
 
       procedure Overlay_Indexes (Item : in out Dasyure_JSON.Value) is
-         Actor : constant String :=
-           (if Viewer_Ready then To_String (Viewer.Actor)
-            else To_String (User.Actor));
+         Actor : constant String := To_String (State_Actor);
 
          procedure One (Status : in out Dasyure_JSON.Value) is
             URI : constant String := String_Field (Status, "uri");
@@ -4525,13 +4524,14 @@ package body Dasyure_MastoAPI is
                   Set_Field (Status, "reblogged", True);
                end if;
             end if;
-            Set_In_Gallery (Config, Gallery_UID, URI, Status);
+            Set_In_Gallery (Config, State_UID, URI, Status);
             Append
               (Applied,
                URI & Integer'Image (Number_Field (Status, "favourites_count"))
                & Integer'Image (Number_Field (Status, "reblogs_count"))
                & (if Boolean_Field (Status, "favourited") then "F" else "f")
                & (if Boolean_Field (Status, "reblogged") then "R" else "r")
+               & (if Boolean_Field (Status, "disliked") then "D" else "d")
                & (if Boolean_Field (Status, "in_gallery") then "G" else "g")
                & ASCII.LF);
          end One;
@@ -4623,6 +4623,21 @@ package body Dasyure_MastoAPI is
          end if;
          return List_Status_Selected (False, False);
       end List_Selected;
+
+      --  "Hide" takes a post, and whoever boosts it, out of the timelines
+      --  that are the reader's alone.  The federated one is one for
+      --  everybody and nothing is left out of it.
+      function Hidden (Item : Dasyure_JSON.Value) return Boolean is
+         function Is_Hidden (URI : String) return Boolean is
+           (URI /= "" and then Dasyure_Storage.Is_Hidden (User, URI));
+      begin
+         return Timeline in Dasyure_Local_Delivery.Home_Timeline
+             | Dasyure_Local_Delivery.Groups_Timeline
+           and then
+             (Is_Hidden (String_Field (Item, "uri"))
+              or else Is_Hidden
+                (String_Field (Object_Field (Item, "reblog"), "uri")));
+      end Hidden;
 
       function Timeline_Name return String is
       begin
@@ -4826,6 +4841,20 @@ package body Dasyure_MastoAPI is
          end if;
       end if;
 
+      if Viewer_Ready then
+         State_Actor := Viewer.Actor;
+      elsif State_UID = UID then
+         State_Actor := User.Actor;
+      elsif State_UID /= "" then
+         declare
+            Reader : Dasyure_Storage.User;
+         begin
+            if Dasyure_Storage.Open_User (Config, State_UID, Reader) then
+               State_Actor := Reader.Actor;
+            end if;
+         end;
+      end if;
+
       Secret := To_Unbounded_String (Dasyure_Keystore.Read_Master_Key (Config));
       if Secret = Null_Unbounded_String then
          return Dasyure_HTTP_Response.Acknowledge
@@ -4914,6 +4943,7 @@ package body Dasyure_MastoAPI is
             if not Home_Filter.Shown (Filters, Kind_Of (Item))
               or else (Length (Only) > 0 and then Language_Excluded
                 (Item, To_String (Only), To_String (Reader_Actor)))
+              or else Hidden (Item)
             then
                null;
             elsif (if List_ID /= "" then List_Selected (Item)
