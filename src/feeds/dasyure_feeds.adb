@@ -74,8 +74,8 @@ package body Dasyure_Feeds is
    function Image (Value : Long_Long_Integer) return String is
      (Ada.Strings.Fixed.Trim (Long_Long_Integer'Image (Value), Ada.Strings.Both));
 
-   function Lower (Value : String) return String is
-     (Ada.Characters.Handling.To_Lower (Value));
+   function Lower (Value : String) return String
+     renames Ada.Characters.Handling.To_Lower;
 
    function Trimmed (Value : String) return String is
      (Ada.Strings.Fixed.Trim (Value, Ada.Strings.Both));

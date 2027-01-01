@@ -1395,6 +1395,17 @@ separate (Dasyure_Queue)
                return Dasyure_Spool_Helpers.Invalid_Job;
             end Invalid;
 
+            --  Why the job is tried again later: the deferred line in the
+            --  queue says only that it is.
+            Why_Retry : Unbounded_String;
+
+            function Retry (Cause : String)
+              return Dasyure_Spool_Helpers.Job_Result is
+            begin
+               Why_Retry := To_Unbounded_String (Cause);
+               return Dasyure_Spool_Helpers.Transient_Error;
+            end Retry;
+
             --  The remote answered, with an object we do not keep: that is
             --  its content, not a fault of ours -- a stop at WARN, not a
             --  quarantine at ERR.
@@ -1464,7 +1475,7 @@ separate (Dasyure_Queue)
                        (if Content_Fault /= "" then Refused (Content_Fault)
                         else Invalid ("projection-rejected"));
                   when Policy.Retry_Projection =>
-                     return Dasyure_Spool_Helpers.Transient_Error;
+                     return Retry ("home-projection-not-ready");
                   when Policy.Publish_Home =>
                      null;
                end case;
@@ -1478,7 +1489,7 @@ separate (Dasyure_Queue)
                     Dasyure_Delete_Evidence.Evidence_Lookup_Error
                     or else Evidence = Dasyure_Delete_Evidence.Evidence_Absent
                   then
-                     return Dasyure_Spool_Helpers.Transient_Error;
+                     return Retry ("home-object-not-found");
                   elsif Evidence =
                     Dasyure_Delete_Evidence.Evidence_Deleted
                   then
@@ -1502,7 +1513,7 @@ separate (Dasyure_Queue)
                then
                   return Dasyure_Spool_Helpers.Job_Succeeded;
                end if;
-               return Dasyure_Spool_Helpers.Transient_Error;
+               return Retry ("home-publish-failed");
             end Publish_Requested_Home;
 
             function Admit_Fetched_Content
@@ -1530,7 +1541,7 @@ separate (Dasyure_Queue)
                     Initial_Evidence =
                       Dasyure_Delete_Evidence.Evidence_Absent);
                if Action = Dasyure_Delete_Evidence_Helpers.Retry_Upsert then
-                  return Dasyure_Spool_Helpers.Transient_Error;
+                  return Retry ("delete-evidence-unknown-before-store");
                elsif Action =
                  Dasyure_Delete_Evidence_Helpers.Reject_Upsert
                then
@@ -1559,17 +1570,17 @@ separate (Dasyure_Queue)
                   elsif not Dasyure_Storage.Overwrite_Object
                     (Config, Target, Data)
                   then
-                     return Dasyure_Spool_Helpers.Transient_Error;
+                     return Retry ("object-overwrite-failed");
                   end if;
                elsif Initial_Evidence =
                  Dasyure_Delete_Evidence.Evidence_Live
                then
                   --  A previously live canonical disappeared without durable
                   --  delete evidence.  Retrying is safer than recreating it.
-                  return Dasyure_Spool_Helpers.Transient_Error;
+                  return Retry ("stored-object-vanished");
                elsif not Dasyure_Storage.Add_Object (Config, Target, Data)
                then
-                  return Dasyure_Spool_Helpers.Transient_Error;
+                  return Retry ("object-store-failed");
                end if;
 
                return Publish_Requested_Home;
@@ -1601,7 +1612,7 @@ separate (Dasyure_Queue)
                if Initial_Action =
                  Dasyure_Delete_Evidence_Helpers.Retry_Upsert
                then
-                  Outcome := Dasyure_Spool_Helpers.Transient_Error;
+                  Outcome := Retry ("delete-evidence-unknown-before-fetch");
                elsif Initial_Action =
                  Dasyure_Delete_Evidence_Helpers.Reject_Upsert
                then
@@ -1637,6 +1648,7 @@ separate (Dasyure_Queue)
                      Outcome :=
                        (if Status in 401 | 403 | 404 | 410
                         then Dasyure_Spool_Helpers.Permanent_Error
+                        elsif Status = 0 then Retry ("fetch-no-answer")
                         else Dasyure_Spool_Helpers.Transient_Error);
                   end if;
                end if;
@@ -1709,6 +1721,24 @@ separate (Dasyure_Queue)
                        & Dasyure_Log.Field ("object-id", Target)
                        & Dasyure_Log.Field ("status", Status)
                        & Dasyure_Log.Field ("retry", "false"),
+                     Required_Fields => "action,uid,object-id,status,retry");
+               end if;
+               --  A job tried again later says which object and why; the
+               --  deferred line that follows names only the object.
+               if Length (Why_Retry) > 0 then
+                  Dasyure_Log.Warn_XULF
+                    (Context => "queue.object-request",
+                     Event   => "deferred",
+                     Reason  => To_String (Why_Retry),
+                     File    => "src/activitypub/dasyure_queue_worker.adb",
+                     Line    => 1,
+                     Site    => "xulf-3f8c1d27-9b4e-4a62-b5d0-7e21c6a94f13",
+                     Extra   =>
+                       Dasyure_Log.Field ("action", "object-request")
+                       & Dasyure_Log.Field ("uid", To_String (User.UID))
+                       & Dasyure_Log.Field ("object-id", Target)
+                       & Dasyure_Log.Field ("status", Status)
+                       & Dasyure_Log.Field ("retry", "true"),
                      Required_Fields => "action,uid,object-id,status,retry");
                end if;
             end if;

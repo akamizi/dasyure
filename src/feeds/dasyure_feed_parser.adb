@@ -10,8 +10,8 @@ with Dasyure_HTTP_Out_Helpers;
 package body Dasyure_Feed_Parser is
    use type Dasyure_Feed_Helpers.Feed_Kind;
 
-   function Lower (Value : String) return String is
-     (Ada.Characters.Handling.To_Lower (Value));
+   function Lower (Value : String) return String
+     renames Ada.Characters.Handling.To_Lower;
 
    function Trimmed (Value : String) return String is
      (Ada.Strings.Fixed.Trim (Value, Ada.Strings.Both));

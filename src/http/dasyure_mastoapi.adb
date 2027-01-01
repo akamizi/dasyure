@@ -164,10 +164,8 @@ package body Dasyure_MastoAPI is
         ("text/html; charset=utf-8", "", Dasyure_HTTP_Messages.S421);
    end HTML_Misdirected;
 
-   function Lower (Value : String) return String is
-   begin
-      return Ada.Characters.Handling.To_Lower (Value);
-   end Lower;
+   function Lower (Value : String) return String
+     renames Ada.Characters.Handling.To_Lower;
 
    function Strip_Colons (Value : String) return String is
       Result : Unbounded_String;

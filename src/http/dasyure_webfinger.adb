@@ -1,3 +1,4 @@
+with Dasyure_JSON_Helpers;
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded;
 
@@ -41,27 +42,7 @@ package body Dasyure_Webfinger is
    end Split_Account;
 
    function JSON_String (Value : String) return String is
-      Result : String (1 .. Value'Length * 2 + 2);
-      Last   : Natural := 1;
-   begin
-      Result (Last) := '"';
-
-      for Ch of Value loop
-         Last := Last + 1;
-
-         if Ch = '"' or else Ch = '\' then
-            Result (Last) := '\';
-            Last := Last + 1;
-         end if;
-
-         Result (Last) := Ch;
-      end loop;
-
-      Last := Last + 1;
-      Result (Last) := '"';
-
-      return Result (1 .. Last);
-   end JSON_String;
+     (Dasyure_JSON_Helpers.JSON_String (Value));
 
    function Default_Avatar_URL
      (Config : Dasyure_Server_Config.Server_Config) return String is

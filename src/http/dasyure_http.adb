@@ -1,3 +1,4 @@
+with Dasyure_JSON_Helpers;
 with Ada.Directories;
 with Ada.Exceptions;
 with Ada.Real_Time;
@@ -281,32 +282,7 @@ package body Dasyure_HTTP is
       end Remote_Emoji_Asset;
 
       function JSON_String (Value : String) return String is
-         Result : Unbounded_String := To_Unbounded_String ("""");
-      begin
-         for Ch of Value loop
-            case Ch is
-               when '"' =>
-                  Append (Result, "\""");
-               when '\' =>
-                  Append (Result, "\\");
-               when ASCII.BS =>
-                  Append (Result, "\b");
-               when ASCII.FF =>
-                  Append (Result, "\f");
-               when ASCII.LF =>
-                  Append (Result, "\n");
-               when ASCII.CR =>
-                  Append (Result, "\r");
-               when ASCII.HT =>
-                  Append (Result, "\t");
-               when others =>
-                  Append (Result, Ch);
-            end case;
-         end loop;
-
-         Append (Result, """");
-         return To_String (Result);
-      end JSON_String;
+        (Dasyure_JSON_Helpers.JSON_String (Value));
 
       procedure NodeInfo_Usage
         (Users_Total       : out Natural;

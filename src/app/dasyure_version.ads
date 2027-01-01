@@ -6,8 +6,8 @@ package Dasyure_Version is
 
    --  Semantic versioning: the codename rides as build metadata, which
    --  whoever compares versions ignores.
-   Version               : constant String := "1.4.50";
-   Codename              : constant String := "bichaq";
+   Version               : constant String := "1.4.52";
+   Codename              : constant String := "shamshir";
    Full_Version          : constant String := Version & "+" & Codename;
    Product_Token         : constant String := Product_Name & "/" & Full_Version;
 

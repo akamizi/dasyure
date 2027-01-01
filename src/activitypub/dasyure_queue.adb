@@ -7297,13 +7297,25 @@ package body Dasyure_Queue is
                                            ("type", String_Field (Item, "type"))
                                          & Dasyure_Log.Field
                                            ("uid", (if Has_User then UID else "n/a"))
+                                         --  Which object or activity: the
+                                         --  queue id alone names neither.
+                                         & Dasyure_Log.Field
+                                           ("target",
+                                            (if String_Field (Item, "message") /= ""
+                                             then String_Field (Item, "message")
+                                             elsif String_Field (Item, "object") /= ""
+                                             then String_Field (Item, "object")
+                                             else String_Field
+                                               (Object_Field (Item, "message"), "id",
+                                                "n/a")))
                                          & Dasyure_Log.Field
                                            ("retry-count", Integer (Decision.Retry_Count))
                                          & Dasyure_Log.Field
                                            ("delay-seconds", Retry_Delay)
                                          & Dasyure_Log.Field ("retry", "true"),
                                        Required_Fields =>
-                                         "queue-id,type,uid,retry-count,delay-seconds,retry");
+                                         "queue-id,type,uid,target,retry-count,"
+                                         & "delay-seconds,retry");
                                  end if;
                                  Dasyure_Durable_Spool.V2.Defer
                                    (Queue, Job, Due, Decision.Retry_Count, Completion,
